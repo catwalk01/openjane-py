@@ -28,7 +28,7 @@ class Res:
 class Thread:
     """スレッド。datName はスレッドキー（作成時刻のUNIX時間）。"""
 
-    board_url: str  # 例: https://hayabusa9.5ch.net/news4vip/
+    board_url: str  # 例: https://hayabusa9.5ch.io/news4vip/
     dat_name: str  # 例: "1700000000"
     title: str = ""
     res_count: int = 0
@@ -47,11 +47,27 @@ class Thread:
         server, _, board = base.rpartition("/")
         return f"{server}/test/read.cgi/{board}/{self.dat_name}/"
 
+    def kako_urls(self) -> list[str]:
+        """過去ログ倉庫のURL候補（仕様メモ準拠）。
+
+        スレキー10桁: /板/kako/上位4桁/上位5桁/スレキー.dat.gz
+        スレキー9桁:  /板/kako/上位3桁/スレキー.dat.gz
+        .dat.gz がなければ .dat も試す。
+        """
+        key = self.dat_name
+        if len(key) >= 10:
+            base = f"{self.board_url}kako/{key[:4]}/{key[:5]}/{key}"
+        elif len(key) == 9:
+            base = f"{self.board_url}kako/{key[:3]}/{key}"
+        else:
+            return []
+        return [f"{base}.dat.gz", f"{base}.dat"]
+
 
 @dataclass
 class Board:
     name: str
-    url: str  # 末尾スラッシュ付き。例: https://hayabusa9.5ch.net/news4vip/
+    url: str  # 末尾スラッシュ付き。例: https://hayabusa9.5ch.io/news4vip/
     category: str = ""
 
     @property
