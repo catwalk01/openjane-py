@@ -1,0 +1,10 @@
+.venv/
+.venv-win/
+__pycache__/
+*.pyc
+dist/
+build/
+Log/
+sample-thread.html
+packaging/icon.ico
+packaging/icon.png
