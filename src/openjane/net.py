@@ -25,7 +25,8 @@ class FetchResult:
 
 
 def fetch(url: str, *, if_modified_since: str | None = None,
-          range_from: int | None = None, timeout: float = 30.0) -> FetchResult:
+          range_from: int | None = None, timeout: float = 30.0,
+          proxy: str = "") -> FetchResult:
     """GET する。range_from 指定時はその位置から差分取得。"""
     req = urllib.request.Request(url)
     req.add_header("User-Agent", USER_AGENT)
@@ -35,8 +36,11 @@ def fetch(url: str, *, if_modified_since: str | None = None,
     if range_from is not None and range_from > 0:
         # 末尾1バイトを重ねて取る（dat が壊れていないかの確認用）
         req.add_header("Range", f"bytes={range_from - 1}-")
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler(
+            {"http": proxy, "https": proxy} if proxy else {}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             body = resp.read()
             if resp.headers.get("Content-Encoding") == "gzip":
                 body = gzip.decompress(body)
