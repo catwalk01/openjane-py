@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.readstate import ReadState
 from openjane.render import body_to_html, image_urls
 
-BOARD = "https://hayabusa9.5ch.net/news4vip/"
+BOARD = "https://hayabusa9.5ch.io/news4vip/"
 
 
 def test_readstate(tmp_path):
