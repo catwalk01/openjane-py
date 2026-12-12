@@ -53,10 +53,10 @@ def test_ng_save_load(tmp_path):
 
 def test_favorites(tmp_path):
     favs = Favorites()
-    favs.add_board("ニュース速報VIP", "https://hayabusa9.5ch.net/news4vip/")
-    favs.add_thread("テストスレ", "https://hayabusa9.5ch.net/news4vip/",
+    favs.add_board("ニュース速報VIP", "https://hayabusa9.5ch.io/news4vip/")
+    favs.add_thread("テストスレ", "https://hayabusa9.5ch.io/news4vip/",
                     "1700000000")
-    favs.add_board("ニュース速報VIP", "https://hayabusa9.5ch.net/news4vip/")
+    favs.add_board("ニュース速報VIP", "https://hayabusa9.5ch.io/news4vip/")
     assert len(favs.items) == 2  # 重複は入らない
     path = tmp_path / "favorites.json"
     favs.save(path)
