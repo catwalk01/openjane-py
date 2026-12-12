@@ -18,8 +18,9 @@ from .render import body_to_text
 
 @dataclass
 class NGRule:
-    kind: str  # name / mail / id / word / regex
+    kind: str  # name / mail / id / word / regex / thread / ex
     pattern: str
+    hits: int = 0  # あぼーん回数（NGnames2.txt 相当）
 
     def matches(self, res: Res) -> bool:
         if self.kind == "name":
@@ -36,6 +37,15 @@ class NGRule:
                                  body_to_text(res.body)) is not None
             except re.error:
                 return False
+        if self.kind == "thread":
+            return self.pattern in res.title
+        if self.kind == "ex":
+            # NGEx: "name:xxx&word:yyy" の AND 条件
+            for cond in self.pattern.split("&"):
+                kind, _, pat = cond.partition(":")
+                if not NGRule(kind.strip(), pat.strip()).matches(res):
+                    return False
+            return True
         return False
 
 
@@ -47,8 +57,14 @@ class NGFilter:
     def check(self, res: Res) -> NGRule | None:
         for rule in self.rules:
             if rule.matches(res):
+                rule.hits += 1
                 return rule
         return None
+
+    def is_ng_thread(self, title: str) -> bool:
+        """NGThread: スレッドタイトルであぼーん。"""
+        return any(r.kind == "thread" and r.pattern in title
+                   for r in self.rules)
 
     def apply(self, res_list: list[Res]) -> list[Res]:
         """NG レスをあぼーん化したリストを返す（元は変更しない）。"""
@@ -70,7 +86,8 @@ class NGFilter:
 
     def save(self, path: str | Path) -> None:
         data = {"transparent": self.transparent,
-                "rules": [{"kind": r.kind, "pattern": r.pattern}
+                "rules": [{"kind": r.kind, "pattern": r.pattern,
+                           "hits": r.hits}
                           for r in self.rules]}
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2),
                               encoding="utf-8")
@@ -81,6 +98,35 @@ class NGFilter:
         if not p.exists():
             return cls()
         data = json.loads(p.read_text(encoding="utf-8"))
-        return cls(rules=[NGRule(r["kind"], r["pattern"])
+        return cls(rules=[NGRule(r["kind"], r["pattern"], r.get("hits", 0))
                           for r in data.get("rules", [])],
                    transparent=data.get("transparent", False))
+
+    # --- Jane Style の NG*.txt 形式（1行1件）との相互運用 ---
+    _JANE_FILES = {"name": "NGnames.txt", "mail": "NGaddrs.txt",
+                   "word": "NGwords.txt", "id": "NGid.txt",
+                   "ex": "NGEx.txt", "thread": "NGThread.txt"}
+
+    def export_jane_txt(self, folder: str | Path) -> None:
+        folder = Path(folder)
+        for kind, filename in self._JANE_FILES.items():
+            patterns = [r.pattern for r in self.rules if r.kind == kind]
+            if patterns:
+                (folder / filename).write_text(
+                    "\n".join(patterns) + "\n", encoding="utf-8")
+
+    def import_jane_txt(self, folder: str | Path) -> int:
+        folder = Path(folder)
+        added = 0
+        for kind, filename in self._JANE_FILES.items():
+            p = folder / filename
+            if not p.exists():
+                continue
+            for line in p.read_text(encoding="utf-8",
+                                    errors="replace").splitlines():
+                line = line.strip()
+                if line:
+                    before = len(self.rules)
+                    self.add(kind, line)
+                    added += len(self.rules) - before
+        return added
