@@ -79,7 +79,55 @@ python3 -m pytest tests/   # または tests/test_core.py の関数を直接実�
 - **スレッドタブ・既読管理**: タブで複数スレッド、既読数から新着を
   NewRes スキンで描画、スレッド一覧に未読数表示。
 
+## Jane Style 相当の完成度（2026-12-13）
+
+設定・データファイルはログフォルダ（Windows: `%APPDATA%\OpenJane-Py\Log`）に置く。
+サンプルは `sample/` フォルダ参照。
+
+| Jane Style | OpenJane-Py |
+|---|---|
+| Jane2ch.ini | config.json（設定ダイアログ: 基本/書き込み/あぼーん/アカウント/接続） |
+| jane2ch.brd | boardlist.json（板一覧キャッシュ、起動時に即表示→更新） |
+| favorites.dat(.bak) | favorites.json（世代バックアップ付き保存） |
+| session.dat | session.dat（終了時の板・タブを次回復元） |
+| name.dat / mail.dat | 同名ファイル（書き込み欄の履歴コンボボックス） |
+| kakikomi.txt | 同名ファイル（書き込み履歴） |
+| NGnames/NGaddrs/NGwords/NGid/NGEx/NGThread.txt | NG管理ダイアログ＋同名txtの取り込み/書き出し、あぼーん回数記録 |
+| AAList.txt | 同名ファイル（書き込み画面のAAボタン） |
+| ReplaceStr.txt | 同名ファイル（タブ区切り、rxで正規表現） |
+| WriteWait.ini | 同名ファイル（Samba待ちカウントダウン、規制時に自動学習） |
+| command.dat / URLExec.dat | 同名ファイル（外部コマンドメニュー、URLクリック実行） |
+| SearchEngineList.ini / SearchHistory.txt | 同名ファイル |
+| RecentlyClosed/Read/Wrote.dat | 同名ファイル（履歴メニュー） |
+| brdcustomize.ini | 同名ファイル（板別 名前/メール/スキン） |
+| mtoolbar.txt | 同名ファイル（ツールバー構成） |
+| keyconf.ini | 同名ファイル（全アクションのキー＋メニューキャプション変更。ツール→keyconf.ini更新で書き出し） |
+| mouse.dat | 同名ファイル（右ボタンドラッグのジェスチャ→アクション） |
+| VwCache / ImageView.ini | VwCache フォルダ（画像キャッシュ、設定でON/OFF） |
+| Sound フォルダ | Sound/ に wav（新着時に再生、Windowsのみ） |
+| BookMark.html / NewMark.html | スキン対応（ここまで読んだ／新着区切り） |
+| account.cfg / BEIDList.txt | 設定のアカウントタブ（sid は投稿に付与） |
+| Proxy.txt | 設定の接続タブ（Proxy URL） |
+
 ## まだ無いもの（今後の課題）
 
-- ●（2chチケット）ログイン、外部板（したらば等）の書き込み
+- ●ログインの自動実行（sid の手動設定は可）、BEログイン
+- Susieプラグイン
 - ID・ワッチョイの色分け、レス抽出表示
+
+## ショートカット（Jane Style デフォルト準拠）
+
+Ctrl+W タブを閉じる / Ctrl+R 新着チェック / Ctrl+Enter URLジャンプ /
+F4・Shift+F4 ペイン移動 / Alt+←→ 戻る・進む /
+Shift+Ctrl+X お気に入りを板として開く / Shift+Ctrl+Y ログ一覧 /
+Shift+Ctrl+N 新着スレを一件開く / Ctrl+↑↓ 前後のレス /
+Ctrl+I ビューア表示切替 / Ctrl+F 検索フォーカス /
+Ctrl+PgUp/PgDn タブ切替 / Shift+F5〜F7・Ctrl+F5/F6 別ウィンドウの配置
+
+固定キー: スレッド一覧で Enter/O/N/H 開く、Delete ログ削除、A お気に入り、
+M 印、L/T URLコピー、S ソート。レス表示欄で数字キー レスジャンプ、
+Ctrl+数字 ポップアップ、BackSpace/Shift+BackSpace 進む/戻る。
+書き込み画面で Ctrl+Space AAリスト。
+
+マウスジェスチャ既定: ←戻る →進む ↑前タブ ↓次タブ ↓→タブを閉じる
+↑↓新着チェック →↓次のレス →↑前のレス（mouse.dat で変更可）
