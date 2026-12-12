@@ -1,0 +1,192 @@
+"""書き込み — bbs.cgi への POST と確認画面フロー。
+
+旧 OpenJane UWriteForm.pas の仕様に対応:
+- レス投稿: POST https://{host}/test/bbs.cgi
+  submit=書き込む & FROM & mail & MESSAGE & bbs & key & time
+- スレ立て: submit=新規スレッド作成 & subject（key なし）
+- 確認画面（2ch_X:check / 「書き込み確認」）が返ったら、隠しフィールド
+  （code 等）をそのまま /test/subbbs.cgi へ再POSTする
+  （submit=全責任を負うことを承諾して書き込む）
+- 成功判定: 「書きこみました」「書き込みました」/ 2ch_X:true|false / 302
+- 文字コードは Shift_JIS で URL エンコード、Cookie は保持して送り返す
+"""
+
+from __future__ import annotations
+
+import http.cookiejar
+import re
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from enum import Enum
+
+from .dat import decode
+from .net import USER_AGENT
+
+
+class PostStatus(Enum):
+    SUCCESS = "success"
+    CONFIRM = "confirm"  # 確認画面 → confirm() で再POST
+    ERROR = "error"
+
+
+@dataclass
+class PostResult:
+    status: PostStatus
+    message: str = ""
+    confirm_fields: dict[str, str] = field(default_factory=dict)
+
+
+def _enc(text: str) -> str:
+    """Shift_JIS バイト列として URL エンコードする。"""
+    return urllib.parse.quote_from_bytes(text.encode("cp932", errors="replace"),
+                                         safe="")
+
+
+def build_params(board: str, *, name: str, mail: str, message: str,
+                 key: str | None = None, subject: str | None = None,
+                 time_value: int | None = None) -> str:
+    """bbs.cgi へ送る POST ボディを組み立てる。"""
+    if time_value is None:
+        time_value = int(time.time())
+    parts: list[str] = []
+    if subject is not None:
+        parts.append(f"subject={_enc(subject)}")
+        parts.append(f"submit={_enc('新規スレッド作成')}")
+    else:
+        parts.append(f"submit={_enc('書き込む')}")
+    parts.append(f"FROM={_enc(name)}")
+    parts.append(f"mail={_enc(mail)}")
+    parts.append(f"MESSAGE={_enc(message)}")
+    parts.append(f"bbs={board}")
+    if key is not None:
+        parts.append(f"key={key}")
+    parts.append(f"time={time_value}")
+    return "&".join(parts)
+
+
+_XCODE_RE = re.compile(r"2ch_X:([^\s\-]+)")
+_HIDDEN_RE = re.compile(
+    r'<input[^>]*type="?hidden"?[^>]*>', re.IGNORECASE)
+_ATTR_RE = re.compile(r'(\w+)="?([^">\s]*)"?')
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def parse_response(html_text: str, http_status: int) -> PostResult:
+    """bbs.cgi の応答HTMLを判定する。"""
+    if http_status == 302:
+        return PostResult(PostStatus.SUCCESS, "書き込めたかも（302）")
+    m = _XCODE_RE.search(html_text)
+    xcode = m.group(1) if m else ""
+    if xcode in ("true", "false"):
+        return PostResult(PostStatus.SUCCESS, "書きこみました")
+    lines = html_text.split("\n")
+    if xcode == "check" or (len(lines) >= 2 and "書き込み確認" in lines[1]) \
+            or "書き込み確認" in html_text:
+        fields: dict[str, str] = {}
+        for tag in _HIDDEN_RE.findall(html_text):
+            attrs = dict(_ATTR_RE.findall(tag))
+            if "name" in attrs:
+                fields[attrs["name"]] = attrs.get("value", "")
+        # code フィールドは value の書き方が緩い場合がある（旧版の取得法）
+        if "code" not in fields:
+            cm = re.search(r"code value=([^\s>]+)", html_text)
+            if cm:
+                fields["code"] = cm.group(1).strip('"')
+        return PostResult(PostStatus.CONFIRM, "書き込み確認", fields)
+    if lines and ("書きこみました" in lines[0] or "書き込みました" in lines[0]):
+        return PostResult(PostStatus.SUCCESS, "書きこみました")
+    # エラー: 本文テキストを抜き出す
+    text = _TAG_RE.sub(" ", html_text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return PostResult(PostStatus.ERROR, text[:500] or f"HTTP {http_status}")
+
+
+class Poster:
+    """Cookie を保持する書き込みクライアント。"""
+
+    def __init__(self, cookie_file: str | None = None, opener=None):
+        self.jar = http.cookiejar.MozillaCookieJar(cookie_file) \
+            if cookie_file else http.cookiejar.CookieJar()
+        if cookie_file:
+            try:
+                self.jar.load(ignore_discard=True)
+            except (FileNotFoundError, http.cookiejar.LoadError):
+                pass
+        self.cookie_file = cookie_file
+        self.opener = opener or urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.jar),
+            _NoRedirect())
+
+    def _post(self, url: str, body: str, referer: str) -> PostResult:
+        req = urllib.request.Request(url, data=body.encode("ascii"),
+                                     method="POST")
+        req.add_header("User-Agent", USER_AGENT)
+        req.add_header("Referer", referer)
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        try:
+            with self.opener.open(req, timeout=30) as resp:
+                html_text = decode(resp.read())
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            if e.code == 302:
+                return PostResult(PostStatus.SUCCESS, "書き込めたかも（302）")
+            html_text = decode(e.read())
+            status = e.code
+        if self.cookie_file and isinstance(
+                self.jar, http.cookiejar.MozillaCookieJar):
+            self.jar.save(ignore_discard=True)
+        return parse_response(html_text, status)
+
+    @staticmethod
+    def _host_and_board(board_url: str) -> tuple[str, str, str]:
+        """板URL → (scheme://host, 板名, スレッドURL用ベース)"""
+        parts = urllib.parse.urlparse(board_url)
+        board = parts.path.strip("/").split("/")[-1]
+        return f"{parts.scheme}://{parts.netloc}", board, board_url
+
+    def post_reply(self, board_url: str, dat_name: str, *, name: str,
+                   mail: str, message: str,
+                   time_value: int | None = None) -> PostResult:
+        origin, board, _ = self._host_and_board(board_url)
+        body = build_params(board, name=name, mail=mail, message=message,
+                            key=dat_name, time_value=time_value)
+        referer = f"{origin}/test/read.cgi/{board}/{dat_name}/"
+        return self._post(f"{origin}/test/bbs.cgi", body, referer)
+
+    def post_new_thread(self, board_url: str, *, subject: str, name: str,
+                        mail: str, message: str,
+                        time_value: int | None = None) -> PostResult:
+        origin, board, _ = self._host_and_board(board_url)
+        body = build_params(board, name=name, mail=mail, message=message,
+                            subject=subject, time_value=time_value)
+        return self._post(f"{origin}/test/bbs.cgi", body, board_url)
+
+    def confirm(self, board_url: str, fields: dict[str, str], *,
+                name: str, mail: str, message: str,
+                dat_name: str | None = None,
+                subject: str | None = None) -> PostResult:
+        """確認画面の隠しフィールドを引き継いで subbbs.cgi へ再POST。"""
+        origin, board, _ = self._host_and_board(board_url)
+        merged = dict(fields)
+        merged.setdefault("bbs", board)
+        if dat_name is not None:
+            merged.setdefault("key", dat_name)
+        merged.setdefault("subject", subject or "")
+        merged["FROM"] = name
+        merged["mail"] = mail
+        merged["MESSAGE"] = message
+        merged.setdefault("time", str(int(time.time())))
+        merged["submit"] = "全責任を負うことを承諾して書き込む"
+        body = "&".join(f"{k}={_enc(v)}" for k, v in merged.items())
+        referer = (f"{origin}/test/read.cgi/{board}/{dat_name}/"
+                   if dat_name else board_url)
+        return self._post(f"{origin}/test/subbbs.cgi", body, referer)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """302 を成功判定に使うため、リダイレクトを追わない。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
