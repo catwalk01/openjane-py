@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openjane-py"
+version = "0.1.0"
+description = "OpenJane の現代版 — dat互換・3ペイン・スキン対応のPython製2ch/5chブラウザ"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.6"]
+
+[project.scripts]
+openjane = "openjane.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
