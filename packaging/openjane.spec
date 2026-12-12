@@ -1,0 +1,83 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""OpenJane-Py — Windows 64bit 向け PyInstaller スペック。
+
+使い方（Windows 上で）:
+    pyinstaller packaging\\openjane.spec            # onedir（推奨・起動が速い）
+    set ONEFILE=1 && pyinstaller packaging\\openjane.spec   # 単一 exe
+
+QtWebEngine は大きいため、単一 exe（onefile）は起動のたびに
+数百MBを一時展開して遅い。既定は onedir で、dist\\OpenJane-Py\\
+OpenJane-Py.exe が起動ファイルになる。
+"""
+
+import os
+from pathlib import Path
+
+ROOT = Path(SPECPATH).parent
+ONEFILE = os.environ.get("ONEFILE") == "1"
+
+# 使わない Qt モジュールを除外してサイズを削る
+EXCLUDES = [
+    "PySide6.Qt3DAnimation", "PySide6.Qt3DCore", "PySide6.Qt3DExtras",
+    "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DRender",
+    "PySide6.QtBluetooth", "PySide6.QtCharts", "PySide6.QtDataVisualization",
+    "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
+    "PySide6.QtNfc", "PySide6.QtPositioning", "PySide6.QtQuick",
+    "PySide6.QtQuickWidgets", "PySide6.QtRemoteObjects",
+    "PySide6.QtScxml", "PySide6.QtSensors", "PySide6.QtSerialPort",
+    "PySide6.QtSpatialAudio", "PySide6.QtTextToSpeech",
+    "tkinter", "unittest", "pydoc",
+]
+
+a = Analysis(
+    [str(ROOT / "packaging" / "launcher.py")],
+    pathex=[str(ROOT / "src")],
+    binaries=[],
+    datas=[(str(ROOT / "skins"), "skins")],
+    hiddenimports=[],
+    hookspath=[],
+    runtime_hooks=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure)
+
+exe_kwargs = dict(
+    name="OpenJane-Py",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,  # UPX は QtWebEngine を壊し、誤検知も増えるため無効
+    console=False,  # GUI アプリ（コンソール窓を出さない）
+    icon=str(ROOT / "packaging" / "icon.ico")
+    if (ROOT / "packaging" / "icon.ico").exists() else None,
+    version=str(ROOT / "packaging" / "version_info.txt"),
+)
+
+if ONEFILE:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        runtime_tmpdir=None,
+        **exe_kwargs,
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        **exe_kwargs,
+    )
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        name="OpenJane-Py",
+    )
