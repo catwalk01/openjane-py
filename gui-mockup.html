@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>OpenJane-Py GUIモック</title>
+<style>
+* { box-sizing: border-box; font-family: "Segoe UI","Yu Gothic UI",sans-serif;}
+body { margin:0; background:#e8eaee; padding:24px; color:#1c1e21;}
+.win { background:#f5f6f8; border-radius:14px; overflow:hidden;
+box-shadow:0 12px 40px rgba(0,0,0,.18); max-width:1240px; margin:auto;}
+.titlebar { background:#fff; padding:10px 16px; font-weight:600;
+border-bottom:1px solid #e2e4e9; display:flex; justify-content:space-between;}
+.menu { background:#fff; padding:4px 10px; border-bottom:1px solid #e2e4e9;
+font-size:13px; display:flex; gap:4px;}
+.menu span { padding:5px 10px; border-radius:6px;}
+.menu span:hover { background:#eef1f6;}
+.toolbar { background:#fff; padding:6px 10px; border-bottom:1px solid #e2e4e9;
+display:flex; gap:6px; align-items:center; font-size:13px;}
+.btn { padding:6px 12px; border-radius:8px;}
+.btn:hover { background:#eef1f6;}
+.search { margin-left:auto; border:1px solid #d8dce3; border-radius:8px;
+padding:6px 10px; color:#8a9099; width:260px; background:#fff;}
+.addr { background:#fff; padding:6px 10px; border-bottom:1px solid #e2e4e9;}
+.addr div { border:1px solid #d8dce3; border-radius:8px; padding:6px 12px;
+font-size:13px; color:#5a6068;}
+.main { display:flex; height:640px;}
+.left { width:230px; background:#fff; border-right:1px solid #e2e4e9;
+padding:8px; font-size:13px;}
+.tabs { display:flex; gap:2px; margin-bottom:8px;}
+.tab { padding:6px 12px; border-radius:8px 8px 0 0; color:#5a6068;}
+.tab.on { background:#f5f6f8; color:#1c1e21; font-weight:600;
+border:1px solid #e2e4e9; border-bottom:none;}
+.tree div { padding:4px 8px; border-radius:6px;}
+.tree.cat { color:#5a6068; font-weight:600; margin-top:6px;}
+.tree.sel { background:#e3ebfd;}
+.right { flex:1; display:flex; flex-direction:column;}
+.boardtabs { display:flex; gap:2px; padding:6px 10px 0; background:#f5f6f8;}
+table { width:100%; border-collapse:collapse; background:#fff; font-size:13px;}
+th { text-align:left; color:#5a6068; background:#f0f2f5; padding:6px 8px;
+font-weight:600; border-bottom:1px solid #e2e4e9;}
+td { padding:5px 8px;}
+tr:nth-child(even) td { background:#f8f9fb;}
+tr.sel td { background:#e3ebfd;}
+.num { text-align:right; color:#5a6068;}
+.threadtabs { display:flex; gap:2px; padding:6px 10px 0;}
+.resview { flex:1; overflow:auto; padding:14px 18px; background:#f5f6f8;}
+.res { background:#fff; border:1px solid #e6e8ec; border-radius:12px;
+padding:12px 16px; margin-bottom:10px; font-size:14px; line-height:1.65;}
+.res.new { background:#fff8e6; border-color:#e8d9a8;}
+.head { font-size:12px; color:#8a9099; margin-bottom:4px;}
+.head.n { color:#2f6fed; font-weight:700;}
+.head.name { color:#1a7f37; font-weight:600;}
+.newmark { background:#f59e0b; color:#fff; font-size:10px; font-weight:700;
+border-radius:4px; padding:1px 5px; margin-left:6px;}
+a { color:#2f6fed; text-decoration:none;}
+.status { background:#fff; border-top:1px solid #e2e4e9; padding:6px 14px;
+font-size:12px; color:#5a6068; display:flex; justify-content:space-between;}
+</style></head><body>
+<div class="win">
+<div class="titlebar"><span>OpenJane-Py [お菓子]</span><span>─ □ ✕</span></div>
+<div class="menu"><span>板覧(B)</span><span>スレ覧(L)</span><span>スレ(T)</span>
+<span>お気に入り(F)</span><span>検索(S)</span><span>更新(U)</span>
+<span>表示(V)</span><span>ツール(O)</span><span>窓(W)</span><span>履歴</span>
+<span>ヘルプ(H)</span></div>
+<div class="toolbar">
+<span class="btn">新着チェック</span><span class="btn">書き込む</span>
+<span class="btn">新規スレッド</span><span class="btn">お気に入り追加</span>
+<span class="btn">NG追加</span><span class="btn">外部板登録</span>
+<span class="btn">板情報</span><span class="btn">設定</span>
+<span class="search">過去ログ検索（Enter）</span>
+</div>
+<div class="addr"><div>https://kizuna.5ch.io/candy/</div></div>
+<div class="main">
+<div class="left">
+<div class="tabs"><span class="tab on">板一覧</span><span class="tab">お気に入り</span></div>
+<div class="tree">
+<div class="cat">▾ 娯楽</div><div>　お菓子</div><div>　料理</div>
+<div class="cat">▾ 実況ch</div><div>　実況headline</div>
+<div>　なんでも実況J</div><div>　番組ch</div>
+<div class="cat">▸ ニュース</div><div class="cat">▸ 社会</div>
+<div class="cat">▸ 学問・理系</div><div class="cat">▸ 文化</div>
+</div>
+</div>
+<div class="right">
+<div class="boardtabs">
+<span class="tab">速報headline</span><span class="tab">実況headline</span>
+<span class="tab on">お菓子</span>
+</div>
+<table>
+<tr><th>番号</th><th>タイトル</th><th>レス</th><th>取得</th><th>新着</th>
+<th>since</th><th>勢い</th><th>板</th></tr>
+<tr><td class="num">1</td><td>かき氷専門店Part82</td><td class="num">223</td>
+<td class="num"></td><td class="num"></td><td>23/07/15</td>
+<td class="num">38.9</td><td>お菓子</td></tr>
+<tr class="sel"><td class="num">2</td><td>アイス総合スレ★180</td>
+<td class="num">42</td><td class="num">42</td><td class="num"></td>
+<td>23/07/18</td><td class="num">18.5</td><td>お菓子</td></tr>
+<tr><td class="num">9</td><td>業務スーパーで売ってるお菓子 42【…</td>
+<td class="num">815</td><td class="num"></td><td class="num"></td>
+<td>23/04/30</td><td class="num">10.0</td><td>お菓子</td></tr>
+<tr><td class="num">3</td><td>IDにお菓子の名前が出るまで頑張…</td>
+<td class="num">464</td><td class="num"></td><td class="num"></td>
+<td>23/06/21</td><td class="num">7.6</td><td>お菓子</td></tr>
+</table>
+<div class="threadtabs">
+<span class="tab">このお菓子パン美味…</span>
+<span class="tab on">アイス総合スレ★180</span>
+</div>
+<div class="resview">
+<div class="res">
+<div class="head"><span class="n">601</span>
+<span class="name">名無しさん＠お腹いっぱい。</span>
+2023/07/03(月) 20:24:49.94 ID:KHNPxegA</div>
+ヤマザキの、パネトーネ種使ったクリームパン<br>
+知名度低いけどしっとりしててマジで旨い<br>
+しかも賞味期限が1ヶ月くらいあるから、ローリングストックの備蓄用にも良い
+</div>
+<div class="res new">
+<div class="head"><span class="n">602</span>
+<span class="name">名無しさん＠お腹いっぱい。</span>
+2023/07/03(月) 20:31:12.03 ID:AbCdEfGh
+<span class="newmark">NEW</span></div>
+&gt;&gt;601 それ知ってる、近所のスーパーで見かけたら買ってる
+</div>
+</div>
+</div>
+</div>
+<div class="status"><span>スレッド 128 件</span>
+<span>アイス総合スレ★180　全42レス</span></div>
+</div>
+</body></html>
