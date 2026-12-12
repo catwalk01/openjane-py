@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .dat import parse_bbsmenu, parse_dat, parse_subject
+from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
+                  parse_setting_txt, parse_subject)
 from .external import ExternalBoards
 from .favorites import Favorite, Favorites
 from .model import Board, Thread
@@ -99,7 +100,7 @@ class MainWindow(QMainWindow):
         toolbar = QToolBar(self)
         self.addToolBar(toolbar)
         self.url_edit = QLineEdit(self)
-        self.url_edit.setPlaceholderText("板URL（例: https://hayabusa9.5ch.net/news4vip/）")
+        self.url_edit.setPlaceholderText("板URL（例: https://hayabusa9.5ch.io/news4vip/）")
         self.url_edit.returnPressed.connect(self.open_board_url)
         toolbar.addWidget(self.url_edit)
         self.search_edit = QLineEdit(self)
@@ -124,12 +125,19 @@ class MainWindow(QMainWindow):
         ext_act = QAction("外部板登録", self)
         ext_act.triggered.connect(self.add_external_board)
         toolbar.addAction(ext_act)
+        info_act = QAction("板情報", self)
+        info_act.triggered.connect(self.show_board_info)
+        toolbar.addAction(info_act)
         self.poster = Poster(cookie_file=str(log_dir / "cookies.txt"))
         self.ng_filter = NGFilter.load(log_dir / "ng.json")
         self.favorites = Favorites.load(log_dir / "favorites.json")
         self.read_state = ReadState.load(log_dir / "readstate.json")
         self.external_boards = ExternalBoards.load(
             log_dir / "external_boards.json")
+        # subject.txt の If-Modified-Since 用キャッシュ
+        self.subject_modified: dict[str, str] = {}
+        # サーバ時刻とのずれ（書き込み time の未来判定回避用）
+        self.server_offset = 0
 
         # --- 3ペイン ---
         splitter = QSplitter(self)
@@ -291,13 +299,25 @@ class MainWindow(QMainWindow):
     def load_board(self, board: Board) -> None:
         self.current_board = board
         self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
-        run_async(self, lambda: fetch(board.subject_url), self.on_subject)
+        ims = self.subject_modified.get(board.url)
+        run_async(self,
+                  lambda: fetch(board.subject_url, if_modified_since=ims),
+                  lambda r: self.on_subject(board, r))
 
-    def on_subject(self, result) -> None:
-        if result.status != 200:
-            self.statusBar().showMessage(
-                f"subject.txt の取得に失敗（{result.status}）")
+    def on_subject(self, board: Board, result) -> None:
+        self._note_server_date(result.date)
+        if result.status == 304:
+            self.statusBar().showMessage("スレッド一覧は更新されていません")
             return
+        if result.status != 200:
+            # 板移転の可能性: 板トップのHTMLに移転先が書いてある（仕様メモ）
+            self.statusBar().showMessage(
+                f"subject.txt の取得に失敗（{result.status}）。移転を確認中…")
+            run_async(self, lambda: fetch(board.url),
+                      lambda r: self.on_board_top(board, r))
+            return
+        if result.last_modified:
+            self.subject_modified[board.url] = result.last_modified
         entries = parse_subject(result.body)
         board_url = self.current_board.url if self.current_board else ""
         self.thread_table.setRowCount(len(entries))
@@ -311,6 +331,79 @@ class MainWindow(QMainWindow):
             self.thread_table.setItem(row, 3, QTableWidgetItem(e.dat_name))
         self.thread_table.resizeColumnsToContents()
         self.statusBar().showMessage(f"スレッド {len(entries)} 件")
+
+    def _note_server_date(self, date_header: str | None) -> None:
+        """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
+        if not date_header:
+            return
+        import email.utils
+        import time as time_mod
+        try:
+            server_time = email.utils.parsedate_to_datetime(
+                date_header).timestamp()
+        except (TypeError, ValueError):
+            return
+        self.server_offset = int(server_time - time_mod.time())
+
+    def server_now(self) -> int:
+        """書き込み time 用のサーバ基準時刻（未来にならないよう少し引く）。"""
+        import time as time_mod
+        return int(time_mod.time()) + self.server_offset - 10
+
+    def on_board_top(self, board: Board, result) -> None:
+        new_url = parse_relocation(result.body) if result.status == 200 \
+            else None
+        if new_url and new_url != board.url:
+            self.statusBar().showMessage(
+                f"板が移転しています: {board.url} → {new_url}")
+            board.url = new_url
+            self.subject_modified.pop(new_url, None)
+            self.load_board(board)
+        else:
+            self.statusBar().showMessage(
+                "subject.txt を取得できませんでした（移転先も不明）")
+
+    def show_board_info(self) -> None:
+        """head.txt（ローカルルール）と SETTING.TXT（板設定）を表示。"""
+        if self.current_board is None:
+            QMessageBox.information(self, "板情報", "先に板を開いてください")
+            return
+        board = self.current_board
+        self.statusBar().showMessage(f"{board.name} の板情報を取得中…")
+
+        def job():
+            head = fetch(f"{board.url}head.txt")
+            setting = fetch(f"{board.url}SETTING.TXT")
+            return head, setting
+
+        run_async(self, job, lambda r: self.on_board_info(board, r))
+
+    def on_board_info(self, board: Board, payload) -> None:
+        head, setting = payload
+        lines = [f"■ {board.name} ({board.url})", ""]
+        if setting.status == 200:
+            settings = parse_setting_txt(setting.body)
+            for key in ("BBS_TITLE", "BBS_MESSAGE_COUNT", "BBS_NAME_COUNT",
+                        "BBS_MAIL_COUNT", "BBS_SUBJECT_COUNT",
+                        "BBS_LINE_NUMBER", "BBS_UNICODE"):
+                if key in settings:
+                    lines.append(f"{key} = {settings[key]}")
+            lines.append("")
+        if head.status == 200:
+            import re as _re
+            text = _re.sub(r"<[^>]+>", "\n", decode(head.body))
+            text = _re.sub(r"\n{3,}", "\n\n", text).strip()
+            lines.append("■ ローカルルール (head.txt)")
+            lines.append(text[:4000])
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"板情報 — {board.name}")
+        dialog.resize(640, 520)
+        view = QPlainTextEdit(dialog)
+        view.setReadOnly(True)
+        view.setPlainText("\n".join(lines))
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(view)
+        dialog.exec()
 
     # --- スレッドタブ ---
     @property
@@ -395,7 +488,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{thread.title} を取得中…")
 
         def job():
+            # 差分取得: Range + If-Modified-Since（仕様メモ）
             result = fetch(thread.dat_url,
+                           if_modified_since=thread.last_modified,
                            range_from=len(old) if old else None)
             return old, result
 
@@ -415,7 +510,8 @@ class MainWindow(QMainWindow):
                                     "先にスレッドを開いてください")
             return
         dialog = WriteDialog(self, self.poster, self.current_board,
-                             None if new_thread else self.current_thread)
+                             None if new_thread else self.current_thread,
+                             time_value=self.server_now())
         if dialog.exec() == QDialog.DialogCode.Accepted:
             if new_thread:
                 self.load_board(self.current_board)
@@ -424,14 +520,30 @@ class MainWindow(QMainWindow):
 
     def on_dat(self, thread: Thread, payload) -> None:
         old, result = payload
+        self._note_server_date(result.date)
         if result.status == 304:
             raw = old
         elif result.status in (200, 206):
             raw = merge_diff(old, result.body) if old else result.body
-            if raw is None:  # dat が作り直された → 全取得し直す
+            if raw is None:  # あぼーん等で dat が作り直された → 全取得し直す
+                thread.last_modified = None
                 run_async(self, lambda: fetch(thread.dat_url),
                           lambda r: self.on_dat(thread, (b"", r)))
                 return
+            if result.last_modified:
+                thread.last_modified = result.last_modified
+        elif result.status == 416:
+            # あぼーんでローカルDAT＞リモートDAT（仕様メモ）→ 全取得し直す
+            thread.last_modified = None
+            run_async(self, lambda: fetch(thread.dat_url),
+                      lambda r: self.on_dat(thread, (b"", r)))
+            return
+        elif result.status in (302, 404) and not old:
+            # DAT落ち → 過去ログ倉庫（kako）を探す（仕様メモ）
+            self.statusBar().showMessage("DAT落ちのため過去ログを探しています…")
+            run_async(self, lambda: self._fetch_kako(thread),
+                      lambda r: self.on_kako(thread, r))
+            return
         else:
             self.statusBar().showMessage(f"dat の取得に失敗（{result.status}）")
             raw = old
@@ -455,6 +567,37 @@ class MainWindow(QMainWindow):
         unread_note = (f"（新着 {thread.res_count - prev_read}）"
                        if new_from else "")
         self.statusBar().showMessage(f"{thread.res_count} レス{unread_note}")
+
+    def _fetch_kako(self, thread: Thread):
+        """過去ログ倉庫から dat を探す（.dat.gz → .dat の順）。"""
+        for url in thread.kako_urls():
+            result = fetch(url)
+            if result.status == 200 and result.body:
+                body = result.body
+                if body[:2] == b"\x1f\x8b":  # gzip マジック
+                    import gzip as _gzip
+                    try:
+                        body = _gzip.decompress(body)
+                    except OSError:
+                        continue
+                return body
+        return None
+
+    def on_kako(self, thread: Thread, raw: bytes | None) -> None:
+        if not raw:
+            self.statusBar().showMessage(
+                "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
+            return
+        path = self.log_path(thread)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        thread.res_list = parse_dat(raw)
+        if thread.res_list and thread.res_list[0].title:
+            thread.title = thread.res_list[0].title
+        thread.res_count = len(thread.res_list)
+        self.render_thread_tab(thread)
+        self.statusBar().showMessage(
+            f"過去ログから取得: {thread.res_count} レス")
 
     def render_current_thread(self) -> None:
         if self.current_thread is not None:
@@ -621,11 +764,13 @@ class WriteDialog(QDialog):
     """書き込み画面（旧 UWriteForm 相当）。確認画面フローに対応。"""
 
     def __init__(self, parent, poster: Poster, board: Board,
-                 thread: Thread | None):
+                 thread: Thread | None, time_value: int | None = None):
         super().__init__(parent)
         self.poster = poster
         self.board = board
         self.thread = thread
+        # 書き込み time はサーバ時刻基準（未来からの書き込み禁止対策）
+        self.time_value = time_value
         self.confirm_fields: dict[str, str] | None = None
         self.setWindowTitle(
             "新規スレッド作成" if thread is None
@@ -685,11 +830,11 @@ class WriteDialog(QDialog):
         elif self.thread is None:
             job = lambda: self.poster.post_new_thread(
                 self.board.url, subject=self.subject_edit.text(), name=name,
-                mail=mail, message=message)
+                mail=mail, message=message, time_value=self.time_value)
         else:
             job = lambda: self.poster.post_reply(
                 self.board.url, self.thread.dat_name, name=name, mail=mail,
-                message=message)
+                message=message, time_value=self.time_value)
         run_async(self, job, self.on_posted)
 
     def on_posted(self, result: PostResult) -> None:
