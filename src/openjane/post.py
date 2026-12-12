@@ -123,7 +123,8 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
 class Poster:
     """Cookie を保持する書き込みクライアント。"""
 
-    def __init__(self, cookie_file: str | None = None, opener=None):
+    def __init__(self, cookie_file: str | None = None, opener=None,
+                 proxy: str = "", session_id: str = ""):
         self.jar = http.cookiejar.MozillaCookieJar(cookie_file) \
             if cookie_file else http.cookiejar.CookieJar()
         if cookie_file:
@@ -132,11 +133,17 @@ class Poster:
             except (FileNotFoundError, http.cookiejar.LoadError):
                 pass
         self.cookie_file = cookie_file
-        self.opener = opener or urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.jar),
-            _NoRedirect())
+        self.session_id = session_id  # ●ログインの sid（あれば付与）
+        handlers = [urllib.request.HTTPCookieProcessor(self.jar),
+                    _NoRedirect()]
+        if proxy:
+            handlers.append(urllib.request.ProxyHandler(
+                {"http": proxy, "https": proxy}))
+        self.opener = opener or urllib.request.build_opener(*handlers)
 
     def _post(self, url: str, body: str, referer: str) -> PostResult:
+        if self.session_id:
+            body = f"{body}&sid={_enc(self.session_id)}"
         req = urllib.request.Request(url, data=body.encode("ascii"),
                                      method="POST")
         req.add_header("User-Agent", USER_AGENT)
