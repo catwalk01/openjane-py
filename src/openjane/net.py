@@ -1,9 +1,10 @@
 """HTTP 取得 — 差分取得（Range）と条件付き取得（If-Modified-Since）。
 
-旧 OpenJane の U2chThread.pas の取得仕様に対応:
-- dat は {board}/dat/{key}.dat
-- 取得済みバイト数から Range で差分だけ取る（末尾1バイト重ねて整合性確認）
-- gzip 対応、専用ブラウザの User-Agent
+2ch 仕様メモ（Samba24）に準拠:
+- User-Agent は「Monazilla/1.00 ブラウザ名/バージョン」
+- dat は {board}/dat/{key}.dat、差分は Range + If-Modified-Since
+  （206=差分あり / 304=新着なし / 416=あぼーんでサイズ不一致）
+- gzip 対応
 """
 
 from __future__ import annotations
@@ -12,14 +13,15 @@ import gzip
 import urllib.request
 from dataclasses import dataclass
 
-USER_AGENT = "Monazilla/1.00 (OpenJane-Py/0.1.0)"
+USER_AGENT = "Monazilla/1.00 OpenJane-Py/0.1.0"
 
 
 @dataclass
 class FetchResult:
-    status: int  # 200 / 206 / 304 / 404 ...
+    status: int  # 200 / 206 / 304 / 404 / 416 ...
     body: bytes
     last_modified: str | None = None
+    date: str | None = None  # サーバ時刻（書き込み time 補正用）
 
 
 def fetch(url: str, *, if_modified_since: str | None = None,
@@ -39,7 +41,8 @@ def fetch(url: str, *, if_modified_since: str | None = None,
             if resp.headers.get("Content-Encoding") == "gzip":
                 body = gzip.decompress(body)
             return FetchResult(status=resp.status, body=body,
-                               last_modified=resp.headers.get("Last-Modified"))
+                               last_modified=resp.headers.get("Last-Modified"),
+                               date=resp.headers.get("Date"))
     except urllib.error.HTTPError as e:
         return FetchResult(status=e.code, body=b"")
 
