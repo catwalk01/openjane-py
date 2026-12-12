@@ -95,19 +95,19 @@ def test_poster_confirm_flow():
                           _FakeResponse(success_html)])
     poster = Poster(opener=opener)
 
-    r1 = poster.post_reply("https://hayabusa9.5ch.net/news4vip/",
+    r1 = poster.post_reply("https://hayabusa9.5ch.io/news4vip/",
                            "1700000000", name="", mail="sage",
                            message="テスト")
     assert r1.status is PostStatus.CONFIRM
     assert opener.requests[0].full_url == \
-        "https://hayabusa9.5ch.net/test/bbs.cgi"
+        "https://hayabusa9.5ch.io/test/bbs.cgi"
 
-    r2 = poster.confirm("https://hayabusa9.5ch.net/news4vip/",
+    r2 = poster.confirm("https://hayabusa9.5ch.io/news4vip/",
                         r1.confirm_fields, name="", mail="sage",
                         message="テスト", dat_name="1700000000")
     assert r2.status is PostStatus.SUCCESS
     assert opener.requests[1].full_url == \
-        "https://hayabusa9.5ch.net/test/subbbs.cgi"
+        "https://hayabusa9.5ch.io/test/subbbs.cgi"
     body = opener.requests[1].data.decode("ascii")
     params = dict(kv.split("=", 1) for kv in body.split("&"))
     assert params["code"] == "xyz"
