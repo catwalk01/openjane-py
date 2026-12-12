@@ -87,3 +87,37 @@ def parse_bbsmenu(raw: bytes) -> list[Board]:
             boards.append(Board(name=m.group(2).strip(), url=url,
                                 category=category))
     return boards
+
+
+def parse_setting_txt(raw: bytes) -> dict[str, str]:
+    """SETTING.TXT（板の設定）を辞書にする。各行 KEY=value。"""
+    settings: dict[str, str] = {}
+    for line in decode(raw).split("\n"):
+        if "=" in line:
+            key, _, value = line.partition("=")
+            settings[key.strip()] = value.strip()
+    return settings
+
+
+_TITLE_RE = re.compile(r"<title>([^<]*)</title>", re.IGNORECASE)
+_FIRST_LINK_RE = re.compile(r'<a\s+href="?(https?://[^">\s]+)', re.IGNORECASE)
+
+
+def parse_relocation(raw: bytes) -> str | None:
+    """板移転ページから移転先URLを取り出す。
+
+    仕様メモ: <title> が「2chbbs..」なら確実に移転で、
+    最初にくる <a> の中に移転先が書いてある。
+    """
+    text = decode(raw)
+    m = _TITLE_RE.search(text)
+    # 旧2ch時代は「2chbbs..」、現在は5ch.ioなので両方見る
+    if not m or not any(tag in m.group(1) for tag in ("2chbbs", "5chbbs")):
+        return None
+    link = _FIRST_LINK_RE.search(text)
+    if not link:
+        return None
+    url = link.group(1)
+    if not url.endswith("/"):
+        url += "/"
+    return url
