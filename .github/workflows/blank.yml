@@ -1,0 +1,38 @@
+name: Build Windows exe
+
+# GitHub に push して Actions タブから手動実行すると、
+# Windows ランナー上で OpenJane-Py.exe（onedir 一式）をビルドして
+# アーティファクトとしてダウンロードできる。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "PySide6>=6.6" pyinstaller pillow
+          python packaging\make_icon.py
+
+      - name: Build exe (PyInstaller, onedir)
+        run: python -m PyInstaller --noconfirm --clean packaging\openjane.spec
+
+      - name: Zip dist
+        run: Compress-Archive -Path dist\OpenJane-Py -DestinationPath OpenJane-Py-win64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenJane-Py-win64
+          path: OpenJane-Py-win64.zip
