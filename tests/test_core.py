@@ -1,0 +1,87 @@
+"""コア機能のテスト — dat解析・絵文字・スキン・検索・差分結合。"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from openjane.dat import parse_bbsmenu, parse_dat, parse_subject
+from openjane.model import Thread
+from openjane.net import merge_diff
+from openjane.render import body_to_html, decode_ncr
+from openjane.search import LogSearch
+from openjane.skin import Skin
+
+SAMPLE_DAT = (
+    "名無しさん<>sage<>2026/12/13(日) 00:31:40.12 ID:abcd1234<> "
+    "絵文字テスト &#x1F600; &#128512; <br>改行あり <>テストスレッド\n"
+    "名無しさん<><>2026/12/13(日) 00:32:00.00 ID:efgh5678<> "
+    "&gt;&gt;1 それな https://example.com/ <>\n"
+).encode("cp932")
+
+
+def test_parse_dat():
+    res = parse_dat(SAMPLE_DAT)
+    assert len(res) == 2
+    assert res[0].title == "テストスレッド"
+    assert res[0].is_sage
+    assert res[1].number == 2
+
+
+def test_emoji_ncr():
+    assert decode_ncr("&#x1F600;") == "\U0001F600"
+    assert decode_ncr("&#128512;") == "\U0001F600"
+    html = body_to_html(parse_dat(SAMPLE_DAT)[0].body)
+    assert "\U0001F600" in html
+    assert "<br>" in html
+
+
+def test_anchor_and_url():
+    html = body_to_html(parse_dat(SAMPLE_DAT)[1].body)
+    assert 'href="#res1"' in html
+    assert 'href="https://example.com/"' in html
+
+
+def test_subject_and_bbsmenu():
+    entries = parse_subject(
+        "1700000000.dat<>テスト (123)\n".encode("cp932"))
+    assert entries[0].dat_name == "1700000000"
+    assert entries[0].res_count == 123
+    boards = parse_bbsmenu(
+        "<B>カテゴリ</B>\n<A HREF=https://example.5ch.net/test/>テスト板</A>\n"
+        .encode("cp932"))
+    assert boards[0].name == "テスト板"
+    assert boards[0].category == "カテゴリ"
+
+
+def test_skin_render(tmp_path=None):
+    skin_dir = Path(__file__).resolve().parents[1] / "skins" / "default"
+    skin = Skin(skin_dir)
+    thread = Thread(board_url="https://example.5ch.net/test/",
+                    dat_name="1700000000", title="テストスレッド")
+    thread.res_list = parse_dat(SAMPLE_DAT)
+    body = {r.number: body_to_html(r.body) for r in thread.res_list}
+    html = skin.render_thread(thread, body, new_from=2)
+    assert "テストスレッド" in html
+    assert "\U0001F600" in html
+    assert "NEW" in html
+    assert "<NUMBER/>" not in html and "<MESSAGE/>" not in html
+
+
+def test_search(tmp_path):
+    board_dir = tmp_path / "test"
+    board_dir.mkdir()
+    (board_dir / "1700000000.dat").write_bytes(SAMPLE_DAT)
+    searcher = LogSearch(tmp_path, tmp_path / "search.db")
+    assert searcher.index_all() == 1
+    assert searcher.index_all() == 0  # 差分なし
+    hits = searcher.search("絵文字")
+    assert len(hits) == 1 and hits[0].res_number == 1
+    assert searcher.search("存在しない語句xyz") == []
+
+
+def test_merge_diff():
+    old = b"abc\n"
+    assert merge_diff(old, b"\ndef\n") == b"abc\ndef\n"
+    assert merge_diff(old, b"Xdef\n") is None  # 末尾不一致 → 作り直し
+    assert merge_diff(b"", b"new\n") == b"new\n"
