@@ -1,0 +1,72 @@
+"""設定ファイル — Jane2ch.ini 相当。
+
+JSON で保存し、保存時に .bak / .bak2 / .bak3 の世代バックアップを取る
+（favorites.dat.bak 等の Jane Style の作法に合わせる）。
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+
+def save_with_backup(path: str | Path, text: str) -> None:
+    """書き込み前に世代バックアップ（.bak → .bak2 → .bak3）を回す。"""
+    p = Path(path)
+    if p.exists():
+        for i in (2, 1):
+            src = Path(f"{p}.bak{i if i > 1 else ''}")
+            dst = Path(f"{p}.bak{i + 1}")
+            if src.exists():
+                shutil.copyfile(src, dst)
+        shutil.copyfile(p, Path(f"{p}.bak"))
+    p.write_text(text, encoding="utf-8")
+
+
+@dataclass
+class Settings:
+    # 基本
+    restore_session: bool = True        # 終了時に開いていたスレ・板を次回開く
+    sound_on_update: bool = False       # スレッド更新時に効果音
+    embed_images: bool = True           # 画像サムネイル埋め込み
+    image_cache: bool = True            # ビューアのキャッシュ（VwCache）
+    # 書き込み
+    default_name: str = ""
+    default_mail: str = ""
+    record_kakikomi: bool = True        # kakikomi.txt に履歴保存
+    write_wait_adjust: int = 0          # Sambaカウント補正（秒）
+    # あぼーん
+    ng_transparent: bool = False        # 透明あぼーん
+    # 表示
+    skin_name: str = "default"
+    font_size: int = 15
+    theme: str = "light"  # light / dark
+    hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
+    # 接続
+    proxy_url: str = ""                 # 例: http://127.0.0.1:8080
+    # アカウント（●/BE。パスワードは平文保存になる点に注意）
+    account_id: str = ""
+    account_password: str = ""
+    session_id: str = ""                # ログインで得た sid
+    be_mail: str = ""
+    be_password: str = ""
+    # その他
+    extra: dict = field(default_factory=dict)
+
+    def save(self, path: str | Path) -> None:
+        save_with_backup(
+            path, json.dumps(asdict(self), ensure_ascii=False, indent=2))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Settings":
+        p = Path(path)
+        if not p.exists():
+            return cls()
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return cls()
+        known = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in known})
