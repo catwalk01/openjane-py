@@ -1,0 +1,9 @@
+// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）
+←=back
+→=forward
+↑=prev_tab
+↓=next_tab
+↓→=close_tab
+↑↓=check_new
+→↓=next_res
+→↑=prev_res
