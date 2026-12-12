@@ -1,0 +1,165 @@
+"""keyconf.ini / mouse.dat — ショートカットとマウスジェスチャ。
+
+keyconf.ini 書式:
+    [Key]
+    close_tab = Ctrl+W
+    [Caption]
+    close_tab = タブを閉じる
+メニューの「ツール」→「keyconf.ini更新」で現在の割り当てを書き出す。
+
+mouse.dat 書式（1行1件）:
+    ←=back
+    ↓→=close_tab
+右ボタンドラッグの方向列（←→↑↓）をアクション名に対応付ける。
+"""
+
+from __future__ import annotations
+
+import configparser
+from dataclasses import dataclass
+from pathlib import Path
+
+# アクション名 → (既定キー, 既定キャプション)
+# Jane Style のデフォルトショートカットに合わせる
+DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
+    "close_tab": ("Ctrl+W", "スレッドのタブを閉じる"),
+    "check_new": ("Ctrl+R", "スレッドの新着チェック"),
+    "jump_url": ("Ctrl+Return", "URLにジャンプ"),
+    "next_pane": ("F4", "次のペイン"),
+    "prev_pane": ("Shift+F4", "前のペイン"),
+    "back": ("Alt+Left", "戻る"),
+    "forward": ("Alt+Right", "進む"),
+    "favorites_board": ("Shift+Ctrl+X", "お気に入りを板として開く"),
+    "log_list": ("Shift+Ctrl+Y", "ログ一覧を開く"),
+    "open_one_new": ("Shift+Ctrl+N", "新着のあるスレッドを一件開く"),
+    "next_res": ("Ctrl+Down", "次のレス"),
+    "prev_res": ("Ctrl+Up", "前のレス"),
+    "toggle_viewer": ("Ctrl+I", "ビューアの表示・非表示"),
+    "search_focus": ("Ctrl+F", "検索バーにフォーカス"),
+    "next_tab": ("Ctrl+PgDown", "次のタブ"),
+    "prev_tab": ("Ctrl+PgUp", "前のタブ"),
+    "cascade": ("Shift+F5", "スレッドを重ねて表示"),
+    "tile_h": ("Shift+F6", "スレッドを左右に並べて表示"),
+    "tile_v": ("Shift+F7", "スレッドを上下に並べて表示"),
+    "restore_windows": ("Ctrl+F5", "スレッドをすべて元のサイズに戻す"),
+    "maximize_windows": ("Ctrl+F6", "スレッドをすべて最大化"),
+    "detach_tab": ("", "タブを別ウィンドウで開く"),
+    "split_h": ("", "左右に分割ビュー"),
+    "split_v": ("", "上下に分割ビュー"),
+    "unsplit": ("", "分割を解除"),
+    "move_tab_other": ("", "タブを反対側のビューへ移動"),
+    "detach_board_pane": ("", "板一覧を分離／結合"),
+    "detach_list_pane": ("", "スレッド一覧を分離／結合"),
+    "reattach_all": ("", "分離ウィンドウをすべて戻す"),
+    "toggle_menubar": ("Alt+M", "メニューバーの表示・非表示"),
+    "toggle_toolbar": ("", "ツールバーの表示・非表示"),
+    "toggle_address": ("Alt+A", "アドレスバーの表示・非表示"),
+    "search_dialog": ("Ctrl+Shift+F", "ログ検索（Everything式）"),
+    "reload": ("F5", "再読込"),
+    "write": ("", "書き込む"),
+    "new_thread": ("", "新規スレッド"),
+    "favorite": ("", "お気に入り追加"),
+    "ng_add": ("", "NG追加"),
+    "ng_manage": ("", "NG管理"),
+    "external": ("", "外部板登録"),
+    "board_info": ("", "板情報"),
+    "board_reload": ("", "板一覧を再取得"),
+    "settings": ("", "設定"),
+    "keyconf_update": ("", "keyconf.ini更新"),
+    "about": ("", "バージョン情報"),
+    "quit": ("Ctrl+Q", "終了"),
+    "aa_list": ("Ctrl+Space", "AA入力支援"),
+}
+
+DEFAULT_GESTURES: dict[str, str] = {
+    "←": "back",
+    "→": "forward",
+    "↑": "prev_tab",
+    "↓": "next_tab",
+    "↓→": "close_tab",
+    "↑↓": "check_new",
+    "→↓": "next_res",
+    "→↑": "prev_res",
+}
+
+
+@dataclass
+class KeyConf:
+    keys: dict[str, str]
+    captions: dict[str, str]
+
+    @classmethod
+    def load(cls, path: str | Path) -> "KeyConf":
+        keys = {name: key for name, (key, _c) in DEFAULT_ACTIONS.items()}
+        captions = {name: cap for name, (_k, cap) in DEFAULT_ACTIONS.items()}
+        p = Path(path)
+        if p.exists():
+            parser = configparser.ConfigParser()
+            parser.optionxform = str
+            try:
+                parser.read(p, encoding="utf-8")
+            except configparser.Error:
+                return cls(keys, captions)
+            if parser.has_section("Key"):
+                for name, key in parser.items("Key"):
+                    if name in keys:
+                        keys[name] = key
+            if parser.has_section("Caption"):
+                for name, cap in parser.items("Caption"):
+                    if name in captions and cap:
+                        captions[name] = cap
+        return cls(keys, captions)
+
+    def save(self, path: str | Path) -> None:
+        parser = configparser.ConfigParser()
+        parser.optionxform = str
+        parser["Key"] = {name: self.keys[name]
+                         for name in DEFAULT_ACTIONS}
+        parser["Caption"] = {name: self.captions[name]
+                             for name in DEFAULT_ACTIONS}
+        with Path(path).open("w", encoding="utf-8") as f:
+            parser.write(f)
+
+
+def load_gestures(path: str | Path) -> dict[str, str]:
+    p = Path(path)
+    if not p.exists():
+        return dict(DEFAULT_GESTURES)
+    gestures: dict[str, str] = {}
+    for line in p.read_text(encoding="utf-8",
+                            errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("//") or "=" not in line:
+            continue
+        seq, _, action = line.partition("=")
+        seq, action = seq.strip(), action.strip()
+        if seq and action in DEFAULT_ACTIONS:
+            gestures[seq] = action
+    return gestures or dict(DEFAULT_GESTURES)
+
+
+def save_gestures(path: str | Path, gestures: dict[str, str]) -> None:
+    lines = ["// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）"]
+    lines += [f"{seq}={action}" for seq, action in gestures.items()]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def gesture_sequence(points: list[tuple[int, int]],
+                     threshold: int = 24) -> str:
+    """ドラッグ軌跡から方向列（←→↑↓）を作る。"""
+    if len(points) < 2:
+        return ""
+    seq: list[str] = []
+    anchor_x, anchor_y = points[0]
+    for x, y in points[1:]:
+        dx, dy = x - anchor_x, y - anchor_y
+        if abs(dx) < threshold and abs(dy) < threshold:
+            continue
+        if abs(dx) >= abs(dy):
+            direction = "→" if dx > 0 else "←"
+        else:
+            direction = "↓" if dy > 0 else "↑"
+        if not seq or seq[-1] != direction:
+            seq.append(direction)
+        anchor_x, anchor_y = x, y
+    return "".join(seq)
