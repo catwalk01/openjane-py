@@ -1,0 +1,2 @@
+// 名前	コマンド（$URL $TITLE を置換）
+ブラウザで開く	xdg-open $URL
