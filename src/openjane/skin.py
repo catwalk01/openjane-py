@@ -32,6 +32,11 @@ class Skin:
         self.res = self._read("Res.html")
         self.new_res = self._read("NewRes.html") or self.res
         self.popup_res = self._read("PopupRes.html") or self.res
+        # BookMark.html: 「ここまで読んだ」しおり / NewMark.html: 新着区切り
+        self.bookmark = self._read("BookMark.html") or \
+            '<div class="bookmark">ここまで読んだ</div>'
+        self.new_mark = self._read("NewMark.html") or \
+            '<div class="new-mark-line">新着レス</div>'
         self.css = self._read("style.css")
 
     def _read(self, name: str) -> str:
@@ -47,11 +52,14 @@ class Skin:
         return raw.decode("utf-8", errors="replace")
 
     def render_thread(self, thread: Thread, body_html: dict[int, str],
-                      new_from: int | None = None) -> str:
+                      new_from: int | None = None,
+                      bookmark_at: int | None = None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
-        new_from: この番号以降を NewRes.html で描く（新着レス）
+        new_from: この番号以降を NewRes.html で描く（新着レス）。
+                  境目に NewMark.html を挟む。
+        bookmark_at: この番号のレスの後に BookMark.html を挟む。
         """
         parts: list[str] = []
         header = self.header.replace("<THREADNAME/>",
@@ -62,10 +70,14 @@ class Skin:
                 "</head>", f"<style>{self.css}</style></head>", 1)
         parts.append(header)
         for res in thread.res_list:
+            if new_from is not None and res.number == new_from:
+                parts.append(self.new_mark)
             tmpl = self.new_res if (new_from is not None
                                     and res.number >= new_from) else self.res
             parts.append(self._render_res(tmpl, res,
                                           body_html.get(res.number, "")))
+            if bookmark_at is not None and res.number == bookmark_at:
+                parts.append(self.bookmark)
         parts.append("</body></html>")
         return "".join(parts)
 
