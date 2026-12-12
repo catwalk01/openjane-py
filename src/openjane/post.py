@@ -74,15 +74,27 @@ _TAG_RE = re.compile(r"<[^>]+>")
 
 
 def parse_response(html_text: str, http_status: int) -> PostResult:
-    """bbs.cgi の応答HTMLを判定する。"""
+    """bbs.cgi の応答HTMLを判定する。
+
+    仕様メモ準拠: <title> の中身と 2ch_X タグの両方を見る。
+    - 書きこみました / 2ch_X:true|false → 成功
+    - 書き込み確認 / 2ch_X:check|cookie → 確認画面（再POST）
+    - ＥＲＲＯＲ / 2ch_X:error → 失敗
+    - お茶でも → サーバ負荷で書き込めない
+    """
     if http_status == 302:
         return PostResult(PostStatus.SUCCESS, "書き込めたかも（302）")
     m = _XCODE_RE.search(html_text)
     xcode = m.group(1) if m else ""
     if xcode in ("true", "false"):
         return PostResult(PostStatus.SUCCESS, "書きこみました")
+    if "お茶でも" in html_text:
+        return PostResult(PostStatus.ERROR,
+                          "サーバの負荷が高いので書きこめません"
+                          "（お茶でも飲みましょう）")
     lines = html_text.split("\n")
-    if xcode == "check" or (len(lines) >= 2 and "書き込み確認" in lines[1]) \
+    if xcode in ("check", "cookie") \
+            or (len(lines) >= 2 and "書き込み確認" in lines[1]) \
             or "書き込み確認" in html_text:
         fields: dict[str, str] = {}
         for tag in _HIDDEN_RE.findall(html_text):
@@ -97,7 +109,12 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
         return PostResult(PostStatus.CONFIRM, "書き込み確認", fields)
     if lines and ("書きこみました" in lines[0] or "書き込みました" in lines[0]):
         return PostResult(PostStatus.SUCCESS, "書きこみました")
-    # エラー: 本文テキストを抜き出す
+    # エラー: 最初の <b> の中身がエラーの内容（仕様メモ）。なければ本文抜粋。
+    bold = re.search(r"<b>(.*?)</b>", html_text, re.IGNORECASE | re.DOTALL)
+    if bold:
+        text = re.sub(r"\s+", " ", _TAG_RE.sub(" ", bold.group(1))).strip()
+        if text:
+            return PostResult(PostStatus.ERROR, text[:500])
     text = _TAG_RE.sub(" ", html_text)
     text = re.sub(r"\s+", " ", text).strip()
     return PostResult(PostStatus.ERROR, text[:500] or f"HTTP {http_status}")
@@ -152,8 +169,8 @@ class Poster:
         origin, board, _ = self._host_and_board(board_url)
         body = build_params(board, name=name, mail=mail, message=message,
                             key=dat_name, time_value=time_value)
-        referer = f"{origin}/test/read.cgi/{board}/{dat_name}/"
-        return self._post(f"{origin}/test/bbs.cgi", body, referer)
+        # Referer は板のURL（仕様メモの要求例に準拠）
+        return self._post(f"{origin}/test/bbs.cgi", body, board_url)
 
     def post_new_thread(self, board_url: str, *, subject: str, name: str,
                         mail: str, message: str,
@@ -180,9 +197,7 @@ class Poster:
         merged.setdefault("time", str(int(time.time())))
         merged["submit"] = "全責任を負うことを承諾して書き込む"
         body = "&".join(f"{k}={_enc(v)}" for k, v in merged.items())
-        referer = (f"{origin}/test/read.cgi/{board}/{dat_name}/"
-                   if dat_name else board_url)
-        return self._post(f"{origin}/test/subbbs.cgi", body, referer)
+        return self._post(f"{origin}/test/subbbs.cgi", body, board_url)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
