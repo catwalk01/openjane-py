@@ -1,0 +1,8 @@
+reload
+write
+new_thread
+favorite
+ng_add
+external
+board_info
+settings
