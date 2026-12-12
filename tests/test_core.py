@@ -48,7 +48,7 @@ def test_subject_and_bbsmenu():
     assert entries[0].dat_name == "1700000000"
     assert entries[0].res_count == 123
     boards = parse_bbsmenu(
-        "<B>カテゴリ</B>\n<A HREF=https://example.5ch.net/test/>テスト板</A>\n"
+        "<B>カテゴリ</B>\n<A HREF=https://example.5ch.io/test/>テスト板</A>\n"
         .encode("cp932"))
     assert boards[0].name == "テスト板"
     assert boards[0].category == "カテゴリ"
@@ -57,7 +57,7 @@ def test_subject_and_bbsmenu():
 def test_skin_render(tmp_path=None):
     skin_dir = Path(__file__).resolve().parents[1] / "skins" / "default"
     skin = Skin(skin_dir)
-    thread = Thread(board_url="https://example.5ch.net/test/",
+    thread = Thread(board_url="https://example.5ch.io/test/",
                     dat_name="1700000000", title="テストスレッド")
     thread.res_list = parse_dat(SAMPLE_DAT)
     body = {r.number: body_to_html(r.body) for r in thread.res_list}
