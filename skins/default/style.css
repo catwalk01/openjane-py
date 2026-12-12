@@ -1,63 +1,78 @@
-/* OpenJane-Py 既定スキン — 絵文字カラーフォント対応・ダークモード対応 */
+/* OpenJane-Py default skin — モダンカード風 */
 :root {
-  --bg: #ffffff;
-  --fg: #1a1a1a;
-  --muted: #666666;
-  --accent: #0b5cad;
-  --new-bg: #fff7e0;
-  --border: #e2e2e2;
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --text: #1c1e21;
+  --muted: #8a9099;
+  --accent: #2f6fed;
+  --name: #1a7f37;
+  --border: #e6e8ec;
+  --new-bg: #fff8e6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1e22;
-    --fg: #e8e8e8;
-    --muted: #9a9a9a;
-    --accent: #6cb2f5;
-    --new-bg: #2e2a18;
-    --border: #33373d;
+    --bg: #1b1d21;
+    --card: #23262c;
+    --text: #e6e8eb;
+    --muted: #9aa1ab;
+    --accent: #6ea8ff;
+    --name: #3fb950;
+    --border: #33373f;
+    --new-bg: #2e2a1c;
   }
 }
 body {
   background: var(--bg);
-  color: var(--fg);
-  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans JP",
-               "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji",
-               sans-serif;
+  color: var(--text);
+  font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
   font-size: 15px;
-  line-height: 1.6;
+  line-height: 1.65;
   margin: 0;
-  padding: 12px 16px 40px;
-}
-.thread-title {
-  font-size: 18px;
-  border-bottom: 2px solid var(--accent);
-  padding-bottom: 6px;
+  padding: 16px 20px 40px;
 }
 .res {
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
 }
-.res.new { background: var(--new-bg); }
-.res-head { color: var(--muted); font-size: 13px; }
-.res-head b { color: #1a7f37; }
-.res-head a { color: var(--accent); text-decoration: none; }
+.res.new {
+  background: var(--new-bg);
+  border-color: #e8d9a8;
+}
+.res-head {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.res-head .num { color: var(--accent); font-weight: 700; }
+.res-head .name { color: var(--name); font-weight: 600; }
+.res-head .mail { color: var(--muted); }
 .new-mark {
-  color: #b25e00;
-  font-size: 11px;
-  font-weight: bold;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 6px;
 }
-.res-body {
-  margin: 4px 0 0 18px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-variant-emoji: emoji;
-}
-.res-body a.anchor { color: var(--accent); }
-.res-body a.url { color: var(--accent); word-break: break-all; }
+.res-body { word-break: break-all; }
+.res-body a { color: var(--accent); text-decoration: none; }
+.res-body a:hover { text-decoration: underline; }
+.res-body a.anchor { font-weight: 600; }
 .res-body img.thumb {
   max-width: 320px;
   max-height: 240px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  margin-top: 4px;
+  border-radius: 10px;
+  margin-top: 8px;
 }
+.bookmark, .new-mark-line {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 10px 0;
+}
+.new-mark-line { color: #d97706; font-weight: 700; }
