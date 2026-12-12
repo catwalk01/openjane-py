@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QWidget)
 
 from .dat import parse_bbsmenu, parse_dat, parse_subject
+from .external import ExternalBoards
 from .favorites import Favorite, Favorites
 from .model import Board, Thread
 from .net import fetch, merge_diff
@@ -37,7 +38,7 @@ from .render import body_to_html
 from .search import LogSearch
 from .skin import Skin
 
-BBSMENU_URL = "https://menu.5ch.net/bbsmenu.html"
+BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
 
 def _resource_root() -> Path:
@@ -120,10 +121,15 @@ class MainWindow(QMainWindow):
         ng_act = QAction("NG追加", self)
         ng_act.triggered.connect(self.add_ng)
         toolbar.addAction(ng_act)
+        ext_act = QAction("外部板登録", self)
+        ext_act.triggered.connect(self.add_external_board)
+        toolbar.addAction(ext_act)
         self.poster = Poster(cookie_file=str(log_dir / "cookies.txt"))
         self.ng_filter = NGFilter.load(log_dir / "ng.json")
         self.favorites = Favorites.load(log_dir / "favorites.json")
         self.read_state = ReadState.load(log_dir / "readstate.json")
+        self.external_boards = ExternalBoards.load(
+            log_dir / "external_boards.json")
 
         # --- 3ペイン ---
         splitter = QSplitter(self)
@@ -178,8 +184,43 @@ class MainWindow(QMainWindow):
         self.board_tree.insertTopLevelItem(0, cat)
         cat.setExpanded(True)
 
+    def refresh_external_tree(self) -> None:
+        for i in range(self.board_tree.topLevelItemCount()):
+            if self.board_tree.topLevelItem(i).text(0) == "外部板":
+                self.board_tree.takeTopLevelItem(i)
+                break
+        if not self.external_boards.boards:
+            return
+        cat = QTreeWidgetItem(["外部板"])
+        for board in self.external_boards.boards:
+            item = QTreeWidgetItem([board.name])
+            item.setData(0, 0x0100, board)
+            cat.addChild(item)
+        # お気に入りの直後に入れる
+        index = 1 if (self.board_tree.topLevelItemCount() > 0
+                      and self.board_tree.topLevelItem(0).text(0)
+                      == "お気に入り") else 0
+        self.board_tree.insertTopLevelItem(index, cat)
+        cat.setExpanded(True)
+
+    def add_external_board(self) -> None:
+        dialog = ExternalBoardDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        name, url = dialog.values()
+        board = self.external_boards.add(name, url)
+        if board is None:
+            QMessageBox.warning(self, "外部板登録",
+                                "板名と http(s):// で始まるURLを入力してください")
+            return
+        self.external_boards.save(self.log_dir / "external_boards.json")
+        self.refresh_external_tree()
+        self.statusBar().showMessage(f"外部板を登録: {board.name} ({board.url})")
+        self.load_board(board)
+
     def on_bbsmenu(self, result) -> None:
         self.refresh_favorites_tree()
+        self.refresh_external_tree()
         if result.status != 200:
             self.statusBar().showMessage(
                 f"板一覧の取得に失敗（{result.status}）。URLを直接入力してください")
@@ -517,6 +558,33 @@ class ImageViewerDialog(QDialog):
             return
         self.label.setPixmap(pixmap)
         self.label.resize(pixmap.size())
+
+
+class ExternalBoardDialog(QDialog):
+    """外部板登録ダイアログ（板名＋URL）。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("外部板登録")
+        self.name_edit = QLineEdit(self)
+        self.name_edit.setPlaceholderText("例: したらば・なんでも実況")
+        self.url_edit = QLineEdit(self)
+        self.url_edit.setPlaceholderText(
+            "例: https://jbbs.shitaraba.net/game/12345/")
+        form = QFormLayout()
+        form.addRow("板名", self.name_edit)
+        form.addRow("URL", self.url_edit)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+    def values(self) -> tuple[str, str]:
+        return self.name_edit.text().strip(), self.url_edit.text().strip()
 
 
 class NGDialog(QDialog):
