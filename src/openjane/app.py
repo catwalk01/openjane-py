@@ -141,25 +141,75 @@ def default_log_dir() -> Path:
     return Path("Log")
 
 
+def _fail_reason(result) -> str:
+    """取得失敗の表示用理由。接続失敗（status=0）は理由文を出す。"""
+    return getattr(result, "error", "") or str(result.status)
+
+
 class Worker(QObject):
     done = Signal(object)
+    failed = Signal(str)
 
     def __init__(self, fn):
         super().__init__()
         self.fn = fn
 
     def run(self):
-        self.done.emit(self.fn())
+        try:
+            self.done.emit(self.fn())
+        except Exception as e:  # noqa: BLE001 — UIに知らせて固まらせない
+            # console=False の exe では stderr が見えないため、
+            # 例外を握り潰さず failed で画面側へ渡す
+            self.failed.emit(f"{type(e).__name__}: {e}")
 
 
-def run_async(parent: QObject, fn, callback) -> None:
+def run_async(parent: QObject, fn, callback, on_error=None) -> None:
     thread = QThread(parent)
     worker = Worker(fn)
     worker.moveToThread(thread)
     thread.started.connect(worker.run)
     worker.done.connect(callback)
     worker.done.connect(thread.quit)
+    if on_error is None:
+        def on_error(message: str) -> None:
+            status_bar = getattr(parent, "statusBar", None)
+            if callable(status_bar):
+                status_bar().showMessage(f"エラー: {message}")
+            elif hasattr(parent, "status_label"):
+                parent.status_label.setText(f"エラー: {message}")
+                if hasattr(parent, "post_button"):
+                    parent.post_button.setEnabled(True)
+    worker.failed.connect(on_error)
+    worker.failed.connect(thread.quit)
     thread.start()
+
+
+def install_crash_log(log_dir: Path) -> None:
+    """未捕捉例外を log_dir/crash.log に残す。
+
+    console=False の exe は落ちてもトレースバックが見えないため、
+    実機で問題が起きたときに内容を送ってもらえるようにする。
+    """
+    import threading
+    import traceback
+    from datetime import datetime
+
+    def write(exc_type, exc, tb) -> None:
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with open(log_dir / "crash.log", "a", encoding="utf-8") as f:
+                f.write(f"\n=== {datetime.now().isoformat()} ===\n")
+                traceback.print_exception(exc_type, exc, tb, file=f)
+        except OSError:
+            pass
+
+    def hook(exc_type, exc, tb) -> None:
+        write(exc_type, exc, tb)
+        sys.__excepthook__(exc_type, exc, tb)
+
+    sys.excepthook = hook
+    threading.excepthook = lambda args: write(
+        args.exc_type, args.exc_value, args.exc_traceback)
 
 
 class DetachedThreadWindow(QMainWindow):
@@ -1071,7 +1121,7 @@ class MainWindow(QMainWindow):
             self.refresh_favorites_tree()
             self.refresh_external_tree()
             self.statusBar().showMessage(
-                f"板一覧の取得に失敗（{result.status}）。"
+                f"板一覧の取得に失敗（{_fail_reason(result)}）。"
                 "キャッシュを表示しています")
             return
         boards = parse_bbsmenu(result.body)
@@ -1186,10 +1236,15 @@ class MainWindow(QMainWindow):
         if result.status == 304:
             self.statusBar().showMessage("スレッド一覧は更新されていません")
             return
+        if result.status == 0:
+            # 接続失敗は移転ではないので移転確認はしない
+            self.statusBar().showMessage(
+                f"subject.txt の取得に失敗（{_fail_reason(result)}）")
+            return
         if result.status != 200:
             # 板移転の可能性: 板トップのHTMLに移転先が書いてある（仕様メモ）
             self.statusBar().showMessage(
-                f"subject.txt の取得に失敗（{result.status}）。移転を確認中…")
+                f"subject.txt の取得に失敗（{_fail_reason(result)}）。移転を確認中…")
             run_async(self, lambda: fetch(board.url),
                       lambda r: self.on_board_top(board, r))
             return
@@ -1567,7 +1622,7 @@ class MainWindow(QMainWindow):
                       lambda r: self.on_kako(thread, r))
             return
         else:
-            self.statusBar().showMessage(f"dat の取得に失敗（{result.status}）")
+            self.statusBar().showMessage(f"dat の取得に失敗（{_fail_reason(result)}）")
             raw = old
         if raw:
             path = self.log_path(thread)
@@ -1843,7 +1898,7 @@ class ImageViewerDialog(QDialog):
 
     def on_loaded(self, result) -> None:
         if result.status != 200:
-            self.label.setText(f"取得に失敗（{result.status}）")
+            self.label.setText(f"取得に失敗（{_fail_reason(result)}）")
             return
         if self._show(result.body) and self.cache_path is not None:
             self.cache_path.write_bytes(result.body)
@@ -2365,8 +2420,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skin", default=str(DEFAULT_SKIN),
                         help="スキンフォルダ")
     args = parser.parse_args(argv)
-    app = QApplication(sys.argv)
     log_dir = Path(args.log_dir) if args.log_dir else default_log_dir()
+    install_crash_log(log_dir)
+    app = QApplication(sys.argv)
     window = MainWindow(log_dir, Path(args.skin))
     window.show()
     return app.exec()
