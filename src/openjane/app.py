@@ -15,14 +15,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QCursor, QDesktopServices, QPixmap
-from PySide6.QtWebEngineCore import QWebEnginePage
-from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDockWidget, QFormLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QScrollArea,
+                               QPlainTextEdit, QPushButton, QScrollArea, QTextBrowser,
                                QSpinBox, QSplitter, QTabWidget, QTableWidget,
                                QTableWidgetItem, QToolBar, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -271,7 +269,7 @@ class MainWindow(QMainWindow):
         self.searcher = LogSearch(log_dir, log_dir / "search.db")
         self.current_board: Board | None = None
         # スレッドタブ: key=(board_url, dat_name) → (Thread, QWebEngineView)
-        self.tabs: dict[tuple[str, str], tuple[Thread, QWebEngineView]] = {}
+        self.tabs: dict[tuple[str, str], tuple[Thread, "ThreadView"]] = {}
         # 各種ストア（Jane Style の設定ファイル群に対応）
         self.poster = Poster(cookie_file=str(log_dir / "cookies.txt"),
                              proxy=self.settings.proxy_url,
@@ -579,9 +577,10 @@ class MainWindow(QMainWindow):
         view = self.active_group.currentWidget()
         if not query or view is None:
             return
-        from PySide6.QtWebEngineCore import QWebEnginePage as _Page
-        flags = _Page.FindFlag(0) if forward else _Page.FindFlag.FindBackward
-        view.page().findText(query, flags)
+        from PySide6.QtGui import QTextDocument
+        flags = (QTextDocument.FindFlag(0) if forward
+                 else QTextDocument.FindFlag.FindBackward)
+        view.find(query, flags)
 
     def focus_search(self) -> None:
         self.search_edit.setFocus()
@@ -597,8 +596,8 @@ class MainWindow(QMainWindow):
         view = self.active_group.currentWidget()
         if view is None:
             return
-        view.page().runJavaScript(
-            f"window.__ojScrollRes({step})")
+        bar = view.verticalScrollBar()
+        bar.setValue(bar.value() + step * 400)
 
     def jump_to_res(self, number: int, record: bool = True) -> None:
         view = self.active_group.currentWidget()
@@ -609,9 +608,7 @@ class MainWindow(QMainWindow):
             self.jump_history.append(
                 (thread.board_url, thread.dat_name, number))
             self.jump_index = len(self.jump_history) - 1
-        view.page().runJavaScript(
-            f"document.getElementById('res{number}')"
-            "?.scrollIntoView({block:'start'})")
+        view.scrollToAnchor(f"res{number}")
 
     def jump_back(self) -> None:
         if self.jump_index > 0:
@@ -1527,7 +1524,7 @@ class MainWindow(QMainWindow):
                 return thread
         return None
 
-    def open_tab(self, thread: Thread) -> QWebEngineView:
+    def open_tab(self, thread: Thread) -> "ThreadView":
         key = (thread.board_url, thread.dat_name)
         if key in self.tabs:
             existing, view = self.tabs[key]
@@ -1537,17 +1534,11 @@ class MainWindow(QMainWindow):
                 group.setCurrentWidget(view)
                 self.active_group = group
             return view
-        view = QWebEngineView(self)
-        page = ThreadPage(self, view)
-        page.on_image = self.open_image_viewer
-        page.on_url_exec = self.commands.run_url_exec
-        page.on_gesture = self.on_gesture
-        page.on_res_key = self.on_res_key
-        view.setPage(page)
-        view.loadFinished.connect(
-            lambda _ok, v=view: v.page().runJavaScript(RES_VIEW_JS))
-        page.linkHovered.connect(
-            lambda url: self.on_link_hovered(thread, url))
+        view = ThreadView(self)
+        view.on_image = self.open_image_viewer
+        view.on_url_exec = self.commands.run_url_exec
+        view.on_res_key = self.on_res_key
+        view.on_hover = lambda url: self.on_link_hovered(thread, url)
         self.tabs[key] = (thread, view)
         index = self.active_group.addTab(
             view, thread.title[:24] or "スレッド")
@@ -1572,7 +1563,7 @@ class MainWindow(QMainWindow):
         """アンカー >>N はレス、画像リンクは画像をポップアップ表示。"""
         url_text = url.toString() if hasattr(url, "toString") else str(url)
         if url_text.lower().split("?")[0].endswith(
-                ThreadPage.IMAGE_EXTS):
+                ThreadView.IMAGE_EXTS):
             self.popup.hide()
             self.show_image_popup(url_text)
             return
@@ -1915,9 +1906,7 @@ class MainWindow(QMainWindow):
         thread.res_list = parse_dat(path.read_bytes())
         view = self.open_tab(thread)
         self.render_thread_tab(thread)
-        view.page().runJavaScript(
-            f"document.getElementById('res{hit.res_number}')"
-            ".scrollIntoView();")
+        view.scrollToAnchor(f"res{hit.res_number}")
 
 
 class SearchDialog(QDialog):
@@ -1985,37 +1974,74 @@ class SearchDialog(QDialog):
         self.window.on_hit_chosen(item)
 
 
-class ThreadPage(QWebEnginePage):
-    """スレッド表示ページ。画像リンクはビューアへ、外部リンクはブラウザへ。"""
+class ThreadView(QTextBrowser):
+    """スレッド表示。QTextBrowserでスキンHTMLを描画する。
+
+    QtWebEngine(Chromium)はexe環境でネイティブクラッシュするため使わない。
+    """
 
     IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 
-    def __init__(self, parent, view):
+    def __init__(self, parent=None):
         super().__init__(parent)
+        self.setOpenExternalLinks(False)
+        self.setOpenLinks(False)
+        self.setMouseTracking(True)
         self.on_image = lambda url: None
         self.on_url_exec = lambda url: False
-        self.on_gesture = lambda seq: None
         self.on_res_key = lambda payload: None
+        self.on_hover = lambda url: None
+        self._digit_buffer = ""
+        self.anchorClicked.connect(self._on_anchor)
 
-    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame):
-        if url.scheme() == "ojgesture":
-            from urllib.parse import unquote
-            self.on_gesture(unquote(url.toString()[len("ojgesture:"):]))
-            return False
-        if url.scheme() == "ojkey":
-            self.on_res_key(url.toString()[len("ojkey:"):])
-            return False
-        if nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
-            path = url.path().lower()
-            if path.endswith(self.IMAGE_EXTS):
-                self.on_image(url.toString())
-                return False
-            if url.scheme() in ("http", "https"):
-                if self.on_url_exec(url.toString()):
-                    return False
+    def _on_anchor(self, url: QUrl) -> None:
+        text = url.toString()
+        if url.fragment().startswith("res"):
+            try:
+                self.on_res_key(f"jump:{int(url.fragment()[3:])}")
+            except ValueError:
+                pass
+            return
+        if url.path().lower().endswith(self.IMAGE_EXTS):
+            self.on_image(text)
+            return
+        if url.scheme() in ("http", "https"):
+            if not self.on_url_exec(text):
                 QDesktopServices.openUrl(url)
-                return False
-        return True
+
+    def mouseMoveEvent(self, event) -> None:
+        anchor = self.anchorAt(event.pos())
+        self.on_hover(QUrl(anchor) if anchor else QUrl(""))
+        super().mouseMoveEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        key = event.key()
+        if key == Qt.Key.Key_Home:
+            self.verticalScrollBar().setValue(0)
+            return
+        if key == Qt.Key.Key_End:
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.maximum())
+            return
+        if key == Qt.Key.Key_Backspace:
+            self.on_res_key(
+                "forward" if event.modifiers()
+                & Qt.KeyboardModifier.ShiftModifier else "back")
+            return
+        text = event.text()
+        if text.isdigit():
+            self._digit_buffer += text
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.on_res_key(f"popup:{self._digit_buffer}")
+                self._digit_buffer = ""
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                and self._digit_buffer:
+            self.on_res_key(f"jump:{self._digit_buffer}")
+            self._digit_buffer = ""
+            return
+        self._digit_buffer = ""
+        super().keyPressEvent(event)
 
 
 class ImageViewerDialog(QDialog):
