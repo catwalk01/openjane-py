@@ -46,7 +46,12 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
     # 一度ほどいてから、表示用にエスケープし直す。
     # 本文中の <br> は改行として残す。
     text = decode_ncr(body)
+    # dat内のアンカーリンク <a href="../test/read.cgi/.../42">>>42</a>
+    # は >>42 のテキストに戻してからリンク化する
+    text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.IGNORECASE)
     text = text.replace("<br>", "\n")
+    # 残りのHTMLタグ（<b>等）は除去
+    text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
     text = html.unescape(text)
     text = html.escape(text)
     text = text.replace("\n", "<br>")
@@ -69,5 +74,10 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
 def body_to_text(body: str) -> str:
     """検索インデックス用のプレーンテキスト。"""
     text = decode_ncr(body)
+    # dat内のアンカーリンク <a href="../test/read.cgi/.../42">>>42</a>
+    # は >>42 のテキストに戻してからリンク化する
+    text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.IGNORECASE)
     text = text.replace("<br>", "\n")
+    # 残りのHTMLタグ（<b>等）は除去
+    text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
     return html.unescape(text)
