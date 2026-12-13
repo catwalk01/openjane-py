@@ -1679,9 +1679,16 @@ class MainWindow(QMainWindow):
     def log_path(self, thread: Thread) -> Path:
         return self.board_log(thread.board_url).dat_path(thread.dat_name)
 
+    def _step_log(self, message: str) -> None:
+        import datetime
+        with open(self.log_dir / "crash.log", "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.datetime.now().isoformat()}] {message}\n")
+
     def load_thread(self, thread: Thread) -> None:
+        self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
         try:
             self.open_tab(thread)
+            self._step_log("open_tab ok")
         except Exception as e:  # noqa: BLE001
             import traceback
             with open(self.log_dir / "crash.log", "a",
@@ -1702,6 +1709,7 @@ class MainWindow(QMainWindow):
             return old, result
 
         run_async(self, job, lambda r: self.on_dat(thread, r))
+        self._step_log("dat fetch started")
 
     def reload_thread(self) -> None:
         if self.current_thread is not None:
@@ -1840,6 +1848,7 @@ class MainWindow(QMainWindow):
 
     def render_thread_tab(self, thread: Thread,
                           new_from: int | None = None) -> None:
+        self._step_log(f"render start res={len(thread.res_list)}")
         view = self.open_tab(thread)
         visible = self.ng_filter.apply(thread.res_list)
         body_html = {}
@@ -1868,7 +1877,9 @@ class MainWindow(QMainWindow):
                 "</head>",
                 f"<style>body{{font-size:{self.settings.font_size}px}}"
                 "</style></head>", 1)
+        self._step_log(f"setHtml len={len(html)}")
         view.setHtml(html)
+        self._step_log("setHtml ok")
 
     # --- 過去ログ検索 ---
     def do_search(self) -> None:
@@ -1993,6 +2004,10 @@ class ThreadView(QTextBrowser):
         self.on_hover = lambda url: None
         self._digit_buffer = ""
         self.anchorClicked.connect(self._on_anchor)
+
+    def loadResource(self, resource_type, url):  # noqa: N802
+        # 外部リソース（画像等）は読み込まない（同期取得で固まるため）
+        return None
 
     def _on_anchor(self, url: QUrl) -> None:
         text = url.toString()
