@@ -137,9 +137,13 @@ class ThreadView(QTextBrowser):
         self.on_image = lambda url: None
         self.on_url_exec = lambda url: False
         self.on_res_key = lambda payload: None
+        self.on_context_menu = lambda pos: None
         self.on_hover = lambda url: None
         self._digit_buffer = ""
         self.anchorClicked.connect(self._on_anchor)
+
+    def contextMenuEvent(self, event):  # noqa: N802
+        self.on_context_menu(event.pos())
 
     def loadResource(self, resource_type, url):  # noqa: N802
         # 外部リソース（画像等）は読み込まない（同期取得で固まるため）
