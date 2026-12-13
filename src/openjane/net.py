@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import gzip
+import http.client
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
@@ -18,10 +20,11 @@ USER_AGENT = "Monazilla/1.00 OpenJane-Py/0.1.0"
 
 @dataclass
 class FetchResult:
-    status: int  # 200 / 206 / 304 / 404 / 416 ...
+    status: int  # 200 / 206 / 304 / 404 / 416 ... / 0=接続失敗
     body: bytes
     last_modified: str | None = None
     date: str | None = None  # サーバ時刻（書き込み time 補正用）
+    error: str = ""  # status=0 のときの失敗理由（DNS・タイムアウト等）
 
 
 def fetch(url: str, *, if_modified_since: str | None = None,
@@ -49,6 +52,12 @@ def fetch(url: str, *, if_modified_since: str | None = None,
                                date=resp.headers.get("Date"))
     except urllib.error.HTTPError as e:
         return FetchResult(status=e.code, body=b"")
+    except (urllib.error.URLError, OSError, EOFError,
+            http.client.HTTPException) as e:
+        # DNS失敗・接続拒否・タイムアウト・壊れたgzip等。
+        # 例外を投げるとワーカースレッドで握り潰され、UIが
+        # 「取得中…」のまま固まるので status=0 で返す。
+        return FetchResult(status=0, body=b"", error=str(e))
 
 
 def merge_diff(old: bytes, diff_body: bytes) -> bytes | None:
