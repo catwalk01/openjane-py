@@ -179,7 +179,23 @@ def run_async(parent: QObject, fn, callback, on_error=None) -> None:
                             if job in jobs else None)
     worker.moveToThread(thread)
     thread.started.connect(worker.run)
-    worker.done.connect(callback)
+
+    def safe_callback(result):
+        try:
+            callback(result)
+        except Exception as e:  # noqa: BLE001 — GUIスレッドで落とさない
+            import traceback
+            log_dir = getattr(parent, "log_dir", None)
+            if log_dir is not None:
+                with open(log_dir / "crash.log", "a",
+                          encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            status_bar = getattr(parent, "statusBar", None)
+            if callable(status_bar):
+                status_bar().showMessage(
+                    f"エラー: {type(e).__name__}: {e}")
+
+    worker.done.connect(safe_callback)
     worker.done.connect(thread.quit)
     if on_error is None:
         def on_error(message: str) -> None:
@@ -314,10 +330,10 @@ class MainWindow(QMainWindow):
         # 右下: スレッドタブ+レス表示
         self.board_tree = QTreeWidget(self)
         self.board_tree.setHeaderHidden(True)
-        self.board_tree.itemDoubleClicked.connect(self.on_board_chosen)
+        self.board_tree.itemClicked.connect(self.on_board_chosen)
         self.fav_tree = QTreeWidget(self)
         self.fav_tree.setHeaderHidden(True)
-        self.fav_tree.itemDoubleClicked.connect(self.on_board_chosen)
+        self.fav_tree.itemClicked.connect(self.on_board_chosen)
         left_tabs = QTabWidget(self)
         left_tabs.addTab(self.board_tree, "板一覧")
         left_tabs.addTab(self.fav_tree, "お気に入り")
@@ -390,9 +406,11 @@ class MainWindow(QMainWindow):
                            self.list_dock)
         self.setCorner(Qt.Corner.TopLeftCorner,
                        Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.resizeDocks([self.board_dock], [240],
+        self.board_dock.setMinimumWidth(180)
+        self.list_dock.setMinimumHeight(200)
+        self.resizeDocks([self.board_dock], [260],
                          Qt.Orientation.Horizontal)
-        self.resizeDocks([self.list_dock], [300],
+        self.resizeDocks([self.list_dock], [420],
                          Qt.Orientation.Vertical)
         # ステータスバー右側: スレッド情報
         self.status_info = QLabel("", self)
@@ -422,6 +440,15 @@ class MainWindow(QMainWindow):
             from PySide6.QtCore import QByteArray
             self.restoreState(QByteArray.fromBase64(
                 state_file.read_text(encoding="ascii").encode()))
+        # 板一覧・スレッド一覧ペインは必ず表示する
+        self.board_dock.show()
+        self.list_dock.show()
+        if self.board_dock.width() < 180:
+            self.resizeDocks([self.board_dock], [260],
+                             Qt.Orientation.Horizontal)
+        if self.list_dock.height() < 200:
+            self.resizeDocks([self.list_dock], [420],
+                             Qt.Orientation.Vertical)
         if self.settings.restore_session:
             self._restore_session()
         self._open_startup_favorites()
@@ -1638,7 +1665,16 @@ class MainWindow(QMainWindow):
         return self.board_log(thread.board_url).dat_path(thread.dat_name)
 
     def load_thread(self, thread: Thread) -> None:
-        self.open_tab(thread)
+        try:
+            self.open_tab(thread)
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            with open(self.log_dir / "crash.log", "a",
+                      encoding="utf-8") as f:
+                f.write(traceback.format_exc() + "\n")
+            self.statusBar().showMessage(
+                f"スレッドを開けませんでした: {type(e).__name__}: {e}")
+            return
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
         self.statusBar().showMessage(f"{thread.title} を取得中…")
