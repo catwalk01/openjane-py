@@ -37,6 +37,7 @@ from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
 from .external import ExternalBoards
 from .favorites import Favorite, Favorites
 from .keyconf import KeyConf, load_gestures
+from .loglayout import BoardLog, board_folder
 from .model import Board, Thread
 from .net import fetch, merge_diff
 from .ng import NGFilter
