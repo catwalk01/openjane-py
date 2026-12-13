@@ -13,9 +13,11 @@
 
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -158,6 +160,11 @@ class Poster:
                 return PostResult(PostStatus.SUCCESS, "書き込めたかも（302）")
             html_text = decode(e.read())
             status = e.code
+        except (urllib.error.URLError, OSError, EOFError,
+                http.client.HTTPException) as e:
+            # 接続失敗で例外を投げると書き込みボタンが
+            # 「送信中…」のまま戻らないのでエラー結果で返す
+            return PostResult(PostStatus.ERROR, f"接続に失敗しました: {e}")
         if self.cookie_file and isinstance(
                 self.jar, http.cookiejar.MozillaCookieJar):
             self.jar.save(ignore_discard=True)
