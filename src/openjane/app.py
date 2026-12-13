@@ -441,8 +441,22 @@ class MainWindow(QMainWindow):
             self.restoreState(QByteArray.fromBase64(
                 state_file.read_text(encoding="ascii").encode()))
         # 板一覧・スレッド一覧ペインは必ず表示する
-        self.board_dock.show()
-        self.list_dock.show()
+        for dock, area in (
+                (self.board_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
+                (self.list_dock, Qt.DockWidgetArea.TopDockWidgetArea)):
+            if dock.isFloating():
+                dock.setFloating(False)
+            self.addDockWidget(area, dock)
+            dock.show()
+            dock.raise_()
+        # 表示メニューにペイン表示トグルを追加
+        board_act = self.board_dock.toggleViewAction()
+        board_act.setText("板一覧ペイン")
+        list_act = self.list_dock.toggleViewAction()
+        list_act.setText("スレッド一覧ペイン")
+        self.view_menu.insertAction(
+            self.view_menu.actions()[0], list_act)
+        self.view_menu.insertAction(list_act, board_act)
         if self.board_dock.width() < 180:
             self.resizeDocks([self.board_dock], [260],
                              Qt.Orientation.Horizontal)
@@ -802,6 +816,7 @@ class MainWindow(QMainWindow):
         update_menu.addAction(a["board_reload"])
 
         view_menu = menu_bar.addMenu("表示(&V)")
+        self.view_menu = view_menu
         view_menu.addAction(a["toggle_viewer"])
         view_menu.addAction(a["next_pane"])
         view_menu.addAction(a["prev_pane"])
