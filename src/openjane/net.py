@@ -39,9 +39,12 @@ def fetch(url: str, *, if_modified_since: str | None = None,
     if range_from is not None and range_from > 0:
         # 末尾1バイトを重ねて取る（dat が壊れていないかの確認用）
         req.add_header("Range", f"bytes={range_from - 1}-")
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler(
-            {"http": proxy, "https": proxy} if proxy else {}))
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    else:
+        # 未設定時は環境変数/システムのプロキシ設定に従う
+        opener = urllib.request.build_opener()
     try:
         with opener.open(req, timeout=timeout) as resp:
             body = resp.read()
