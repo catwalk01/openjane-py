@@ -264,6 +264,7 @@ class MainWindow(QMainWindow):
         self.susie = SusieLoader(log_dir / "Susie",
                                  log_dir / "DeniedSPI.txt")
         self.bbsmenu_store = BbsMenuStore(log_dir)
+        self.board_registry: dict[str, Board] = {}
         self.name_history = TextList.load(log_dir / "name.dat")
         self.mail_history = TextList.load(log_dir / "mail.dat")
         self.search_history = TextList.load(log_dir / "SearchHistory.txt")
@@ -1155,7 +1156,19 @@ class MainWindow(QMainWindow):
         self._fill_board_tree(boards)
         self.statusBar().showMessage(f"板 {len(boards)} 件")
 
+    def board_log(self, board_url: str) -> BoardLog:
+        board = self.board_registry.get(board_url)
+        if board is None and self.current_board \
+                and self.current_board.url == board_url:
+            board = self.current_board
+        category = board.category if board else ""
+        name = board.name if board else ""
+        folder = board_folder(self.log_dir, category, name, board_url)
+        return BoardLog(folder, board_name=name, board_url=board_url)
+
     def _fill_board_tree(self, boards: list[Board]) -> None:
+        for b in boards:
+            self.board_registry[b.url] = b
         self.board_tree.clear()
         cats: dict[str, QTreeWidgetItem] = {}
         for board in boards:
@@ -1251,10 +1264,16 @@ class MainWindow(QMainWindow):
             self.open_boards.append(board)
             index = self.board_tabs.addTab(board.name)
             self.board_tabs.setCurrentIndex(index)
+        self.board_registry[board.url] = board
+        cached = self.board_log(board.url).load_subject()
+        if cached:
+            self._show_subject(board, cached)
         self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
-        ims = self.subject_modified.get(board.url)
+        ims = (self.subject_modified.get(board.url)
+               or self.board_log(board.url).subject_last_modified())
         run_async(self,
-                  lambda: fetch(board.subject_url, if_modified_since=ims),
+                  lambda: fetch(board.subject_url, if_modified_since=ims,
+                                proxy=self.settings.proxy_url),
                   lambda r: self.on_subject(board, r))
 
     def on_subject(self, board: Board, result) -> None:
@@ -1276,18 +1295,48 @@ class MainWindow(QMainWindow):
             return
         if result.last_modified:
             self.subject_modified[board.url] = result.last_modified
-        entries = parse_subject(result.body)
+        self.board_log(board.url).save_subject(result.body,
+                                               result.last_modified)
+        self._fetch_board_files(board)
+        count = self._show_subject(board, result.body)
+        self._play_sound("L_new")
+        self.statusBar().showMessage(f"スレッド {count} 件")
+
+    def _fetch_board_files(self, board: Board) -> None:
+        """head.txt / SETTING.TXT を取得して保存する（条件付き）。"""
+        log = self.board_log(board.url)
+
+        def job():
+            head = fetch(f"{board.url}head.txt",
+                         if_modified_since=log.head_last_modified(),
+                         proxy=self.settings.proxy_url)
+            setting = fetch(f"{board.url}SETTING.TXT",
+                            if_modified_since=log.setting_last_modified(),
+                            proxy=self.settings.proxy_url)
+            return head, setting
+
+        def done(pair):
+            head, setting = pair
+            if head.status == 200:
+                log.save_head(head.body, head.last_modified)
+            if setting.status == 200:
+                log.save_setting(setting.body, setting.last_modified)
+
+        run_async(self, job, done)
+
+    def _show_subject(self, board: Board, raw: bytes) -> int:
+        """subject.txt の生データをスレッド一覧に表示する。"""
+        entries = parse_subject(raw)
         # NGThread: タイトルがNGのスレッドは一覧から除く
         entries = [e for e in entries
                    if not self.ng_filter.is_ng_thread(e.title)]
-        board_url = self.current_board.url if self.current_board else ""
-        threads = [Thread(board_url=board_url, dat_name=e.dat_name,
+        threads = [Thread(board_url=board.url, dat_name=e.dat_name,
                           title=e.title, res_count=e.res_count)
                    for e in entries]
-        self.board_threads = threads
-        self._fill_thread_table(threads)
-        self._play_sound("L_new")
-        self.statusBar().showMessage(f"スレッド {len(entries)} 件")
+        if self.current_board and self.current_board.url == board.url:
+            self.board_threads = threads
+            self._fill_thread_table(threads)
+        return len(entries)
 
     def _fill_thread_table(self, threads: list[Thread]) -> None:
         import time as time_mod
@@ -1563,8 +1612,7 @@ class MainWindow(QMainWindow):
                       dat_name="", title=item.text())
 
     def log_path(self, thread: Thread) -> Path:
-        board_name = thread.board_url.rstrip("/").rsplit("/", 1)[-1]
-        return self.log_dir / board_name / f"{thread.dat_name}.dat"
+        return self.board_log(thread.board_url).dat_path(thread.dat_name)
 
     def load_thread(self, thread: Thread) -> None:
         self.open_tab(thread)
@@ -1651,11 +1699,14 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage(f"dat の取得に失敗（{_fail_reason(result)}）")
             raw = old
-        if raw:
-            path = self.log_path(thread)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(raw)
         thread.res_list = parse_dat(raw)
+        if raw:
+            title = (thread.res_list[0].title
+                     if thread.res_list and thread.res_list[0].title
+                     else thread.title)
+            self.board_log(thread.board_url).save_dat(
+                thread.dat_name, raw, title, len(thread.res_list),
+                thread.last_modified)
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
@@ -1696,10 +1747,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
             return
-        path = self.log_path(thread)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
         thread.res_list = parse_dat(raw)
+        title = (thread.res_list[0].title
+                 if thread.res_list and thread.res_list[0].title
+                 else thread.title)
+        self.board_log(thread.board_url).save_dat(
+            thread.dat_name, raw, title, len(thread.res_list), None)
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
