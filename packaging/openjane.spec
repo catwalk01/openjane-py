@@ -21,9 +21,9 @@ EXCLUDES = [
     "PySide6.Qt3DAnimation", "PySide6.Qt3DCore", "PySide6.Qt3DExtras",
     "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DRender",
     "PySide6.QtBluetooth", "PySide6.QtCharts", "PySide6.QtDataVisualization",
-    "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
-    "PySide6.QtNfc", "PySide6.QtPositioning", "PySide6.QtQuick",
-    "PySide6.QtQuickWidgets", "PySide6.QtRemoteObjects",
+    # QtWebEngine は QtQuick/Qml/Multimedia に依存するので除外しない
+    "PySide6.QtNfc", "PySide6.QtPositioning",
+    "PySide6.QtRemoteObjects",
     "PySide6.QtScxml", "PySide6.QtSensors", "PySide6.QtSerialPort",
     "PySide6.QtSpatialAudio", "PySide6.QtTextToSpeech",
     "tkinter", "unittest", "pydoc",
