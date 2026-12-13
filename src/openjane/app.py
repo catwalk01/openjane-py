@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 from .aa import load_aa_list
 from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
+from .brd import BrdStore
 from .commands import CommandSet
 from .config import Settings
 from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
@@ -168,6 +169,14 @@ class Worker(QObject):
 def run_async(parent: QObject, fn, callback, on_error=None) -> None:
     thread = QThread(parent)
     worker = Worker(fn)
+    # worker/thread の参照を保持しないとGCで消え、結果が返ってこない
+    jobs = getattr(parent, "_async_jobs", None)
+    if jobs is None:
+        jobs = parent._async_jobs = []
+    job = (thread, worker)
+    jobs.append(job)
+    thread.finished.connect(lambda: jobs.remove(job)
+                            if job in jobs else None)
     worker.moveToThread(thread)
     thread.started.connect(worker.run)
     worker.done.connect(callback)
@@ -265,6 +274,11 @@ class MainWindow(QMainWindow):
         self.susie = SusieLoader(log_dir / "Susie",
                                  log_dir / "DeniedSPI.txt")
         self.bbsmenu_store = BbsMenuStore(log_dir)
+        # jane2ch.brd は実行ファイルと同じフォルダ（Jane仕様）
+        app_dir = (Path(sys.executable).parent
+                   if getattr(sys, "frozen", False) else Path.cwd())
+        self.brd_store = BrdStore(app_dir)
+        self.custom_categories: set[str] = set()
         self.board_registry: dict[str, Board] = {}
         self.name_history = TextList.load(log_dir / "name.dat")
         self.mail_history = TextList.load(log_dir / "mail.dat")
@@ -878,7 +892,10 @@ class MainWindow(QMainWindow):
 
     # --- セッション・板一覧キャッシュ ---
     def _load_board_cache(self) -> None:
-        boards = self.bbsmenu_store.load_boards()
+        boards, custom = self.brd_store.load()
+        self.custom_categories = custom
+        if not boards:
+            boards = self.bbsmenu_store.load_boards()
         if boards:
             self._fill_board_tree(boards)
 
@@ -1154,7 +1171,12 @@ class MainWindow(QMainWindow):
             return
         boards = parse_bbsmenu(result.body)
         self.bbsmenu_store.save(result.body, result.last_modified)
-        self._fill_board_tree(boards)
+        # ユーザー追加カテゴリ（外部板等）は更新で消さない
+        custom_boards, _ = self.brd_store.load()
+        kept = [b for b in custom_boards
+                if b.category in self.custom_categories]
+        self.brd_store.save(kept + boards, self.custom_categories)
+        self._fill_board_tree(kept + boards)
         self.statusBar().showMessage(f"板 {len(boards)} 件")
 
     def board_log(self, board_url: str) -> BoardLog:
