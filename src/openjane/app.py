@@ -1262,7 +1262,7 @@ class MainWindow(QMainWindow):
             self.board_tabs.setCurrentIndex(urls.index(board.url))
         else:
             self.open_boards.append(board)
-            index = self.board_tabs.addTab(board.name)
+            index = self.board_tabs.addTab(QWidget(), board.name)
             self.board_tabs.setCurrentIndex(index)
         self.board_registry[board.url] = board
         cached = self.board_log(board.url).load_subject()
