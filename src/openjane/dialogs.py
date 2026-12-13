@@ -1,0 +1,752 @@
+"""3ペインGUI — 板ツリー | スレッド一覧 | スレッド表示。
+
+旧 OpenJane の Main.pas（3ペイン）に対応する現代版。
+スレッド表示は QWebEngineView でスキンHTMLを描画するので、
+絵文字はカラーフォントでそのまま表示される。
+
+起動: python -m openjane.app [--log-dir DIR] [--skin DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import (QObject, Qt, QThread, QTimer, QUrl, Signal,
+                            Slot)
+from PySide6.QtGui import QAction, QCursor, QDesktopServices, QPixmap
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QDockWidget, QFormLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow,
+                               QMenu, QMessageBox,
+                               QPlainTextEdit, QPushButton, QScrollArea, QTextBrowser,
+                               QSpinBox, QSplitter, QTabWidget, QTableWidget,
+                               QTableWidgetItem, QToolBar, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from .aa import load_aa_list
+from .asyncutil import _fail_reason, run_async
+from .bbsmenu import BbsMenuStore
+from .boardcfg import BoardCustomize
+from .brd import BrdStore
+from .commands import CommandSet
+from .config import Settings
+from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
+                  parse_setting_txt, parse_subject)
+from .external import ExternalBoards
+from .favorites import Favorite, Favorites
+from .keyconf import KeyConf, load_gestures
+from .loglayout import BoardLog, board_folder
+from .model import Board, Thread
+from .net import fetch, merge_diff
+from .ng import NGFilter
+from .post import Poster, PostResult, PostStatus
+from .readstate import ReadState
+from .render import body_to_html
+from .replace import Replacer
+from .samba import WriteWait
+from .search import LogSearch
+from .session import RecentList, Session, TextList, append_kakikomi
+from .skin import Skin
+from .susie import SusieLoader
+
+BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
+
+
+
+class SearchDialog(QDialog):
+    """Everything式ログ検索（datフォルダ内のみ）。
+
+    入力するそばから即時検索。演算子: 空白=AND、|=OR、!=NOT、
+    "フレーズ"、title:/board:/name:/id: フィールド指定、正規表現切替。
+    """
+
+    def __init__(self, parent, window: "object"):
+        super().__init__(parent)
+        self.window = window
+        self.setWindowTitle("ログ検索（datフォルダ内）")
+        self.resize(860, 560)
+        self.query_edit = QLineEdit(self)
+        self.query_edit.setPlaceholderText(
+            "検索語（空白=AND、|=OR、!=NOT、title:〜、正規表現も可）")
+        self.regex_check = QCheckBox("正規表現", self)
+        self.case_check = QCheckBox("大文字小文字を区別", self)
+        self.count_label = QLabel("", self)
+        self.results = QListWidget(self)
+        self.results.itemDoubleClicked.connect(self._open_hit)
+        top = QHBoxLayout()
+        top.addWidget(self.query_edit)
+        top.addWidget(self.regex_check)
+        top.addWidget(self.case_check)
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.count_label)
+        layout.addWidget(self.results)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(120)
+        self._timer.timeout.connect(self._run_search)
+        self.query_edit.textChanged.connect(lambda _t: self._timer.start())
+        self.regex_check.toggled.connect(lambda _c: self._timer.start())
+        self.case_check.toggled.connect(lambda _c: self._timer.start())
+        # 開いた時点で差分インデックスを更新しておく
+        run_async(self, window.searcher.index_all,
+                  lambda _n: self._timer.start())
+
+    def _run_search(self) -> None:
+        query = self.query_edit.text().strip()
+        if not query:
+            self.results.clear()
+            self.count_label.setText("")
+            return
+        try:
+            hits = self.window.searcher.instant_search(
+                query, regex_mode=self.regex_check.isChecked(),
+                case_sensitive=self.case_check.isChecked())
+        except Exception as exc:  # 正規表現エラー等
+            self.count_label.setText(f"検索エラー: {exc}")
+            return
+        self.results.clear()
+        for hit in hits:
+            item = QListWidgetItem(
+                f"[{hit.board}] {hit.title} >>{hit.res_number} "
+                f"{hit.name}: {hit.snippet}")
+            item.setData(0x0100, hit)
+            self.results.addItem(item)
+        self.count_label.setText(f"{len(hits)} 件")
+
+    def _open_hit(self, item) -> None:
+        self.window.on_hit_chosen(item)
+
+
+class ThreadView(QTextBrowser):
+    """スレッド表示。QTextBrowserでスキンHTMLを描画する。
+
+    QtWebEngine(Chromium)はexe環境でネイティブクラッシュするため使わない。
+    """
+
+    IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setOpenExternalLinks(False)
+        self.setOpenLinks(False)
+        self.setMouseTracking(True)
+        self.on_image = lambda url: None
+        self.on_url_exec = lambda url: False
+        self.on_res_key = lambda payload: None
+        self.on_hover = lambda url: None
+        self._digit_buffer = ""
+        self.anchorClicked.connect(self._on_anchor)
+
+    def loadResource(self, resource_type, url):  # noqa: N802
+        # 外部リソース（画像等）は読み込まない（同期取得で固まるため）
+        return None
+
+    def _on_anchor(self, url: QUrl) -> None:
+        text = url.toString()
+        if url.fragment().startswith("res"):
+            try:
+                self.on_res_key(f"jump:{int(url.fragment()[3:])}")
+            except ValueError:
+                pass
+            return
+        if url.path().lower().endswith(self.IMAGE_EXTS):
+            self.on_image(text)
+            return
+        if url.scheme() in ("http", "https"):
+            if not self.on_url_exec(text):
+                QDesktopServices.openUrl(url)
+
+    def mouseMoveEvent(self, event) -> None:
+        anchor = self.anchorAt(event.pos())
+        self.on_hover(QUrl(anchor) if anchor else QUrl(""))
+        super().mouseMoveEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        key = event.key()
+        if key == Qt.Key.Key_Home:
+            self.verticalScrollBar().setValue(0)
+            return
+        if key == Qt.Key.Key_End:
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.maximum())
+            return
+        if key == Qt.Key.Key_Backspace:
+            self.on_res_key(
+                "forward" if event.modifiers()
+                & Qt.KeyboardModifier.ShiftModifier else "back")
+            return
+        text = event.text()
+        if text.isdigit():
+            self._digit_buffer += text
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.on_res_key(f"popup:{self._digit_buffer}")
+                self._digit_buffer = ""
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                and self._digit_buffer:
+            self.on_res_key(f"jump:{self._digit_buffer}")
+            self._digit_buffer = ""
+            return
+        self._digit_buffer = ""
+        super().keyPressEvent(event)
+
+
+class ImageViewerDialog(QDialog):
+    """画像ビューア。VwCache にキャッシュし、非同期に取得して表示する。"""
+
+    def __init__(self, parent, url: str, cache_dir: Path | None = None,
+                 proxy: str = "", decode=None):
+        self._decode = decode
+        super().__init__(parent)
+        self.setWindowTitle(url)
+        self.resize(800, 600)
+        self.label = QLabel("読み込み中…", self)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        scroll = QScrollArea(self)
+        scroll.setWidget(self.label)
+        scroll.setWidgetResizable(True)
+        layout = QVBoxLayout(self)
+        layout.addWidget(scroll)
+        self.cache_path = None
+        if cache_dir is not None:
+            import hashlib
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256(url.encode()).hexdigest()
+            self.cache_path = cache_dir / f"{digest}.vch"
+            if self.cache_path.exists():
+                self._show(self.cache_path.read_bytes())
+                return
+        run_async(self, lambda: fetch(url, proxy=proxy), self.on_loaded)
+
+    def _show(self, body: bytes) -> bool:
+        pixmap = self._decode(body) if self._decode else None
+        if pixmap is None:
+            pixmap = QPixmap()
+            if not pixmap.loadFromData(body):
+                pixmap = None
+        if pixmap is None:
+            self.label.setText("画像として読めませんでした")
+            return False
+        self.label.setPixmap(pixmap)
+        self.label.resize(pixmap.size())
+        return True
+
+    def on_loaded(self, result) -> None:
+        if result.status != 200:
+            self.label.setText(f"取得に失敗（{_fail_reason(result)}）")
+            return
+        if self._show(result.body) and self.cache_path is not None:
+            self.cache_path.write_bytes(result.body)
+
+
+class ExternalBoardDialog(QDialog):
+    """外部板登録ダイアログ（板名＋URL）。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("外部板登録")
+        self.name_edit = QLineEdit(self)
+        self.name_edit.setPlaceholderText("例: したらば・なんでも実況")
+        self.url_edit = QLineEdit(self)
+        self.url_edit.setPlaceholderText(
+            "例: https://jbbs.shitaraba.net/game/12345/")
+        form = QFormLayout()
+        form.addRow("板名", self.name_edit)
+        form.addRow("URL", self.url_edit)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+    def values(self) -> tuple[str, str]:
+        return self.name_edit.text().strip(), self.url_edit.text().strip()
+
+
+class NGDialog(QDialog):
+    """NG ルール追加ダイアログ。"""
+
+    KINDS = [("word", "NGワード（本文）"), ("name", "NGネーム"),
+             ("mail", "NGメール"), ("id", "NG ID"), ("regex", "正規表現（本文）")]
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("NG追加")
+        self.kind_combo = QComboBox(self)
+        for _kind, label in self.KINDS:
+            self.kind_combo.addItem(label)
+        self.pattern_edit = QLineEdit(self)
+        form = QFormLayout()
+        form.addRow("種別", self.kind_combo)
+        form.addRow("パターン", self.pattern_edit)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+    def rule(self) -> tuple[str, str]:
+        kind = self.KINDS[self.kind_combo.currentIndex()][0]
+        return kind, self.pattern_edit.text().strip()
+
+
+class SettingsDialog(QDialog):
+    """設定ダイアログ（Jane Style式: 左ツリー＋右ページ）。
+
+    [基本] 一般/書き込み/User
+    [機能] あぼーん/接続
+    [外観] スレ覧項目/表示
+    [ビューア] キャッシュ
+    """
+
+    COLUMNS = ["番号", "タイトル", "レス", "取得", "新着", "since",
+               "勢い", "板"]
+
+    def __init__(self, parent, settings: Settings, window=None):
+        super().__init__(parent)
+        self.window = window
+        self.setWindowTitle("設定")
+        self.resize(720, 540)
+        from PySide6.QtWidgets import QStackedWidget
+        self.tree = QTreeWidget(self)
+        self.tree.setHeaderHidden(True)
+        self.tree.setFixedWidth(180)
+        self.pages = QStackedWidget(self)
+        self._page_index: dict[str, int] = {}
+
+        def add_page(category: str, name: str, widget: QWidget) -> None:
+            index = self.pages.addWidget(widget)
+            self._page_index[f"{category}/{name}"] = index
+            for i in range(self.tree.topLevelItemCount()):
+                cat_item = self.tree.topLevelItem(i)
+                if cat_item.text(0) == category:
+                    break
+            else:
+                cat_item = QTreeWidgetItem([category])
+                self.tree.addTopLevelItem(cat_item)
+                cat_item.setExpanded(True)
+            item = QTreeWidgetItem([name])
+            item.setData(0, 0x0100, index)
+            cat_item.addChild(item)
+
+        def form_page(rows) -> QWidget:
+            page = QWidget(self)
+            form = QFormLayout(page)
+            for label, widget in rows:
+                if label:
+                    form.addRow(label, widget)
+                else:
+                    form.addRow(widget)
+            return page
+
+        # [基本] 一般
+        self.restore_check = QCheckBox(
+            "終了時に開いていたスレ・板を次回起動時に開く", self)
+        self.restore_check.setChecked(settings.restore_session)
+        self.sound_check = QCheckBox("スレッド更新時に効果音を鳴らす", self)
+        self.sound_check.setChecked(settings.sound_on_update)
+        self.embed_check = QCheckBox("画像サムネイルを埋め込む", self)
+        self.embed_check.setChecked(settings.embed_images)
+        self.theme_combo = QComboBox(self)
+        self.theme_combo.addItems(["ライト", "ダーク"])
+        self.theme_combo.setCurrentIndex(
+            1 if settings.theme == "dark" else 0)
+        add_page("基本", "一般", form_page([
+            ("", self.restore_check), ("", self.sound_check),
+            ("", self.embed_check), ("テーマ", self.theme_combo)]))
+
+        # [基本] 書き込み
+        self.default_name = QLineEdit(settings.default_name, self)
+        self.default_mail = QLineEdit(settings.default_mail, self)
+        self.kakikomi_check = QCheckBox(
+            "書き込み履歴を kakikomi.txt に保存する", self)
+        self.kakikomi_check.setChecked(settings.record_kakikomi)
+        self.wait_adjust = QSpinBox(self)
+        self.wait_adjust.setRange(0, 600)
+        self.wait_adjust.setValue(settings.write_wait_adjust)
+        add_page("基本", "書き込み", form_page([
+            ("既定の名前", self.default_name),
+            ("既定のメール", self.default_mail),
+            ("", self.kakikomi_check),
+            ("Sambaカウント補正（秒）", self.wait_adjust)]))
+
+        # [基本] User
+        self.account_id = QLineEdit(settings.account_id, self)
+        self.account_password = QLineEdit(settings.account_password, self)
+        self.account_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.session_id = QLineEdit(settings.session_id, self)
+        self.be_mail = QLineEdit(settings.be_mail, self)
+        self.be_password = QLineEdit(settings.be_password, self)
+        self.be_password.setEchoMode(QLineEdit.EchoMode.Password)
+        add_page("基本", "User", form_page([
+            ("●ユーザーID", self.account_id),
+            ("●パスワード", self.account_password),
+            ("セッションID (sid)", self.session_id),
+            ("BEメール", self.be_mail),
+            ("BEパスワード", self.be_password),
+            ("", QLabel("※パスワードは設定ファイルに平文で保存されます",
+                        self))]))
+
+        # [機能] あぼーん
+        self.transparent_check = QCheckBox(
+            "透明あぼーん（完全非表示）", self)
+        self.transparent_check.setChecked(settings.ng_transparent)
+        ng_button = QPushButton("NG管理を開く", self)
+        ng_button.clicked.connect(
+            lambda: window.manage_ng() if window else None)
+        add_page("機能", "あぼーん", form_page([
+            ("", self.transparent_check), ("", ng_button)]))
+
+        # [機能] 接続
+        self.proxy_url = QLineEdit(settings.proxy_url, self)
+        self.proxy_url.setPlaceholderText("http://127.0.0.1:8080")
+        add_page("機能", "接続", form_page([("Proxy", self.proxy_url)]))
+
+        # [外観] スレ覧項目
+        self.column_checks: dict[str, QCheckBox] = {}
+        column_rows = []
+        for col in self.COLUMNS:
+            check = QCheckBox(col, self)
+            check.setChecked(col not in settings.hidden_columns)
+            check.setEnabled(col != "タイトル")
+            self.column_checks[col] = check
+            column_rows.append(("", check))
+        add_page("外観", "スレ覧項目", form_page(column_rows))
+
+        # [外観] 表示
+        self.font_size = QSpinBox(self)
+        self.font_size.setRange(10, 28)
+        self.font_size.setValue(settings.font_size)
+        self.skin_name = QLineEdit(settings.skin_name, self)
+        add_page("外観", "表示", form_page([
+            ("レス表示フォントサイズ", self.font_size),
+            ("スキン名", self.skin_name)]))
+
+        # [ビューア] キャッシュ
+        self.cache_check = QCheckBox("画像ビューアのキャッシュを使う", self)
+        self.cache_check.setChecked(settings.image_cache)
+        add_page("ビューア", "キャッシュ", form_page([("", self.cache_check)]))
+
+        self.tree.itemClicked.connect(self._on_tree_clicked)
+        first = self.tree.topLevelItem(0).child(0)
+        self.tree.setCurrentItem(first)
+        self.pages.setCurrentIndex(0)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        body = QHBoxLayout()
+        body.addWidget(self.tree)
+        body.addWidget(self.pages)
+        layout = QVBoxLayout(self)
+        layout.addLayout(body)
+        layout.addWidget(buttons)
+
+    def _on_tree_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        index = item.data(0, 0x0100)
+        if index is not None:
+            self.pages.setCurrentIndex(index)
+
+    def apply_to(self, settings: Settings) -> None:
+        settings.restore_session = self.restore_check.isChecked()
+        settings.sound_on_update = self.sound_check.isChecked()
+        settings.embed_images = self.embed_check.isChecked()
+        settings.theme = "dark" if self.theme_combo.currentIndex() else "light"
+        settings.default_name = self.default_name.text()
+        settings.default_mail = self.default_mail.text()
+        settings.record_kakikomi = self.kakikomi_check.isChecked()
+        settings.write_wait_adjust = self.wait_adjust.value()
+        settings.account_id = self.account_id.text()
+        settings.account_password = self.account_password.text()
+        settings.session_id = self.session_id.text()
+        settings.be_mail = self.be_mail.text()
+        settings.be_password = self.be_password.text()
+        settings.ng_transparent = self.transparent_check.isChecked()
+        settings.proxy_url = self.proxy_url.text().strip()
+        settings.hidden_columns = [
+            col for col, check in self.column_checks.items()
+            if not check.isChecked()]
+        settings.font_size = self.font_size.value()
+        settings.skin_name = self.skin_name.text().strip() or "default"
+        settings.image_cache = self.cache_check.isChecked()
+
+
+class NGManagerDialog(QDialog):
+    """NG管理（種別ごとの一覧・追加・削除、Jane txt 取り込み/書き出し）。"""
+
+    KINDS = NGDialog.KINDS + [("thread", "NGThread（スレタイ）"),
+                              ("ex", "NGEx（複合条件）")]
+
+    def __init__(self, parent, ng_filter: NGFilter, log_dir: Path):
+        super().__init__(parent)
+        self.ng_filter = ng_filter
+        self.log_dir = log_dir
+        self.setWindowTitle("NG管理")
+        self.resize(560, 520)
+        self.kind_combo = QComboBox(self)
+        for _kind, label in self.KINDS:
+            self.kind_combo.addItem(label)
+        self.kind_combo.currentIndexChanged.connect(self.refresh)
+        self.list_widget = QListWidget(self)
+        self.pattern_edit = QLineEdit(self)
+        self.pattern_edit.setPlaceholderText("追加するパターン")
+        add_button = QPushButton("追加", self)
+        add_button.clicked.connect(self.add_rule)
+        delete_button = QPushButton("削除", self)
+        delete_button.clicked.connect(self.delete_rule)
+        import_button = QPushButton("NG*.txt 取り込み", self)
+        import_button.clicked.connect(self.import_txt)
+        export_button = QPushButton("NG*.txt 書き出し", self)
+        export_button.clicked.connect(self.export_txt)
+        close_button = QPushButton("閉じる", self)
+        close_button.clicked.connect(self.accept)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.kind_combo)
+        layout.addWidget(self.list_widget)
+        row = QHBoxLayout()
+        row.addWidget(self.pattern_edit)
+        row.addWidget(add_button)
+        row.addWidget(delete_button)
+        layout.addLayout(row)
+        row2 = QHBoxLayout()
+        row2.addWidget(import_button)
+        row2.addWidget(export_button)
+        row2.addWidget(close_button)
+        layout.addLayout(row2)
+        self.refresh()
+
+    def _kind(self) -> str:
+        return self.KINDS[self.kind_combo.currentIndex()][0]
+
+    def refresh(self) -> None:
+        self.list_widget.clear()
+        for rule in self.ng_filter.rules:
+            if rule.kind == self._kind():
+                label = rule.pattern
+                if rule.hits:
+                    label += f"  （あぼーん {rule.hits}回）"
+                self.list_widget.addItem(label)
+
+    def add_rule(self) -> None:
+        pattern = self.pattern_edit.text().strip()
+        if pattern:
+            self.ng_filter.add(self._kind(), pattern)
+            self.pattern_edit.clear()
+            self.refresh()
+
+    def delete_rule(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        pattern = item.text().split("  （")[0]
+        self.ng_filter.rules = [
+            r for r in self.ng_filter.rules
+            if not (r.kind == self._kind() and r.pattern == pattern)]
+        self.refresh()
+
+    def import_txt(self) -> None:
+        added = self.ng_filter.import_jane_txt(self.log_dir)
+        QMessageBox.information(self, "NG取り込み", f"{added} 件取り込みました")
+        self.refresh()
+
+    def export_txt(self) -> None:
+        self.ng_filter.export_jane_txt(self.log_dir)
+        QMessageBox.information(self, "NG書き出し",
+                                "NGnames.txt 等に書き出しました")
+
+
+class WriteDialog(QDialog):
+    """書き込み画面（旧 UWriteForm 相当）。
+
+    確認画面フロー、名前・メール履歴（name.dat/mail.dat）、
+    AA入力支援（AAList.txt）、Samba待ちカウントダウン（WriteWait.ini）対応。
+    """
+
+    def __init__(self, parent, poster: Poster, board: Board,
+                 thread: Thread | None, time_value: int | None = None,
+                 window=None):
+        super().__init__(parent)
+        self.poster = poster
+        self.board = board
+        self.thread = thread
+        self.window = window
+        # 書き込み time はサーバ時刻基準（未来からの書き込み禁止対策）
+        self.time_value = time_value
+        self.confirm_fields: dict[str, str] | None = None
+        self.setWindowTitle(
+            "新規スレッド作成" if thread is None
+            else f"書き込み — {thread.title}")
+        self.resize(560, 460)
+
+        settings = window.settings if window else Settings()
+        custom = window.board_customize.for_board(board.url) \
+            if window else None
+        form = QFormLayout()
+        self.subject_edit = QLineEdit(self)
+        if thread is None:
+            form.addRow("タイトル", self.subject_edit)
+        self.name_edit = QComboBox(self)
+        self.name_edit.setEditable(True)
+        if window:
+            self.name_edit.addItems(window.name_history.items)
+        self.name_edit.setCurrentText(
+            (custom.name if custom and custom.name else "")
+            or settings.default_name)
+        form.addRow("名前", self.name_edit)
+        self.mail_edit = QComboBox(self)
+        self.mail_edit.setEditable(True)
+        if window:
+            self.mail_edit.addItems(window.mail_history.items)
+        self.mail_edit.setCurrentText(
+            (custom.mail if custom and custom.mail else "")
+            or settings.default_mail)
+        self.sage_check = QCheckBox("sage", self)
+        self.sage_check.toggled.connect(
+            lambda on: self.mail_edit.setCurrentText("sage" if on else ""))
+        mail_row = QWidget(self)
+        mail_layout = QHBoxLayout(mail_row)
+        mail_layout.setContentsMargins(0, 0, 0, 0)
+        mail_layout.addWidget(self.mail_edit)
+        mail_layout.addWidget(self.sage_check)
+        form.addRow("メール", mail_row)
+        self.message_edit = QPlainTextEdit(self)
+        form.addRow("本文", self.message_edit)
+
+        self.status_label = QLineEdit(self)
+        self.status_label.setReadOnly(True)
+        self.aa_button = QPushButton("AA", self)
+        self.aa_button.clicked.connect(self.pick_aa)
+        self.post_button = QPushButton("書き込む", self)
+        self.post_button.clicked.connect(self.do_post)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.rejected.connect(self.reject)
+        buttons.addButton(self.aa_button,
+                          QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(self.post_button,
+                          QDialogButtonBox.ButtonRole.AcceptRole)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.status_label)
+        layout.addWidget(buttons)
+
+        # Samba待ちカウントダウン
+        self._countdown = QTimer(self)
+        self._countdown.timeout.connect(self._tick_countdown)
+        self._countdown.start(1000)
+        self._tick_countdown()
+        # Ctrl+Space でAAリスト（keyconf.ini の aa_list）
+        from PySide6.QtGui import QKeySequence, QShortcut
+        aa_key = "Ctrl+Space"
+        if window is not None:
+            aa_key = window.keyconf.keys.get("aa_list") or aa_key
+        QShortcut(QKeySequence(aa_key), self, activated=self.pick_aa)
+
+    def _tick_countdown(self) -> None:
+        if self.window is None or self.confirm_fields is not None:
+            return
+        remaining = self.window.write_wait.remaining(
+            self.board.url, self.window.settings.write_wait_adjust)
+        if remaining > 0:
+            self.post_button.setEnabled(False)
+            self.post_button.setText(f"書き込む（あと{remaining}秒）")
+        else:
+            self.post_button.setEnabled(True)
+            self.post_button.setText("書き込む")
+
+    def pick_aa(self) -> None:
+        if self.window is None:
+            return
+        entries = load_aa_list(self.window.log_dir / "AAList.txt")
+        if not entries:
+            QMessageBox.information(
+                self, "AA入力支援",
+                "AAList.txt がありません（ログフォルダに置いてください）")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("AA選択")
+        dialog.resize(420, 480)
+        list_widget = QListWidget(dialog)
+        for entry in entries:
+            list_widget.addItem(entry.title)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(list_widget)
+
+        def choose(item):
+            entry = entries[list_widget.row(item)]
+            self.message_edit.insertPlainText(entry.body)
+            dialog.accept()
+
+        list_widget.itemDoubleClicked.connect(choose)
+        dialog.exec()
+
+    def do_post(self) -> None:
+        name = self.name_edit.currentText()
+        mail = self.mail_edit.currentText()
+        message = self.message_edit.toPlainText()
+        if not message.strip():
+            self.status_label.setText("本文が空です")
+            return
+        self.post_button.setEnabled(False)
+        self.status_label.setText("送信中…")
+        if self.confirm_fields is not None:
+            job = lambda: self.poster.confirm(
+                self.board.url, self.confirm_fields, name=name, mail=mail,
+                message=message,
+                dat_name=self.thread.dat_name if self.thread else None,
+                subject=self.subject_edit.text() if self.thread is None
+                else None)
+        elif self.thread is None:
+            job = lambda: self.poster.post_new_thread(
+                self.board.url, subject=self.subject_edit.text(), name=name,
+                mail=mail, message=message, time_value=self.time_value)
+        else:
+            job = lambda: self.poster.post_reply(
+                self.board.url, self.thread.dat_name, name=name, mail=mail,
+                message=message, time_value=self.time_value)
+        run_async(self, job, self.on_posted)
+
+    def on_posted(self, result: PostResult) -> None:
+        self.post_button.setEnabled(True)
+        if result.status is PostStatus.SUCCESS:
+            if self.window is not None:
+                self.window.on_post_success(
+                    self.board, self.thread,
+                    self.name_edit.currentText(),
+                    self.mail_edit.currentText(),
+                    self.message_edit.toPlainText(),
+                    subject=self.subject_edit.text()
+                    if self.thread is None else "")
+            self.accept()
+        elif result.status is PostStatus.CONFIRM:
+            self.confirm_fields = result.confirm_fields
+            self.post_button.setText("全責任を負うことを承諾して書き込む")
+            self.status_label.setText(
+                "書き込み確認画面です。内容を確認してもう一度押してください")
+        else:
+            # Samba規制なら待ち時間を学習して WriteWait.ini に追記
+            if self.window is not None:
+                learned = self.window.write_wait.learn_from_error(
+                    self.board.url, result.message)
+                if learned is not None:
+                    self.window.write_wait.save(
+                        self.window.log_dir / "WriteWait.ini")
+                    self.window.write_wait.note_posted(self.board.url)
+            self.status_label.setText(f"エラー: {result.message}")
+            self._tick_countdown()
+
+
