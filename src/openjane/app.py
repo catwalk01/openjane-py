@@ -340,6 +340,8 @@ class MainWindow(QMainWindow):
 
         self.board_tabs = QTabWidget(self)
         self.board_tabs.setTabsClosable(True)
+        # 板タブはタブバーだけの高さに固定（空き領域で一覧を圧迫しない）
+        self.board_tabs.setMaximumHeight(40)
         self.board_tabs.tabCloseRequested.connect(self.close_board_tab)
         self.board_tabs.currentChanged.connect(self.on_board_tab_changed)
         self.open_boards: list[Board] = []
@@ -351,6 +353,13 @@ class MainWindow(QMainWindow):
         self.thread_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows)
         self.thread_table.verticalHeader().setVisible(False)
+        # タイトル列を残り幅いっぱいに広げる
+        from PySide6.QtWidgets import QHeaderView
+        header = self.thread_table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for col, width in ((0, 48), (2, 56), (3, 56), (4, 56),
+                           (5, 76), (6, 72), (7, 130)):
+            self.thread_table.setColumnWidth(col, width)
         self.thread_table.itemDoubleClicked.connect(self.on_thread_chosen)
 
         self.thread_tabs = QTabWidget(self)
@@ -380,7 +389,7 @@ class MainWindow(QMainWindow):
         upper_layout.setContentsMargins(0, 0, 0, 0)
         upper_layout.setSpacing(0)
         upper_layout.addWidget(self.board_tabs)
-        upper_layout.addWidget(self.thread_table)
+        upper_layout.addWidget(self.thread_table, 1)
         # スレッド表示エリア（分割ビュー対応: タブグループを2つまで）
         self.thread_tabs_b: QTabWidget | None = None
         self.active_group = self.thread_tabs
