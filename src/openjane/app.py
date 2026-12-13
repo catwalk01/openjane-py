@@ -316,6 +316,7 @@ class MainWindow(QMainWindow):
             lambda i: self.close_tab(i, self.thread_tabs))
         self.thread_tabs.currentChanged.connect(
             lambda _i: self._activate_group(self.thread_tabs))
+        self._setup_context_menus()
         self.search_results = QListWidget(self)
         self.search_results.setVisible(False)
         self.search_results.itemDoubleClicked.connect(self.on_hit_chosen)
@@ -1488,6 +1489,8 @@ class MainWindow(QMainWindow):
         view.on_url_exec = self.commands.run_url_exec
         view.on_res_key = self.on_res_key
         view.on_hover = lambda url: self.on_link_hovered(thread, url)
+        view.on_context_menu = lambda pos: self.thread_view_menu(
+            view, thread, pos)
         self.tabs[key] = (thread, view)
         index = self.active_group.addTab(
             view, thread.title[:24] or "スレッド")
@@ -1632,6 +1635,245 @@ class MainWindow(QMainWindow):
         import datetime
         with open(self.log_dir / "crash.log", "a", encoding="utf-8") as f:
             f.write(f"[{datetime.datetime.now().isoformat()}] {message}\n")
+
+    # --- 右クリックコンテクストメニュー（Xeno参考） ---
+
+    def _setup_context_menus(self) -> None:
+        from PySide6.QtCore import Qt
+        for tabs in (self.board_tabs, self.thread_tabs):
+            tabs.tabBar().setContextMenuPolicy(
+                Qt.ContextMenuPolicy.CustomContextMenu)
+        self.board_tabs.tabBar().customContextMenuRequested.connect(
+            self._board_tab_menu)
+        self.thread_tabs.tabBar().customContextMenuRequested.connect(
+            lambda pos: self._thread_tab_menu(self.thread_tabs, pos))
+        self.thread_table.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.thread_table.customContextMenuRequested.connect(
+            self._thread_list_menu)
+
+    def _copy_text(self, text: str) -> None:
+        QApplication.clipboard().setText(text)
+        self.statusBar().showMessage("コピーしました")
+
+    def _thread_url(self, thread: Thread) -> str:
+        board = self.board_registry.get(thread.board_url)
+        key = thread.dat_name.removesuffix(".dat")
+        if board is not None:
+            host = thread.board_url.split("/")[2]
+            board_key = thread.board_url.rstrip("/").rsplit("/", 1)[-1]
+            return f"https://{host}/test/read.cgi/{board_key}/{key}/"
+        return thread.board_url
+
+    def _board_tab_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        index = self.board_tabs.tabBar().tabAt(pos)
+        if index < 0 or index >= len(self.open_boards):
+            return
+        board = self.open_boards[index]
+        menu = QMenu(self)
+        menu.addAction("このタブを閉じる(&C)",
+                       lambda: self.close_board_tab(index))
+        others = menu.addMenu("複数のタブを閉じる(&N)")
+        others.addAction("他のタブを全て閉じる",
+                         lambda: self._close_other_board_tabs(index))
+        others.addAction("右側のタブを閉じる",
+                         lambda: self._close_board_tabs_from(index + 1))
+        menu.addSeparator()
+        menu.addAction("新着を1つ開く(&O)", self.open_one_new)
+        menu.addSeparator()
+        menu.addAction("お気に入りに追加(&A)",
+                       lambda: self._add_board_favorite(board))
+        menu.addAction("スレッド新規作成(&B)",
+                       lambda: (self.load_board(board), self.open_write_dialog(True)))
+        menu.addSeparator()
+        menu.addAction("ブラウザで開く(&Z)",
+                       lambda: QDesktopServices.openUrl(QUrl(board.url)))
+        menu.addAction("看板を表示(&V)", lambda: (self.load_board(board), self.show_board_info()))
+        copy_menu = menu.addMenu("コピー(&L)")
+        copy_menu.addAction("板名をコピー",
+                            lambda: self._copy_text(board.name))
+        copy_menu.addAction("URLをコピー",
+                            lambda: self._copy_text(board.url))
+        menu.addSeparator()
+        menu.addAction("再読み込み(&R)", lambda: self.load_board(board))
+        menu.exec(self.board_tabs.tabBar().mapToGlobal(pos))
+
+    def _close_other_board_tabs(self, keep: int) -> None:
+        for i in range(len(self.open_boards) - 1, -1, -1):
+            if i != keep:
+                self.close_board_tab(i)
+
+    def _close_board_tabs_from(self, start: int) -> None:
+        for i in range(len(self.open_boards) - 1, start - 1, -1):
+            self.close_board_tab(i)
+
+    def _add_board_favorite(self, board: Board) -> None:
+        self.favorites.add_board(board.name, board.url)
+        self.favorites.save(self.log_dir / "favorites.json")
+        self.refresh_favorites_tree()
+        self.statusBar().showMessage(f"お気に入りに追加: {board.name}")
+
+    def _thread_tab_menu(self, group, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        index = group.tabBar().tabAt(pos)
+        if index < 0:
+            return
+        view = group.widget(index)
+        thread = next((t for t, v in self.tabs.values() if v is view), None)
+        menu = QMenu(self)
+        menu.addAction("このタブを閉じる(&C)",
+                       lambda: self.close_tab(index, group))
+        menu.addAction("未読として閉じる(&Q)",
+                       lambda: self._close_tab_unread(index, group, thread))
+        others = menu.addMenu("複数のタブを閉じる(&U)")
+        others.addAction("他のタブを全て閉じる",
+                         lambda: self._close_other_thread_tabs(group, index))
+        others.addAction("右側のタブを閉じる",
+                         lambda: self._close_thread_tabs_from(
+                             group, index + 1))
+        menu.addSeparator()
+        if thread is not None:
+            menu.addAction("新しいタブで開く",
+                           lambda: self.load_thread(thread))
+            menu.addAction("このタブを新しいウィンドウで開く",
+                           lambda: self._detach_tab_at(group, index))
+            menu.addAction("お気に入りに追加(&A)",
+                           lambda: self._add_thread_favorite(thread))
+            menu.addSeparator()
+            menu.addAction("新着チェック(&N)",
+                           lambda: self.load_thread(thread))
+            menu.addAction("全タブの新着チェック(&X)", self.check_all_tabs_new)
+            menu.addAction("レス(&R)...",
+                           lambda: self.open_write_dialog(False))
+            menu.addSeparator()
+            menu.addAction("ブラウザで開く(&Z)", lambda:
+                           QDesktopServices.openUrl(
+                               QUrl(self._thread_url(thread))))
+            copy_menu = menu.addMenu("コピー(&L)")
+            copy_menu.addAction("スレタイをコピー",
+                                lambda: self._copy_text(thread.title))
+            copy_menu.addAction("URLをコピー", lambda:
+                                self._copy_text(self._thread_url(thread)))
+            menu.addSeparator()
+            menu.addAction("この板を開く(&B)",
+                           lambda: self._open_thread_board(thread))
+            menu.addAction("このログ削除(&D)",
+                           lambda: self._delete_thread_log(thread))
+            menu.addAction("再読み込み(&O)",
+                           lambda: self.load_thread(thread))
+        menu.exec(group.tabBar().mapToGlobal(pos))
+
+    def _close_tab_unread(self, index, group, thread) -> None:
+        if thread is not None:
+            self.read_state.mark_read(thread.board_url, thread.dat_name, 0)
+            self.read_state.save(self.log_dir / "readstate.json")
+        self.close_tab(index, group)
+
+    def _close_other_thread_tabs(self, group, keep: int) -> None:
+        for i in range(group.count() - 1, -1, -1):
+            if i != keep:
+                self.close_tab(i, group)
+
+    def _close_thread_tabs_from(self, group, start: int) -> None:
+        for i in range(group.count() - 1, start - 1, -1):
+            self.close_tab(i, group)
+
+    def _detach_tab_at(self, group, index: int) -> None:
+        view = group.widget(index)
+        title = group.tabText(index)
+        group.removeTab(index)
+        window = DetachedThreadWindow(self, view, title)
+        window.show()
+        self.detached_windows.append(window)
+
+    def _add_thread_favorite(self, thread: Thread) -> None:
+        board = self.board_registry.get(thread.board_url)
+        self.favorites.add_thread(thread.title, thread.board_url,
+                                  thread.dat_name)
+        self.favorites.save(self.log_dir / "favorites.json")
+        self.refresh_favorites_tree()
+        self.statusBar().showMessage(f"お気に入りに追加: {thread.title}")
+
+    def _open_thread_board(self, thread: Thread) -> None:
+        board = self.board_registry.get(thread.board_url)
+        if board is not None:
+            self.load_board(board)
+
+    def _delete_thread_log(self, thread: Thread) -> None:
+        log = self.board_log(thread.board_url)
+        for path in (log.dat_path(thread.dat_name),
+                     log.idx_path(thread.dat_name)):
+            path.unlink(missing_ok=True)
+        self.statusBar().showMessage(f"ログを削除: {thread.title}")
+
+    def _thread_list_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        item = self.thread_table.itemAt(pos)
+        if item is None:
+            return
+        thread = self._table_thread(item.row())
+        if thread is None or not thread.dat_name:
+            return
+        menu = QMenu(self)
+        menu.addAction("開く(&O)", lambda: self.load_thread(thread))
+        menu.addAction("新しいタブで開く", lambda: self.load_thread(thread))
+        menu.addAction("新しいウィンドウで開く",
+                       lambda: self._open_thread_window(thread))
+        menu.addSeparator()
+        menu.addAction("お気に入りに追加(&A)",
+                       lambda: self._add_thread_favorite(thread))
+        menu.addAction("ブラウザで開く(&Z)", lambda:
+                       QDesktopServices.openUrl(
+                           QUrl(self._thread_url(thread))))
+        copy_menu = menu.addMenu("コピー(&L)")
+        copy_menu.addAction("スレタイをコピー",
+                            lambda: self._copy_text(thread.title))
+        copy_menu.addAction("URLをコピー", lambda:
+                            self._copy_text(self._thread_url(thread)))
+        menu.addSeparator()
+        menu.addAction("このログ削除(&D)",
+                       lambda: self._delete_thread_log(thread))
+        menu.exec(self.thread_table.viewport().mapToGlobal(pos))
+
+    def _open_thread_window(self, thread: Thread) -> None:
+        self.load_thread(thread)
+        group = self.active_group
+        self._detach_tab_at(group, group.currentIndex())
+
+    def thread_view_menu(self, view, thread: Thread, pos) -> None:
+        """スレッド表示欄の右クリックメニュー。"""
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        selected = view.textCursor().selectedText()
+        if selected:
+            menu.addAction("コピー(&C)", view.copy)
+            menu.addSeparator()
+        menu.addAction("レス(&R)...", lambda: self.open_write_dialog(False))
+        menu.addAction("新着チェック(&N)", lambda: self.load_thread(thread))
+        menu.addSeparator()
+        menu.addAction("お気に入りに追加(&A)",
+                       lambda: self._add_thread_favorite(thread))
+        menu.addAction("ブラウザで開く(&Z)", lambda:
+                       QDesktopServices.openUrl(
+                           QUrl(self._thread_url(thread))))
+        copy_menu = menu.addMenu("コピー(&L)")
+        copy_menu.addAction("スレタイをコピー",
+                            lambda: self._copy_text(thread.title))
+        copy_menu.addAction("URLをコピー", lambda:
+                            self._copy_text(self._thread_url(thread)))
+        menu.addSeparator()
+        menu.addAction("この板を開く(&B)",
+                       lambda: self._open_thread_board(thread))
+        menu.addAction("このタブを閉じる(&C)",
+                       lambda: self.close_tab(
+                           self.active_group.currentIndex()))
+        menu.exec(view.mapToGlobal(pos))
+
+
+    def check_all_tabs_new(self) -> None:
+        for thread, _view in list(self.tabs.values()):
+            self.load_thread(thread)
 
     def load_thread(self, thread: Thread) -> None:
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
