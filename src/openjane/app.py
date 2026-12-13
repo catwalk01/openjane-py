@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .aa import load_aa_list
+from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .commands import CommandSet
 from .config import Settings
@@ -86,9 +87,9 @@ RES_VIEW_JS = r"""
     if (e.key === 'Backspace') {
       e.preventDefault();
       location.href = e.shiftKey ? 'ojkey:back' : 'ojkey:forward';
-    } else if (e.ctrlKey && e.key === 'Home') {
+    } else if (e.key === 'Home') {
       window.scrollTo(0, 0);
-    } else if (e.ctrlKey && e.key === 'End') {
+    } else if (e.key === 'End') {
       window.scrollTo(0, document.body.scrollHeight);
     }
   });
@@ -262,6 +263,7 @@ class MainWindow(QMainWindow):
             log_dir / "brdcustomize.ini")
         self.susie = SusieLoader(log_dir / "Susie",
                                  log_dir / "DeniedSPI.txt")
+        self.bbsmenu_store = BbsMenuStore(log_dir)
         self.name_history = TextList.load(log_dir / "name.dat")
         self.mail_history = TextList.load(log_dir / "mail.dat")
         self.search_history = TextList.load(log_dir / "SearchHistory.txt")
@@ -398,9 +400,7 @@ class MainWindow(QMainWindow):
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
-        run_async(self,
-                  lambda: fetch(BBSMENU_URL, proxy=self.settings.proxy_url),
-                  self.on_bbsmenu)
+        self._fetch_bbsmenu()
         state_file = self.log_dir / "window_state.txt"
         if state_file.exists():
             from PySide6.QtCore import QByteArray
@@ -408,6 +408,7 @@ class MainWindow(QMainWindow):
                 state_file.read_text(encoding="ascii").encode()))
         if self.settings.restore_session:
             self._restore_session()
+        self._open_startup_favorites()
 
     # --- アクション・メニュー・ツールバー ---
     def _build_actions(self) -> None:
@@ -454,6 +455,8 @@ class MainWindow(QMainWindow):
             "toggle_address": lambda: self.address_toolbar.setVisible(
                 not self.address_toolbar.isVisible()),
             "search_dialog": self.open_search_dialog,
+            "find_next": lambda: self.find_in_thread(True),
+            "find_prev": lambda: self.find_in_thread(False),
             "reload": self.reload_thread,
             "write": lambda: self.open_write_dialog(False),
             "new_thread": lambda: self.open_write_dialog(True),
@@ -503,6 +506,16 @@ class MainWindow(QMainWindow):
         count = group.count()
         if count:
             group.setCurrentIndex((group.currentIndex() + step) % count)
+
+    def find_in_thread(self, forward: bool) -> None:
+        """F3/Shift+F3: 検索欄の語でスレッド内を次/前検索（Jane FAQ）。"""
+        query = self.search_edit.currentText().strip()
+        view = self.active_group.currentWidget()
+        if not query or view is None:
+            return
+        from PySide6.QtWebEngineCore import QWebEnginePage as _Page
+        flags = _Page.FindFlag(0) if forward else _Page.FindFlag.FindBackward
+        view.page().findText(query, flags)
 
     def focus_search(self) -> None:
         self.search_edit.setFocus()
@@ -863,24 +876,22 @@ class MainWindow(QMainWindow):
 
     # --- セッション・板一覧キャッシュ ---
     def _load_board_cache(self) -> None:
-        import json as _json
-        cache = self.log_dir / "boardlist.json"
-        if not cache.exists():
-            return
-        try:
-            data = _json.loads(cache.read_text(encoding="utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return
-        boards = [Board(name=d["name"], url=d["url"],
-                        category=d.get("category", "")) for d in data]
-        self._fill_board_tree(boards)
+        boards = self.bbsmenu_store.load_boards()
+        if boards:
+            self._fill_board_tree(boards)
 
-    def _save_board_cache(self, boards: list[Board]) -> None:
-        import json as _json
-        data = [{"name": b.name, "url": b.url, "category": b.category}
-                for b in boards]
-        (self.log_dir / "boardlist.json").write_text(
-            _json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    def _open_startup_favorites(self) -> None:
+        """お気に入りの「スタートアップ/」配下を起動時に開く（Jane FAQ）。"""
+        for fav in self.favorites.items:
+            if not fav.name.startswith("スタートアップ/"):
+                continue
+            if fav.kind == "board":
+                self.load_board(Board(name=fav.name.split("/", 1)[1],
+                                      url=fav.board_url))
+            else:
+                self.load_thread(Thread(
+                    board_url=fav.board_url, dat_name=fav.dat_name,
+                    title=fav.name.split("/", 1)[1]))
 
     def _restore_session(self) -> None:
         session = Session.load(self.log_dir / "session.dat")
@@ -907,15 +918,20 @@ class MainWindow(QMainWindow):
             state, encoding="ascii")
         super().closeEvent(event)
 
-    def _play_sound(self) -> None:
-        """Sound フォルダの wav を鳴らす（スレッド更新時）。"""
-        sound_dir = self.log_dir / "Sound"
-        wavs = sorted(sound_dir.glob("*.wav")) if sound_dir.is_dir() else []
-        if not wavs:
+    def _play_sound(self, name: str = "new") -> None:
+        """Sound/<name>.wav を鳴らす（Jane FAQ の命名規約）。
+
+        new/no/error/reply/mark: スレッド更新時
+        L_new/L_new2/L_no/L_error: スレッド一覧更新時
+        """
+        if not self.settings.sound_on_update:
+            return
+        wav = self.log_dir / "Sound" / f"{name}.wav"
+        if not wav.exists():
             return
         try:
             import winsound
-            winsound.PlaySound(str(wavs[0]),
+            winsound.PlaySound(str(wav),
                                winsound.SND_FILENAME | winsound.SND_ASYNC)
         except ImportError:
             pass  # Windows 以外では鳴らさない
@@ -1062,8 +1078,13 @@ class MainWindow(QMainWindow):
 
     def reload_bbsmenu(self) -> None:
         self.statusBar().showMessage("板一覧を取得中…")
+        self._fetch_bbsmenu()
+
+    def _fetch_bbsmenu(self) -> None:
+        ims = self.bbsmenu_store.last_modified()
         run_async(self,
-                  lambda: fetch(BBSMENU_URL, proxy=self.settings.proxy_url),
+                  lambda: fetch(BBSMENU_URL, if_modified_since=ims,
+                                proxy=self.settings.proxy_url),
                   self.on_bbsmenu)
 
     def show_about(self) -> None:
@@ -1117,15 +1138,20 @@ class MainWindow(QMainWindow):
         self.load_board(board)
 
     def on_bbsmenu(self, result) -> None:
+        if result.status == 304:
+            self.refresh_favorites_tree()
+            self.refresh_external_tree()
+            self.statusBar().showMessage("板一覧は最新です（304）")
+            return
         if result.status != 200:
             self.refresh_favorites_tree()
             self.refresh_external_tree()
             self.statusBar().showMessage(
                 f"板一覧の取得に失敗（{_fail_reason(result)}）。"
-                "キャッシュを表示しています")
+                "bbsmenu.dat を表示しています")
             return
         boards = parse_bbsmenu(result.body)
-        self._save_board_cache(boards)
+        self.bbsmenu_store.save(result.body, result.last_modified)
         self._fill_board_tree(boards)
         self.statusBar().showMessage(f"板 {len(boards)} 件")
 
@@ -1260,6 +1286,7 @@ class MainWindow(QMainWindow):
                    for e in entries]
         self.board_threads = threads
         self._fill_thread_table(threads)
+        self._play_sound("L_new")
         self.statusBar().showMessage(f"スレッド {len(entries)} 件")
 
     def _fill_thread_table(self, threads: list[Thread]) -> None:
@@ -1643,8 +1670,7 @@ class MainWindow(QMainWindow):
         self.recent_read.add(thread.board_url, thread.dat_name, thread.title)
         self.recent_read.save(self.log_dir / "RecentlyRead.dat")
         self._refresh_history_menu()
-        if new_from and self.settings.sound_on_update:
-            self._play_sound()
+        self._play_sound("new" if new_from else "no")
         self.setWindowTitle(f"{thread.title} — OpenJane-Py")
         unread_note = (f"（新着 {thread.res_count - prev_read}）"
                        if new_from else "")
