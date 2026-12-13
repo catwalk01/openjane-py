@@ -80,10 +80,15 @@ def parse_bbsmenu(raw: bytes) -> list[Board]:
             category = m.group(1).strip()
             continue
         m = _BBSMENU_LINK_RE.search(line)
-        if m:
+        if m and category:
             url = m.group(1)
             if not url.endswith("/"):
                 url += "/"
+            # 板URLは https://host/boardkey/ 形式のみ（案内リンク等を除く）
+            path = url.split("://", 1)[-1].split("/", 1)[-1]
+            if path.count("/") != 1 or not path.strip("/") \
+                    or "?" in path or "#" in path:
+                continue
             boards.append(Board(name=m.group(2).strip(), url=url,
                                 category=category))
     return boards
