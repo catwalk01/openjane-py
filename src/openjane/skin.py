@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 
 from .model import Res, Thread
@@ -82,7 +83,7 @@ class Skin:
         return "".join(parts)
 
     def _render_res(self, tmpl: str, res: Res, body_html: str) -> str:
-        name = html.escape(res.name)
+        name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         mail = html.escape(res.mail)
         if res.mail and not res.is_sage:
             mailname = f'<a href="mailto:{mail}"><b>{name}</b></a>'
