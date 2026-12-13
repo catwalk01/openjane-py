@@ -47,7 +47,7 @@ from .net import fetch, merge_diff
 from .ng import NGFilter
 from .post import Poster, PostResult, PostStatus
 from .readstate import ReadState
-from .render import body_to_html
+from .render import body_to_html, image_urls
 from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
@@ -1826,9 +1826,36 @@ class MainWindow(QMainWindow):
                 "</head>",
                 f"<style>body{{font-size:{self.settings.font_size}px}}"
                 "</style></head>", 1)
-        self._step_log(f"setHtml len={len(html)}")
         view.setHtml(html)
-        self._step_log("setHtml ok")
+        if self.settings.embed_images:
+            self._load_inline_thumbnails(view, thread)
+
+    def _load_inline_thumbnails(self, view, thread: Thread) -> None:
+        """画像サムネイルを非同期取得してインライン表示する。"""
+        urls: list[str] = []
+        for res in thread.res_list:
+            for url in image_urls(res.body):
+                if url not in urls:
+                    urls.append(url)
+        for url in urls[:30]:
+            run_async(
+                self,
+                lambda u=url: fetch(u, proxy=self.settings.proxy_url),
+                lambda r, u=url: self._on_thumbnail(view, u, r))
+
+    def _on_thumbnail(self, view, url: str, result) -> None:
+        if result.status != 200:
+            return
+        pixmap = self.decode_image(url, result.body)
+        if pixmap is None:
+            return
+        if pixmap.width() > 320:
+            pixmap = pixmap.scaledToWidth(
+                320, Qt.TransformationMode.SmoothTransformation)
+        from PySide6.QtGui import QTextDocument
+        view.document().addResource(
+            QTextDocument.ResourceType.ImageResource, QUrl(url), pixmap)
+        view.document().markContentsDirty(0, view.document().characterCount())
 
     # --- 過去ログ検索 ---
     def do_search(self) -> None:
