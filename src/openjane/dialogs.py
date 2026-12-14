@@ -217,6 +217,16 @@ class ThreadView(QTextBrowser):
         self.on_image = lambda url: None
         self.on_url_exec = lambda url: False
         self.on_res_key = lambda payload: None
+        self.on_font_size = lambda delta: None
+
+    def wheelEvent(self, event) -> None:
+        # Ctrl+ホイールでスレ欄の文字サイズ変更
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = 1 if event.angleDelta().y() > 0 else -1
+            self.on_font_size(delta)
+            event.accept()
+            return
+        super().wheelEvent(event)
         self.on_context_menu = lambda pos: None
         self.on_gesture = lambda seq: None
         self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
@@ -569,9 +579,25 @@ class SettingsDialog(QDialog):
         self.font_size = QSpinBox(self)
         self.font_size.setRange(10, 28)
         self.font_size.setValue(settings.font_size)
+        self.font_size_board = QSpinBox(self)
+        self.font_size_board.setRange(8, 32)
+        self.font_size_board.setValue(settings.font_size_board)
+        self.font_size_list = QSpinBox(self)
+        self.font_size_list.setRange(8, 32)
+        self.font_size_list.setValue(settings.font_size_list)
+        self.font_size_board_tab = QSpinBox(self)
+        self.font_size_board_tab.setRange(8, 32)
+        self.font_size_board_tab.setValue(settings.font_size_board_tab)
+        self.font_size_thread_tab = QSpinBox(self)
+        self.font_size_thread_tab.setRange(8, 32)
+        self.font_size_thread_tab.setValue(settings.font_size_thread_tab)
         self.skin_name = QLineEdit(settings.skin_name, self)
         add_page("外観", "表示", form_page([
-            ("レス表示フォントサイズ", self.font_size),
+            ("スレ欄フォントサイズ", self.font_size),
+            ("板一覧フォントサイズ", self.font_size_board),
+            ("スレ一覧フォントサイズ", self.font_size_list),
+            ("板タブフォントサイズ", self.font_size_board_tab),
+            ("スレタブフォントサイズ", self.font_size_thread_tab),
             ("スキン名", self.skin_name)]))
 
         # [ビューア] キャッシュ
@@ -624,6 +650,10 @@ class SettingsDialog(QDialog):
             col for col, check in self.column_checks.items()
             if not check.isChecked()]
         settings.font_size = self.font_size.value()
+        settings.font_size_board = self.font_size_board.value()
+        settings.font_size_list = self.font_size_list.value()
+        settings.font_size_board_tab = self.font_size_board_tab.value()
+        settings.font_size_thread_tab = self.font_size_thread_tab.value()
         settings.skin_name = self.skin_name.text().strip() or "default"
         settings.image_cache = self.cache_check.isChecked()
 
