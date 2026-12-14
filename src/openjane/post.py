@@ -5,7 +5,7 @@
   submit=書き込む & FROM & mail & MESSAGE & bbs & key & time
 - スレ立て: submit=新規スレッド作成 & subject（key なし）
 - 確認画面（2ch_X:check / 「書き込み確認」）が返ったら、隠しフィールド
-  （code 等）をそのまま /test/subbbs.cgi へ再POSTする
+  （code 等）をそのまま /test/bbs.cgi へ再POSTする
   （submit=全責任を負うことを承諾して書き込む）
 - 成功判定: 「書きこみました」「書き込みました」/ 2ch_X:true|false / 302
 - 文字コードは Shift_JIS で URL エンコード、Cookie は保持して送り返す
@@ -201,7 +201,7 @@ class Poster:
                 name: str, mail: str, message: str,
                 dat_name: str | None = None,
                 subject: str | None = None) -> PostResult:
-        """確認画面の隠しフィールドを引き継いで subbbs.cgi へ再POST。"""
+        """確認画面の隠しフィールドを引き継いで bbs.cgi へ再POST。"""
         origin, board, _ = self._host_and_board(board_url)
         merged = dict(fields)
         merged.setdefault("bbs", board)
@@ -214,7 +214,8 @@ class Poster:
         merged.setdefault("time", str(int(time.time())))
         merged["submit"] = "全責任を負うことを承諾して書き込む"
         body = "&".join(f"{k}={_enc(v)}" for k, v in merged.items())
-        return self._post(f"{origin}/test/subbbs.cgi", body, board_url)
+        # 確認画面の再POST先は同じ bbs.cgi（subbbs.cgi は現行仕様にない）
+        return self._post(f"{origin}/test/bbs.cgi", body, board_url)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
