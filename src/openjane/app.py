@@ -959,6 +959,12 @@ class MainWindow(ContextMenuMixin, QMainWindow):
                 lambda _c=False, m=mode: self.set_res_view_mode(m))
             res_mode_menu.addAction(act)
             self.res_mode_actions[mode] = act
+        self.popular_action = QAction("人気レスのみ抽出", self)
+        self.popular_action.setCheckable(True)
+        self.popular_action.triggered.connect(self.toggle_popular)
+        view_menu.addAction(self.popular_action)
+        view_menu.addAction("人気レス閾値の設定…",
+                            self.set_popular_threshold)
         view_menu.addAction(self.list_search_bar.toggleViewAction())
         find_act = QAction("スレ内検索バー (Ctrl+F)", self)
         find_act.triggered.connect(self.toggle_find_bar)
@@ -2195,6 +2201,26 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         if self.current_thread is not None:
             self.render_thread_tab(self.current_thread)
 
+    def toggle_popular(self, checked: bool) -> None:
+        self.popular_only = checked
+        if self.current_thread is not None:
+            self.render_thread_tab(self.current_thread)
+        self.statusBar().showMessage(
+            f"人気レス抽出: {self.settings.popular_threshold}アンカー以上"
+            if checked else "人気レス抽出: OFF")
+
+    def set_popular_threshold(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        value, ok = QInputDialog.getInt(
+            self, "人気レス閾値", "アンカー数の閾値",
+            self.settings.popular_threshold, 1, 100)
+        if ok:
+            self.settings.popular_threshold = value
+            self.settings.save(self.log_dir / "config.json")
+            if getattr(self, "popular_only", False) \
+                    and self.current_thread is not None:
+                self.render_thread_tab(self.current_thread)
+
     def set_res_view_mode(self, mode: str) -> None:
         self.settings.res_view_mode = mode
         self.settings.save(self.log_dir / "config.json")
@@ -2216,6 +2242,12 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         self._step_log(f"render start res={len(thread.res_list)}")
         view = self.open_tab(thread)
         visible = self.ng_filter.apply(thread.res_list)
+        if getattr(self, "popular_only", False):
+            from .tree import anchor_counts
+            counts = anchor_counts(thread.res_list)
+            threshold = self.settings.popular_threshold
+            visible = [r for r in visible
+                       if counts.get(r.number, 0) >= threshold]
         body_html = {}
         for r in visible:
             body = self.replacer.apply(r.body)  # ReplaceStr.txt
