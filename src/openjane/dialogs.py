@@ -138,6 +138,8 @@ class ThreadView(QTextBrowser):
         self.on_url_exec = lambda url: False
         self.on_res_key = lambda payload: None
         self.on_context_menu = lambda pos: None
+        self.on_gesture = lambda seq: None
+        self._gesture_points: list = []
         self.on_hover = lambda url: None
         self._digit_buffer = ""
         self.anchorClicked.connect(self._on_anchor)
@@ -164,7 +166,27 @@ class ThreadView(QTextBrowser):
             if not self.on_url_exec(text):
                 QDesktopServices.openUrl(url)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.RightButton:
+            self._gesture_points = [event.pos()]
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.RightButton \
+                and len(self._gesture_points) > 1:
+            from .keyconf import gesture_sequence
+            points = [(p.x(), p.y()) for p in self._gesture_points]
+            self._gesture_points = []
+            seq = gesture_sequence(points)
+            if seq:
+                self.on_gesture(seq)
+                return
+        self._gesture_points = []
+        super().mouseReleaseEvent(event)
+
     def mouseMoveEvent(self, event) -> None:
+        if self._gesture_points:
+            self._gesture_points.append(event.pos())
         anchor = self.anchorAt(event.pos())
         self.on_hover(QUrl(anchor) if anchor else QUrl(""))
         super().mouseMoveEvent(event)
