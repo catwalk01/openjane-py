@@ -769,12 +769,12 @@ class WriteDialog(QDialog):
         mail_layout.addWidget(self.mail_edit)
         mail_layout.addWidget(self.sage_check)
         form.addRow("メール", mail_row)
-        # BE（チェックで有効/無効、BEIDlist.txtで複数アカウント切替）
-        from .be import BEAccount, load_be_list
+        # BE（チェックで有効/無効、実行ファイルと同じフォルダのBEIDList.txtで複数アカウント切替）
+        from .be import BEAccount, find_be_list, load_be_list
         self.be_accounts = []
-        if window is not None:
-            self.be_accounts = load_be_list(
-                window.log_dir / "BEIDlist.txt")
+        be_path = find_be_list(window.log_dir if window else None)
+        if be_path is not None:
+            self.be_accounts = load_be_list(be_path)
         if settings.be_mail and all(
                 a.mail != settings.be_mail for a in self.be_accounts):
             self.be_accounts.insert(
@@ -898,10 +898,12 @@ class WriteDialog(QDialog):
                 # 前のアカウントで書き込まれるので先に消す
                 clear_be_cookies(self.poster.jar)
                 self.poster.save_cookies()
-                if not be_login(self.poster.opener, be_account):
+                if not be_login(self.poster.opener, be_account,
+                                jar=self.poster.jar):
                     return PostResult(
                         PostStatus.ERROR,
                         "BEログインに失敗しました（書き込みはしていません）")
+                self.poster.save_cookies()
                 return inner_job()
         else:
             def job(inner_job=inner_job):
