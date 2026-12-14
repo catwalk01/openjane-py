@@ -218,6 +218,13 @@ class ThreadView(QTextBrowser):
         self.on_url_exec = lambda url: False
         self.on_res_key = lambda payload: None
         self.on_font_size = lambda delta: None
+        self.on_context_menu = lambda pos: None
+        self.on_gesture = lambda seq: None
+        self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
+        self._gesture_points: list = []
+        self.on_hover = lambda url: None
+        self._digit_buffer = ""
+        self.anchorClicked.connect(self._on_anchor)
 
     def wheelEvent(self, event) -> None:
         # Ctrl+ホイールでスレ欄の文字サイズ変更
@@ -227,13 +234,6 @@ class ThreadView(QTextBrowser):
             event.accept()
             return
         super().wheelEvent(event)
-        self.on_context_menu = lambda pos: None
-        self.on_gesture = lambda seq: None
-        self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
-        self._gesture_points: list = []
-        self.on_hover = lambda url: None
-        self._digit_buffer = ""
-        self.anchorClicked.connect(self._on_anchor)
 
     def contextMenuEvent(self, event):  # noqa: N802
         self.on_context_menu(event.pos())
@@ -577,7 +577,7 @@ class SettingsDialog(QDialog):
 
         # [外観] 表示
         self.font_size = QSpinBox(self)
-        self.font_size.setRange(10, 28)
+        self.font_size.setRange(8, 40)
         self.font_size.setValue(settings.font_size)
         self.font_size_board = QSpinBox(self)
         self.font_size_board.setRange(8, 32)
