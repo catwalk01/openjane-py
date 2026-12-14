@@ -68,8 +68,11 @@ class SearchDialog(QDialog):
         self.window = window
         self.setWindowTitle("ログ検索（datフォルダ内）")
         self.resize(860, 560)
-        self.query_edit = QLineEdit(self)
-        self.query_edit.setPlaceholderText(
+        self.query_edit = QComboBox(self)
+        self.query_edit.setEditable(True)
+        self.query_edit.addItems(window.search_history.items)
+        self.query_edit.setCurrentText("")
+        self.query_edit.lineEdit().setPlaceholderText(
             "検索語（空白=AND、|=OR、!=NOT、title:〜、正規表現も可）")
         self.scope_combo = QComboBox(self)
         self.scope_combo.addItems(["本文＋タイトル", "本文のみ", "タイトルのみ"])
@@ -111,7 +114,7 @@ class SearchDialog(QDialog):
         self._timer.setSingleShot(True)
         self._timer.setInterval(120)
         self._timer.timeout.connect(self._run_search)
-        self.query_edit.textChanged.connect(lambda _t: self._timer.start())
+        self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
         self.regex_check.toggled.connect(lambda _c: self._timer.start())
         self.scope_combo.currentIndexChanged.connect(
             lambda _i: self._timer.start())
@@ -145,7 +148,7 @@ class SearchDialog(QDialog):
         return start, end
 
     def _run_search(self) -> None:
-        query = self.query_edit.text().strip()
+        query = self.query_edit.currentText().strip()
         if not query:
             self.results.clear()
             self.count_label.setText("")
@@ -162,13 +165,30 @@ class SearchDialog(QDialog):
             self.count_label.setText(f"検索エラー: {exc}")
             return
         self.results.clear()
+        import html as _html
+        import re as _re
+        terms = [t for t in _re.split(r"[\s|]+", query) if t]
         for hit in hits:
-            item = QListWidgetItem(
-                f"[{hit.board}] {hit.title} >>{hit.res_number} "
-                f"{hit.name}: {hit.snippet}")
+            snippet = " ".join(hit.snippet.split())
+            text = (f"[{hit.board}] {hit.title} >>{hit.res_number} "
+                    f"{hit.name}: {snippet}")
+            item = QListWidgetItem(text)
             item.setData(0x0100, hit)
             self.results.addItem(item)
+            label = QLabel(_html.escape(text), self.results)
+            label.setWordWrap(True)
+            for term in terms:
+                label.setText(_re.sub(
+                    _re.escape(_html.escape(term)),
+                    lambda m: f"<b style='background:#ffe58a'>{m.group(0)}</b>",
+                    label.text(), flags=_re.IGNORECASE))
+            self.results.setItemWidget(item, label)
+            item.setSizeHint(label.sizeHint())
         self.count_label.setText(f"{len(hits)} 件")
+        if hits:
+            self.window.search_history.add(query)
+            self.window.search_history.save(
+                self.window.log_dir / "SearchHistory.txt")
 
     def _open_hit(self, item) -> None:
         self.window.on_hit_chosen(item)
