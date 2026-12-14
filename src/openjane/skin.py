@@ -65,6 +65,9 @@ class Skin:
         parts: list[str] = []
         header = self.header.replace("<THREADNAME/>",
                                      html.escape(thread.title))
+        header = header.replace("<THREADURL/>", thread.thread_url)
+        header = header.replace("<GETRESCOUNT/>",
+                                str(len(thread.res_list)))
         header = header.replace("<SKINPATH/>", str(self.folder))
         if self.css and "</head>" in header:
             header = header.replace(
@@ -103,5 +106,45 @@ class Skin:
         out = out.replace("<MAIL/>", mail)
         out = out.replace("<DATE/>", html.escape(res.date_id))
         out = out.replace("<SKINPATH/>", str(self.folder))
+        out = out.replace(
+            "<MESSAGENOBR/>",
+            re.sub(r"<br\s*/?>", " ", body_html, flags=re.I))
         out = out.replace("<MESSAGE/>", body_html)
         return out
+
+
+def load_custom_skins(folder: str | Path) -> dict[str, "Skin"]:
+    """CustomSkin.ini（板別スキン）を読み込む。
+
+    [スキンの名前]
+    Header=... / Res=... / NewRes=... / PopupRes=... /
+    NewMark=... / BookMark=...（各1行、無い項目は既定スキン）
+    """
+    import configparser
+    folder = Path(folder)
+    ini = folder / "CustomSkin.ini"
+    if not ini.exists():
+        return {}
+    parser = configparser.ConfigParser(interpolation=None)
+    raw = ini.read_bytes()
+    for enc in ("utf-8", "cp932"):
+        try:
+            parser.read_string(raw.decode(enc))
+            break
+        except (UnicodeDecodeError, configparser.Error):
+            continue
+    skins: dict[str, Skin] = {}
+    base = Skin(folder)
+    for section in parser.sections():
+        skin = Skin(folder)
+        skin.header = parser.get(section, "Header", fallback=base.header)
+        skin.res = parser.get(section, "Res", fallback=base.res)
+        skin.new_res = parser.get(section, "NewRes", fallback=base.new_res)
+        skin.popup_res = parser.get(section, "PopupRes",
+                                    fallback=base.popup_res)
+        skin.new_mark = parser.get(section, "NewMark",
+                                   fallback=base.new_mark)
+        skin.bookmark = parser.get(section, "BookMark",
+                                   fallback=base.bookmark)
+        skins[section] = skin
+    return skins
