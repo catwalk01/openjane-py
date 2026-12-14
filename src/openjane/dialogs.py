@@ -970,3 +970,39 @@ class GestureDialog(QDialog):
             seq = self.table.item(row, 0).text()
             self.gestures.pop(seq, None)
             self._refresh()
+
+
+class DetachedThreadWindow(QMainWindow):
+    """分離したスレッドウィンドウ。閉じると元のタブに戻る。"""
+
+    def __init__(self, main, view, title: str):
+        super().__init__(None)  # 独立ウィンドウ（別モニタへ移動可能）
+        self.main_window = main
+        self.view = view
+        self.title = title
+        self.setWindowTitle(title)
+        self.resize(900, 700)
+        self.setCentralWidget(view)
+        view.show()
+        menu = self.menuBar().addMenu("ウィンドウ(&W)")
+        menu.addAction("タブに戻す(&T)", self.reattach)
+        menu.addAction("新着チェック(&N)",
+                       lambda: main.check_new_only())
+        menu.addAction("閉じる(&C)", self.close)
+
+    def reattach(self) -> None:
+        """タブに戻す（閉じずに戻す）。"""
+        if self in self.main_window.detached_windows:
+            self.main_window.detached_windows.remove(self)
+        self.main_window.reattach_view(self.view, self.title)
+        self.view = None
+        self.close()
+
+    def closeEvent(self, event) -> None:
+        if self.view is not None:
+            if self in self.main_window.detached_windows:
+                self.main_window.detached_windows.remove(self)
+            self.main_window.reattach_view(self.view, self.title)
+        super().closeEvent(event)
+
+
