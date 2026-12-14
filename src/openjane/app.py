@@ -270,6 +270,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         self.fav_tree.setHeaderHidden(True)
         self.fav_tree.itemClicked.connect(self.on_board_chosen)
         left_tabs = QTabWidget(self)
+        self.left_tabs = left_tabs
         left_tabs.addTab(self.board_tree, "板一覧")
         left_tabs.addTab(self.fav_tree, "お気に入り")
 
@@ -481,8 +482,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         if self.list_dock.height() < 200:
             self.resizeDocks([self.list_dock], [420],
                              Qt.Orientation.Vertical)
-        if self.settings.restore_session:
-            self.apply_font_sizes()
+        self.apply_font_sizes()
         self._restore_session()
         self._open_startup_favorites()
 
@@ -779,6 +779,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         group_b.currentChanged.connect(
             lambda _i: self._activate_group(group_b))
         self.thread_tabs_b = group_b
+        self.apply_font_sizes()
         self.thread_splitter.setOrientation(orientation)
         self.thread_splitter.addWidget(group_b)
         self.move_tab_other()
@@ -991,10 +992,24 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         set_font(self.board_tree, s.font_size_board)
         set_font(self.fav_tree, s.font_size_board)
         set_font(self.thread_table, s.font_size_list)
+        set_font(self.thread_table.horizontalHeader(), s.font_size_list)
+        # QTabWidget への setFont はタブバーへ伝わらないことがあるため
+        # タブバー自体にも設定する
         set_font(self.board_tabs, s.font_size_board_tab)
+        set_font(self.board_tabs.tabBar(), s.font_size_board_tab)
+        # 板タブはタブバーだけの高さに固定しているので、
+        # 文字を大きくしたら高さも追随させる（見切れ防止）
+        self.board_tabs.setMaximumHeight(
+            max(40, s.font_size_board_tab + 20))
+        if getattr(self, "left_tabs", None) is not None:
+            set_font(self.left_tabs, s.font_size_board_tab)
+            set_font(self.left_tabs.tabBar(), s.font_size_board_tab)
         set_font(self.thread_tabs, s.font_size_thread_tab)
+        set_font(self.thread_tabs.tabBar(), s.font_size_thread_tab)
         if self.thread_tabs_b is not None:
             set_font(self.thread_tabs_b, s.font_size_thread_tab)
+            set_font(self.thread_tabs_b.tabBar(),
+                     s.font_size_thread_tab)
 
     def change_thread_font(self, delta: int) -> None:
         self.settings.font_size = max(
@@ -1010,6 +1025,13 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         from .theme import THEMES
         self.settings.theme = theme if theme in THEMES else "light"
         QApplication.instance().setStyleSheet(THEMES[self.settings.theme])
+        # 既定サイズは QSS の * ではなくアプリフォントで与える。
+        # QSS で font-size を指定すると各ウィジェットの setFont
+        # （文字サイズ設定）が上書きされて効かなくなるため
+        from PySide6.QtGui import QFont
+        app_font = QFont(QApplication.instance().font())
+        app_font.setPixelSize(13)
+        QApplication.instance().setFont(app_font)
 
     def _refresh_history_menu(self) -> None:
         self.history_menu.clear()
