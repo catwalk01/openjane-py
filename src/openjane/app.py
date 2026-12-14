@@ -38,7 +38,8 @@ from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
 from .external import ExternalBoards
 from .favorites import Favorite, Favorites
 from .keyconf import KeyConf, load_gestures
-from .dialogs import (ExternalBoardDialog, ImageViewerDialog,
+from .dialogs import (ExternalBoardDialog, GestureDialog,
+                      ImageViewerDialog,
                       NGDialog, NGManagerDialog, SearchDialog,
                       SettingsDialog, ThreadView, WriteDialog)
 from .loglayout import BoardLog, board_folder
@@ -333,6 +334,7 @@ class MainWindow(QMainWindow):
             lambda _i: self._activate_group(self.thread_tabs))
         self._setup_context_menus()
         self.statusBar().installEventFilter(self)
+        self.setAcceptDrops(True)
         self.statusBar().setToolTip("クリックで書き込み")
         self.auto_reload_timer = QTimer(self)
         self.auto_reload_timer.timeout.connect(self.check_new_only)
@@ -829,6 +831,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction(dark_act)
 
         tool_menu = menu_bar.addMenu("ツール(&O)")
+        tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
         for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
             tool_menu.addAction(a[name])
         if self.commands.commands:
@@ -1539,6 +1542,7 @@ class MainWindow(QMainWindow):
         view.on_context_menu = lambda pos: self.thread_view_menu(
             view, thread, pos)
         view.on_gesture = self.on_gesture
+        view.on_external = self.open_external
         self.tabs[key] = (thread, view)
         index = self.active_group.addTab(
             view, thread.title[:24] or "スレッド")
@@ -1644,7 +1648,9 @@ class MainWindow(QMainWindow):
             return
         dialog = ImageViewerDialog(
             self, url,
-            cache_dir=(self.log_dir / "VwCache")
+            cache_dir=(Path(self.settings.image_cache_path)
+                       if self.settings.image_cache_path
+                       else self.log_dir / "VwCache")
             if self.settings.image_cache else None,
             proxy=self.settings.proxy_url,
             decode=lambda body: self.decode_image(url, body))
@@ -1737,7 +1743,7 @@ class MainWindow(QMainWindow):
                        lambda: (self.load_board(board), self.open_write_dialog(True)))
         menu.addSeparator()
         menu.addAction("ブラウザで開く(&Z)",
-                       lambda: QDesktopServices.openUrl(QUrl(board.url)))
+                       lambda: self.open_external(board.url))
         menu.addAction("看板を表示(&V)", lambda: (self.load_board(board), self.show_board_info()))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("板名をコピー",
@@ -1795,12 +1801,12 @@ class MainWindow(QMainWindow):
             menu.addAction("新着チェック(&N)",
                            lambda: self.load_thread(thread))
             menu.addAction("全タブの新着チェック(&X)", self.check_all_tabs_new)
+            self._auto_reload_submenu(menu)
             menu.addAction("レス(&R)...",
                            lambda: self.open_write_dialog(False))
             menu.addSeparator()
             menu.addAction("ブラウザで開く(&Z)", lambda:
-                           QDesktopServices.openUrl(
-                               QUrl(self._thread_url(thread))))
+                           self.open_external(self._thread_url(thread)))
             copy_menu = menu.addMenu("コピー(&L)")
             copy_menu.addAction("スレタイをコピー",
                                 lambda: self._copy_text(thread.title))
@@ -1876,8 +1882,7 @@ class MainWindow(QMainWindow):
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
         menu.addAction("ブラウザで開く(&Z)", lambda:
-                       QDesktopServices.openUrl(
-                           QUrl(self._thread_url(thread))))
+                       self.open_external(self._thread_url(thread)))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("スレタイをコピー",
                             lambda: self._copy_text(thread.title))
@@ -1904,12 +1909,12 @@ class MainWindow(QMainWindow):
         menu.addAction("レス(&R)...", lambda: self.open_write_dialog(False))
         menu.addAction("新着チェック(&N)", lambda: self.load_thread(thread))
         menu.addAction("更新だけチェック(&U)", self.check_new_only)
+        self._auto_reload_submenu(menu)
         menu.addSeparator()
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
         menu.addAction("ブラウザで開く(&Z)", lambda:
-                       QDesktopServices.openUrl(
-                           QUrl(self._thread_url(thread))))
+                       self.open_external(self._thread_url(thread)))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("スレタイをコピー",
                             lambda: self._copy_text(thread.title))
@@ -1936,6 +1941,7 @@ class MainWindow(QMainWindow):
         view.on_context_menu = lambda pos: self.thread_view_menu(
             view, dup, pos)
         view.on_gesture = self.on_gesture
+        view.on_external = self.open_external
         key = (dup.board_url, dup.dat_name, id(view))
         self.tabs[key] = (dup, view)
         index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
@@ -2031,8 +2037,87 @@ class MainWindow(QMainWindow):
 
         run_async(self, job, done)
 
+    def open_external(self, url: str) -> None:
+        """外部ブラウザで開く（設定パス優先、失敗時は既定ブラウザ）。"""
+        browser = self.settings.external_browser.strip()
+        if browser:
+            import subprocess
+            try:
+                subprocess.Popen([browser, url])
+                return
+            except OSError as e:
+                self.statusBar().showMessage(
+                    f"外部ブラウザを起動できません: {e}")
+        if not QDesktopServices.openUrl(QUrl(url)):
+            import webbrowser
+            webbrowser.open(url)
+
+    def _auto_reload_submenu(self, menu) -> None:
+        sub = menu.addMenu("オートリロード")
+        action = sub.addAction("有効にする", self.toggle_auto_reload)
+        action.setCheckable(True)
+        action.setChecked(self.settings.auto_reload)
+        sub.addSeparator()
+        for seconds in (10, 15, 30, 60, 120):
+            item = sub.addAction(
+                f"{seconds}秒",
+                lambda s=seconds: self.set_auto_reload_interval(s))
+            item.setCheckable(True)
+            item.setChecked(
+                self.settings.auto_reload_interval == seconds)
+
+    def edit_gestures(self) -> None:
+        dialog = GestureDialog(self, self.gestures)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.gestures = dialog.gestures
+            from .keyconf import save_gestures
+            save_gestures(self.log_dir / "mouse.dat", self.gestures)
+            self.statusBar().showMessage("マウスジェスチャを保存しました")
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls() or event.mimeData().hasText():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        mime = event.mimeData()
+        text = ""
+        if mime.hasUrls() and mime.urls():
+            text = mime.urls()[0].toString()
+        elif mime.hasText():
+            text = mime.text().strip()
+        if not text:
+            return
+        event.acceptProposedAction()
+        self.handle_dropped_text(text)
+
+    def handle_dropped_text(self, text: str) -> None:
+        """ドロップされたURL/テキストを開く。"""
+        import re as _re
+        m = _re.search(r"https?://\S+", text)
+        url = m.group(0) if m else ""
+        thread_m = _re.match(
+            r"https://([^/]+)/test/read\.cgi/([^/]+)/(\d+)", url)
+        if thread_m:
+            host, board_key, key = thread_m.groups()
+            board_url = f"https://{host}/{board_key}/"
+            self.load_thread(Thread(board_url=board_url, dat_name=key,
+                                    title=""))
+            return
+        board_m = _re.match(r"https://([^/]+)/([^/]+)/?$", url)
+        if board_m and "5ch.io" in url:
+            self.load_board(Board(name=board_m.group(2), url=url.rstrip("/")
+                                  + "/"))
+            return
+        if url:
+            self.open_external(url)
+            return
+        # テキストはログ検索へ
+        self.open_search_dialog(text)
+
     def toggle_auto_reload(self) -> None:
         self.settings.auto_reload = not self.settings.auto_reload
+        if hasattr(self, "auto_reload_action"):
+            self.auto_reload_action.setChecked(self.settings.auto_reload)
         self.settings.save(self.log_dir / "config.json")
         if self.settings.auto_reload:
             self.auto_reload_timer.start(
@@ -2304,6 +2389,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="スキンフォルダ")
     args = parser.parse_args(argv)
     log_dir = Path(args.log_dir) if args.log_dir else default_log_dir()
+    if not args.log_dir:
+        # 設定で指定されたログフォルダ（config.json は既定ログ側にある）
+        try:
+            configured = Settings.load(
+                log_dir / "config.json").log_dir_path.strip()
+            if configured:
+                log_dir = Path(configured)
+        except Exception:  # noqa: BLE001
+            pass
     install_crash_log(log_dir)
     app = QApplication(sys.argv)
     window = MainWindow(log_dir, Path(args.skin))
