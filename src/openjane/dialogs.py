@@ -1164,7 +1164,20 @@ class DetachedThreadWindow(QMainWindow):
         menu.addAction("タブに戻す(&T)", self.reattach)
         menu.addAction("新着チェック(&N)",
                        lambda: main.check_new_only())
+        self._on_top = menu.addAction("最前面に固定")
+        self._on_top.setCheckable(True)
+        self._on_top.triggered.connect(self._toggle_on_top)
         menu.addAction("閉じる(&C)", self.close)
+
+    def _toggle_on_top(self, checked: bool) -> None:
+        flags = self.windowFlags()
+        if checked:
+            self.setWindowFlags(
+                flags | Qt.WindowType.WindowStaysOnTopHint)
+        else:
+            self.setWindowFlags(
+                flags & ~Qt.WindowType.WindowStaysOnTopHint)
+        self.show()
 
     def reattach(self) -> None:
         """タブに戻す（閉じずに戻す）。"""
