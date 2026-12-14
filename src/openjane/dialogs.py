@@ -988,24 +988,38 @@ class GestureCanvas(QWidget):
         super().__init__(parent)
         self.setMinimumSize(260, 200)
         self.points: list[tuple[int, int]] = []
+        self._drawing = False
         self.on_sequence = lambda seq: None
 
     def mousePressEvent(self, event) -> None:
+        self._drawing = True
         self.points = [(int(event.position().x()),
                         int(event.position().y()))]
         self.update()
 
     def mouseMoveEvent(self, event) -> None:
-        if self.points:
+        # ボタンを離した後のホバーで軌跡が伸びないようにする
+        if self._drawing and event.buttons():
             self.points.append((int(event.position().x()),
                                 int(event.position().y())))
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:
+        if not self._drawing:
+            return
+        self._drawing = False
+        self.points.append((int(event.position().x()),
+                            int(event.position().y())))
+        self.update()
         from .keyconf import gesture_sequence
         seq = gesture_sequence(self.points, threshold=16)
         if seq:
             self.on_sequence(seq)
+
+    def clear(self) -> None:
+        self.points = []
+        self._drawing = False
+        self.update()
 
     def paintEvent(self, event) -> None:
         from PySide6.QtGui import QColor, QPainter, QPen
@@ -1031,10 +1045,19 @@ class GestureDialog(QDialog):
         self.setWindowTitle("マウスジェスチャ編集")
         self.resize(640, 460)
         self.gestures = dict(gestures)
-        from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+        self._current_seq = ""
+        from PySide6.QtWidgets import (QAbstractItemView, QTableWidget,
+                                       QTableWidgetItem)
         self.table = QTableWidget(0, 2, self)
         self.table.setHorizontalHeaderLabels(["ジェスチャ", "アクション"])
         self.table.horizontalHeader().setStretchLastSection(True)
+        # セル直接編集は保存に反映されないので読み取り専用・行選択にする
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection)
         self.table.itemClicked.connect(self._on_row)
         self._refresh()
         self.canvas = GestureCanvas(self)
@@ -1044,8 +1067,9 @@ class GestureDialog(QDialog):
         from .keyconf import DEFAULT_ACTIONS
         for name, (_key, caption) in DEFAULT_ACTIONS.items():
             self.action_combo.addItem(f"{caption} ({name})", name)
-        add_button = QPushButton("このジェスチャに割り当て", self)
-        add_button.clicked.connect(self._add)
+        self.add_button = QPushButton("このジェスチャに割り当て", self)
+        self.add_button.setEnabled(False)  # 描く/選ぶまでは押せない
+        self.add_button.clicked.connect(self._add)
         del_button = QPushButton("選択を削除", self)
         del_button.clicked.connect(self._delete)
         buttons = QDialogButtonBox(
@@ -1059,17 +1083,19 @@ class GestureDialog(QDialog):
         right.addWidget(self.canvas, 1)
         right.addWidget(self.seq_label)
         right.addWidget(self.action_combo)
-        right.addWidget(add_button)
+        right.addWidget(self.add_button)
         right.addWidget(del_button)
-        layout = QHBoxLayout(self)
-        layout.addWidget(self.table, 1)
-        layout.addLayout(right, 1)
-        layout.addWidget(buttons)
-        self._current_seq = ""
+        body = QHBoxLayout()
+        body.addWidget(self.table, 1)
+        body.addLayout(right, 1)
+        layout = QVBoxLayout(self)
+        layout.addLayout(body, 1)
+        layout.addWidget(buttons)  # OK/キャンセルは下部に横並び
 
     def _on_drawn(self, seq: str) -> None:
         self._current_seq = seq
         self.seq_label.setText(f"ジェスチャ: {seq}")
+        self.add_button.setEnabled(bool(seq))
         existing = self.gestures.get(seq)
         if existing:
             idx = self.action_combo.findData(existing)
@@ -1078,6 +1104,7 @@ class GestureDialog(QDialog):
 
     def _on_row(self, item) -> None:
         seq = self.table.item(item.row(), 0).text()
+        self.canvas.clear()  # 前の軌跡と選択中のジェスチャを混同しない
         self._on_drawn(seq)
 
     def _refresh(self) -> None:
@@ -1097,12 +1124,21 @@ class GestureDialog(QDialog):
             self.gestures[self._current_seq] = \
                 self.action_combo.currentData()
             self._refresh()
+            # 割り当てた行を選択状態にして結果が見えるようにする
+            for row in range(self.table.rowCount()):
+                if self.table.item(row, 0).text() == self._current_seq:
+                    self.table.setCurrentCell(row, 0)
+                    break
 
     def _delete(self) -> None:
         row = self.table.currentRow()
-        if row >= 0:
+        if row >= 0 and self.table.item(row, 0) is not None:
             seq = self.table.item(row, 0).text()
             self.gestures.pop(seq, None)
+            if seq == self._current_seq:
+                self._current_seq = ""
+                self.seq_label.setText("ジェスチャ: （未入力）")
+                self.add_button.setEnabled(False)
             self._refresh()
 
 
