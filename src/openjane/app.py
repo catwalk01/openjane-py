@@ -335,6 +335,9 @@ class MainWindow(QMainWindow):
         self._setup_context_menus()
         self.statusBar().installEventFilter(self)
         self.setAcceptDrops(True)
+        from PySide6.QtGui import QKeySequence, QShortcut
+        QShortcut(QKeySequence("Ctrl+F"), self,
+                  activated=self.toggle_find_bar)
         self.statusBar().setToolTip("クリックで書き込み")
         self.auto_reload_timer = QTimer(self)
         self.auto_reload_timer.timeout.connect(self.check_new_only)
@@ -373,6 +376,28 @@ class MainWindow(QMainWindow):
         lower_layout.setSpacing(0)
         lower_layout.addWidget(self.search_results)
         lower_layout.addWidget(self.thread_splitter)
+        # スレ内検索バー（Ctrl+Fで開閉）
+        self.find_bar = QWidget(self)
+        find_layout = QHBoxLayout(self.find_bar)
+        find_layout.setContentsMargins(6, 4, 6, 4)
+        self.find_edit = QLineEdit(self.find_bar)
+        self.find_edit.setPlaceholderText(
+            "スレ内検索（Enter=次、Shift+Enter=前、Esc=閉じる）")
+        self.find_edit.returnPressed.connect(
+            lambda: self.find_in_thread(True))
+        self.find_edit.installEventFilter(self)
+        find_next_button = QPushButton("次へ", self.find_bar)
+        find_next_button.clicked.connect(lambda: self.find_in_thread(True))
+        find_prev_button = QPushButton("前へ", self.find_bar)
+        find_prev_button.clicked.connect(lambda: self.find_in_thread(False))
+        find_close_button = QPushButton("閉じる", self.find_bar)
+        find_close_button.clicked.connect(self.toggle_find_bar)
+        find_layout.addWidget(self.find_edit, 1)
+        find_layout.addWidget(find_prev_button)
+        find_layout.addWidget(find_next_button)
+        find_layout.addWidget(find_close_button)
+        self.find_bar.hide()
+        lower_layout.addWidget(self.find_bar)
         self.setCentralWidget(lower)
         # 板一覧・スレッド一覧はドック（ドラッグで分離して別モニタへ）
         self.board_dock = QDockWidget("板一覧", self)
@@ -545,9 +570,22 @@ class MainWindow(QMainWindow):
         if count:
             group.setCurrentIndex((group.currentIndex() + step) % count)
 
+    def toggle_find_bar(self) -> None:
+        if self.find_bar.isVisible():
+            self.find_bar.hide()
+            view = self.active_group.currentWidget()
+            if view is not None:
+                view.setFocus()
+        else:
+            self.find_bar.show()
+            self.find_edit.setFocus()
+            self.find_edit.selectAll()
+
     def find_in_thread(self, forward: bool) -> None:
         """F3/Shift+F3: 検索欄の語でスレッド内を次/前検索（Jane FAQ）。"""
-        query = self.search_edit.currentText().strip()
+        query = (self.find_edit.text().strip()
+                 if self.find_bar.isVisible()
+                 else self.search_edit.currentText().strip())
         view = self.active_group.currentWidget()
         if not query or view is None:
             return
@@ -1019,6 +1057,15 @@ class MainWindow(QMainWindow):
     # --- 固定キー・マウスジェスチャ ---
     def eventFilter(self, obj, event) -> bool:
         from PySide6.QtCore import QEvent
+        if obj is getattr(self, "find_edit", None) \
+                and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.toggle_find_bar()
+                return True
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                    and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.find_in_thread(False)
+                return True
         if obj is self.statusBar() \
                 and event.type() == QEvent.Type.MouseButtonRelease:
             self.open_write_dialog(False)
