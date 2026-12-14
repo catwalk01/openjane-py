@@ -769,6 +769,27 @@ class WriteDialog(QDialog):
         mail_layout.addWidget(self.mail_edit)
         mail_layout.addWidget(self.sage_check)
         form.addRow("メール", mail_row)
+        # BE（チェックで有効/無効、BEIDlist.txtで複数アカウント切替）
+        from .be import BEAccount, load_be_list
+        self.be_accounts = []
+        if window is not None:
+            self.be_accounts = load_be_list(
+                window.log_dir / "BEIDlist.txt")
+        if settings.be_mail:
+            self.be_accounts.insert(
+                0, BEAccount(settings.be_mail, settings.be_password))
+        self.be_check = QCheckBox("BE", self)
+        self.be_check.setChecked(bool(self.be_accounts))
+        self.be_combo = QComboBox(self)
+        self.be_combo.addItems([a.label for a in self.be_accounts])
+        self.be_combo.setEnabled(self.be_check.isChecked())
+        self.be_check.toggled.connect(self.be_combo.setEnabled)
+        be_row = QWidget(self)
+        be_layout = QHBoxLayout(be_row)
+        be_layout.setContentsMargins(0, 0, 0, 0)
+        be_layout.addWidget(self.be_check)
+        be_layout.addWidget(self.be_combo, 1)
+        form.addRow("BE", be_row)
         self.message_edit = QPlainTextEdit(self)
         form.addRow("本文", self.message_edit)
 
@@ -850,6 +871,9 @@ class WriteDialog(QDialog):
             return
         self.post_button.setEnabled(False)
         self.status_label.setText("送信中…")
+        be_account = None
+        if self.be_check.isChecked() and self.be_accounts:
+            be_account = self.be_accounts[self.be_combo.currentIndex()]
         if self.confirm_fields is not None:
             job = lambda: self.poster.confirm(
                 self.board.url, self.confirm_fields, name=name, mail=mail,
@@ -865,6 +889,11 @@ class WriteDialog(QDialog):
             job = lambda: self.poster.post_reply(
                 self.board.url, self.thread.dat_name, name=name, mail=mail,
                 message=message, time_value=self.time_value)
+        if be_account is not None:
+            from .be import be_login
+            inner_job = job
+            job = lambda: (be_login(self.poster.opener, be_account),
+                           inner_job())[1]
         run_async(self, job, self.on_posted)
 
     def on_posted(self, result: PostResult) -> None:
