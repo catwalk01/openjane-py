@@ -666,7 +666,8 @@ class MainWindow(QMainWindow):
             view = group_b.widget(0)
             title = group_b.tabText(0)
             group_b.removeTab(0)
-            self.thread_tabs.addTab(view, title)
+            idx = self.thread_tabs.addTab(view, title)
+            self.thread_tabs.setTabToolTip(idx, title)
         self.thread_splitter.widget(1).setParent(None)
         self.thread_tabs_b = None
         self.active_group = self.thread_tabs
@@ -684,7 +685,8 @@ class MainWindow(QMainWindow):
         view = src_group.widget(index)
         title = src_group.tabText(index)
         src_group.removeTab(index)
-        dst_group.addTab(view, title)
+        idx = dst_group.addTab(view, title)
+        dst_group.setTabToolTip(idx, title)
         dst_group.setCurrentWidget(view)
         self.active_group = dst_group
 
@@ -710,7 +712,8 @@ class MainWindow(QMainWindow):
         self.detached_windows.append(window)
 
     def reattach_view(self, view, title: str) -> None:
-        self.active_group.addTab(view, title)
+        idx = self.active_group.addTab(view, title)
+        self.active_group.setTabToolTip(idx, title)
         self.active_group.setCurrentWidget(view)
 
     def arrange_windows(self, mode: str) -> None:
@@ -1314,6 +1317,7 @@ class MainWindow(QMainWindow):
         else:
             self.open_boards.append(board)
             index = self.board_tabs.addTab(QWidget(), board.name)
+            self.board_tabs.setTabToolTip(index, f"{board.name}\n{board.url}")
             self.board_tabs.setCurrentIndex(index)
         self.board_registry[board.url] = board
         cached = self.board_log(board.url).load_subject()
@@ -1532,6 +1536,7 @@ class MainWindow(QMainWindow):
         self.tabs[key] = (thread, view)
         index = self.active_group.addTab(
             view, thread.title[:24] or "スレッド")
+        self.active_group.setTabToolTip(index, thread.title)
         self.active_group.setCurrentIndex(index)
         return view
 
@@ -1928,6 +1933,7 @@ class MainWindow(QMainWindow):
         key = (dup.board_url, dup.dat_name, id(view))
         self.tabs[key] = (dup, view)
         index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
+        self.active_group.setTabToolTip(index, dup.title)
         self.active_group.setCurrentIndex(index)
         if dup.res_list:
             self.render_thread_tab(dup)
