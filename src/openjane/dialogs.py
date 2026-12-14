@@ -490,11 +490,35 @@ class SettingsDialog(QDialog):
         self.log_dir_path.setPlaceholderText("空=既定（再起動後に反映）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText("空=ログフォルダ/VwCache")
+        def with_browse(edit, directory=False):
+            row = QWidget(self)
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            button = QPushButton("参照…", row)
+
+            def pick():
+                from PySide6.QtWidgets import QFileDialog
+                if directory:
+                    path = QFileDialog.getExistingDirectory(
+                        self, "フォルダを選択", edit.text())
+                else:
+                    path, _ = QFileDialog.getOpenFileName(
+                        self, "実行ファイルを選択", edit.text(),
+                        "実行ファイル (*.exe);;すべて (*)")
+                if path:
+                    edit.setText(path)
+            button.clicked.connect(pick)
+            layout.addWidget(edit, 1)
+            layout.addWidget(button)
+            return row
+
         add_page("機能", "接続", form_page([
             ("Proxy", self.proxy_url),
-            ("外部ブラウザのパス", self.external_browser),
-            ("ログフォルダのパス", self.log_dir_path),
-            ("画像キャッシュフォルダ", self.image_cache_path)]))
+            ("外部ブラウザのパス", with_browse(self.external_browser)),
+            ("ログフォルダのパス",
+             with_browse(self.log_dir_path, directory=True)),
+            ("画像キャッシュフォルダ",
+             with_browse(self.image_cache_path, directory=True))]))
 
         # [外観] スレ覧項目
         self.column_checks: dict[str, QCheckBox] = {}
