@@ -2274,6 +2274,13 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
             else None, view_mode=self.settings.res_view_mode)
+        if getattr(self, "popular_only", False) and not visible:
+            html = html.replace(
+                "</body></html>",
+                f'<div class="res-body">人気レス抽出: '
+                f'{self.settings.popular_threshold}アンカー以上のレスは'
+                f'ありません（表示メニューで閾値を下げられます）</div>'
+                "</body></html>", 1)
         if self.settings.font_size != 15:
             html = html.replace(
                 "</head>",
