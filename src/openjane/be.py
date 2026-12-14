@@ -1,6 +1,6 @@
-"""BEアカウント — BEIDlist.txt とログイン。
+"""BEアカウント — BEIDList.txt とログイン。
 
-BEIDlist.txt 書式（1行1件、#はコメント）:
+BEIDList.txt 書式（1行1件、#はコメント）:
     メールアドレス:パスワード
 """
 
@@ -42,6 +42,23 @@ def clear_be_cookies(jar) -> int:
     return len(targets)
 
 
+def find_be_list(log_dir: str | Path | None = None) -> Path | None:
+    """BEIDList.txt を探す。実行ファイルと同じフォルダが正。"""
+    import sys
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent)
+    candidates.append(Path.cwd())
+    if log_dir:
+        candidates.append(Path(log_dir))
+    for folder in candidates:
+        for name in ("BEIDList.txt", "BEIDlist.txt", "beidlist.txt"):
+            p = folder / name
+            if p.exists():
+                return p
+    return None
+
+
 def load_be_list(path: str | Path) -> list[BEAccount]:
     p = Path(path)
     if not p.exists():
@@ -65,17 +82,63 @@ def load_be_list(path: str | Path) -> list[BEAccount]:
     return accounts
 
 
-def be_login(opener, account: BEAccount) -> bool:
-    """BEにログインし、Cookieをopenerのjarに保持させる。"""
-    body = urllib.parse.urlencode(
-        {"m": account.mail, "p": account.password}).encode("ascii")
+def _normalize_be_cookie_domains(jar) -> None:
+    """BE Cookieのドメインを .5ch.io にそろえる。
+
+    be.5ch.io のホスト限定Cookieのままだと、板のホスト
+    （greta.5ch.io 等）への書き込みにCookieが送られず、
+    BEなしで書き込まれてしまう。JDimが書き込み時に
+    DMDM/MDMDを手で付けるのも同じ理由。
+    """
+    import http.cookiejar
+    for old in [c for c in jar if c.name in BE_COOKIE_NAMES]:
+        if old.domain == ".5ch.io":
+            continue
+        jar.clear(old.domain, old.path, old.name)
+        jar.set_cookie(http.cookiejar.Cookie(
+            old.version, old.name, old.value, old.port,
+            old.port_specified, ".5ch.io", True, True, "/",
+            True, old.secure, old.expires, old.discard,
+            old.comment, old.comment_url, dict(old._rest)))
+
+
+def be_login(opener, account: BEAccount, jar=None) -> bool:
+    """BEにログインし、Cookieをopenerのjarに保持させる。
+
+    成功判定はJDim方式: HTTP 200 かつ DMDM/MDMD の両Cookieが
+    そろったときだけ成功。本文に「エラー」がないだけでは、
+    ログイン失敗ページでも成功と誤判定してBEなしで書いてしまう。
+    """
+    body = (
+        "m=" + urllib.parse.quote_plus(account.mail)
+        + "&p=" + urllib.parse.quote_plus(account.password)
+        # submit=登録（EUC-JP。JDimのBEログイン送信形式に合わせる）
+        + "&submit=" + urllib.parse.quote_plus("登録".encode("euc_jp"))
+    ).encode("ascii")
     req = urllib.request.Request(BE_LOGIN_URL, data=body, method="POST")
     req.add_header("User-Agent", USER_AGENT)
     req.add_header("Referer", "https://be.5ch.io/")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
         with opener.open(req, timeout=30) as resp:
-            text = resp.read().decode("shift_jis", errors="replace")
-            return resp.status == 200 and "エラー" not in text[:2000]
+            resp.read()
+            if resp.status != 200:
+                return False
+            set_cookies = []
+            headers = getattr(resp, "headers", None)
+            if headers is not None and hasattr(headers, "get_all"):
+                set_cookies = headers.get_all("Set-Cookie") or []
     except OSError:
         return False
+    # 成功は今回の応答で発行されたCookieで判定する
+    # （jarに残った前回分を数えると失敗でも成功になる）
+    names = set()
+    for cookie in set_cookies:
+        name, _, value = cookie.partition("=")
+        if value.split(";")[0].strip():
+            names.add(name.strip())
+    if not set_cookies and jar is not None:
+        names = {c.name for c in jar if c.value}
+    if jar is not None and BE_COOKIE_NAMES <= names:
+        _normalize_be_cookie_domains(jar)
+    return BE_COOKIE_NAMES <= names
