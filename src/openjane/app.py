@@ -335,9 +335,7 @@ class MainWindow(QMainWindow):
         self._setup_context_menus()
         self.statusBar().installEventFilter(self)
         self.setAcceptDrops(True)
-        from PySide6.QtGui import QKeySequence, QShortcut
-        QShortcut(QKeySequence("Ctrl+F"), self,
-                  activated=self.toggle_find_bar)
+
         self.statusBar().setToolTip("クリックで書き込み")
         self.auto_reload_timer = QTimer(self)
         self.auto_reload_timer.timeout.connect(self.check_new_only)
@@ -372,7 +370,16 @@ class MainWindow(QMainWindow):
             "スレ一覧を検索（タイトル絞り込み・履歴あり）")
         self.list_search.editTextChanged.connect(
             self._filter_thread_list)
-        upper_layout.addWidget(self.list_search)
+        # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
+        self.list_search.lineEdit().returnPressed.connect(
+            lambda: self._record_search_history(
+                self.list_search.currentText()))
+        self.list_search_bar = QToolBar("スレ一覧検索バー", self)
+        self.list_search_bar.setObjectName("list_search_toolbar")
+        self.list_search_bar.setMovable(True)
+        self.list_search_bar.setFloatable(True)
+        self.list_search_bar.addWidget(self.list_search)
+        upper_layout.addWidget(self.list_search_bar)
         upper_layout.addWidget(self.thread_table, 1)
         # スレッド表示エリア（分割ビュー対応: タブグループを2つまで）
         self.thread_tabs_b: QTabWidget | None = None
@@ -398,10 +405,7 @@ class MainWindow(QMainWindow):
         self.find_edit.lineEdit().returnPressed.connect(
             lambda: self.find_in_thread(True))
         self.find_edit.editTextChanged.connect(
-            lambda text: self._highlight_thread_matches(
-                self.active_group.currentWidget(), text.strip())
-            if text.strip() and self.active_group.currentWidget()
-            else None)
+            self._on_find_text_changed)
         self.find_edit.lineEdit().installEventFilter(self)
         find_next_button = QPushButton("次へ", self.find_bar)
         find_next_button.clicked.connect(lambda: self.find_in_thread(True))
@@ -510,7 +514,7 @@ class MainWindow(QMainWindow):
             "next_res": lambda: self.scroll_res(1),
             "prev_res": lambda: self.scroll_res(-1),
             "toggle_viewer": self.toggle_viewer,
-            "search_focus": self.focus_search,
+            "search_focus": self.toggle_find_bar,
             "next_tab": lambda: self.cycle_tab(1),
             "prev_tab": lambda: self.cycle_tab(-1),
             "cascade": lambda: self.arrange_windows("cascade"),
@@ -587,11 +591,40 @@ class MainWindow(QMainWindow):
         if count:
             group.setCurrentIndex((group.currentIndex() + step) % count)
 
+    def _record_search_history(self, query: str) -> None:
+        """確定した検索語だけを履歴へ記録し、各検索欄の候補を更新する。"""
+        query = query.strip()
+        if not query:
+            return
+        self.search_history.add(query)
+        self.search_history.save(self.log_dir / "SearchHistory.txt")
+        for combo in (getattr(self, "list_search", None),
+                      getattr(self, "find_edit", None),
+                      getattr(self, "search_edit", None)):
+            if combo is None:
+                continue
+            current = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(self.search_history.items)
+            combo.setCurrentText(current)
+            combo.blockSignals(False)
+
+    def _on_find_text_changed(self, text: str) -> None:
+        view = self.active_group.currentWidget()
+        if view is None:
+            return
+        if text.strip():
+            self._highlight_thread_matches(view, text.strip())
+        else:
+            view.setExtraSelections([])
+
     def toggle_find_bar(self) -> None:
         if self.find_bar.isVisible():
             self.find_bar.hide()
             view = self.active_group.currentWidget()
             if view is not None:
+                view.setExtraSelections([])
                 view.setFocus()
         else:
             self.find_bar.show()
@@ -606,6 +639,7 @@ class MainWindow(QMainWindow):
         view = self.active_group.currentWidget()
         if not query or view is None:
             return
+        self._record_search_history(query)
         from PySide6.QtGui import QTextDocument
         flags = (QTextDocument.FindFlag(0) if forward
                  else QTextDocument.FindFlag.FindBackward)
@@ -621,20 +655,23 @@ class MainWindow(QMainWindow):
         fmt.setBackground(QColor("#ffe58a"))
         doc = view.document()
         cursor = QTextCursor(doc)
+        capped = False
         while True:
             cursor = doc.find(query, cursor)
             if cursor.isNull():
+                break
+            if len(selections) >= 500:
+                capped = True
                 break
             selection = QTextEdit.ExtraSelection()
             selection.cursor = cursor
             selection.format = fmt
             selections.append(selection)
-            if len(selections) >= 500:
-                break
         view.setExtraSelections(selections)
         if selections:
+            suffix = "件以上（先頭500件をハイライト）" if capped else "件"
             self.statusBar().showMessage(
-                f"「{query}」{len(selections)} 件")
+                f"「{query}」{len(selections)} {suffix}")
 
     def focus_search(self) -> None:
         self.search_edit.setFocus()
@@ -902,6 +939,10 @@ class MainWindow(QMainWindow):
         for name in ("toggle_menubar", "toggle_toolbar",
                      "toggle_address"):
             view_menu.addAction(a[name])
+        view_menu.addAction(self.list_search_bar.toggleViewAction())
+        find_act = QAction("スレ内検索バー (Ctrl+F)", self)
+        find_act.triggered.connect(self.toggle_find_bar)
+        view_menu.addAction(find_act)
         view_menu.addSeparator()
         light_act = QAction("ライトテーマ", self)
         light_act.triggered.connect(lambda: self.apply_theme("light"))
@@ -2444,15 +2485,10 @@ class MainWindow(QMainWindow):
                 item.setBackground(
                     QBrush(QColor("#ffe58a")) if query and match
                     else QBrush())
-        if query:
-            self.search_history.add(text.strip())
-            self.search_history.save(self.log_dir / "SearchHistory.txt")
 
     def do_search(self) -> None:
         query = self.search_edit.currentText().strip()
-        if query:
-            self.search_history.add(query)
-            self.search_history.save(self.log_dir / "SearchHistory.txt")
+        self._record_search_history(query)
         self.open_search_dialog(query)
 
     def open_search_dialog(self, query: str = "") -> None:
