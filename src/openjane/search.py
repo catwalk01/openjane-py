@@ -133,7 +133,7 @@ class LogSearch:
                        limit: int = 300,
                        date_from=None, date_to=None,
                        scope: str = "all") -> list[Hit]:
-        """Everything式検索。演算子・フィールド指定・正規表現対応。
+        """検索。演算子・フィールド指定・正規表現対応。
 
         単純なAND検索はFTS5で即答し、複雑なクエリは
         インデックス済みテキストを走査する（dat再読込なし）。
