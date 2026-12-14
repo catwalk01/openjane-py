@@ -32,7 +32,7 @@ class Hit:
 class LogSearch:
     def __init__(self, log_root: str | Path, db_path: str | Path):
         self.log_root = Path(log_root)
-        self.db = sqlite3.connect(str(db_path))
+        self.db = sqlite3.connect(str(db_path), check_same_thread=False)
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS files (
