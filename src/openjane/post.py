@@ -148,6 +148,11 @@ class Poster:
                 {"http": proxy, "https": proxy}))
         self.opener = opener or urllib.request.build_opener(*handlers)
 
+    def save_cookies(self) -> None:
+        if self.cookie_file and isinstance(
+                self.jar, http.cookiejar.MozillaCookieJar):
+            self.jar.save(ignore_discard=True)
+
     def _post(self, url: str, body: str, referer: str) -> PostResult:
         if self.session_id:
             body = f"{body}&sid={_enc(self.session_id)}"
@@ -170,9 +175,7 @@ class Poster:
             # 接続失敗で例外を投げると書き込みボタンが
             # 「送信中…」のまま戻らないのでエラー結果で返す
             return PostResult(PostStatus.ERROR, f"接続に失敗しました: {e}")
-        if self.cookie_file and isinstance(
-                self.jar, http.cookiejar.MozillaCookieJar):
-            self.jar.save(ignore_discard=True)
+        self.save_cookies()
         result = parse_response(html_text, status)
         if status >= 400:
             result.message = f"{result.message}（POST先: {url}）"
