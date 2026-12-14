@@ -6,8 +6,7 @@
 from __future__ import annotations
 
 LIGHT = """
-* { font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
-    font-size: 13px; }
+* { font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif; }
 QMainWindow, QWidget { background: #f5f6f8; color: #1c1e21; }
 QMenuBar { background: #ffffff; border-bottom: 1px solid #e2e4e9;
            padding: 2px 6px; }
@@ -69,8 +68,7 @@ QDialog { background: #f5f6f8; }
 """
 
 DARK = """
-* { font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
-    font-size: 13px; }
+* { font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif; }
 QMainWindow, QWidget { background: #1b1d21; color: #e6e8eb; }
 QMenuBar { background: #23262c; border-bottom: 1px solid #33373f;
            padding: 2px 6px; }
