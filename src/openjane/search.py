@@ -131,7 +131,8 @@ class LogSearch:
     def instant_search(self, query_text: str, regex_mode: bool = False,
                        case_sensitive: bool = False,
                        limit: int = 300,
-                       date_from=None, date_to=None) -> list[Hit]:
+                       date_from=None, date_to=None,
+                       scope: str = "all") -> list[Hit]:
         """Everything式検索。演算子・フィールド指定・正規表現対応。
 
         単純なAND検索はFTS5で即答し、複雑なクエリは
@@ -141,7 +142,7 @@ class LogSearch:
         if not regex_mode and len(query.groups) == 1 and all(
                 not t.field and not t.negate and len(t.text) >= 3
                 for t in query.groups[0]):
-            if date_from is None and date_to is None:
+            if date_from is None and date_to is None and scope == "all":
                 return self.search(query_text, limit)
         hits: list[Hit] = []
         rows = self.db.execute(
@@ -153,6 +154,11 @@ class LogSearch:
         for board, dat_name, number, title, name, body, date_id in rows:
             fields = {"title": title, "board": board, "name": name,
                       "id": date_id, "body": body, "ext": "dat"}
+            if scope == "body":
+                fields["title"] = ""
+            elif scope == "title":
+                fields["body"] = ""
+                fields["name"] = ""
             if date_from is not None or date_to is not None:
                 res_date = self._res_date(dat_name, date_id)
                 if res_date is None:
