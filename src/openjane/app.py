@@ -139,12 +139,12 @@ DEFAULT_SKIN = _resource_root() / "skins" / "default"
 
 
 def default_log_dir() -> Path:
-    """既定のログ保存先。Windows では %APPDATA%\\OpenJane-Py\\Log。"""
-    if sys.platform == "win32":
-        import os
-        appdata = os.environ.get("APPDATA")
-        if appdata:
-            return Path(appdata) / "OpenJane-Py" / "Log"
+    """既定のログ保存先。実行ファイル直下の Log フォルダ。
+
+    中のカテゴリ/板名サブフォルダ構造は従来どおり。
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "Log"
     return Path("Log")
 
 
