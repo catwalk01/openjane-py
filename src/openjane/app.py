@@ -2415,15 +2415,19 @@ class MainWindow(QMainWindow):
 
     def on_hit_chosen(self, item) -> None:
         hit = item.data(0x0100)
-        path = self.log_dir / hit.board / f"{hit.dat_name}.dat"
-        if not path.exists():
+        candidates = list(self.log_dir.rglob(f"{hit.dat_name}.dat"))
+        path = next((p for p in candidates if p.parent.name == hit.board),
+                    candidates[0] if candidates else None)
+        if path is None:
+            self.statusBar().showMessage("datファイルが見つかりません")
             return
         thread = Thread(board_url=f"local://{hit.board}/",
                         dat_name=hit.dat_name, title=hit.title)
         thread.res_list = parse_dat(path.read_bytes())
         view = self.open_tab(thread)
         self.render_thread_tab(thread)
-        view.scrollToAnchor(f"res{hit.res_number}")
+        QTimer.singleShot(
+            50, lambda: view.scrollToAnchor(f"res{hit.res_number}"))
 
 
 def main(argv: list[str] | None = None) -> int:
