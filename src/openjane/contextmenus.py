@@ -253,6 +253,7 @@ class ContextMenuMixin:
                      title=thread.title, res_list=list(thread.res_list))
         view = ThreadView(self)
         view.on_image = self.open_image_viewer
+        view.on_font_size = self.change_thread_font
         view.on_url_exec = self.commands.run_url_exec
         view.on_res_key = self.on_res_key
         view.on_hover = lambda url: self.on_link_hovered(dup, url)
