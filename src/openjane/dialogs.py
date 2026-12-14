@@ -80,8 +80,28 @@ class SearchDialog(QDialog):
         top.addWidget(self.query_edit)
         top.addWidget(self.regex_check)
         top.addWidget(self.case_check)
+        # 時期の絞り込み（年/月/日/期間）
+        from PySide6.QtCore import QDate
+        from PySide6.QtWidgets import QDateEdit
+        self.period_combo = QComboBox(self)
+        self.period_combo.addItems(
+            ["全期間", "年単位", "月単位", "日単位", "期間指定"])
+        today = QDate.currentDate()
+        self.date_from = QDateEdit(today.addMonths(-1), self)
+        self.date_to = QDateEdit(today, self)
+        for edit in (self.date_from, self.date_to):
+            edit.setCalendarPopup(True)
+            edit.setDisplayFormat("yyyy/MM/dd")
+        period_row = QHBoxLayout()
+        period_row.addWidget(QLabel("時期:", self))
+        period_row.addWidget(self.period_combo)
+        period_row.addWidget(self.date_from)
+        period_row.addWidget(QLabel("〜", self))
+        period_row.addWidget(self.date_to)
+        period_row.addStretch(1)
         layout = QVBoxLayout(self)
         layout.addLayout(top)
+        layout.addLayout(period_row)
         layout.addWidget(self.count_label)
         layout.addWidget(self.results)
         self._timer = QTimer(self)
@@ -91,9 +111,33 @@ class SearchDialog(QDialog):
         self.query_edit.textChanged.connect(lambda _t: self._timer.start())
         self.regex_check.toggled.connect(lambda _c: self._timer.start())
         self.case_check.toggled.connect(lambda _c: self._timer.start())
+        self.period_combo.currentIndexChanged.connect(
+            lambda _i: self._timer.start())
+        self.date_from.dateChanged.connect(lambda _d: self._timer.start())
+        self.date_to.dateChanged.connect(lambda _d: self._timer.start())
         # 開いた時点で差分インデックスを更新しておく
         run_async(self, window.searcher.index_all,
                   lambda _n: self._timer.start())
+
+    def _period_range(self):
+        """時期指定 → (date_from, date_to)。全期間は (None, None)。"""
+        import calendar
+        import datetime
+        mode = self.period_combo.currentText()
+        start = self.date_from.date().toPython()
+        end = self.date_to.date().toPython()
+        if mode == "全期間":
+            return None, None
+        if mode == "年単位":
+            return (datetime.date(start.year, 1, 1),
+                    datetime.date(start.year, 12, 31))
+        if mode == "月単位":
+            last = calendar.monthrange(start.year, start.month)[1]
+            return (datetime.date(start.year, start.month, 1),
+                    datetime.date(start.year, start.month, last))
+        if mode == "日単位":
+            return start, start
+        return start, end
 
     def _run_search(self) -> None:
         query = self.query_edit.text().strip()
@@ -102,9 +146,11 @@ class SearchDialog(QDialog):
             self.count_label.setText("")
             return
         try:
+            date_from, date_to = self._period_range()
             hits = self.window.searcher.instant_search(
                 query, regex_mode=self.regex_check.isChecked(),
-                case_sensitive=self.case_check.isChecked())
+                case_sensitive=self.case_check.isChecked(),
+                date_from=date_from, date_to=date_to)
         except Exception as exc:  # 正規表現エラー等
             self.count_label.setText(f"検索エラー: {exc}")
             return
