@@ -274,6 +274,10 @@ class MainWindow(QMainWindow):
         self.jump_index = -1
         self.detached_windows: list[QMainWindow] = []
 
+        self.list_search_bar = QToolBar("スレ一覧検索バー", self)
+        self.list_search_bar.setObjectName("list_search_toolbar")
+        self.list_search_bar.setMovable(True)
+        self.list_search_bar.setFloatable(True)
         self._build_actions()
         self._build_menus()
         self._build_toolbar()
@@ -374,10 +378,6 @@ class MainWindow(QMainWindow):
         self.list_search.lineEdit().returnPressed.connect(
             lambda: self._record_search_history(
                 self.list_search.currentText()))
-        self.list_search_bar = QToolBar("スレ一覧検索バー", self)
-        self.list_search_bar.setObjectName("list_search_toolbar")
-        self.list_search_bar.setMovable(True)
-        self.list_search_bar.setFloatable(True)
         self.list_search_bar.addWidget(self.list_search)
         upper_layout.addWidget(self.list_search_bar)
         upper_layout.addWidget(self.thread_table, 1)
