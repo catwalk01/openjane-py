@@ -54,7 +54,8 @@ class Skin:
 
     def render_thread(self, thread: Thread, body_html: dict[int, str],
                       new_from: int | None = None,
-                      bookmark_at: int | None = None) -> str:
+                      bookmark_at: int | None = None,
+                      view_mode: str = "normal") -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -73,6 +74,26 @@ class Skin:
             header = header.replace(
                 "</head>", f"<style>{self.css}</style></head>", 1)
         parts.append(header)
+        if view_mode in ("outline", "tree"):
+            from .tree import tree_order
+            for res, depth in tree_order(thread.res_list):
+                tmpl = self.new_res if (new_from is not None
+                                        and res.number >= new_from) \
+                    else self.res
+                rendered = self._render_res(
+                    tmpl, res, body_html.get(res.number, ""))
+                indent = depth * 24
+                if view_mode == "tree":
+                    guide = "│　" * depth + ("├ " if depth else "")
+                    rendered = (f'<div style="margin-left:{indent}px">'
+                                f"{guide}{rendered}</div>")
+                else:
+                    rendered = (f'<div style="margin-left:{indent}px;'
+                                f'border-left:2px solid #ccc;'
+                                f'padding-left:8px">{rendered}</div>')
+                parts.append(rendered)
+            parts.append("</body></html>")
+            return "".join(parts)
         for res in thread.res_list:
             if new_from is not None and res.number == new_from:
                 parts.append(self.new_mark)
