@@ -26,12 +26,33 @@ class BEAccount:
         return self.mail
 
 
+BE_COOKIE_NAMES = {"DMDM", "MDMD"}
+
+
+def clear_be_cookies(jar) -> int:
+    """BEのCookie（DMDM/MDMD）をjarから消す。消した数を返す。
+
+    チェックを外したとき・別アカウントへ切り替えるときに呼ぶ。
+    消さないと cookies.txt に残った前回のアカウントで書き込まれる。
+    """
+    targets = [(c.domain, c.path, c.name) for c in jar
+               if c.name in BE_COOKIE_NAMES]
+    for domain, path, name in targets:
+        jar.clear(domain, path, name)
+    return len(targets)
+
+
 def load_be_list(path: str | Path) -> list[BEAccount]:
     p = Path(path)
     if not p.exists():
         return []
+    raw = p.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("shift_jis", errors="replace")
     accounts = []
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
