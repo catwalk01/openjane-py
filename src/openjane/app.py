@@ -482,7 +482,8 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             self.resizeDocks([self.list_dock], [420],
                              Qt.Orientation.Vertical)
         if self.settings.restore_session:
-            self._restore_session()
+            self.apply_font_sizes()
+        self._restore_session()
         self._open_startup_favorites()
 
     # --- アクション・メニュー・ツールバー ---
@@ -980,6 +981,31 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         help_menu = menu_bar.addMenu("ヘルプ(&H)")
         help_menu.addAction(a["about"])
 
+    def apply_font_sizes(self) -> None:
+        from PySide6.QtGui import QFont
+        s = self.settings
+        def set_font(widget, size):
+            font = QFont(widget.font())
+            font.setPixelSize(size)
+            widget.setFont(font)
+        set_font(self.board_tree, s.font_size_board)
+        set_font(self.fav_tree, s.font_size_board)
+        set_font(self.thread_table, s.font_size_list)
+        set_font(self.board_tabs, s.font_size_board_tab)
+        set_font(self.thread_tabs, s.font_size_thread_tab)
+        if self.thread_tabs_b is not None:
+            set_font(self.thread_tabs_b, s.font_size_thread_tab)
+
+    def change_thread_font(self, delta: int) -> None:
+        self.settings.font_size = max(
+            8, min(40, self.settings.font_size + delta))
+        self.settings.save(self.log_dir / "config.json")
+        self.statusBar().showMessage(
+            f"スレ欄フォントサイズ: {self.settings.font_size}px")
+        thread = self.current_thread
+        if thread is not None:
+            self.render_thread_tab(thread)
+
     def apply_theme(self, theme: str) -> None:
         from .theme import THEMES
         self.settings.theme = theme if theme in THEMES else "light"
@@ -1129,6 +1155,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             self.ng_filter.transparent = self.settings.ng_transparent
             self.poster.session_id = self.settings.session_id
             self.apply_theme(self.settings.theme)
+            self.apply_font_sizes()
             self.apply_column_visibility()
             if self.current_thread is not None:
                 self.render_current_thread()
@@ -1676,6 +1703,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             return view
         view = ThreadView(self)
         view.on_image = self.open_image_viewer
+        view.on_font_size = self.change_thread_font
         view.on_url_exec = self.commands.run_url_exec
         view.on_res_key = self.on_res_key
         view.on_hover = lambda url: self.on_link_hovered(thread, url)
