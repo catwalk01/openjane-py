@@ -624,6 +624,8 @@ class WriteDialog(QDialog):
         self.subject_edit = QLineEdit(self)
         if thread is None:
             form.addRow("タイトル", self.subject_edit)
+        else:
+            self.subject_edit.hide()
         self.name_edit = QComboBox(self)
         self.name_edit.setEditable(True)
         if window:
@@ -762,7 +764,13 @@ class WriteDialog(QDialog):
             self.confirm_fields = result.confirm_fields
             self.post_button.setText("全責任を負うことを承諾して書き込む")
             self.status_label.setText(
-                "書き込み確認画面です。内容を確認してもう一度押してください")
+                "書き込み確認画面です。同意文を読んでから押してください")
+            if result.confirm_text:
+                from PySide6.QtWidgets import QTextBrowser as _TB
+                view = _TB(self)
+                view.setPlainText(result.confirm_text)
+                view.setMaximumHeight(160)
+                self.layout().insertWidget(1, view)
         else:
             # Samba規制なら待ち時間を学習して WriteWait.ini に追記
             if self.window is not None:
