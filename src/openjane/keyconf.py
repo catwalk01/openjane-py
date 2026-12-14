@@ -54,7 +54,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "toggle_menubar": ("Alt+M", "メニューバーの表示・非表示"),
     "toggle_toolbar": ("", "ツールバーの表示・非表示"),
     "toggle_address": ("Alt+A", "アドレスバーの表示・非表示"),
-    "search_dialog": ("Ctrl+Shift+F", "ログ検索（Everything式）"),
+    "search_dialog": ("Ctrl+Shift+F", "ログ検索"),
     "find_next": ("F3", "スレッド内検索（次）"),
     "find_prev": ("Shift+F3", "スレッド内検索（前）"),
     "reload": ("F5", "再読込"),
