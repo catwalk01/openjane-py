@@ -198,11 +198,25 @@ class DetachedThreadWindow(QMainWindow):
         self.resize(900, 700)
         self.setCentralWidget(view)
         view.show()
+        menu = self.menuBar().addMenu("ウィンドウ(&W)")
+        menu.addAction("タブに戻す(&T)", self.reattach)
+        menu.addAction("新着チェック(&N)",
+                       lambda: main.check_new_only())
+        menu.addAction("閉じる(&C)", self.close)
 
-    def closeEvent(self, event) -> None:
+    def reattach(self) -> None:
+        """タブに戻す（閉じずに戻す）。"""
         if self in self.main_window.detached_windows:
             self.main_window.detached_windows.remove(self)
         self.main_window.reattach_view(self.view, self.title)
+        self.view = None
+        self.close()
+
+    def closeEvent(self, event) -> None:
+        if self.view is not None:
+            if self in self.main_window.detached_windows:
+                self.main_window.detached_windows.remove(self)
+            self.main_window.reattach_view(self.view, self.title)
         super().closeEvent(event)
 
 
@@ -318,6 +332,11 @@ class MainWindow(QMainWindow):
         self.thread_tabs.currentChanged.connect(
             lambda _i: self._activate_group(self.thread_tabs))
         self._setup_context_menus()
+        self.auto_reload_timer = QTimer(self)
+        self.auto_reload_timer.timeout.connect(self.check_new_only)
+        if self.settings.auto_reload:
+            self.auto_reload_timer.start(
+                max(5, self.settings.auto_reload_interval) * 1000)
         self.search_results = QListWidget(self)
         self.search_results.setVisible(False)
         self.search_results.itemDoubleClicked.connect(self.on_hit_chosen)
@@ -770,6 +789,16 @@ class MainWindow(QMainWindow):
 
         update_menu = menu_bar.addMenu("更新(&U)")
         update_menu.addAction(a["check_new"])
+        update_menu.addAction("更新だけチェック", self.check_new_only)
+        self.auto_reload_action = update_menu.addAction(
+            "オートリロード", self.toggle_auto_reload)
+        self.auto_reload_action.setCheckable(True)
+        self.auto_reload_action.setChecked(self.settings.auto_reload)
+        interval_menu = update_menu.addMenu("オートリロード間隔")
+        for seconds in (10, 15, 30, 60, 120):
+            interval_menu.addAction(
+                f"{seconds}秒",
+                lambda s=seconds: self.set_auto_reload_interval(s))
         update_menu.addAction(a["board_reload"])
 
         view_menu = menu_bar.addMenu("表示(&V)")
@@ -1499,6 +1528,7 @@ class MainWindow(QMainWindow):
         view.on_hover = lambda url: self.on_link_hovered(thread, url)
         view.on_context_menu = lambda pos: self.thread_view_menu(
             view, thread, pos)
+        view.on_gesture = self.on_gesture
         self.tabs[key] = (thread, view)
         index = self.active_group.addTab(
             view, thread.title[:24] or "スレッド")
@@ -1862,6 +1892,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
         menu.addAction("レス(&R)...", lambda: self.open_write_dialog(False))
         menu.addAction("新着チェック(&N)", lambda: self.load_thread(thread))
+        menu.addAction("更新だけチェック(&U)", self.check_new_only)
         menu.addSeparator()
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
@@ -1893,6 +1924,7 @@ class MainWindow(QMainWindow):
         view.on_hover = lambda url: self.on_link_hovered(dup, url)
         view.on_context_menu = lambda pos: self.thread_view_menu(
             view, dup, pos)
+        view.on_gesture = self.on_gesture
         key = (dup.board_url, dup.dat_name, id(view))
         self.tabs[key] = (dup, view)
         index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
@@ -1957,6 +1989,54 @@ class MainWindow(QMainWindow):
     def reload_thread(self) -> None:
         if self.current_thread is not None:
             self.load_thread(self.current_thread)
+
+    def check_new_only(self) -> None:
+        """更新だけチェック: 差分取得し、新着がなければ再描画しない。
+        新着があってもスクロール位置は保持する。"""
+        thread = self.current_thread
+        if thread is None:
+            return
+        path = self.log_path(thread)
+        old = path.read_bytes() if path.exists() else b""
+        prev_count = len(thread.res_list)
+        self.statusBar().showMessage(f"{thread.title} の新着をチェック中…")
+
+        def job():
+            return old, fetch(thread.dat_url,
+                              if_modified_since=thread.last_modified,
+                              range_from=len(old) if old else None)
+
+        def done(payload):
+            _old, result = payload
+            if result.status == 304:
+                self.statusBar().showMessage("新着はありません")
+                self._play_sound("no")
+                return
+            self.on_dat(thread, payload)
+            new_count = len(thread.res_list) - prev_count
+            if new_count > 0:
+                self.statusBar().showMessage(f"新着 {new_count} 件")
+
+        run_async(self, job, done)
+
+    def toggle_auto_reload(self) -> None:
+        self.settings.auto_reload = not self.settings.auto_reload
+        self.settings.save(self.log_dir / "config.json")
+        if self.settings.auto_reload:
+            self.auto_reload_timer.start(
+                max(5, self.settings.auto_reload_interval) * 1000)
+            self.statusBar().showMessage(
+                f"オートリロードON（{self.settings.auto_reload_interval}秒間隔）")
+        else:
+            self.auto_reload_timer.stop()
+            self.statusBar().showMessage("オートリロードOFF")
+
+    def set_auto_reload_interval(self, seconds: int) -> None:
+        self.settings.auto_reload_interval = seconds
+        self.settings.save(self.log_dir / "config.json")
+        if self.auto_reload_timer.isActive():
+            self.auto_reload_timer.start(max(5, seconds) * 1000)
+        self.statusBar().showMessage(f"オートリロード間隔: {seconds}秒")
 
     # --- 書き込み ---
     def open_write_dialog(self, new_thread: bool) -> None:
@@ -2120,7 +2200,12 @@ class MainWindow(QMainWindow):
                 "</head>",
                 f"<style>body{{font-size:{self.settings.font_size}px}}"
                 "</style></head>", 1)
+        bar = view.verticalScrollBar()
+        scroll_pos = bar.value()
+        had_content = bool(view.toPlainText())
         view.setHtml(html)
+        if had_content and scroll_pos:
+            bar.setValue(scroll_pos)
         if self.settings.embed_images:
             self._load_inline_thumbnails(view, thread)
 
