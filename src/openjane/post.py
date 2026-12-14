@@ -168,7 +168,10 @@ class Poster:
         if self.cookie_file and isinstance(
                 self.jar, http.cookiejar.MozillaCookieJar):
             self.jar.save(ignore_discard=True)
-        return parse_response(html_text, status)
+        result = parse_response(html_text, status)
+        if status >= 400:
+            result.message = f"{result.message}（POST先: {url}）"
+        return result
 
     @staticmethod
     def _host_and_board(board_url: str) -> tuple[str, str, str]:
