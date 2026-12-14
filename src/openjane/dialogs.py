@@ -775,7 +775,8 @@ class WriteDialog(QDialog):
         if window is not None:
             self.be_accounts = load_be_list(
                 window.log_dir / "BEIDlist.txt")
-        if settings.be_mail:
+        if settings.be_mail and all(
+                a.mail != settings.be_mail for a in self.be_accounts):
             self.be_accounts.insert(
                 0, BEAccount(settings.be_mail, settings.be_password))
         self.be_check = QCheckBox("BE", self)
@@ -889,11 +890,25 @@ class WriteDialog(QDialog):
             job = lambda: self.poster.post_reply(
                 self.board.url, self.thread.dat_name, name=name, mail=mail,
                 message=message, time_value=self.time_value)
+        from .be import be_login, clear_be_cookies
+        inner_job = job
         if be_account is not None:
-            from .be import be_login
-            inner_job = job
-            job = lambda: (be_login(self.poster.opener, be_account),
-                           inner_job())[1]
+            def job(be_account=be_account, inner_job=inner_job):
+                # 別アカウントのCookieが残ったまま失敗すると
+                # 前のアカウントで書き込まれるので先に消す
+                clear_be_cookies(self.poster.jar)
+                self.poster.save_cookies()
+                if not be_login(self.poster.opener, be_account):
+                    return PostResult(
+                        PostStatus.ERROR,
+                        "BEログインに失敗しました（書き込みはしていません）")
+                return inner_job()
+        else:
+            def job(inner_job=inner_job):
+                # チェックを外したら前回のBE Cookieも消してから書く
+                clear_be_cookies(self.poster.jar)
+                self.poster.save_cookies()
+                return inner_job()
         run_async(self, job, self.on_posted)
 
     def on_posted(self, result: PostResult) -> None:
