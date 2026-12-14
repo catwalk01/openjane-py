@@ -139,6 +139,7 @@ class ThreadView(QTextBrowser):
         self.on_res_key = lambda payload: None
         self.on_context_menu = lambda pos: None
         self.on_gesture = lambda seq: None
+        self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
         self._gesture_points: list = []
         self.on_hover = lambda url: None
         self._digit_buffer = ""
@@ -164,7 +165,7 @@ class ThreadView(QTextBrowser):
             return
         if url.scheme() in ("http", "https"):
             if not self.on_url_exec(text):
-                QDesktopServices.openUrl(url)
+                self.on_external(text)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.RightButton:
@@ -436,7 +437,18 @@ class SettingsDialog(QDialog):
         # [機能] 接続
         self.proxy_url = QLineEdit(settings.proxy_url, self)
         self.proxy_url.setPlaceholderText("http://127.0.0.1:8080")
-        add_page("機能", "接続", form_page([("Proxy", self.proxy_url)]))
+        self.external_browser = QLineEdit(settings.external_browser, self)
+        self.external_browser.setPlaceholderText(
+            r"C:\Program Files\...\chrome.exe（空=既定ブラウザ）")
+        self.log_dir_path = QLineEdit(settings.log_dir_path, self)
+        self.log_dir_path.setPlaceholderText("空=既定（再起動後に反映）")
+        self.image_cache_path = QLineEdit(settings.image_cache_path, self)
+        self.image_cache_path.setPlaceholderText("空=ログフォルダ/VwCache")
+        add_page("機能", "接続", form_page([
+            ("Proxy", self.proxy_url),
+            ("外部ブラウザのパス", self.external_browser),
+            ("ログフォルダのパス", self.log_dir_path),
+            ("画像キャッシュフォルダ", self.image_cache_path)]))
 
         # [外観] スレ覧項目
         self.column_checks: dict[str, QCheckBox] = {}
@@ -501,6 +513,9 @@ class SettingsDialog(QDialog):
         settings.be_password = self.be_password.text()
         settings.ng_transparent = self.transparent_check.isChecked()
         settings.proxy_url = self.proxy_url.text().strip()
+        settings.external_browser = self.external_browser.text().strip()
+        settings.log_dir_path = self.log_dir_path.text().strip()
+        settings.image_cache_path = self.image_cache_path.text().strip()
         settings.hidden_columns = [
             col for col, check in self.column_checks.items()
             if not check.isChecked()]
@@ -784,3 +799,70 @@ class WriteDialog(QDialog):
             self._tick_countdown()
 
 
+
+
+class GestureDialog(QDialog):
+    """マウスジェスチャ編集（mouse.dat）。"""
+
+    def __init__(self, parent, gestures: dict[str, str]):
+        super().__init__(parent)
+        self.setWindowTitle("マウスジェスチャ編集")
+        self.resize(480, 420)
+        self.gestures = dict(gestures)
+        from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+        self.table = QTableWidget(0, 2, self)
+        self.table.setHorizontalHeaderLabels(["方向列", "アクション"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self._refresh()
+        self.seq_edit = QLineEdit(self)
+        self.seq_edit.setPlaceholderText("方向列（例: ↓→）")
+        self.action_combo = QComboBox(self)
+        from .keyconf import DEFAULT_ACTIONS
+        for name, (_key, caption) in DEFAULT_ACTIONS.items():
+            self.action_combo.addItem(f"{caption} ({name})", name)
+        add_button = QPushButton("追加/変更", self)
+        add_button.clicked.connect(self._add)
+        del_button = QPushButton("選択を削除", self)
+        del_button.clicked.connect(self._delete)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        row = QHBoxLayout()
+        row.addWidget(self.seq_edit)
+        row.addWidget(self.action_combo)
+        row.addWidget(add_button)
+        row.addWidget(del_button)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "右ボタンドラッグの方向列（←→↑↓）にアクションを割り当てます",
+            self))
+        layout.addWidget(self.table)
+        layout.addLayout(row)
+        layout.addWidget(buttons)
+
+    def _refresh(self) -> None:
+        from PySide6.QtWidgets import QTableWidgetItem
+        from .keyconf import DEFAULT_ACTIONS
+        self.table.setRowCount(0)
+        for seq, action in sorted(self.gestures.items()):
+            caption = DEFAULT_ACTIONS.get(action, ("", action))[1]
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            self.table.setItem(row, 0, QTableWidgetItem(seq))
+            self.table.setItem(row, 1, QTableWidgetItem(
+                f"{caption} ({action})"))
+
+    def _add(self) -> None:
+        seq = self.seq_edit.text().strip()
+        if seq and all(c in "←→↑↓" for c in seq):
+            self.gestures[seq] = self.action_combo.currentData()
+            self._refresh()
+
+    def _delete(self) -> None:
+        row = self.table.currentRow()
+        if row >= 0:
+            seq = self.table.item(row, 0).text()
+            self.gestures.pop(seq, None)
+            self._refresh()
