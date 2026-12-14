@@ -71,6 +71,8 @@ class SearchDialog(QDialog):
         self.query_edit = QLineEdit(self)
         self.query_edit.setPlaceholderText(
             "検索語（空白=AND、|=OR、!=NOT、title:〜、正規表現も可）")
+        self.scope_combo = QComboBox(self)
+        self.scope_combo.addItems(["本文＋タイトル", "本文のみ", "タイトルのみ"])
         self.regex_check = QCheckBox("正規表現", self)
         self.case_check = QCheckBox("大文字小文字を区別", self)
         self.count_label = QLabel("", self)
@@ -78,6 +80,7 @@ class SearchDialog(QDialog):
         self.results.itemDoubleClicked.connect(self._open_hit)
         top = QHBoxLayout()
         top.addWidget(self.query_edit)
+        top.addWidget(self.scope_combo)
         top.addWidget(self.regex_check)
         top.addWidget(self.case_check)
         # 時期の絞り込み（年/月/日/期間）
@@ -110,6 +113,8 @@ class SearchDialog(QDialog):
         self._timer.timeout.connect(self._run_search)
         self.query_edit.textChanged.connect(lambda _t: self._timer.start())
         self.regex_check.toggled.connect(lambda _c: self._timer.start())
+        self.scope_combo.currentIndexChanged.connect(
+            lambda _i: self._timer.start())
         self.case_check.toggled.connect(lambda _c: self._timer.start())
         self.period_combo.currentIndexChanged.connect(
             lambda _i: self._timer.start())
@@ -150,7 +155,9 @@ class SearchDialog(QDialog):
             hits = self.window.searcher.instant_search(
                 query, regex_mode=self.regex_check.isChecked(),
                 case_sensitive=self.case_check.isChecked(),
-                date_from=date_from, date_to=date_to)
+                date_from=date_from, date_to=date_to,
+                scope=("all", "body", "title")[
+                    self.scope_combo.currentIndex()])
         except Exception as exc:  # 正規表現エラー等
             self.count_label.setText(f"検索エラー: {exc}")
             return
