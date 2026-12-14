@@ -2040,14 +2040,21 @@ class MainWindow(QMainWindow):
 
     # --- 書き込み ---
     def open_write_dialog(self, new_thread: bool) -> None:
-        if self.current_board is None:
-            QMessageBox.information(self, "書き込み", "先に板を開いてください")
-            return
         if not new_thread and self.current_thread is None:
             QMessageBox.information(self, "書き込み",
                                     "先にスレッドを開いてください")
             return
-        dialog = WriteDialog(self, self.poster, self.current_board,
+        # 書き込み先はスレの板URLから決める（お気に入り等から開いた場合も正確に）
+        board = self.current_board
+        if not new_thread and self.current_thread is not None:
+            board = self.board_registry.get(
+                self.current_thread.board_url, board)
+            if board is None or board.url != self.current_thread.board_url:
+                board = Board(name="", url=self.current_thread.board_url)
+        if board is None:
+            QMessageBox.information(self, "書き込み", "先に板を開いてください")
+            return
+        dialog = WriteDialog(self, self.poster, board,
                              None if new_thread else self.current_thread,
                              time_value=self.server_now(), window=self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
