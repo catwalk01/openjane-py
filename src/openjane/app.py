@@ -31,6 +31,7 @@ from .asyncutil import _fail_reason, run_async
 from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .brd import BrdStore
+from .contextmenus import ContextMenuMixin
 from .commands import CommandSet
 from .config import Settings
 from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
@@ -38,7 +39,8 @@ from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
 from .external import ExternalBoards
 from .favorites import Favorite, Favorites
 from .keyconf import KeyConf, load_gestures
-from .dialogs import (ExternalBoardDialog, GestureDialog,
+from .dialogs import (DetachedThreadWindow,
+                      ExternalBoardDialog, GestureDialog,
                       ImageViewerDialog,
                       NGDialog, NGManagerDialog, SearchDialog,
                       SettingsDialog, ThreadView, WriteDialog)
@@ -187,41 +189,7 @@ def install_crash_log(log_dir: Path) -> None:
         pass
 
 
-class DetachedThreadWindow(QMainWindow):
-    """分離したスレッドウィンドウ。閉じると元のタブに戻る。"""
-
-    def __init__(self, main: "MainWindow", view, title: str):
-        super().__init__(None)  # 独立ウィンドウ（別モニタへ移動可能）
-        self.main_window = main
-        self.view = view
-        self.title = title
-        self.setWindowTitle(title)
-        self.resize(900, 700)
-        self.setCentralWidget(view)
-        view.show()
-        menu = self.menuBar().addMenu("ウィンドウ(&W)")
-        menu.addAction("タブに戻す(&T)", self.reattach)
-        menu.addAction("新着チェック(&N)",
-                       lambda: main.check_new_only())
-        menu.addAction("閉じる(&C)", self.close)
-
-    def reattach(self) -> None:
-        """タブに戻す（閉じずに戻す）。"""
-        if self in self.main_window.detached_windows:
-            self.main_window.detached_windows.remove(self)
-        self.main_window.reattach_view(self.view, self.title)
-        self.view = None
-        self.close()
-
-    def closeEvent(self, event) -> None:
-        if self.view is not None:
-            if self in self.main_window.detached_windows:
-                self.main_window.detached_windows.remove(self)
-            self.main_window.reattach_view(self.view, self.title)
-        super().closeEvent(event)
-
-
-class MainWindow(QMainWindow):
+class MainWindow(ContextMenuMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
         self.setWindowTitle("OpenJane-Py")
@@ -361,12 +329,22 @@ class MainWindow(QMainWindow):
         self.popup.setMaximumWidth(560)
         self.popup.hide()
 
-        upper = QWidget(self)
-        upper_layout = QVBoxLayout(upper)
+        # スレ一覧検索バーの移動・分離を効かせるため、スレ一覧ペインは
+        # 入れ子の QMainWindow にする（QToolBar の movable/floatable は
+        # QMainWindow のツールバー領域に入れたときだけ働く。通常の
+        # レイアウトに置くとドラッグしても動かない）
+        upper = QMainWindow(self)
+        upper.setWindowFlags(Qt.WindowType.Widget)
+        self.list_pane = upper
+        upper_central = QWidget(upper)
+        upper_layout = QVBoxLayout(upper_central)
         upper_layout.setContentsMargins(0, 0, 0, 0)
         upper_layout.setSpacing(0)
         upper_layout.addWidget(self.board_tabs)
         self.list_search = QComboBox(self)
+        from PySide6.QtWidgets import QSizePolicy
+        self.list_search.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.list_search.setEditable(True)
         self.list_search.addItems(self.search_history.items)
         self.list_search.setCurrentText("")
@@ -379,8 +357,10 @@ class MainWindow(QMainWindow):
             lambda: self._record_search_history(
                 self.list_search.currentText()))
         self.list_search_bar.addWidget(self.list_search)
-        upper_layout.addWidget(self.list_search_bar)
         upper_layout.addWidget(self.thread_table, 1)
+        upper.setCentralWidget(upper_central)
+        upper.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                         self.list_search_bar)
         # スレッド表示エリア（分割ビュー対応: タブグループを2つまで）
         self.thread_tabs_b: QTabWidget | None = None
         self.active_group = self.thread_tabs
@@ -391,7 +371,6 @@ class MainWindow(QMainWindow):
         lower_layout.setContentsMargins(0, 0, 0, 0)
         lower_layout.setSpacing(0)
         lower_layout.addWidget(self.search_results)
-        lower_layout.addWidget(self.thread_splitter)
         # スレ内検索バー（Ctrl+Fで開閉）
         self.find_bar = QWidget(self)
         find_layout = QHBoxLayout(self.find_bar)
@@ -418,7 +397,9 @@ class MainWindow(QMainWindow):
         find_layout.addWidget(find_next_button)
         find_layout.addWidget(find_close_button)
         self.find_bar.hide()
+        self.find_bar.setMaximumHeight(40)
         lower_layout.addWidget(self.find_bar)
+        lower_layout.addWidget(self.thread_splitter, 1)
         self.setCentralWidget(lower)
         # 板一覧・スレッド一覧はドック（ドラッグで分離して別モニタへ）
         self.board_dock = QDockWidget("板一覧", self)
@@ -467,6 +448,16 @@ class MainWindow(QMainWindow):
             from PySide6.QtCore import QByteArray
             self.restoreState(QByteArray.fromBase64(
                 state_file.read_text(encoding="ascii").encode()))
+        # スレ一覧検索バーの位置・表示状態（入れ子ウィンドウ側）
+        list_state_file = self.log_dir / "window_state_list.txt"
+        if list_state_file.exists():
+            from PySide6.QtCore import QByteArray
+            try:
+                self.list_pane.restoreState(QByteArray.fromBase64(
+                    list_state_file.read_text(
+                        encoding="ascii").encode()))
+            except Exception:
+                pass
         # 板一覧・スレッド一覧ペインは必ず表示する
         for dock, area in (
                 (self.board_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
@@ -514,7 +505,7 @@ class MainWindow(QMainWindow):
             "next_res": lambda: self.scroll_res(1),
             "prev_res": lambda: self.scroll_res(-1),
             "toggle_viewer": self.toggle_viewer,
-            "search_focus": self.toggle_find_bar,
+            "search_focus": self.toggle_search_bar,
             "next_tab": lambda: self.cycle_tab(1),
             "prev_tab": lambda: self.cycle_tab(-1),
             "cascade": lambda: self.arrange_windows("cascade"),
@@ -618,6 +609,21 @@ class MainWindow(QMainWindow):
             self._highlight_thread_matches(view, text.strip())
         else:
             view.setExtraSelections([])
+
+    def toggle_search_bar(self) -> None:
+        """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
+        focus = QApplication.focusWidget()
+        if focus is self.thread_table or focus is self.list_search \
+                or (focus is not None and self.list_pane.isAncestorOf(focus)):
+            if self.list_search_bar.isVisible():
+                self.list_search_bar.hide()
+                self.thread_table.setFocus()
+            else:
+                self.list_search_bar.show()
+                self.list_search.setFocus()
+                self.list_search.lineEdit().selectAll()
+            return
+        self.toggle_find_bar()
 
     def toggle_find_bar(self) -> None:
         if self.find_bar.isVisible():
@@ -1092,6 +1098,9 @@ class MainWindow(QMainWindow):
         state = self.saveState().toBase64().data().decode()
         (self.log_dir / "window_state.txt").write_text(
             state, encoding="ascii")
+        list_state = self.list_pane.saveState().toBase64().data().decode()
+        (self.log_dir / "window_state_list.txt").write_text(
+            list_state, encoding="ascii")
         super().closeEvent(event)
 
     def _play_sound(self, name: str = "new") -> None:
@@ -1823,290 +1832,6 @@ class MainWindow(QMainWindow):
             f.write(f"[{datetime.datetime.now().isoformat()}] {message}\n")
 
     # --- 右クリックコンテクストメニュー（Xeno参考） ---
-
-    def _setup_context_menus(self) -> None:
-        from PySide6.QtCore import Qt
-        for tabs in (self.board_tabs, self.thread_tabs):
-            tabs.tabBar().setContextMenuPolicy(
-                Qt.ContextMenuPolicy.CustomContextMenu)
-        self.board_tabs.tabBar().customContextMenuRequested.connect(
-            self._board_tab_menu)
-        self.thread_tabs.tabBar().customContextMenuRequested.connect(
-            lambda pos: self._thread_tab_menu(self.thread_tabs, pos))
-        self.thread_table.setContextMenuPolicy(
-            Qt.ContextMenuPolicy.CustomContextMenu)
-        self.thread_table.customContextMenuRequested.connect(
-            self._thread_list_menu)
-
-    def _copy_text(self, text: str) -> None:
-        QApplication.clipboard().setText(text)
-        self.statusBar().showMessage("コピーしました")
-
-    def _thread_url(self, thread: Thread) -> str:
-        board = self.board_registry.get(thread.board_url)
-        key = thread.dat_name.removesuffix(".dat")
-        if board is not None:
-            host = thread.board_url.split("/")[2]
-            board_key = thread.board_url.rstrip("/").rsplit("/", 1)[-1]
-            return f"https://{host}/test/read.cgi/{board_key}/{key}/"
-        return thread.board_url
-
-    def _board_tab_menu(self, pos) -> None:
-        from PySide6.QtWidgets import QMenu
-        index = self.board_tabs.tabBar().tabAt(pos)
-        if index < 0 or index >= len(self.open_boards):
-            return
-        board = self.open_boards[index]
-        menu = QMenu(self)
-        menu.addAction("このタブを閉じる(&C)",
-                       lambda: self.close_board_tab(index))
-        others = menu.addMenu("複数のタブを閉じる(&N)")
-        others.addAction("他のタブを全て閉じる",
-                         lambda: self._close_other_board_tabs(index))
-        others.addAction("右側のタブを閉じる",
-                         lambda: self._close_board_tabs_from(index + 1))
-        menu.addSeparator()
-        menu.addAction("新着を1つ開く(&O)", self.open_one_new)
-        menu.addSeparator()
-        menu.addAction("お気に入りに追加(&A)",
-                       lambda: self._add_board_favorite(board))
-        menu.addAction("スレッド新規作成(&B)",
-                       lambda: (self.load_board(board), self.open_write_dialog(True)))
-        menu.addSeparator()
-        menu.addAction("ブラウザで開く(&Z)",
-                       lambda: self.open_external(board.url))
-        menu.addAction("看板を表示(&V)", lambda: (self.load_board(board), self.show_board_info()))
-        copy_menu = menu.addMenu("コピー(&L)")
-        copy_menu.addAction("板名をコピー",
-                            lambda: self._copy_text(board.name))
-        copy_menu.addAction("URLをコピー",
-                            lambda: self._copy_text(board.url))
-        menu.addSeparator()
-        menu.addAction("再読み込み(&R)", lambda: self.load_board(board))
-        menu.exec(self.board_tabs.tabBar().mapToGlobal(pos))
-
-    def _close_other_board_tabs(self, keep: int) -> None:
-        for i in range(len(self.open_boards) - 1, -1, -1):
-            if i != keep:
-                self.close_board_tab(i)
-
-    def _close_board_tabs_from(self, start: int) -> None:
-        for i in range(len(self.open_boards) - 1, start - 1, -1):
-            self.close_board_tab(i)
-
-    def _add_board_favorite(self, board: Board) -> None:
-        self.favorites.add_board(board.name, board.url)
-        self.favorites.save(self.log_dir / "favorites.json")
-        self.refresh_favorites_tree()
-        self.statusBar().showMessage(f"お気に入りに追加: {board.name}")
-
-    def _thread_tab_menu(self, group, pos) -> None:
-        from PySide6.QtWidgets import QMenu
-        index = group.tabBar().tabAt(pos)
-        if index < 0:
-            return
-        view = group.widget(index)
-        thread = next((t for t, v in self.tabs.values() if v is view), None)
-        menu = QMenu(self)
-        menu.addAction("このタブを閉じる(&C)",
-                       lambda: self.close_tab(index, group))
-        menu.addAction("未読として閉じる(&Q)",
-                       lambda: self._close_tab_unread(index, group, thread))
-        others = menu.addMenu("複数のタブを閉じる(&U)")
-        others.addAction("他のタブを全て閉じる",
-                         lambda: self._close_other_thread_tabs(group, index))
-        others.addAction("右側のタブを閉じる",
-                         lambda: self._close_thread_tabs_from(
-                             group, index + 1))
-        others.addAction("重複スレッドを閉じる",
-                         self.close_duplicate_tabs)
-        menu.addSeparator()
-        if thread is not None:
-            menu.addAction("新しいタブで開く",
-                           lambda: self.open_thread_new_tab(thread))
-            menu.addAction("このタブを新しいウィンドウで開く",
-                           lambda: self._detach_tab_at(group, index))
-            menu.addAction("お気に入りに追加(&A)",
-                           lambda: self._add_thread_favorite(thread))
-            menu.addSeparator()
-            menu.addAction("新着チェック(&N)",
-                           lambda: self.load_thread(thread))
-            menu.addAction("全タブの新着チェック(&X)", self.check_all_tabs_new)
-            self._auto_reload_submenu(menu)
-            menu.addAction("レス(&R)...",
-                           lambda: self.open_write_dialog(False))
-            menu.addSeparator()
-            menu.addAction("ブラウザで開く(&Z)", lambda:
-                           self.open_external(self._thread_url(thread)))
-            copy_menu = menu.addMenu("コピー(&L)")
-            copy_menu.addAction("スレタイをコピー",
-                                lambda: self._copy_text(thread.title))
-            copy_menu.addAction("URLをコピー", lambda:
-                                self._copy_text(self._thread_url(thread)))
-            menu.addSeparator()
-            menu.addAction("この板を開く(&B)",
-                           lambda: self._open_thread_board(thread))
-            menu.addAction("このログ削除(&D)",
-                           lambda: self._delete_thread_log(thread))
-            menu.addAction("再読み込み(&O)",
-                           lambda: self.load_thread(thread))
-        menu.exec(group.tabBar().mapToGlobal(pos))
-
-    def _close_tab_unread(self, index, group, thread) -> None:
-        if thread is not None:
-            self.read_state.mark_read(thread.board_url, thread.dat_name, 0)
-            self.read_state.save(self.log_dir / "readstate.json")
-        self.close_tab(index, group)
-
-    def _close_other_thread_tabs(self, group, keep: int) -> None:
-        for i in range(group.count() - 1, -1, -1):
-            if i != keep:
-                self.close_tab(i, group)
-
-    def _close_thread_tabs_from(self, group, start: int) -> None:
-        for i in range(group.count() - 1, start - 1, -1):
-            self.close_tab(i, group)
-
-    def _detach_tab_at(self, group, index: int) -> None:
-        view = group.widget(index)
-        title = group.tabText(index)
-        group.removeTab(index)
-        window = DetachedThreadWindow(self, view, title)
-        window.show()
-        self.detached_windows.append(window)
-
-    def _add_thread_favorite(self, thread: Thread) -> None:
-        board = self.board_registry.get(thread.board_url)
-        self.favorites.add_thread(thread.title, thread.board_url,
-                                  thread.dat_name)
-        self.favorites.save(self.log_dir / "favorites.json")
-        self.refresh_favorites_tree()
-        self.statusBar().showMessage(f"お気に入りに追加: {thread.title}")
-
-    def _open_thread_board(self, thread: Thread) -> None:
-        board = self.board_registry.get(thread.board_url)
-        if board is not None:
-            self.load_board(board)
-
-    def _delete_thread_log(self, thread: Thread) -> None:
-        log = self.board_log(thread.board_url)
-        for path in (log.dat_path(thread.dat_name),
-                     log.idx_path(thread.dat_name)):
-            path.unlink(missing_ok=True)
-        self.statusBar().showMessage(f"ログを削除: {thread.title}")
-
-    def _thread_list_menu(self, pos) -> None:
-        from PySide6.QtWidgets import QMenu
-        item = self.thread_table.itemAt(pos)
-        if item is None:
-            return
-        thread = self._table_thread(item.row())
-        if thread is None or not thread.dat_name:
-            return
-        menu = QMenu(self)
-        menu.addAction("開く(&O)", lambda: self.load_thread(thread))
-        menu.addAction("新しいタブで開く",
-                       lambda: self.open_thread_new_tab(thread))
-        menu.addAction("新しいウィンドウで開く",
-                       lambda: self._open_thread_window(thread))
-        menu.addSeparator()
-        menu.addAction("お気に入りに追加(&A)",
-                       lambda: self._add_thread_favorite(thread))
-        menu.addAction("ブラウザで開く(&Z)", lambda:
-                       self.open_external(self._thread_url(thread)))
-        copy_menu = menu.addMenu("コピー(&L)")
-        copy_menu.addAction("スレタイをコピー",
-                            lambda: self._copy_text(thread.title))
-        copy_menu.addAction("URLをコピー", lambda:
-                            self._copy_text(self._thread_url(thread)))
-        menu.addSeparator()
-        menu.addAction("このログ削除(&D)",
-                       lambda: self._delete_thread_log(thread))
-        menu.exec(self.thread_table.viewport().mapToGlobal(pos))
-
-    def _open_thread_window(self, thread: Thread) -> None:
-        self.load_thread(thread)
-        group = self.active_group
-        self._detach_tab_at(group, group.currentIndex())
-
-    def thread_view_menu(self, view, thread: Thread, pos) -> None:
-        """スレッド表示欄の右クリックメニュー。"""
-        from PySide6.QtWidgets import QMenu
-        menu = QMenu(self)
-        selected = view.textCursor().selectedText()
-        if selected:
-            menu.addAction("コピー(&C)", view.copy)
-            menu.addSeparator()
-        menu.addAction("レス(&R)...", lambda: self.open_write_dialog(False))
-        menu.addAction("新着チェック(&N)", lambda: self.load_thread(thread))
-        menu.addAction("更新だけチェック(&U)", self.check_new_only)
-        self._auto_reload_submenu(menu)
-        menu.addSeparator()
-        menu.addAction("お気に入りに追加(&A)",
-                       lambda: self._add_thread_favorite(thread))
-        menu.addAction("ブラウザで開く(&Z)", lambda:
-                       self.open_external(self._thread_url(thread)))
-        copy_menu = menu.addMenu("コピー(&L)")
-        copy_menu.addAction("スレタイをコピー",
-                            lambda: self._copy_text(thread.title))
-        copy_menu.addAction("URLをコピー", lambda:
-                            self._copy_text(self._thread_url(thread)))
-        menu.addSeparator()
-        menu.addAction("この板を開く(&B)",
-                       lambda: self._open_thread_board(thread))
-        menu.addAction("このタブを閉じる(&C)",
-                       lambda: self.close_tab(
-                           self.active_group.currentIndex()))
-        menu.exec(view.mapToGlobal(pos))
-
-
-    def open_thread_new_tab(self, thread: Thread) -> None:
-        """同じスレを新しいタブでも開く（重複タブ）。"""
-        dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
-                     title=thread.title, res_list=list(thread.res_list))
-        view = ThreadView(self)
-        view.on_image = self.open_image_viewer
-        view.on_url_exec = self.commands.run_url_exec
-        view.on_res_key = self.on_res_key
-        view.on_hover = lambda url: self.on_link_hovered(dup, url)
-        view.on_context_menu = lambda pos: self.thread_view_menu(
-            view, dup, pos)
-        view.on_gesture = self.on_gesture
-        view.on_external = self.open_external
-        key = (dup.board_url, dup.dat_name, id(view))
-        self.tabs[key] = (dup, view)
-        index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
-        self.active_group.setTabToolTip(index, dup.title)
-        self.active_group.setCurrentIndex(index)
-        if dup.res_list:
-            self.render_thread_tab(dup)
-        else:
-            self.load_thread(dup)
-
-    def close_duplicate_tabs(self) -> None:
-        """同じスレの重複タブを閉じて1つだけ残す。"""
-        seen: set[tuple[str, str]] = set()
-        closed = 0
-        for group in (self.thread_tabs, self.thread_tabs_b):
-            if group is None:
-                continue
-            for i in range(group.count() - 1, -1, -1):
-                view = group.widget(i)
-                thread = next((t for t, v in self.tabs.values()
-                               if v is view), None)
-                if thread is None:
-                    continue
-                key = (thread.board_url, thread.dat_name)
-                if key in seen:
-                    self.close_tab(i, group)
-                    closed += 1
-                else:
-                    seen.add(key)
-        self.statusBar().showMessage(f"重複タブを{closed}件閉じました")
-
-    def check_all_tabs_new(self) -> None:
-        for thread, _view in list(self.tabs.values()):
-            self.load_thread(thread)
 
     def load_thread(self, thread: Thread) -> None:
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
