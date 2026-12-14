@@ -115,6 +115,9 @@ class SearchDialog(QDialog):
         self._timer.setInterval(120)
         self._timer.timeout.connect(self._run_search)
         self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
+        # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
+        self.query_edit.lineEdit().returnPressed.connect(
+            self._record_history_and_search)
         self.regex_check.toggled.connect(lambda _c: self._timer.start())
         self.scope_combo.currentIndexChanged.connect(
             lambda _i: self._timer.start())
@@ -185,12 +188,16 @@ class SearchDialog(QDialog):
             self.results.setItemWidget(item, label)
             item.setSizeHint(label.sizeHint())
         self.count_label.setText(f"{len(hits)} 件")
-        if hits:
-            self.window.search_history.add(query)
-            self.window.search_history.save(
-                self.window.log_dir / "SearchHistory.txt")
+
+    def _record_history_and_search(self) -> None:
+        self.window._record_search_history(
+            self.query_edit.currentText())
+        self._run_search()
 
     def _open_hit(self, item) -> None:
+        # 結果を開いた検索語は確定済みとして履歴へ残す
+        self.window._record_search_history(
+            self.query_edit.currentText())
         self.window.on_hit_chosen(item)
 
 
