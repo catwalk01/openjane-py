@@ -531,6 +531,9 @@ class SettingsDialog(QDialog):
         self.external_browser.setPlaceholderText(
             r"C:\Program Files\...\chrome.exe（空=既定ブラウザ）")
         self.log_dir_path = QLineEdit(settings.log_dir_path, self)
+        self.skin_path = QLineEdit(settings.skin_path, self)
+        self.skin_path.setPlaceholderText(
+            "空=実行ファイル直下のskin、無ければ既定（再起動後に反映）")
         self.log_dir_path.setPlaceholderText("空=既定（再起動後に反映）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText("空=ログフォルダ/VwCache")
@@ -561,6 +564,8 @@ class SettingsDialog(QDialog):
             ("外部ブラウザのパス", with_browse(self.external_browser)),
             ("ログフォルダのパス",
              with_browse(self.log_dir_path, directory=True)),
+            ("スキンフォルダ",
+             with_browse(self.skin_path, directory=True)),
             ("画像キャッシュフォルダ",
              with_browse(self.image_cache_path, directory=True))]))
 
@@ -645,6 +650,7 @@ class SettingsDialog(QDialog):
         settings.proxy_url = self.proxy_url.text().strip()
         settings.external_browser = self.external_browser.text().strip()
         settings.log_dir_path = self.log_dir_path.text().strip()
+        settings.skin_path = self.skin_path.text().strip()
         settings.image_cache_path = self.image_cache_path.text().strip()
         settings.hidden_columns = [
             col for col, check in self.column_checks.items()
