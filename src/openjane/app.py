@@ -2183,6 +2183,14 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         if self.current_thread is not None:
             self.render_thread_tab(self.current_thread)
 
+    def _set_board_skin(self, board: Board, skin: str) -> None:
+        self.board_customize.set_skin(board.url, skin)
+        self.board_customize.save(self.log_dir / "brdcustomize.ini")
+        self.statusBar().showMessage(
+            f"板別スキン: {skin or '既定'}（次に開くスレから反映）")
+        if self.current_thread is not None:
+            self.render_thread_tab(self.current_thread)
+
     def render_thread_tab(self, thread: Thread,
                           new_from: int | None = None) -> None:
         self._step_log(f"render start res={len(thread.res_list)}")
@@ -2200,9 +2208,14 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         skin = self.skin
         custom = self.board_customize.for_board(thread.board_url)
         if custom.skin:
-            skin_path = self.skin_dir.parent / custom.skin
-            if skin_path.is_dir():
-                skin = Skin(skin_path)
+            from .skin import load_custom_skins
+            custom_skins = load_custom_skins(self.skin_dir)
+            if custom.skin in custom_skins:
+                skin = custom_skins[custom.skin]
+            else:
+                skin_path = self.skin_dir.parent / custom.skin
+                if skin_path.is_dir():
+                    skin = Skin(skin_path)
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
         html = skin.render_thread(
@@ -2327,7 +2340,20 @@ def main(argv: list[str] | None = None) -> int:
             pass
     install_crash_log(log_dir)
     app = QApplication(sys.argv)
-    window = MainWindow(log_dir, Path(args.skin))
+    # スキン: 設定のパス > 実行ファイル直下の skin フォルダ > 既定
+    skin_dir = Path(args.skin)
+    try:
+        configured_skin = Settings.load(
+            log_dir / "config.json").skin_path.strip()
+    except Exception:  # noqa: BLE001
+        configured_skin = ""
+    exe_skin = (Path(sys.executable).resolve().parent / "skin"
+                if getattr(sys, "frozen", False) else Path("skin"))
+    if configured_skin and Path(configured_skin).is_dir():
+        skin_dir = Path(configured_skin)
+    elif exe_skin.is_dir():
+        skin_dir = exe_skin
+    window = MainWindow(log_dir, skin_dir)
     window.show()
     return app.exec()
 
