@@ -364,6 +364,15 @@ class MainWindow(QMainWindow):
         upper_layout.setContentsMargins(0, 0, 0, 0)
         upper_layout.setSpacing(0)
         upper_layout.addWidget(self.board_tabs)
+        self.list_search = QComboBox(self)
+        self.list_search.setEditable(True)
+        self.list_search.addItems(self.search_history.items)
+        self.list_search.setCurrentText("")
+        self.list_search.lineEdit().setPlaceholderText(
+            "スレ一覧を検索（タイトル絞り込み・履歴あり）")
+        self.list_search.editTextChanged.connect(
+            self._filter_thread_list)
+        upper_layout.addWidget(self.list_search)
         upper_layout.addWidget(self.thread_table, 1)
         # スレッド表示エリア（分割ビュー対応: タブグループを2つまで）
         self.thread_tabs_b: QTabWidget | None = None
@@ -380,12 +389,20 @@ class MainWindow(QMainWindow):
         self.find_bar = QWidget(self)
         find_layout = QHBoxLayout(self.find_bar)
         find_layout.setContentsMargins(6, 4, 6, 4)
-        self.find_edit = QLineEdit(self.find_bar)
-        self.find_edit.setPlaceholderText(
+        self.find_edit = QComboBox(self.find_bar)
+        self.find_edit.setEditable(True)
+        self.find_edit.addItems(self.search_history.items)
+        self.find_edit.setCurrentText("")
+        self.find_edit.lineEdit().setPlaceholderText(
             "スレ内検索（Enter=次、Shift+Enter=前、Esc=閉じる）")
-        self.find_edit.returnPressed.connect(
+        self.find_edit.lineEdit().returnPressed.connect(
             lambda: self.find_in_thread(True))
-        self.find_edit.installEventFilter(self)
+        self.find_edit.editTextChanged.connect(
+            lambda text: self._highlight_thread_matches(
+                self.active_group.currentWidget(), text.strip())
+            if text.strip() and self.active_group.currentWidget()
+            else None)
+        self.find_edit.lineEdit().installEventFilter(self)
         find_next_button = QPushButton("次へ", self.find_bar)
         find_next_button.clicked.connect(lambda: self.find_in_thread(True))
         find_prev_button = QPushButton("前へ", self.find_bar)
@@ -579,11 +596,11 @@ class MainWindow(QMainWindow):
         else:
             self.find_bar.show()
             self.find_edit.setFocus()
-            self.find_edit.selectAll()
+            self.find_edit.lineEdit().selectAll()
 
     def find_in_thread(self, forward: bool) -> None:
         """F3/Shift+F3: 検索欄の語でスレッド内を次/前検索（Jane FAQ）。"""
-        query = (self.find_edit.text().strip()
+        query = (self.find_edit.currentText().strip()
                  if self.find_bar.isVisible()
                  else self.search_edit.currentText().strip())
         view = self.active_group.currentWidget()
@@ -593,6 +610,31 @@ class MainWindow(QMainWindow):
         flags = (QTextDocument.FindFlag(0) if forward
                  else QTextDocument.FindFlag.FindBackward)
         view.find(query, flags)
+        self._highlight_thread_matches(view, query)
+
+    def _highlight_thread_matches(self, view, query: str) -> None:
+        """スレッド欄の検索ワードを全件ハイライトする。"""
+        from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
+        from PySide6.QtWidgets import QTextEdit
+        selections = []
+        fmt = QTextCharFormat()
+        fmt.setBackground(QColor("#ffe58a"))
+        doc = view.document()
+        cursor = QTextCursor(doc)
+        while True:
+            cursor = doc.find(query, cursor)
+            if cursor.isNull():
+                break
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = cursor
+            selection.format = fmt
+            selections.append(selection)
+            if len(selections) >= 500:
+                break
+        view.setExtraSelections(selections)
+        if selections:
+            self.statusBar().showMessage(
+                f"「{query}」{len(selections)} 件")
 
     def focus_search(self) -> None:
         self.search_edit.setFocus()
@@ -1057,7 +1099,8 @@ class MainWindow(QMainWindow):
     # --- 固定キー・マウスジェスチャ ---
     def eventFilter(self, obj, event) -> bool:
         from PySide6.QtCore import QEvent
-        if obj is getattr(self, "find_edit", None) \
+        if obj is getattr(getattr(self, "find_edit", None),
+                          "lineEdit", lambda: None)() \
                 and event.type() == QEvent.Type.KeyPress:
             if event.key() == Qt.Key.Key_Escape:
                 self.toggle_find_bar()
@@ -2388,6 +2431,23 @@ class MainWindow(QMainWindow):
         view.document().markContentsDirty(0, view.document().characterCount())
 
     # --- 過去ログ検索 ---
+    def _filter_thread_list(self, text: str) -> None:
+        """スレ一覧をタイトルで絞り込み、一致行をハイライトする。"""
+        from PySide6.QtGui import QBrush, QColor
+        query = text.strip().lower()
+        for row in range(self.thread_table.rowCount()):
+            item = self.thread_table.item(row, 1)
+            title = item.text().lower() if item else ""
+            match = not query or query in title
+            self.thread_table.setRowHidden(row, not match)
+            if item is not None:
+                item.setBackground(
+                    QBrush(QColor("#ffe58a")) if query and match
+                    else QBrush())
+        if query:
+            self.search_history.add(text.strip())
+            self.search_history.save(self.log_dir / "SearchHistory.txt")
+
     def do_search(self) -> None:
         query = self.search_edit.currentText().strip()
         if query:
@@ -2398,7 +2458,7 @@ class MainWindow(QMainWindow):
     def open_search_dialog(self, query: str = "") -> None:
         dialog = SearchDialog(self, self)
         if query:
-            dialog.query_edit.setText(query)
+            dialog.query_edit.setCurrentText(query)
         dialog.show()
         dialog.query_edit.setFocus()
 
