@@ -49,3 +49,14 @@ def tree_order(res_list: list[Res]) -> list[tuple[Res, int]]:
         if res.number not in seen:
             ordered.append((res, 0))
     return ordered
+
+
+def anchor_counts(res_list: list[Res]) -> dict[int, int]:
+    """レス番号 → アンカーされた回数。"""
+    counts: dict[int, int] = {}
+    for res in res_list:
+        for m in _ANCHOR.finditer(res.body):
+            target = int(m.group(1))
+            if target != res.number:
+                counts[target] = counts.get(target, 0) + 1
+    return counts
