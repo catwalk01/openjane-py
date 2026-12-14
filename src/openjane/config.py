@@ -31,6 +31,8 @@ class Settings:
     restore_session: bool = True        # 終了時に開いていたスレ・板を次回開く
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像サムネイル埋め込み
+    auto_reload: bool = False           # オートリロード
+    auto_reload_interval: int = 30      # オートリロード間隔（秒）
     image_cache: bool = True            # ビューアのキャッシュ（VwCache）
     # 書き込み
     default_name: str = ""
