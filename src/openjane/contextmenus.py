@@ -59,6 +59,20 @@ class ContextMenuMixin:
                        lambda: self._add_board_favorite(board))
         menu.addAction("スレッド新規作成(&B)",
                        lambda: (self.load_board(board), self.open_write_dialog(True)))
+        skin_menu = menu.addMenu("板別スキン")
+        skin_menu.addAction("既定スキン",
+                            lambda: self._set_board_skin(board, ""))
+        from .skin import load_custom_skins
+        for name in load_custom_skins(self.skin_dir):
+            skin_menu.addAction(
+                name, lambda n=name: self._set_board_skin(board, n))
+        if self.skin_dir.parent.is_dir():
+            for folder in sorted(self.skin_dir.parent.iterdir()):
+                if folder.is_dir() and (folder / "Res.html").exists():
+                    skin_menu.addAction(
+                        folder.name,
+                        lambda n=folder.name:
+                        self._set_board_skin(board, n))
         menu.addSeparator()
         menu.addAction("ブラウザで開く(&Z)",
                        lambda: self.open_external(board.url))
