@@ -38,6 +38,7 @@ class PostResult:
     status: PostStatus
     message: str = ""
     confirm_fields: dict[str, str] = field(default_factory=dict)
+    confirm_text: str = ""  # 確認画面の同意文（表示用）
 
 
 def _enc(text: str) -> str:
@@ -108,8 +109,12 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
             cm = re.search(r"code value=([^\s>]+)", html_text)
             if cm:
                 fields["code"] = cm.group(1).strip('"')
-        return PostResult(PostStatus.CONFIRM, "書き込み確認", fields)
-    if lines and ("書きこみました" in lines[0] or "書き込みました" in lines[0]):
+        text = _TAG_RE.sub(" ", html_text)
+        text = re.sub(r"\s+", " ", text).strip()
+        return PostResult(PostStatus.CONFIRM, "書き込み確認", fields,
+                          confirm_text=text[:2000])
+    if "書きこみました" in html_text or "書き込みました" in html_text \
+            or "書きこみが終わりました" in html_text:
         return PostResult(PostStatus.SUCCESS, "書きこみました")
     # エラー: 最初の <b> の中身がエラーの内容（仕様メモ）。なければ本文抜粋。
     bold = re.search(r"<b>(.*?)</b>", html_text, re.IGNORECASE | re.DOTALL)
