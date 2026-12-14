@@ -111,9 +111,27 @@ class LogSearch:
         return [Hit(board=r[0], dat_name=r[1], res_number=r[2],
                     title=r[3], name=r[4], snippet=r[5]) for r in rows]
 
+    @staticmethod
+    def _res_date(dat_name: str, date_id: str):
+        """レス日付（date_id優先、なければスレ作成日時）。"""
+        import datetime as _dt
+        import re as _re
+        m = _re.search(r"(\d{4})/(\d{1,2})/(\d{1,2})", date_id or "")
+        if m:
+            try:
+                return _dt.date(int(m.group(1)), int(m.group(2)),
+                                int(m.group(3)))
+            except ValueError:
+                pass
+        try:
+            return _dt.datetime.fromtimestamp(int(dat_name)).date()
+        except (ValueError, OverflowError, OSError):
+            return None
+
     def instant_search(self, query_text: str, regex_mode: bool = False,
                        case_sensitive: bool = False,
-                       limit: int = 300) -> list[Hit]:
+                       limit: int = 300,
+                       date_from=None, date_to=None) -> list[Hit]:
         """Everything式検索。演算子・フィールド指定・正規表現対応。
 
         単純なAND検索はFTS5で即答し、複雑なクエリは
@@ -123,7 +141,8 @@ class LogSearch:
         if not regex_mode and len(query.groups) == 1 and all(
                 not t.field and not t.negate and len(t.text) >= 3
                 for t in query.groups[0]):
-            return self.search(query_text, limit)
+            if date_from is None and date_to is None:
+                return self.search(query_text, limit)
         hits: list[Hit] = []
         rows = self.db.execute(
             """
@@ -134,6 +153,14 @@ class LogSearch:
         for board, dat_name, number, title, name, body, date_id in rows:
             fields = {"title": title, "board": board, "name": name,
                       "id": date_id, "body": body, "ext": "dat"}
+            if date_from is not None or date_to is not None:
+                res_date = self._res_date(dat_name, date_id)
+                if res_date is None:
+                    continue
+                if date_from is not None and res_date < date_from:
+                    continue
+                if date_to is not None and res_date > date_to:
+                    continue
             if query.matches(fields):
                 hits.append(Hit(board=board, dat_name=dat_name,
                                 res_number=number, title=title, name=name,
