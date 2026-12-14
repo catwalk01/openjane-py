@@ -990,6 +990,12 @@ class MainWindow(ContextMenuMixin, QMainWindow):
                 cmd_menu.addAction(action)
 
         window_menu = menu_bar.addMenu("窓(&W)")
+        self.always_on_top_action = QAction("最前面に固定", self)
+        self.always_on_top_action.setCheckable(True)
+        self.always_on_top_action.triggered.connect(
+            lambda checked: self.set_always_on_top(self, checked))
+        window_menu.addAction(self.always_on_top_action)
+        window_menu.addSeparator()
         for name in ("next_tab", "prev_tab", "cascade", "tile_h",
                      "tile_v", "restore_windows", "maximize_windows"):
             window_menu.addAction(a[name])
@@ -2220,6 +2226,17 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             if getattr(self, "popular_only", False) \
                     and self.current_thread is not None:
                 self.render_thread_tab(self.current_thread)
+
+    @staticmethod
+    def set_always_on_top(window, on: bool) -> None:
+        flags = window.windowFlags()
+        if on:
+            window.setWindowFlags(
+                flags | Qt.WindowType.WindowStaysOnTopHint)
+        else:
+            window.setWindowFlags(
+                flags & ~Qt.WindowType.WindowStaysOnTopHint)
+        window.show()
 
     def set_res_view_mode(self, mode: str) -> None:
         self.settings.res_view_mode = mode
