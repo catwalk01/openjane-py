@@ -197,6 +197,7 @@ class DetachedThreadWindow(QMainWindow):
         self.setWindowTitle(title)
         self.resize(900, 700)
         self.setCentralWidget(view)
+        view.show()
 
     def closeEvent(self, event) -> None:
         if self in self.main_window.detached_windows:
@@ -1475,6 +1476,13 @@ class MainWindow(QMainWindow):
         return None
 
     def open_tab(self, thread: Thread) -> "ThreadView":
+        for existing, view in self.tabs.values():
+            if existing is thread:
+                group = self._group_of(view)
+                if group is not None:
+                    group.setCurrentWidget(view)
+                    self.active_group = group
+                return view
         key = (thread.board_url, thread.dat_name)
         if key in self.tabs:
             existing, view = self.tabs[key]
@@ -1732,10 +1740,12 @@ class MainWindow(QMainWindow):
         others.addAction("右側のタブを閉じる",
                          lambda: self._close_thread_tabs_from(
                              group, index + 1))
+        others.addAction("重複スレッドを閉じる",
+                         self.close_duplicate_tabs)
         menu.addSeparator()
         if thread is not None:
             menu.addAction("新しいタブで開く",
-                           lambda: self.load_thread(thread))
+                           lambda: self.open_thread_new_tab(thread))
             menu.addAction("このタブを新しいウィンドウで開く",
                            lambda: self._detach_tab_at(group, index))
             menu.addAction("お気に入りに追加(&A)",
@@ -1817,7 +1827,8 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         menu.addAction("開く(&O)", lambda: self.load_thread(thread))
-        menu.addAction("新しいタブで開く", lambda: self.load_thread(thread))
+        menu.addAction("新しいタブで開く",
+                       lambda: self.open_thread_new_tab(thread))
         menu.addAction("新しいウィンドウで開く",
                        lambda: self._open_thread_window(thread))
         menu.addSeparator()
@@ -1870,6 +1881,47 @@ class MainWindow(QMainWindow):
                            self.active_group.currentIndex()))
         menu.exec(view.mapToGlobal(pos))
 
+
+    def open_thread_new_tab(self, thread: Thread) -> None:
+        """同じスレを新しいタブでも開く（重複タブ）。"""
+        dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
+                     title=thread.title, res_list=list(thread.res_list))
+        view = ThreadView(self)
+        view.on_image = self.open_image_viewer
+        view.on_url_exec = self.commands.run_url_exec
+        view.on_res_key = self.on_res_key
+        view.on_hover = lambda url: self.on_link_hovered(dup, url)
+        view.on_context_menu = lambda pos: self.thread_view_menu(
+            view, dup, pos)
+        key = (dup.board_url, dup.dat_name, id(view))
+        self.tabs[key] = (dup, view)
+        index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
+        self.active_group.setCurrentIndex(index)
+        if dup.res_list:
+            self.render_thread_tab(dup)
+        else:
+            self.load_thread(dup)
+
+    def close_duplicate_tabs(self) -> None:
+        """同じスレの重複タブを閉じて1つだけ残す。"""
+        seen: set[tuple[str, str]] = set()
+        closed = 0
+        for group in (self.thread_tabs, self.thread_tabs_b):
+            if group is None:
+                continue
+            for i in range(group.count() - 1, -1, -1):
+                view = group.widget(i)
+                thread = next((t for t, v in self.tabs.values()
+                               if v is view), None)
+                if thread is None:
+                    continue
+                key = (thread.board_url, thread.dat_name)
+                if key in seen:
+                    self.close_tab(i, group)
+                    closed += 1
+                else:
+                    seen.add(key)
+        self.statusBar().showMessage(f"重複タブを{closed}件閉じました")
 
     def check_all_tabs_new(self) -> None:
         for thread, _view in list(self.tabs.values()):
