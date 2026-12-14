@@ -57,7 +57,7 @@ BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
 
 class SearchDialog(QDialog):
-    """Everything式ログ検索（datフォルダ内のみ）。
+    """ログ検索（datフォルダ内のみ）。
 
     入力するそばから即時検索。演算子: 空白=AND、|=OR、!=NOT、
     "フレーズ"、title:/board:/name:/id: フィールド指定、正規表現切替。
@@ -981,26 +981,70 @@ class WriteDialog(QDialog):
 
 
 
+class GestureCanvas(QWidget):
+    """ジェスチャを描いて方向列を記録するキャンバス（CrxMouse式）。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(260, 200)
+        self.points: list[tuple[int, int]] = []
+        self.on_sequence = lambda seq: None
+
+    def mousePressEvent(self, event) -> None:
+        self.points = [(int(event.position().x()),
+                        int(event.position().y()))]
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.points:
+            self.points.append((int(event.position().x()),
+                                int(event.position().y())))
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        from .keyconf import gesture_sequence
+        seq = gesture_sequence(self.points, threshold=16)
+        if seq:
+            self.on_sequence(seq)
+
+    def paintEvent(self, event) -> None:
+        from PySide6.QtGui import QColor, QPainter, QPen
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(245, 245, 245))
+        painter.setPen(QPen(QColor(180, 180, 180), 1))
+        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        if not self.points:
+            painter.setPen(QColor(120, 120, 120))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
+                             "ここでドラッグして\nジェスチャを描く")
+            return
+        painter.setPen(QPen(QColor(30, 120, 220), 3))
+        for a, b in zip(self.points, self.points[1:]):
+            painter.drawLine(a[0], a[1], b[0], b[1])
+
+
 class GestureDialog(QDialog):
-    """マウスジェスチャ編集（mouse.dat）。"""
+    """マウスジェスチャ編集（mouse.dat）。描いて割り当てる。"""
 
     def __init__(self, parent, gestures: dict[str, str]):
         super().__init__(parent)
         self.setWindowTitle("マウスジェスチャ編集")
-        self.resize(480, 420)
+        self.resize(640, 460)
         self.gestures = dict(gestures)
         from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
         self.table = QTableWidget(0, 2, self)
-        self.table.setHorizontalHeaderLabels(["方向列", "アクション"])
+        self.table.setHorizontalHeaderLabels(["ジェスチャ", "アクション"])
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.itemClicked.connect(self._on_row)
         self._refresh()
-        self.seq_edit = QLineEdit(self)
-        self.seq_edit.setPlaceholderText("方向列（例: ↓→）")
+        self.canvas = GestureCanvas(self)
+        self.canvas.on_sequence = self._on_drawn
+        self.seq_label = QLabel("ジェスチャ: （未入力）", self)
         self.action_combo = QComboBox(self)
         from .keyconf import DEFAULT_ACTIONS
         for name, (_key, caption) in DEFAULT_ACTIONS.items():
             self.action_combo.addItem(f"{caption} ({name})", name)
-        add_button = QPushButton("追加/変更", self)
+        add_button = QPushButton("このジェスチャに割り当て", self)
         add_button.clicked.connect(self._add)
         del_button = QPushButton("選択を削除", self)
         del_button.clicked.connect(self._delete)
@@ -1009,18 +1053,32 @@ class GestureDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        row = QHBoxLayout()
-        row.addWidget(self.seq_edit)
-        row.addWidget(self.action_combo)
-        row.addWidget(add_button)
-        row.addWidget(del_button)
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(
-            "右ボタンドラッグの方向列（←→↑↓）にアクションを割り当てます",
-            self))
-        layout.addWidget(self.table)
-        layout.addLayout(row)
+        right = QVBoxLayout()
+        right.addWidget(QLabel(
+            "右側でドラッグして描くと方向列になります", self))
+        right.addWidget(self.canvas, 1)
+        right.addWidget(self.seq_label)
+        right.addWidget(self.action_combo)
+        right.addWidget(add_button)
+        right.addWidget(del_button)
+        layout = QHBoxLayout(self)
+        layout.addWidget(self.table, 1)
+        layout.addLayout(right, 1)
         layout.addWidget(buttons)
+        self._current_seq = ""
+
+    def _on_drawn(self, seq: str) -> None:
+        self._current_seq = seq
+        self.seq_label.setText(f"ジェスチャ: {seq}")
+        existing = self.gestures.get(seq)
+        if existing:
+            idx = self.action_combo.findData(existing)
+            if idx >= 0:
+                self.action_combo.setCurrentIndex(idx)
+
+    def _on_row(self, item) -> None:
+        seq = self.table.item(item.row(), 0).text()
+        self._on_drawn(seq)
 
     def _refresh(self) -> None:
         from PySide6.QtWidgets import QTableWidgetItem
@@ -1035,9 +1093,9 @@ class GestureDialog(QDialog):
                 f"{caption} ({action})"))
 
     def _add(self) -> None:
-        seq = self.seq_edit.text().strip()
-        if seq and all(c in "←→↑↓" for c in seq):
-            self.gestures[seq] = self.action_combo.currentData()
+        if self._current_seq:
+            self.gestures[self._current_seq] = \
+                self.action_combo.currentData()
             self._refresh()
 
     def _delete(self) -> None:
