@@ -51,3 +51,17 @@ class BoardCustomize:
                 mail=parser.get(section, "mail", fallback=""),
                 skin=parser.get(section, "skin", fallback=""))
         return cls(customs)
+
+    def set_skin(self, board_url: str, skin: str) -> None:
+        key = board_key(board_url)
+        custom = self.customs.get(key, BoardCustom())
+        custom.skin = skin
+        self.customs[key] = custom
+
+    def save(self, path: str | Path) -> None:
+        parser = configparser.ConfigParser()
+        for key, custom in self.customs.items():
+            parser[key] = {"name": custom.name, "mail": custom.mail,
+                           "skin": custom.skin}
+        with Path(path).open("w", encoding="utf-8") as f:
+            parser.write(f)
