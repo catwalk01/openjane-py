@@ -48,6 +48,9 @@ class Settings:
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
+    external_browser: str = ""          # 外部ブラウザのパス（空=既定）
+    log_dir_path: str = ""              # ログフォルダ（空=既定、再起動後反映）
+    image_cache_path: str = ""          # 画像キャッシュフォルダ（空=VwCache）
     # アカウント（●/BE。パスワードは平文保存になる点に注意）
     account_id: str = ""
     account_password: str = ""
