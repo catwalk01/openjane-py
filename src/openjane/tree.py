@@ -1,4 +1,10 @@
-"""レスのアウトライン/ツリー表示 — アンカー >>N から返信関係を作る。"""
+"""レスのアウトライン/ツリー表示 — アンカー >>N から返信関係を作る。
+
+dat 本文中のアンカーは通常 ``&gt;&gt;1`` と実体参照で入っている
+（リンク化された形では ``<a href="...">&gt;&gt;1</a>``）。
+生の ``>>1`` だけを見ると実datでは1件も拾えないので、両方に対応する。
+範囲アンカー ``>>1-3`` も展開する。
+"""
 
 from __future__ import annotations
 
@@ -6,7 +12,25 @@ import re
 
 from .model import Res
 
-_ANCHOR = re.compile(r">>(\d+)")
+# &gt;&gt;1 / >>1 / &gt;&gt;1-3 / >>1-3
+_ANCHOR = re.compile(r"(?:&gt;|>){2}(\d+)(?:-(\d+))?")
+_MAX_RANGE = 100  # >>1-1000 のような巨大範囲で全レスを膨らませない
+
+
+def anchor_targets(body: str) -> list[int]:
+    """本文中のアンカー先レス番号を出現順に返す（範囲は展開）。"""
+    targets: list[int] = []
+    for m in _ANCHOR.finditer(body):
+        start = int(m.group(1))
+        if m.group(2) is None:
+            targets.append(start)
+            continue
+        end = int(m.group(2))
+        if start <= end <= start + _MAX_RANGE:
+            targets.extend(range(start, end + 1))
+        else:
+            targets.append(start)
+    return targets
 
 
 def reply_parents(res_list: list[Res]) -> dict[int, int]:
@@ -14,8 +38,7 @@ def reply_parents(res_list: list[Res]) -> dict[int, int]:
     numbers = {r.number for r in res_list}
     parents: dict[int, int] = {}
     for res in res_list:
-        for m in _ANCHOR.finditer(res.body):
-            target = int(m.group(1))
+        for target in anchor_targets(res.body):
             if target in numbers and target < res.number:
                 parents[res.number] = target
                 break
@@ -52,11 +75,16 @@ def tree_order(res_list: list[Res]) -> list[tuple[Res, int]]:
 
 
 def anchor_counts(res_list: list[Res]) -> dict[int, int]:
-    """レス番号 → アンカーされた回数。"""
+    """レス番号 → アンカーしたレスの数。
+
+    同じレスが同じ相手に何度アンカーしても1回と数える
+    （「3レスからアンカーがついた」という閾値の意味に合わせる）。
+    存在しない番号・自分自身・未来のレスへのアンカーは数えない。
+    """
+    numbers = {r.number for r in res_list}
     counts: dict[int, int] = {}
     for res in res_list:
-        for m in _ANCHOR.finditer(res.body):
-            target = int(m.group(1))
-            if target != res.number:
+        for target in set(anchor_targets(res.body)):
+            if target in numbers and target < res.number:
                 counts[target] = counts.get(target, 0) + 1
     return counts
