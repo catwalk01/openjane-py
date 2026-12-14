@@ -1340,7 +1340,11 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             self, "OpenJane-Py",
             "OpenJane-Py 0.1.0\n"
             "dat互換・3ペイン・スキン対応の現代版2ch/5chブラウザ\n"
-            "Delphi製OpenJaneのPython置き換え")
+            "Delphi製OpenJaneのPython置き換え\n\n"
+            "Project Open Jane / Jane Style / Jane Xeno / 5ch とは無関係の"
+            "非公式な再実装です。\n"
+            "PySide6 / Qt を LGPLv3 で使用しています。"
+            "詳細は THIRD_PARTY_NOTICES.md を参照してください。")
 
     # --- 板一覧 ---
     def refresh_favorites_tree(self) -> None:
