@@ -42,7 +42,7 @@ from .dialogs import (ExternalBoardDialog, GestureDialog,
                       ImageViewerDialog,
                       NGDialog, NGManagerDialog, SearchDialog,
                       SettingsDialog, ThreadView, WriteDialog)
-from .loglayout import BoardLog, board_folder
+from .loglayout import BoardLog, board_folder, migrate_legacy_log_dir
 from .model import Board, Thread
 from .net import fetch, merge_diff
 from .ng import NGFilter
@@ -2430,13 +2430,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="openjane")
     parser.add_argument("--log-dir", default=None,
                         help="dat ログの保存先"
-                             "（既定: Windows は %%APPDATA%%\\OpenJane-Py\\Log、"
-                             "他は ./Log）")
+                             "（既定: 実行ファイル直下の Log）")
     parser.add_argument("--skin", default=str(DEFAULT_SKIN),
                         help="スキンフォルダ")
     args = parser.parse_args(argv)
     log_dir = Path(args.log_dir) if args.log_dir else default_log_dir()
     if not args.log_dir:
+        # 旧既定（%APPDATA%\OpenJane-Py\Log）から初回だけ引き継ぐ
+        migrate_legacy_log_dir(log_dir)
         # 設定で指定されたログフォルダ（config.json は既定ログ側にある）
         try:
             configured = Settings.load(
