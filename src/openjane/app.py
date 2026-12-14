@@ -332,6 +332,8 @@ class MainWindow(QMainWindow):
         self.thread_tabs.currentChanged.connect(
             lambda _i: self._activate_group(self.thread_tabs))
         self._setup_context_menus()
+        self.statusBar().installEventFilter(self)
+        self.statusBar().setToolTip("クリックで書き込み")
         self.auto_reload_timer = QTimer(self)
         self.auto_reload_timer.timeout.connect(self.check_new_only)
         if self.settings.auto_reload:
@@ -1014,6 +1016,10 @@ class MainWindow(QMainWindow):
     # --- 固定キー・マウスジェスチャ ---
     def eventFilter(self, obj, event) -> bool:
         from PySide6.QtCore import QEvent
+        if obj is self.statusBar() \
+                and event.type() == QEvent.Type.MouseButtonRelease:
+            self.open_write_dialog(False)
+            return True
         # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧）
         if event.type() == QEvent.Type.MouseButtonPress and \
                 event.button() == Qt.MouseButton.RightButton:
