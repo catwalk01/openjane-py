@@ -123,25 +123,36 @@ class KeyConf:
             parser.write(f)
 
 
+_GESTURE_HEADER = "// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）"
+
+
 def load_gestures(path: str | Path) -> dict[str, str]:
     p = Path(path)
     if not p.exists():
         return dict(DEFAULT_GESTURES)
     gestures: dict[str, str] = {}
+    saved_by_editor = False
     for line in p.read_text(encoding="utf-8",
                             errors="replace").splitlines():
         line = line.strip()
+        if line == _GESTURE_HEADER:
+            saved_by_editor = True
+            continue
         if not line or line.startswith("//") or "=" not in line:
             continue
         seq, _, action = line.partition("=")
         seq, action = seq.strip(), action.strip()
         if seq and action in DEFAULT_ACTIONS:
             gestures[seq] = action
-    return gestures or dict(DEFAULT_GESTURES)
+    # 編集画面で全部削除して保存した場合は空のまま（既定を復活させない）。
+    # ヘッダーのない壊れた/旧形式ファイルだけ既定にフォールバックする。
+    if gestures or saved_by_editor:
+        return gestures
+    return dict(DEFAULT_GESTURES)
 
 
 def save_gestures(path: str | Path, gestures: dict[str, str]) -> None:
-    lines = ["// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）"]
+    lines = [_GESTURE_HEADER]
     lines += [f"{seq}={action}" for seq, action in gestures.items()]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
