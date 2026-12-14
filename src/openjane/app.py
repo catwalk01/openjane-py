@@ -947,6 +947,18 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         for name in ("toggle_menubar", "toggle_toolbar",
                      "toggle_address"):
             view_menu.addAction(a[name])
+        res_mode_menu = view_menu.addMenu("レス表示")
+        self.res_mode_actions = {}
+        for mode, label in (("normal", "通常表示"),
+                            ("outline", "アウトライン表示"),
+                            ("tree", "ツリー表示")):
+            act = QAction(label, self)
+            act.setCheckable(True)
+            act.setChecked(self.settings.res_view_mode == mode)
+            act.triggered.connect(
+                lambda _c=False, m=mode: self.set_res_view_mode(m))
+            res_mode_menu.addAction(act)
+            self.res_mode_actions[mode] = act
         view_menu.addAction(self.list_search_bar.toggleViewAction())
         find_act = QAction("スレ内検索バー (Ctrl+F)", self)
         find_act.triggered.connect(self.toggle_find_bar)
@@ -2183,6 +2195,14 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         if self.current_thread is not None:
             self.render_thread_tab(self.current_thread)
 
+    def set_res_view_mode(self, mode: str) -> None:
+        self.settings.res_view_mode = mode
+        self.settings.save(self.log_dir / "config.json")
+        for m, act in self.res_mode_actions.items():
+            act.setChecked(m == mode)
+        if self.current_thread is not None:
+            self.render_thread_tab(self.current_thread)
+
     def _set_board_skin(self, board: Board, skin: str) -> None:
         self.board_customize.set_skin(board.url, skin)
         self.board_customize.save(self.log_dir / "brdcustomize.ini")
@@ -2221,7 +2241,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         html = skin.render_thread(
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
-            else None)
+            else None, view_mode=self.settings.res_view_mode)
         if self.settings.font_size != 15:
             html = html.replace(
                 "</head>",
