@@ -43,7 +43,11 @@ class Settings:
     ng_transparent: bool = False        # 透明あぼーん
     # 表示
     skin_name: str = "default"
-    font_size: int = 15
+    font_size: int = 15                  # スレ欄
+    font_size_board: int = 13            # 板一覧
+    font_size_list: int = 13             # スレ一覧
+    font_size_board_tab: int = 13        # 板タブ
+    font_size_thread_tab: int = 13       # スレタブ
     theme: str = "light"  # light / dark
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
     # 接続
