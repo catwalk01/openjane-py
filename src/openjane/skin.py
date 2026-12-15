@@ -13,6 +13,14 @@
     <SKINPATH/>    スキンフォルダのパス
     <THREADNAME/>  スレッドタイトル（Header.html 用、Jane Doe 互換の拡張）
 
+Jane Style 系スキンの追加要素にも対応する:
+    <!--MYPOSTBEGIN/>...<MYPOSTEND/-->   自分のレスのときだけ表示
+    <!--REPLYBEGIN/>...<REPLYEND/-->     返信のときだけ表示
+    <!--MARKBEGIN/>...<MARKEND/-->       重要マークのときだけ表示
+    <!--NOMARKBEGIN/>...<NOMARKEND/-->   上記のいずれでもないとき表示
+    <SA i=N>                             attrib.ini の TextAttribN で着色
+    attrib.ini                           TextAttrib0..15 / TextViewColor
+
 スキンフォルダ構成（旧 Jane と同じ）:
     Header.html / Res.html / NewRes.html / PopupRes.html / style.css（任意）
 """
@@ -155,11 +163,190 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
     return "<br>".join(parts)
 
 
+
+# Jane Style の条件マーカー。開始は HTML コメント形式
+# (<!--MYPOSTBEGIN/>)、終了は <MYPOSTEND/--> という変則表記。
+_MARKER_RE = re.compile(
+    r"<!--\s*(MYPOST|REPLY|MARK|NOMARK)BEGIN\s*/>(.*?)"
+    r"<\1END\s*/-->", re.DOTALL | re.IGNORECASE)
+# コメント形式でない表記にも備える
+_MARKER_PLAIN_RE = re.compile(
+    r"<(MYPOST|REPLY|MARK|NOMARK)BEGIN\s*/>(.*?)<\1END\s*/>",
+    re.DOTALL | re.IGNORECASE)
+_SA_RE = re.compile(r'<SA\s+i\s*=\s*"?(\d+)"?\s*/?>', re.IGNORECASE)
+# <font =KleeAA> のような face= 抜けの不正な font タグ
+_FONT_BARE_RE = re.compile(r'<font\s*=\s*"?([^\s">]+)"?\s*>',
+                           re.IGNORECASE)
+
+_FALLBACK_HEADER = "<html><body>"
+_FALLBACK_RES = ("<div><NUMBER/> <NAME/> [<MAIL/>] <DATE/>"
+                 "<div><MESSAGE/></div></div>")
+
+
+def _has_res_html(folder: Path) -> bool:
+    try:
+        return any(child.is_file()
+                   and child.name.lower() == "res.html"
+                   for child in folder.iterdir())
+    except OSError:
+        return False
+
+
+def find_skin_dir(path: str | Path) -> tuple[Path | None, str]:
+    """スキンフォルダを探す。(見つけたフォルダ, 理由) を返す。
+
+    指定フォルダ直下に Res.html が無ければサブフォルダ
+    （2階層まで）も探す。Jane のスキン配布は
+    「スキン名/Res.html」の形や、その親を指定されることが多い。
+    ファイルが指定された場合はその親フォルダから探す。
+    """
+    folder = Path(str(path).strip()).expanduser()
+    if folder.is_file():
+        folder = folder.parent
+    if not folder.is_dir():
+        return None, f"スキンフォルダが見つかりません: {path}"
+    if _has_res_html(folder):
+        return folder, ""
+    candidates: list[Path] = []
+    try:
+        level1 = sorted(child for child in folder.iterdir()
+                        if child.is_dir())
+    except OSError:
+        level1 = []
+    for child in level1:
+        if _has_res_html(child):
+            candidates.append(child)
+    if not candidates:
+        for child in level1:
+            try:
+                level2 = sorted(grand for grand in child.iterdir()
+                                if grand.is_dir())
+            except OSError:
+                continue
+            candidates.extend(grand for grand in level2
+                              if _has_res_html(grand))
+    if candidates:
+        return candidates[0], ""
+    return None, (f"Res.html が見つかりません: {folder}"
+                  "（サブフォルダも探しました）")
+
+
+def _colorref_to_css(value: str) -> str:
+    """attrib.ini の色（00BBGGRR 形式の COLORREF）を #RRGGBB に。"""
+    text = value.strip().lstrip("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6,8}", text):
+        return ""
+    text = text[-6:]
+    bb, gg, rr = text[0:2], text[2:4], text[4:6]
+    return f"#{rr}{gg}{bb}".lower()
+
+
+def parse_attrib(text: str) -> tuple[dict[int, tuple[str, int]], str]:
+    """attrib.ini を読む。({番号: (色, スタイル)}, 背景色) を返す。
+
+    実物には末尾に </style> <dl> のような余分な行が付くことが
+    あるので、configparser ではなく行単位で拾う。
+    """
+    attribs: dict[int, tuple[str, int]] = {}
+    background = ""
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*TextAttrib(\d+)\s*=\s*([0-9a-fA-F]{6,8})"
+                     r"\s*(?:,\s*(\d+))?", line)
+        if m:
+            color = _colorref_to_css(m.group(2))
+            if color:
+                attribs[int(m.group(1))] = (
+                    color, int(m.group(3) or 0))
+            continue
+        m = re.match(r"\s*TextViewColor\s*=\s*([0-9a-fA-F]{6,8})",
+                     line)
+        if m:
+            background = _colorref_to_css(m.group(1))
+    return attribs, background
+
+
+def _attrib_style(attribs: dict[int, tuple[str, int]], index: int) -> str:
+    color, style = attribs.get(index, ("", 0))
+    rules = []
+    if color:
+        rules.append(f"color:{color}")
+    if style & 1:
+        rules.append("font-weight:bold")
+    if style & 2:
+        rules.append("font-style:italic")
+    if style & 4:
+        rules.append("text-decoration:underline")
+    return ";".join(rules)
+
+
+def normalize_template(text: str,
+                       attribs: dict[int, tuple[str, int]]) -> str:
+    """Jane スキンの <SA i=N> と不正な <font =...> を通常の
+    HTML に読み替える（表示を壊さないための前処理）。"""
+    if not text:
+        return text
+    text = _FONT_BARE_RE.sub(r'<font face="\1">', text)
+    if "<SA" not in text.upper():
+        return text
+    parts: list[str] = []
+    pos = 0
+    open_span = False
+    for m in _SA_RE.finditer(text):
+        parts.append(text[pos:m.start()])
+        if open_span:
+            parts.append("</span>")
+            open_span = False
+        style = _attrib_style(attribs, int(m.group(1)))
+        if style:
+            parts.append(f'<span style="{style}">')
+            open_span = True
+        pos = m.end()
+    parts.append(text[pos:])
+    if open_span:
+        parts.append("</span>")
+    return "".join(parts)
+
+
+def apply_markers(text: str, *, my_post: bool = False,
+                  reply: bool = False, marked: bool = False) -> str:
+    """MYPOST/REPLY/MARK/NOMARK マーカーを条件で出し分ける。
+
+    通常レス（どれでもない）では NOMARK の中身だけを表示し、
+    自分/返信/重要の印は出さない。
+    """
+    shown = {"MYPOST": my_post, "REPLY": reply, "MARK": marked,
+             "NOMARK": not (my_post or reply or marked)}
+
+    def repl(m: re.Match) -> str:
+        return m.group(2) if shown[m.group(1).upper()] else ""
+
+    text = _MARKER_RE.sub(repl, text)
+    return _MARKER_PLAIN_RE.sub(repl, text)
+
+
 class Skin:
     def __init__(self, folder: str | Path):
-        self.folder = Path(folder)
-        self.header = self._read("Header.html")
+        # 指定フォルダ直下に Res.html が無ければサブフォルダを探す
+        resolved, reason = find_skin_dir(folder)
+        self.folder = resolved if resolved is not None else Path(folder)
+        self.load_error = reason if resolved is None else ""
+        self._files: dict[str, Path] = {}
+        try:
+            for child in self.folder.iterdir():
+                if child.is_file():
+                    self._files.setdefault(child.name.lower(), child)
+        except OSError:
+            pass
+        self.attribs, self.background = parse_attrib(
+            self._read("attrib.ini"))
+        self.header = self._read("Header.html") or _FALLBACK_HEADER
         self.res = self._read("Res.html")
+        if not self.res.strip():
+            # 真っ白にしない。理由は load_error で呼び出し側に出す
+            if not self.load_error:
+                self.load_error = \
+                    f"Res.html が空か読めません: {self.folder}"
+            self.res = _FALLBACK_RES
         self.new_res = self._read("NewRes.html") or self.res
         self.popup_res = self._read("PopupRes.html") or self.res
         # BookMark.html: 「ここまで読んだ」しおり / NewMark.html: 新着区切り
@@ -168,18 +355,56 @@ class Skin:
         self.new_mark = self._read("NewMark.html") or \
             '<div class="new-mark-line">新着レス</div>'
         self.css = self._read("style.css")
+        self._normalize_templates()
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.load_error
+
+    def _normalize_templates(self) -> None:
+        """<SA>・不正 font を読み替える。CustomSkin.ini で
+        テンプレートを差し替えた後にも呼ぶこと。"""
+        for attr in ("header", "res", "new_res", "popup_res",
+                     "bookmark", "new_mark"):
+            setattr(self, attr,
+                    normalize_template(getattr(self, attr),
+                                       self.attribs))
 
     def _read(self, name: str) -> str:
-        p = self.folder / name
+        # Res.html / res.html 等の大文字小文字の違いを吸収する
+        p = self._files.get(name.lower(), self.folder / name)
         if not p.exists():
             return ""
-        raw = p.read_bytes()
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            return ""
         for enc in ("utf-8", "cp932"):
             try:
                 return raw.decode(enc)
             except UnicodeDecodeError:
                 continue
         return raw.decode("utf-8", errors="replace")
+
+    def _style_block(self) -> str:
+        """style.css と attrib.ini の背景色・基本文字色の style。"""
+        rules = []
+        if self.background:
+            rules.append(f"background-color:{self.background}")
+            base = self.attribs.get(0, ("", 0))[0]
+            if base:
+                rules.append(f"color:{base}")
+            else:
+                # 暗い背景で黒文字のまま読めなくならないように
+                r = int(self.background[1:3], 16)
+                g = int(self.background[3:5], 16)
+                b = int(self.background[5:7], 16)
+                if (r * 299 + g * 587 + b * 114) / 1000 < 128:
+                    rules.append("color:#ffffff")
+        css = self.css or ""
+        if rules:
+            css = "body{" + ";".join(rules) + "}" + css
+        return f"<style>{css}</style>" if css else ""
 
     def _common(self, text: str, thread: Thread, total: int) -> str:
         """Header/BookMark/NewMark 共通キーワードを置換する。"""
@@ -196,7 +421,9 @@ class Skin:
                       total_count: int | None = None,
                       id_color_rules: list | None = None,
                       id_counts: dict | None = None,
-                      id_ordinals: dict | None = None) -> str:
+                      id_ordinals: dict | None = None,
+                      my_post_numbers=None, reply_numbers=None,
+                      marked_numbers=None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -216,13 +443,26 @@ class Skin:
         self._id_counts = dict(id_counts) if id_counts is not None \
             else count_ids(thread.res_list)
         self._id_ordinals = id_ordinals or {}
+        # MYPOST/REPLY/MARK マーカー判定用（将来の自分/返信判定）。
+        # 未指定なら通常レス扱いで NOMARK の中身だけ出す
+        self._my_posts = set(my_post_numbers or ())
+        self._replies = set(reply_numbers or ())
+        self._marked = set(marked_numbers or ())
         bookmark = self._common(self.bookmark, thread, total)
         new_mark = self._common(self.new_mark, thread, total)
         parts: list[str] = []
         header = self._common(self.header, thread, total)
-        if self.css and "</head>" in header:
-            header = header.replace(
-                "</head>", f"<style>{self.css}</style></head>", 1)
+        style = self._style_block()
+        if style:
+            if "</head>" in header:
+                header = header.replace("</head>", style + "</head>", 1)
+            else:
+                # Header.html に </head> が無いスキン（Jane 系に多い）
+                m = re.search(r"<body[^>]*>", header, re.IGNORECASE)
+                if m:
+                    header = header[:m.end()] + style + header[m.end():]
+                else:
+                    header = style + header
         parts.append(header)
         if view_mode in ("outline", "tree"):
             from .tree import tree_order
@@ -271,7 +511,11 @@ class Skin:
         else:
             mailname = f"<b>{name}</b>"
         sage_mark = "sage" if res.is_sage else ""
-        out = tmpl
+        out = apply_markers(
+            tmpl,
+            my_post=res.number in getattr(self, "_my_posts", ()),
+            reply=res.number in getattr(self, "_replies", ()),
+            marked=res.number in getattr(self, "_marked", ()))
         out = out.replace("<PLAINNUMBER/>", str(res.number))
         out = out.replace(
             "<NUMBER/>",
@@ -329,5 +573,6 @@ def load_custom_skins(folder: str | Path) -> dict[str, "Skin"]:
                                    fallback=base.new_mark)
         skin.bookmark = parser.get(section, "BookMark",
                                    fallback=base.bookmark)
+        skin._normalize_templates()
         skins[section] = skin
     return skins
