@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication
 
 from .dialogs import DetachedThreadWindow, ThreadView
@@ -212,7 +210,6 @@ class ContextMenuMixin:
         self.detached_windows.append(window)
 
     def _add_thread_favorite(self, thread: Thread) -> None:
-        board = self.board_registry.get(thread.board_url)
         self.favorites.add_thread(thread.title, thread.board_url,
                                   thread.dat_name)
         self.favorites.save(self.log_dir / "favorites.json")
