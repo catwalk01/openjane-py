@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.keyconf import load_gestures, save_gestures
 
 DIALOGS = (Path(__file__).resolve().parents[1]
-            / "src" / "openjane" / "dialogs.py").read_text(encoding="utf-8")
+            / "src" / "openjane" / "gesture_dialog.py").read_text(encoding="utf-8")
 
 
 def test_delete_all_gestures_stays_empty(tmp_path):
