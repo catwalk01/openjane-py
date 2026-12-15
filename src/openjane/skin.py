@@ -52,31 +52,47 @@ class Skin:
                 continue
         return raw.decode("utf-8", errors="replace")
 
+    def _common(self, text: str, thread: Thread, total: int) -> str:
+        """Header/BookMark/NewMark 共通キーワードを置換する。"""
+        text = text.replace("<THREADNAME/>", html.escape(thread.title))
+        text = text.replace("<THREADURL/>", thread.thread_url)
+        text = text.replace("<GETRESCOUNT/>", str(total))
+        text = text.replace("<SKINPATH/>", str(self.folder))
+        return text
+
     def render_thread(self, thread: Thread, body_html: dict[int, str],
                       new_from: int | None = None,
                       bookmark_at: int | None = None,
-                      view_mode: str = "normal") -> str:
+                      view_mode: str = "normal",
+                      total_count: int | None = None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
         new_from: この番号以降を NewRes.html で描く（新着レス）。
                   境目に NewMark.html を挟む。
         bookmark_at: この番号のレスの後に BookMark.html を挟む。
+        total_count: <GETRESCOUNT/> 用の取得済みレス数。NG・人気レス
+                     抽出で表示を絞っても既読数は変わらないので、
+                     絞り込み前の数を渡す（省略時は表示レス数）。
         """
+        total = len(thread.res_list) if total_count is None \
+            else total_count
+        bookmark = self._common(self.bookmark, thread, total)
+        new_mark = self._common(self.new_mark, thread, total)
         parts: list[str] = []
-        header = self.header.replace("<THREADNAME/>",
-                                     html.escape(thread.title))
-        header = header.replace("<THREADURL/>", thread.thread_url)
-        header = header.replace("<GETRESCOUNT/>",
-                                str(len(thread.res_list)))
-        header = header.replace("<SKINPATH/>", str(self.folder))
+        header = self._common(self.header, thread, total)
         if self.css and "</head>" in header:
             header = header.replace(
                 "</head>", f"<style>{self.css}</style></head>", 1)
         parts.append(header)
         if view_mode in ("outline", "tree"):
             from .tree import tree_order
+            mark_shown = False
             for res, depth in tree_order(thread.res_list):
+                if (not mark_shown and new_from is not None
+                        and res.number >= new_from):
+                    parts.append(new_mark)
+                    mark_shown = True
                 tmpl = self.new_res if (new_from is not None
                                         and res.number >= new_from) \
                     else self.res
@@ -92,17 +108,19 @@ class Skin:
                                 f'border-left:2px solid #ccc;'
                                 f'padding-left:8px">{rendered}</div>')
                 parts.append(rendered)
+                if bookmark_at is not None and res.number == bookmark_at:
+                    parts.append(bookmark)
             parts.append("</body></html>")
             return "".join(parts)
         for res in thread.res_list:
             if new_from is not None and res.number == new_from:
-                parts.append(self.new_mark)
+                parts.append(new_mark)
             tmpl = self.new_res if (new_from is not None
                                     and res.number >= new_from) else self.res
             parts.append(self._render_res(tmpl, res,
                                           body_html.get(res.number, "")))
             if bookmark_at is not None and res.number == bookmark_at:
-                parts.append(self.bookmark)
+                parts.append(bookmark)
         parts.append("</body></html>")
         return "".join(parts)
 
@@ -127,9 +145,10 @@ class Skin:
         out = out.replace("<MAIL/>", mail)
         out = out.replace("<DATE/>", html.escape(res.date_id))
         out = out.replace("<SKINPATH/>", str(self.folder))
-        out = out.replace(
-            "<MESSAGENOBR/>",
-            re.sub(r"<br\s*/?>", " ", body_html, flags=re.I))
+        # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
+        nobr = re.sub(r"<br\s*/?>", " ", body_html, flags=re.I)
+        out = out.replace("<MESSAGENOBR/>", nobr)
+        out = out.replace("<MESSAGENOBR>", nobr)
         out = out.replace("<MESSAGE/>", body_html)
         return out
 
