@@ -928,11 +928,20 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                 lambda _c=False, m=mode: self.set_res_view_mode(m))
             res_mode_menu.addAction(act)
             self.res_mode_actions[mode] = act
-        self.multi_row_action = QAction("多段タブ", self)
-        self.multi_row_action.setCheckable(True)
-        self.multi_row_action.setChecked(self.settings.multi_row_tabs)
-        self.multi_row_action.triggered.connect(self.set_multi_row_tabs)
-        view_menu.addAction(self.multi_row_action)
+        self.multi_row_board_action = QAction("多段タブ（スレ一覧）", self)
+        self.multi_row_board_action.setCheckable(True)
+        self.multi_row_board_action.setChecked(
+            self.settings.multi_row_board_tabs)
+        self.multi_row_board_action.triggered.connect(
+            lambda on: self.set_multi_row_tabs(on, "board"))
+        view_menu.addAction(self.multi_row_board_action)
+        self.multi_row_thread_action = QAction("多段タブ（スレ欄）", self)
+        self.multi_row_thread_action.setCheckable(True)
+        self.multi_row_thread_action.setChecked(
+            self.settings.multi_row_thread_tabs)
+        self.multi_row_thread_action.triggered.connect(
+            lambda on: self.set_multi_row_tabs(on, "thread"))
+        view_menu.addAction(self.multi_row_thread_action)
         view_menu.addAction("タブサイズの設定…", self.set_tab_size)
         self.popular_action = QAction("人気レスのみ抽出", self)
         self.popular_action.setCheckable(True)
