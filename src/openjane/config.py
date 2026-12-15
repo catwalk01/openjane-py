@@ -33,6 +33,10 @@ class Settings:
     embed_images: bool = True           # 画像サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス抽出の閾値
+    id_color_thresholds: list = field(
+        default_factory=lambda: [2, 3, 10, 20])  # ID色分けの閾値
+    id_colors: list = field(default_factory=lambda: [
+        "#2e7d32", "#1565c0", "#e65100", "#c62828"])  # 段階ごとの色
     multi_row_tabs: bool = False        # 多段タブ
     multi_row_board_tabs: bool = False  # スレ一覧（板）タブの多段
     multi_row_thread_tabs: bool = False  # スレ欄タブの多段
