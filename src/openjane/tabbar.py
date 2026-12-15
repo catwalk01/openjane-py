@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QTabWidget, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 
 class MultiRowTabBar(QWidget):
-    """QTabWidget のタブを折り返しボタン列として表示する。"""
+    """QTabWidget のタブを折り返しボタン列として表示する。
+
+    1行の個数は固定せず、バーの幅と各ボタンの幅から詰める
+    （タブ幅を大きく設定したときや窓が狭いときに右側が切れない）。
+    非表示の間は組み直さず、表示されたときにまとめて作る
+    （多段OFFでもタブ切替のたびにボタンを作り直していた）。
+    """
 
     def __init__(self, tabs: QTabWidget, parent=None):
         super().__init__(parent)
         self.tabs = tabs
         self.buttons: list[QPushButton] = []
         self.on_context_menu = None  # (index, global_pos) -> None
+        self.is_locked = None  # (index) -> bool。ロック中は🔒を付ける
         self._button_width = 0
         self._button_height = 0
-        self._layout = QHBoxLayout(self)
+        self._dirty = True
+        self._last_width = 0
+        self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(2, 2, 2, 2)
         self._layout.setSpacing(2)
         bar = tabs.tabBar()
@@ -23,26 +34,47 @@ class MultiRowTabBar(QWidget):
         bar.tabInserted.connect(lambda _i: self.refresh())
         bar.tabRemoved.connect(lambda _i: self.refresh())
         bar.tabMoved.connect(lambda _f, _t: self.refresh())
-        self.refresh()
 
     def set_button_size(self, width: int, height: int) -> None:
         self._button_width = width
         self._button_height = height
         self.refresh()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._dirty:
+            self.refresh()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        # 幅が変わったら行の詰め方も変わる（高さだけの変化では作り直さない）
+        if self.isVisible() and self.width() != self._last_width:
+            self.refresh()
+
+    def _clear_layout(self, layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+            elif item.layout() is not None:
+                self._clear_layout(item.layout())
+                item.layout().deleteLater()
+
     def refresh(self) -> None:
-        for button in self.buttons:
-            self._layout.removeWidget(button)
-            button.deleteLater()
+        if not self.isVisible():
+            self._dirty = True
+            return
+        self._dirty = False
+        self._last_width = self.width()
+        self._clear_layout(self._layout)
         self.buttons = []
-        # 折り返しは幅に応じて行を分ける簡易方式（1行8タブ）
-        rows: list[QHBoxLayout] = []
         for index in range(self.tabs.count()):
-            if index % 8 == 0:
-                row = QHBoxLayout()
-                row.setSpacing(2)
-                rows.append(row)
-            button = QPushButton(self.tabs.tabText(index), self)
+            text = self.tabs.tabText(index)
+            if self.is_locked is not None and self.is_locked(index):
+                text = "🔒 " + text
+            button = QPushButton(text, self)
             button.setCheckable(True)
             button.setChecked(index == self.tabs.currentIndex())
             button.setToolTip(self.tabs.tabToolTip(index))
@@ -53,24 +85,34 @@ class MultiRowTabBar(QWidget):
             if self._button_height:
                 button.setFixedHeight(self._button_height)
             # 多段表示でもタブロック等の右クリックメニューを使えるように
-            from PySide6.QtCore import Qt
             button.setContextMenuPolicy(
                 Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(
                 lambda pos, i=index, b=button:
                 self.on_context_menu(i, b.mapToGlobal(pos))
                 if self.on_context_menu else None)
-            rows[-1].addWidget(button)
             self.buttons.append(button)
-        # 既存レイアウトを組み直す
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            if item.layout():
-                item.layout().deleteLater()
-        from PySide6.QtWidgets import QVBoxLayout
-        outer = QVBoxLayout()
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(2)
-        for row in rows:
-            outer.addLayout(row)
-        self._layout.addLayout(outer)
+        # 幅に収まる分だけ1行に詰める（幅未確定の間は8個/行で仮置きし、
+        # resizeEventで詰め直す）
+        available = self.width() - 4
+        row = None
+        row_width = 0
+        for position, button in enumerate(self.buttons):
+            button_width = (self._button_width
+                            or button.sizeHint().width())
+            if row is None or (available > 0
+                               and row_width + button_width > available
+                               and row.count() > 0) or \
+                    (available <= 0 and position % 8 == 0):
+                row = QHBoxLayout()
+                row.setSpacing(2)
+                self._layout.addLayout(row)
+                row_width = 0
+            row.addWidget(button)
+            row_width += button_width + 2
+        for i in range(self._layout.count()):
+            row_layout = self._layout.itemAt(i).layout()
+            if row_layout is not None:
+                row_layout.addStretch(1)
+        if self.buttons:
+            self._layout.addStretch(0)
