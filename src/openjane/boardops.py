@@ -30,6 +30,17 @@ from .net import fetch
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
 
+class _SortItem(QTableWidgetItem):
+    """数値列を数値で並べ替えるセル（UserRole+1 に比較値）。"""
+
+    def __lt__(self, other):
+        mine = self.data(Qt.ItemDataRole.UserRole + 1)
+        theirs = other.data(Qt.ItemDataRole.UserRole + 1)
+        if mine is not None and theirs is not None:
+            return mine < theirs
+        return super().__lt__(other)
+
+
 class BoardOpsMixin:
 
     # --- セッション・板一覧キャッシュ ---
@@ -246,6 +257,8 @@ class BoardOpsMixin:
 
     def _fill_thread_table(self, threads: list[Thread]) -> None:
         import time as time_mod
+        # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
+        self.thread_table.setSortingEnabled(False)
         self.thread_table.setRowCount(len(threads))
         for row, t in enumerate(threads):
             read = self.read_state.read_count(t.board_url, t.dat_name)
@@ -265,8 +278,17 @@ class BoardOpsMixin:
             values = [str(row + 1), t.title, str(t.res_count or ""),
                       str(read or ""), str(unread or ""), since_text,
                       ikioi_text, board_name]
+            created = int(t.dat_name) if t.dat_name.isdigit() else 0
+            ikioi = float(ikioi_text) if ikioi_text else 0.0
+            sort_values = [row + 1, None, t.res_count or 0, read or 0,
+                           unread or 0, created, ikioi, None]
             for col, value in enumerate(values):
-                item = QTableWidgetItem(value)
+                item = _SortItem(value)
+                if sort_values[col] is not None:
+                    # 数値列は数値で並ぶよう比較値を保持する
+                    # （文字列だと 9 > 10 になる）
+                    item.setData(Qt.ItemDataRole.UserRole + 1,
+                                 sort_values[col])
                 if col == 1:
                     item.setData(0x0100, t)
                 if col in (0, 2, 3, 4, 6):
@@ -274,6 +296,7 @@ class BoardOpsMixin:
                         Qt.AlignmentFlag.AlignRight
                         | Qt.AlignmentFlag.AlignVCenter)
                 self.thread_table.setItem(row, col, item)
+        self.thread_table.setSortingEnabled(True)
         self.thread_table.resizeColumnsToContents()
         self.thread_table.setColumnWidth(1, 520)
 
