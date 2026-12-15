@@ -261,6 +261,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             ["番号", "タイトル", "レス", "取得", "新着", "since", "勢い",
              "板"])
         self.thread_table.setAlternatingRowColors(True)
+        # カラム間の縦線が消えないようグリッド線は常に表示する
+        # （色はテーマ既定か、色・フォント設定のグリッド線色）
+        self.thread_table.setShowGrid(True)
         from PySide6.QtWidgets import QAbstractItemView
         self.thread_table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -275,6 +278,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # Qt既定の並べ替え表示は番号の降順で、起動直後の一覧が
         # 逆順になってしまう。番号の昇順（1番から）を既定にする
         header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        # 見出しクリックの並べ替えで絞り込み（隠れた行）と選択が
+        # ずれないよう、押した時点で選択を覚え、並べ替え後に戻す
+        header.sectionPressed.connect(self._remember_thread_selection)
+        header.sortIndicatorChanged.connect(self._on_thread_sort_changed)
         for col, width in ((0, 48), (2, 56), (3, 56), (4, 56),
                            (5, 116), (6, 72), (7, 130)):
             self.thread_table.setColumnWidth(col, width)
@@ -847,6 +854,21 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if key == Qt.Key.Key_Escape:
             self.thread_table.clearSelection()
             return True
+        if text == "S":
+            # 一覧全体の操作なので、スレ未選択（起動直後など）でも効く
+            # 見出しクリックと同じく、押すたび昇順／降順を切り替える
+            self._remember_thread_selection()
+            header = self.thread_table.horizontalHeader()
+            order = Qt.SortOrder.AscendingOrder
+            if header.sortIndicatorSection() == 1 and \
+                    header.sortIndicatorOrder() == \
+                    Qt.SortOrder.AscendingOrder:
+                order = Qt.SortOrder.DescendingOrder
+            header.setSortIndicator(1, order)
+            self.thread_table.sortItems(1, order)
+            # 表示順が変わるので行の偶奇色を当て直す
+            self._refresh_thread_row_colors()
+            return True
         if thread is None:
             return False
         if text == "A":
@@ -866,18 +888,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 thread.thread_url if text == "L"
                 else f"{thread.title}\n{thread.thread_url}")
             self.statusBar().showMessage("コピーしました")
-            return True
-        if text == "S":
-            # 見出しクリックと同じく、押すたび昇順／降順を切り替える
-            # （以前は常に昇順で、降順にできなかった）
-            header = self.thread_table.horizontalHeader()
-            order = Qt.SortOrder.AscendingOrder
-            if header.sortIndicatorSection() == 1 and \
-                    header.sortIndicatorOrder() == \
-                    Qt.SortOrder.AscendingOrder:
-                order = Qt.SortOrder.DescendingOrder
-            header.setSortIndicator(1, order)
-            self.thread_table.sortItems(1, order)
             return True
         return False
 
