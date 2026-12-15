@@ -34,8 +34,14 @@ class Settings:
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス抽出の閾値
     multi_row_tabs: bool = False        # 多段タブ
+    multi_row_board_tabs: bool = False  # スレ一覧（板）タブの多段
+    multi_row_thread_tabs: bool = False  # スレ欄タブの多段
     tab_width: int = 0                  # タブ幅px（0=自動）
     tab_height: int = 0                 # タブ高さpx（0=自動）
+    board_tab_width: int = 0
+    board_tab_height: int = 0
+    thread_tab_width: int = 0
+    thread_tab_height: int = 0
     auto_reload: bool = False           # オートリロード
     auto_reload_interval: int = 30      # オートリロード間隔（秒）
     image_cache: bool = True            # ビューアのキャッシュ（VwCache）
