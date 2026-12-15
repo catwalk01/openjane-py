@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -25,25 +25,25 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QTextBrowser,
     QVBoxLayout,
 )
 
-from .asyncutil import _fail_reason, run_async
-from .net import fetch
+from .asyncutil import run_async
 from .ng import NGFilter
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
 # 分割したダイアログの再エクスポート（互換用）
 from .gesture_dialog import GestureCanvas, GestureDialog
+from .image_viewer import ImageViewerDialog, ImageViewerWidget
 from .settings_dialog import SettingsDialog
 from .write_dialog import WriteDialog
 
 __all__ = ["DetachedThreadWindow", "DraftDialog",
            "ExternalBoardDialog", "GestureCanvas", "GestureDialog",
-           "ImageViewerDialog", "NGDialog", "NGManagerDialog",
+           "ImageViewerDialog", "ImageViewerWidget",
+           "NGDialog", "NGManagerDialog",
            "SearchDialog", "SettingsDialog", "ThreadView",
            "WriteDialog", "set_window_on_top"]
 
@@ -314,54 +314,6 @@ class ThreadView(QTextBrowser):
             return
         self._digit_buffer = ""
         super().keyPressEvent(event)
-
-
-class ImageViewerDialog(QDialog):
-    """画像ビューア。VwCache にキャッシュし、非同期に取得して表示する。"""
-
-    def __init__(self, parent, url: str, cache_dir: Path | None = None,
-                 proxy: str = "", decode=None):
-        self._decode = decode
-        super().__init__(parent)
-        self.setWindowTitle(url)
-        self.resize(800, 600)
-        self.label = QLabel("読み込み中…", self)
-        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        scroll = QScrollArea(self)
-        scroll.setWidget(self.label)
-        scroll.setWidgetResizable(True)
-        layout = QVBoxLayout(self)
-        layout.addWidget(scroll)
-        self.cache_path = None
-        if cache_dir is not None:
-            import hashlib
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256(url.encode()).hexdigest()
-            self.cache_path = cache_dir / f"{digest}.vch"
-            if self.cache_path.exists():
-                self._show(self.cache_path.read_bytes())
-                return
-        run_async(self, lambda: fetch(url, proxy=proxy), self.on_loaded)
-
-    def _show(self, body: bytes) -> bool:
-        pixmap = self._decode(body) if self._decode else None
-        if pixmap is None:
-            pixmap = QPixmap()
-            if not pixmap.loadFromData(body):
-                pixmap = None
-        if pixmap is None:
-            self.label.setText("画像として読めませんでした")
-            return False
-        self.label.setPixmap(pixmap)
-        self.label.resize(pixmap.size())
-        return True
-
-    def on_loaded(self, result) -> None:
-        if result.status != 200:
-            self.label.setText(f"取得に失敗（{_fail_reason(result)}）")
-            return
-        if self._show(result.body) and self.cache_path is not None:
-            self.cache_path.write_bytes(result.body)
 
 
 class ExternalBoardDialog(QDialog):
