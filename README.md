@@ -1,9 +1,9 @@
-# OpenJane-Py — 現代版 OpenJane
-
+# OpenJane-Py α版
 Delphi 製 OpenJane を現在の Python で置き換えた、dat 互換・3ペイン・
 スキン対応の 5ch ブラウザ。Jane Style / Jane Xeno 系の操作感を
 現代化して再実装した非公式プロジェクトです。
 Project Open Jane、Jane Style、Jane Xeno、5ch とは無関係です。
+
 
 ## 特徴
 
