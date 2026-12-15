@@ -74,13 +74,15 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "aa_list": ("Ctrl+Space", "AA入力支援"),
 }
 
+# 専ブラでは戻る/進むよりタブ移動・更新・閉じるが使うのでそちらを既定に
 DEFAULT_GESTURES: dict[str, str] = {
-    "←": "back",
-    "→": "forward",
-    "↑": "prev_tab",
-    "↓": "next_tab",
+    "←": "prev_tab",
+    "→": "next_tab",
+    "↑": "prev_res",
+    "↓": "next_res",
     "↓→": "close_tab",
     "↑↓": "check_new",
+    "↓↑": "list_reload",
     "→↓": "next_res",
     "→↑": "prev_res",
 }
