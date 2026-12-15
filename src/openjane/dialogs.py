@@ -236,6 +236,10 @@ class ThreadView(QTextBrowser):
         super().wheelEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
+        # ジェスチャ直後の右クリックメニューは出さない
+        if getattr(self, "_gesture_done", False):
+            self._gesture_done = False
+            return
         self.on_context_menu(event.pos())
 
     def loadResource(self, resource_type, url):  # noqa: N802
@@ -270,14 +274,22 @@ class ThreadView(QTextBrowser):
             self._gesture_points = []
             seq = gesture_sequence(points)
             if seq:
+                self._gesture_done = True
+                # ContextMenuイベントが来ない環境で次の右クリックを
+                # 飲み込まないよう、少し待って解除する
+                QTimer.singleShot(
+                    200, lambda: setattr(self, "_gesture_done", False))
                 self.on_gesture(seq)
                 return
         self._gesture_points = []
         super().mouseReleaseEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._gesture_points:
+        if self._gesture_points and \
+                event.buttons() & Qt.MouseButton.RightButton:
             self._gesture_points.append(event.pos())
+        elif self._gesture_points:
+            self._gesture_points = []
         anchor = self.anchorAt(event.pos())
         self.on_hover(QUrl(anchor) if anchor else QUrl(""))
         super().mouseMoveEvent(event)
@@ -827,23 +839,26 @@ class WriteDialog(QDialog):
                 0, BEAccount(settings.be_mail, settings.be_password))
         self.be_check = QCheckBox("BE", self)
         be_on = bool(self.be_accounts)
-        # 経過時間でBE自動チェックアウト
-        if be_on and window is not None and \
-                settings.be_checkout_minutes > 0:
-            import time as _time
-            last = getattr(window, "be_last_used", 0)
-            if last and _time.time() - last > \
-                    settings.be_checkout_minutes * 60:
-                be_on = False
-                window.be_last_used = 0
-                from .be import clear_be_cookies
-                clear_be_cookies(self.poster.jar)
-                self.poster.save_cookies()
+        # 経過時間でBE自動チェックアウト。最終使用時刻は設定に保存するので
+        # 再起動後も効く。ここで時刻を消すと次に開いたとき復活するので消さない。
+        self._be_touched = False
+        self._be_confirmed_label: str | None = None
+        self._posted_with_be = False
+        if be_on and self._be_checkout_due(settings):
+            be_on = False
+            from .be import clear_be_cookies
+            clear_be_cookies(self.poster.jar)
+            self.poster.save_cookies()
         self.be_check.setChecked(be_on)
         self.be_combo = QComboBox(self)
         self.be_combo.addItems([a.label for a in self.be_accounts])
         self.be_combo.setEnabled(self.be_check.isChecked())
         self.be_check.toggled.connect(self.be_combo.setEnabled)
+        # 自分で触ったBE指定は自動チェックアウトで勝手に外さない
+        self.be_check.toggled.connect(
+            lambda _on: setattr(self, "_be_touched", True))
+        self.be_combo.currentIndexChanged.connect(
+            lambda _i: setattr(self, "_be_touched", True))
         be_row = QWidget(self)
         be_layout = QHBoxLayout(be_row)
         be_layout.setContentsMargins(0, 0, 0, 0)
@@ -929,6 +944,24 @@ class WriteDialog(QDialog):
         list_widget.itemDoubleClicked.connect(choose)
         dialog.exec()
 
+    def _be_checkout_due(self, settings) -> bool:
+        import time as _time
+        from .be import be_checkout_due
+        last = settings.be_last_used or (
+            getattr(self.window, "be_last_used", 0) if self.window else 0)
+        return be_checkout_due(last, settings.be_checkout_minutes,
+                               _time.time())
+
+    def _note_be_used(self) -> None:
+        """BEで実際に書けた（確認画面まで進んだ）時刻を保存する。"""
+        import time as _time
+        now = _time.time()
+        if self.window is not None:
+            self.window.be_last_used = now
+            self.window.settings.be_last_used = now
+            self.window.settings.save(
+                self.window.log_dir / "config.json")
+
     def do_post(self) -> None:
         name = self.name_edit.currentText()
         mail = self.mail_edit.currentText()
@@ -942,8 +975,22 @@ class WriteDialog(QDialog):
         if self.be_check.isChecked() and self.be_accounts:
             be_account = self.be_accounts[self.be_combo.currentIndex()]
             settings = self.window.settings if self.window else None
+            # 書き込み欄を開いたまま時間が経った場合もチェックアウトする。
+            # 自分で触った指定は外さず、勝手にBEなしで書かずに一度止める。
+            if settings is not None and not self._be_touched \
+                    and self._be_checkout_due(settings):
+                self.be_check.setChecked(False)
+                from .be import clear_be_cookies
+                clear_be_cookies(self.poster.jar)
+                self.poster.save_cookies()
+                self.post_button.setEnabled(True)
+                self.status_label.setText(
+                    "経過時間でBEを自動チェックアウトしました。"
+                    "BEなしで書くならもう一度押してください")
+                return
+            # 確認画面のあとでアカウントを変えたらもう一度確認する
             if settings is not None and settings.be_confirm \
-                    and self.confirm_fields is None:
+                    and self._be_confirmed_label != be_account.label:
                 from PySide6.QtWidgets import QMessageBox
                 answer = QMessageBox.question(
                     self, "BE確認",
@@ -952,9 +999,8 @@ class WriteDialog(QDialog):
                     self.post_button.setEnabled(True)
                     self.status_label.setText("キャンセルしました")
                     return
-            if self.window is not None:
-                import time as _time
-                self.window.be_last_used = _time.time()
+                self._be_confirmed_label = be_account.label
+        self._posted_with_be = be_account is not None
         if self.confirm_fields is not None:
             job = lambda: self.poster.confirm(
                 self.board.url, self.confirm_fields, name=name, mail=mail,
@@ -995,6 +1041,9 @@ class WriteDialog(QDialog):
 
     def on_posted(self, result: PostResult) -> None:
         self.post_button.setEnabled(True)
+        if self._posted_with_be and result.status in (
+                PostStatus.SUCCESS, PostStatus.CONFIRM):
+            self._note_be_used()
         if result.status is PostStatus.SUCCESS:
             if self.window is not None:
                 self.window.on_post_success(
