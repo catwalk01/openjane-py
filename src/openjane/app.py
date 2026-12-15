@@ -57,6 +57,7 @@ from .favorites import Favorites
 from .dialogs import (
     GestureDialog,
     ImageViewerDialog,
+    ImageViewerWidget,
     NGDialog,
     NGManagerDialog,
     SearchDialog,
@@ -75,7 +76,8 @@ from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
 from .session import RecentList, Session, TextList, append_kakikomi
-from .skin import Skin, colorize_date, count_ids, extract_id
+from .skin import (Skin, clamp_popup_pos, colorize_date, count_ids,
+                   id_ordinals, id_popup_html)
 from .susie import SusieLoader
 
 
@@ -292,6 +294,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.popup.setWordWrap(True)
         self.popup.setMaximumWidth(560)
         self.popup.hide()
+        # ホバー中のリンク（同じリンク上でのマウス移動のたびに
+        # ポップアップを作り直さないためのキー）
+        self._popup_hover_key = None
 
         # スレ一覧検索バーの移動・分離を効かせるため、スレ一覧ペインは
         # 入れ子の QMainWindow にする（QToolBar の movable/floatable は
@@ -406,6 +411,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,
                            self.viewer_dock)
         self.viewer_dock.hide()
+        self._image_viewer: ImageViewerWidget | None = None
+        self._image_dialog: ImageViewerDialog | None = None
         self.apply_column_visibility()
         # 固定キー操作（板一覧・スレッド一覧）
         self.board_tree.installEventFilter(self)
@@ -628,6 +635,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.apply_theme(self.settings.theme)
             self.apply_font_sizes()
             self.apply_column_visibility()
+            if self._image_viewer is not None:
+                self._image_viewer.two_page = self.settings.image_two_page
+                self._image_viewer.right_to_left = \
+                    self.settings.image_right_to_left
+                self._image_viewer.fit = self.settings.image_fit
+                self._image_viewer._refresh()
             if self.current_thread is not None:
                 self.render_current_thread()
             self.statusBar().showMessage("設定を保存しました")
@@ -803,12 +816,15 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             return
         for res in thread.res_list:
             if res.number == number:
-                from .ng import body_to_text
-                self.popup.setText(
-                    f"{res.number} {res.name}\n{body_to_text(res.body)}")
-                self.popup.adjustSize()
-                self.popup.move(QCursor.pos())
-                self.popup.show()
+                if self.ng_filter.matches(res):
+                    text = f"<b>{res.number}</b> あぼーん"
+                else:
+                    name = _html.escape(
+                        _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
+                    text = (f"<b>{res.number} {name}</b><br>"
+                            f"{body_to_html(res.body)}")
+                self._popup_hover_key = None
+                self._show_popup(text, 560)
                 QTimer.singleShot(4000, self.popup.hide)
                 return
 
@@ -933,87 +949,112 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     @staticmethod
     def _id_ordinals(thread: Thread) -> dict[int, int]:
         """レス番号 → そのIDの何回目の書き込みか。"""
-        seen: dict[str, int] = {}
-        ordinals: dict[int, int] = {}
-        for res in thread.res_list:
-            ident = extract_id(res.date_id)
-            if ident:
-                seen[ident] = seen.get(ident, 0) + 1
-                ordinals[res.number] = seen[ident]
-        return ordinals
+        return id_ordinals(thread.res_list)
+
+    def _popup_avail(self):
+        """カーソルのある画面の表示可能領域（取れなければ None）。"""
+        from PySide6.QtGui import QGuiApplication
+        screen = QGuiApplication.screenAt(QCursor.pos()) \
+            or QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen else None
+
+    def _show_popup(self, text: str, max_width: int) -> None:
+        """ポップアップを画面内に収めて表示する。
+
+        最大幅は表示のたびに設定し直す（IDポップアップの720が
+        アンカーポップアップに残らないように）。
+        """
+        self.popup.setMaximumWidth(max_width)
+        avail = self._popup_avail()
+        if avail is not None:
+            self.popup.setMaximumHeight(avail.height())
+        self.popup.setText(text)
+        self.popup.adjustSize()
+        cursor = QCursor.pos()
+        if avail is not None:
+            x, y = clamp_popup_pos(
+                cursor.x(), cursor.y(),
+                self.popup.width(), self.popup.height(),
+                avail.x(), avail.y(), avail.width(), avail.height())
+            self.popup.move(x, y)
+        else:
+            self.popup.move(cursor.x() + 12, cursor.y() + 16)
+        self.popup.show()
 
     def show_id_popup(self, thread: Thread, ident: str) -> None:
         """IDホバーでそのIDのレス一覧をポップアップする。"""
-        posts = [r for r in thread.res_list
-                 if extract_id(r.date_id) == ident]
-        if not posts:
-            self.popup.hide()
-            return
-        counts = count_ids(thread.res_list)
-        ordinals = self._id_ordinals(thread)
         rules = list(zip(self.settings.id_color_thresholds,
                          self.settings.id_colors))
-        parts = [f"<b>抽出ID:{_html.escape(ident)} "
-                 f"({len(posts)}回)</b>"]
-        for res in posts[:20]:
-            name = _html.escape(
-                _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
-            date = colorize_date(res.date_id, counts, rules,
-                                 ordinal=ordinals.get(res.number))
-            parts.append(
-                f"<b>{res.number}</b> 名前:{name} {date}<br>"
-                f"{body_to_html(res.body)}")
-        if len(posts) > 20:
-            parts.append(f"…他 {len(posts) - 20} 件")
-        self.popup.setText("<br>".join(parts))
-        self.popup.setMaximumWidth(720)
-        self.popup.adjustSize()
-        self.popup.move(QCursor.pos() + type(self.popup.pos())(12, 16))
-        self.popup.show()
+        avail = self._popup_avail()
+        # 画面に収まる件数まで減らす（収まらないと末尾の
+        # 「…他 n 件」ごと画面外へ消えてしまう）
+        for limit in (20, 10, 5, 2, 1):
+            text = id_popup_html(thread.res_list, ident, rules,
+                                 is_ng=self.ng_filter.matches,
+                                 limit=limit)
+            if text is None:
+                self.popup.hide()
+                return
+            self._show_popup(text, 720)
+            if avail is None or self.popup.height() <= avail.height() \
+                    or limit == 1:
+                break
 
     def on_link_hovered(self, thread: Thread, url) -> None:
-        """アンカー >>N はレス、画像リンクは画像をポップアップ表示。"""
+        """アンカー >>N はレス、IDはそのIDのレス一覧、
+        画像リンクは画像をポップアップ表示。"""
         url_text = url.toString() if hasattr(url, "toString") else str(url)
         if url_text.lower().split("?")[0].endswith(
                 ThreadView.IMAGE_EXTS):
             self.popup.hide()
+            self._popup_hover_key = None
             self.show_image_popup(url_text)
             return
         self.image_popup.hide()
         self._popup_image_url = ""
+        # mouseMove のたびに呼ばれるので、同じリンク上では
+        # 作り直さない（IDポップアップは最大20レス分の再生成になる）
+        key = (id(thread), url_text, len(thread.res_list))
+        if key == self._popup_hover_key and self.popup.isVisible():
+            return
         if url_text.startswith("id:"):
+            self._popup_hover_key = key
             self.show_id_popup(thread, url_text[3:])
             return
         fragment = url.fragment() if hasattr(url, "fragment") else ""
         if not fragment.startswith("res"):
             self.popup.hide()
+            self._popup_hover_key = None
             return
         try:
             number = int(fragment[3:])
         except ValueError:
             self.popup.hide()
+            self._popup_hover_key = None
             return
         res = next((r for r in thread.res_list if r.number == number), None)
         if res is None:
             self.popup.hide()
+            self._popup_hover_key = None
             return
-        body = body_to_html(res.body)
+        self._popup_hover_key = key
+        if self.ng_filter.matches(res):
+            self._show_popup(f"<b>{number}</b> あぼーん", 560)
+            return
         # 名前はトリップ用の </b> 等や引用符・絵文字を含むので、
         # タグを落としてからエスケープする（生のまま埋めない）
         popup_name = _html.escape(
             _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
-        # ポップアップでもID色分けを効かせる（数はスレ全体で数える）
+        # ポップアップでもID色分けと [何回目/総数] を効かせる
+        # （数はスレ全体で数える）
         popup_date = colorize_date(
             res.date_id, count_ids(thread.res_list),
             list(zip(self.settings.id_color_thresholds,
-                     self.settings.id_colors)))
-        self.popup.setText(
+                     self.settings.id_colors)),
+            ordinal=id_ordinals(thread.res_list).get(number))
+        self._show_popup(
             f"<b>{number} {popup_name}</b> "
-            f"{popup_date}<br>{body}")
-        self.popup.adjustSize()
-        self.popup.move(QCursor.pos() + self.popup.rect().topLeft()
-                        + type(self.popup.pos())(12, 16))
-        self.popup.show()
+            f"{popup_date}<br>{body_to_html(res.body)}", 560)
 
     def show_image_popup(self, url: str) -> None:
         """画像リンクのホバーでポップアップビューアを表示する。"""
@@ -1059,31 +1100,49 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             return pixmap
         return None
 
-    def open_image_viewer(self, url: str) -> None:
-        if self.viewer_dock.isVisible():
-            self.viewer_label.setText("読み込み中…")
-            run_async(self,
-                      lambda: fetch(url, proxy=self.settings.proxy_url),
-                      lambda r: self._show_in_viewer(url, r))
-            return
-        dialog = ImageViewerDialog(
-            self, url,
-            cache_dir=(Path(self.settings.image_cache_path)
-                       if self.settings.image_cache_path
-                       else self.log_dir / "VwCache")
-            if self.settings.image_cache else None,
-            proxy=self.settings.proxy_url,
-            decode=lambda body: self.decode_image(url, body))
-        dialog.show()
+    def _ensure_image_viewer(self) -> ImageViewerWidget:
+        """タブ式ビューアを1つだけ保持する（設定は config に保存）。"""
+        if self._image_viewer is None:
+            self._image_viewer = ImageViewerWidget(
+                self,
+                cache_dir=(Path(self.settings.image_cache_path)
+                           if self.settings.image_cache_path
+                           else self.log_dir / "VwCache")
+                if self.settings.image_cache else None,
+                proxy=self.settings.proxy_url,
+                decode=lambda u, body: self.decode_image(u, body),
+                open_external=self.open_external,
+                two_page=self.settings.image_two_page,
+                right_to_left=self.settings.image_right_to_left,
+                fit=self.settings.image_fit,
+                on_settings_changed=self._save_image_viewer_settings)
+        return self._image_viewer
 
-    def _show_in_viewer(self, url: str, result) -> None:
-        pixmap = self.decode_image(url, result.body) \
-            if result.status == 200 else None
-        if pixmap is not None:
-            self.viewer_label.setPixmap(pixmap)
-            self.viewer_label.resize(pixmap.size())
-        else:
-            self.viewer_label.setText("画像として読めませんでした")
+    def _save_image_viewer_settings(self, two_page: bool,
+                                    right_to_left: bool,
+                                    fit: bool) -> None:
+        self.settings.image_two_page = two_page
+        self.settings.image_right_to_left = right_to_left
+        self.settings.image_fit = fit
+        self.settings.save(self.log_dir / "config.json")
+
+    def open_image_viewer(self, url: str) -> None:
+        """画像をタブで開く。ビューアドック表示中はドックに、
+        そうでなければビューア窓にタブ追加する。"""
+        viewer = self._ensure_image_viewer()
+        if self.viewer_dock.isVisible():
+            if self.viewer_dock.widget() is not viewer:
+                self.viewer_dock.setWidget(viewer)
+            viewer.open_image(url)
+            viewer.setFocus()
+            return
+        if self._image_dialog is None:
+            self._image_dialog = ImageViewerDialog(
+                self, viewer=viewer)
+        elif self._image_dialog.viewer is not viewer:
+            self._image_dialog.viewer = viewer
+            self._image_dialog.layout().addWidget(viewer)
+        self._image_dialog.open_image(url)
 
     # --- スレッド表示 ---
     def on_thread_chosen(self, item: QTableWidgetItem) -> None:
