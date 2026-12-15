@@ -75,7 +75,7 @@ from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
 from .session import RecentList, Session, TextList, append_kakikomi
-from .skin import Skin, colorize_date, count_ids
+from .skin import Skin, colorize_date, count_ids, extract_id
 from .susie import SusieLoader
 
 
@@ -930,6 +930,47 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         group.removeTab(index)
         return True
 
+    @staticmethod
+    def _id_ordinals(thread: Thread) -> dict[int, int]:
+        """レス番号 → そのIDの何回目の書き込みか。"""
+        seen: dict[str, int] = {}
+        ordinals: dict[int, int] = {}
+        for res in thread.res_list:
+            ident = extract_id(res.date_id)
+            if ident:
+                seen[ident] = seen.get(ident, 0) + 1
+                ordinals[res.number] = seen[ident]
+        return ordinals
+
+    def show_id_popup(self, thread: Thread, ident: str) -> None:
+        """IDホバーでそのIDのレス一覧をポップアップする。"""
+        posts = [r for r in thread.res_list
+                 if extract_id(r.date_id) == ident]
+        if not posts:
+            self.popup.hide()
+            return
+        counts = count_ids(thread.res_list)
+        ordinals = self._id_ordinals(thread)
+        rules = list(zip(self.settings.id_color_thresholds,
+                         self.settings.id_colors))
+        parts = [f"<b>抽出ID:{_html.escape(ident)} "
+                 f"({len(posts)}回)</b>"]
+        for res in posts[:20]:
+            name = _html.escape(
+                _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
+            date = colorize_date(res.date_id, counts, rules,
+                                 ordinal=ordinals.get(res.number))
+            parts.append(
+                f"<b>{res.number}</b> 名前:{name} {date}<br>"
+                f"{body_to_html(res.body)}")
+        if len(posts) > 20:
+            parts.append(f"…他 {len(posts) - 20} 件")
+        self.popup.setText("<br>".join(parts))
+        self.popup.setMaximumWidth(720)
+        self.popup.adjustSize()
+        self.popup.move(QCursor.pos() + type(self.popup.pos())(12, 16))
+        self.popup.show()
+
     def on_link_hovered(self, thread: Thread, url) -> None:
         """アンカー >>N はレス、画像リンクは画像をポップアップ表示。"""
         url_text = url.toString() if hasattr(url, "toString") else str(url)
@@ -940,6 +981,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             return
         self.image_popup.hide()
         self._popup_image_url = ""
+        if url_text.startswith("id:"):
+            self.show_id_popup(thread, url_text[3:])
+            return
         fragment = url.fragment() if hasattr(url, "fragment") else ""
         if not fragment.startswith("res"):
             self.popup.hide()
@@ -1512,7 +1556,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             id_color_rules=list(zip(
                 self.settings.id_color_thresholds,
                 self.settings.id_colors)),
-            id_counts=count_ids(thread.res_list))
+            id_counts=count_ids(thread.res_list),
+            id_ordinals=self._id_ordinals(thread))
         if getattr(self, "popular_only", False) and not visible:
             html = html.replace(
                 "</body></html>",
