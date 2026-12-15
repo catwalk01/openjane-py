@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox,
                                QTreeWidgetItem)
 
@@ -361,3 +360,69 @@ class ViewOpsMixin:
         self.statusBar().showMessage(f"外部板を登録: {board.name} ({board.url})")
         self.load_board(board)
 
+    def apply_font_sizes(self) -> None:
+        from PySide6.QtGui import QFont
+        s = self.settings
+        def set_font(widget, size):
+            font = QFont(widget.font())
+            font.setPixelSize(size)
+            widget.setFont(font)
+        set_font(self.board_tree, s.font_size_board)
+        set_font(self.fav_tree, s.font_size_board)
+        set_font(self.thread_table, s.font_size_list)
+        set_font(self.thread_table.horizontalHeader(), s.font_size_list)
+        # QTabWidget への setFont はタブバーへ伝わらないことがあるため
+        # タブバー自体にも設定する
+        set_font(self.board_tabs, s.font_size_board_tab)
+        set_font(self.board_tabs.tabBar(), s.font_size_board_tab)
+        # 板タブはタブバーだけの高さに固定しているので、
+        # 文字を大きくしたら高さも追随させる（見切れ防止）。
+        # ただしタブ高さを明示している場合はそちらを正とする
+        # （設定画面で文字サイズを変えると高さ指定が上書きされていた）
+        if s.board_tab_height:
+            self.board_tabs.setMaximumHeight(s.board_tab_height + 8)
+        else:
+            self.board_tabs.setMaximumHeight(
+                max(40, s.font_size_board_tab + 20))
+        # 多段タブのボタンにも各タブの文字サイズを効かせる
+        for bar, size in (
+                (getattr(self, "board_multi_bar", None),
+                 s.font_size_board_tab),
+                (getattr(self, "thread_multi_bar", None),
+                 s.font_size_thread_tab),
+                (getattr(self, "thread_multi_bar_b", None),
+                 s.font_size_thread_tab)):
+            if bar is not None:
+                set_font(bar, size)
+                bar.refresh()
+        if getattr(self, "left_tabs", None) is not None:
+            set_font(self.left_tabs, s.font_size_board_tab)
+            set_font(self.left_tabs.tabBar(), s.font_size_board_tab)
+        set_font(self.thread_tabs, s.font_size_thread_tab)
+        set_font(self.thread_tabs.tabBar(), s.font_size_thread_tab)
+        if self.thread_tabs_b is not None:
+            set_font(self.thread_tabs_b, s.font_size_thread_tab)
+            set_font(self.thread_tabs_b.tabBar(),
+                     s.font_size_thread_tab)
+
+    def change_thread_font(self, delta: int) -> None:
+        self.settings.font_size = max(
+            8, min(40, self.settings.font_size + delta))
+        self.settings.save(self.log_dir / "config.json")
+        self.statusBar().showMessage(
+            f"スレ欄フォントサイズ: {self.settings.font_size}px")
+        thread = self.current_thread
+        if thread is not None:
+            self.render_thread_tab(thread)
+
+    def apply_theme(self, theme: str) -> None:
+        from .theme import THEMES
+        self.settings.theme = theme if theme in THEMES else "light"
+        QApplication.instance().setStyleSheet(THEMES[self.settings.theme])
+        # 既定サイズは QSS の * ではなくアプリフォントで与える。
+        # QSS で font-size を指定すると各ウィジェットの setFont
+        # （文字サイズ設定）が上書きされて効かなくなるため
+        from PySide6.QtGui import QFont
+        app_font = QFont(QApplication.instance().font())
+        app_font.setPixelSize(13)
+        QApplication.instance().setFont(app_font)
