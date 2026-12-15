@@ -282,13 +282,22 @@ class BoardOpsMixin:
             ikioi = 0.0
             if t.dat_name.isdigit():
                 created = int(t.dat_name)
-                since_text = time_mod.strftime(
-                    "%y/%m/%d %H:%M", time_mod.localtime(created))
-                days = max((time_mod.time() - created) / 86400, 0.01)
-                # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
-                # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
-                ikioi = t.res_count / days
-                ikioi_text = f"{ikioi:.1f}"
+                try:
+                    since_text = time_mod.strftime(
+                        "%y/%m/%d %H:%M", time_mod.localtime(created))
+                except (OverflowError, OSError, ValueError):
+                    # 外部板などキー体系の違う板では桁数の大きい数字が
+                    # 来ることがあり、localtime が例外を投げて一覧表示
+                    # ごと落ちる。日時として扱えないキーは空欄にする
+                    # （検索側 _res_date と同じ扱い）
+                    created = 0
+                    since_text = ""
+                if created:
+                    days = max((time_mod.time() - created) / 86400, 0.01)
+                    # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
+                    # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
+                    ikioi = t.res_count / days
+                    ikioi_text = f"{ikioi:.1f}"
             # 板名は現在の板だけでなく板レジストリから引く。
             # お気に入り一覧のように複数板が混ざる表示で
             # 「板」列が空になり、並べ替えも効かなかった
