@@ -97,4 +97,26 @@ class Settings:
         except (json.JSONDecodeError, UnicodeDecodeError):
             return cls()
         known = {f for f in cls.__dataclass_fields__}
-        return cls(**{k: v for k, v in data.items() if k in known})
+        obj = cls(**{k: v for k, v in data.items() if k in known})
+        obj._sanitize_id_colors()
+        return obj
+
+    def _sanitize_id_colors(self) -> None:
+        """手編集等で壊れたID色分け設定を既定値へ寄せる。
+        閾値が文字列等のままだと描画時の比較で落ちるため。"""
+        import re as _re
+        defaults_t = [2, 3, 10, 20]
+        defaults_c = ["#2e7d32", "#1565c0", "#e65100", "#c62828"]
+        thresholds = self.id_color_thresholds \
+            if isinstance(self.id_color_thresholds, list) else []
+        colors = self.id_colors if isinstance(self.id_colors, list) else []
+        self.id_color_thresholds = [
+            thresholds[i] if i < len(thresholds)
+            and isinstance(thresholds[i], int)
+            and not isinstance(thresholds[i], bool)
+            and thresholds[i] >= 1 else defaults_t[i]
+            for i in range(4)]
+        self.id_colors = [
+            colors[i] if i < len(colors) and isinstance(colors[i], str)
+            and _re.match(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$", colors[i])
+            else defaults_c[i] for i in range(4)]
