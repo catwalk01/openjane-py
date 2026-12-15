@@ -292,6 +292,9 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             ["番号", "タイトル", "レス", "取得", "新着", "since", "勢い",
              "板"])
         self.thread_table.setAlternatingRowColors(True)
+        from PySide6.QtWidgets import QAbstractItemView
+        self.thread_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers)
         self.thread_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows)
         self.thread_table.verticalHeader().setVisible(False)
