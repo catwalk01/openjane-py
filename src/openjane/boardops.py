@@ -31,14 +31,26 @@ BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
 
 class _SortItem(QTableWidgetItem):
-    """数値列を数値で並べ替えるセル（UserRole+1 に比較値）。"""
+    """数値列を数値で並べ替えるセル（UserRole+1 に比較値）。
+
+    同値のときは元の行順（UserRole+2）で決める。Qt の並べ替えは
+    安定とは限らないので、同値が多い新着0・勢い同値などで
+    押すたび順序がばらつくのを防ぐ。
+    """
 
     def __lt__(self, other):
         mine = self.data(Qt.ItemDataRole.UserRole + 1)
         theirs = other.data(Qt.ItemDataRole.UserRole + 1)
         if mine is not None and theirs is not None:
-            return mine < theirs
-        return super().__lt__(other)
+            if mine != theirs:
+                return mine < theirs
+        elif self.text() != other.text():
+            return self.text() < other.text()
+        my_tie = self.data(Qt.ItemDataRole.UserRole + 2)
+        their_tie = other.data(Qt.ItemDataRole.UserRole + 2)
+        if my_tie is not None and their_tie is not None:
+            return my_tie < their_tie
+        return False
 
 
 class BoardOpsMixin:
@@ -266,24 +278,37 @@ class BoardOpsMixin:
             # since: スレキー（作成時刻）から、勢い: レス/日
             since_text = ""
             ikioi_text = ""
+            created = 0
+            ikioi = 0.0
             if t.dat_name.isdigit():
                 created = int(t.dat_name)
                 since_text = time_mod.strftime(
                     "%y/%m/%d", time_mod.localtime(created))
                 days = max((time_mod.time() - created) / 86400, 0.01)
-                ikioi_text = f"{t.res_count / days:.1f}"
-            board_name = self.current_board.name \
-                if self.current_board and \
-                t.board_url == self.current_board.url else ""
+                # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
+                # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
+                ikioi = t.res_count / days
+                ikioi_text = f"{ikioi:.1f}"
+            # 板名は現在の板だけでなく板レジストリから引く。
+            # お気に入り一覧のように複数板が混ざる表示で
+            # 「板」列が空になり、並べ替えも効かなかった
+            board = getattr(self, "board_registry", {}).get(t.board_url)
+            if board is not None:
+                board_name = board.name
+            elif self.current_board and \
+                    t.board_url == self.current_board.url:
+                board_name = self.current_board.name
+            else:
+                board_name = ""
             values = [str(row + 1), t.title, str(t.res_count or ""),
                       str(read or ""), str(unread or ""), since_text,
                       ikioi_text, board_name]
-            created = int(t.dat_name) if t.dat_name.isdigit() else 0
-            ikioi = float(ikioi_text) if ikioi_text else 0.0
             sort_values = [row + 1, None, t.res_count or 0, read or 0,
                            unread or 0, created, ikioi, None]
             for col, value in enumerate(values):
                 item = _SortItem(value)
+                # 同値時のタイブレーク用に元の行順を持たせる
+                item.setData(Qt.ItemDataRole.UserRole + 2, row)
                 if sort_values[col] is not None:
                     # 数値列は数値で並ぶよう比較値を保持する
                     # （文字列だと 9 > 10 になる）
@@ -297,8 +322,14 @@ class BoardOpsMixin:
                         | Qt.AlignmentFlag.AlignVCenter)
                 self.thread_table.setItem(row, col, item)
         self.thread_table.setSortingEnabled(True)
-        self.thread_table.resizeColumnsToContents()
-        self.thread_table.setColumnWidth(1, 520)
+        # 列幅は初期化時の固定値＋タイトル列Stretchに任せる。
+        # 詰めるたび resizeColumnsToContents() すると全セル走査で
+        # 重い上に、ユーザーが調整した列幅も毎回上書きされてしまう
+        # 検索欄に文字が残っているのに一覧だけ全件表示に戻る
+        # 不整合を避けるため、絞り込みを掛け直す
+        search = getattr(self, "list_search", None)
+        if search is not None and search.currentText().strip():
+            self._filter_thread_list(search.currentText())
 
     def _note_server_date(self, date_header: str | None) -> None:
         """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
