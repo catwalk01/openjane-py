@@ -49,6 +49,10 @@ class ViewOpsMixin:
             return
         setattr(self.settings, f"{kind}_tab_width", width)
         setattr(self.settings, f"{kind}_tab_height", height)
+        # 旧共通設定を残すと、両方0（自動）に戻したときに
+        # apply_tab_size の移行で古い値が復活してしまう
+        self.settings.tab_width = 0
+        self.settings.tab_height = 0
         self.settings.save(self.log_dir / "config.json")
         self.apply_tab_size()
 
@@ -63,6 +67,10 @@ class ViewOpsMixin:
             self.settings.board_tab_height = self.settings.tab_height
             self.settings.thread_tab_width = self.settings.tab_width
             self.settings.thread_tab_height = self.settings.tab_height
+            # 移行したら旧共通設定は消す（両方0に戻したときの復活防止。
+            # 保存は終了時や次回設定保存時に行われる）
+            self.settings.tab_width = 0
+            self.settings.tab_height = 0
 
         def style_for(kind):
             width = getattr(self.settings, f"{kind}_tab_width")
@@ -82,8 +90,9 @@ class ViewOpsMixin:
             if tabs is not None:
                 tabs.tabBar().setStyleSheet(style_for("thread"))
         height = self.settings.board_tab_height
-        self.board_tabs.setMaximumHeight(
-            max(40, height + 8) if height else 40)
+        # 高さを明示したら40pxの下限で余白を作らない
+        # （小さい高さを指定しても入れ物だけ40px残っていた）
+        self.board_tabs.setMaximumHeight(height + 8 if height else 40)
         board_bar = getattr(self, "board_multi_bar", None)
         if board_bar is not None:
             board_bar.set_button_size(self.settings.board_tab_width,
@@ -93,6 +102,18 @@ class ViewOpsMixin:
             if bar is not None:
                 bar.set_button_size(self.settings.thread_tab_width,
                                     self.settings.thread_tab_height)
+
+    def _sync_multi_row_actions(self) -> None:
+        # 右クリックから切り替えたときや旧設定の移行後も、
+        # 表示メニューのチェックが実状態とずれないようにする
+        for attr, value in (
+                ("multi_row_board_action",
+                 self.settings.multi_row_board_tabs),
+                ("multi_row_thread_action",
+                 self.settings.multi_row_thread_tabs)):
+            action = getattr(self, attr, None)
+            if action is not None:
+                action.setChecked(value)
 
     def set_multi_row_tabs(self, on: bool, kind: str = "both") -> None:
         if kind in ("both", "board"):
@@ -124,6 +145,7 @@ class ViewOpsMixin:
             self.settings.multi_row_thread_tabs = True
         on_board = self.settings.multi_row_board_tabs
         on_thread = self.settings.multi_row_thread_tabs
+        self._sync_multi_row_actions()
         self.board_multi_bar.setVisible(on_board)
         self.thread_multi_bar.setVisible(on_thread)
         # 板タブはタブバーだけの入れ物なので、多段時は丸ごと隠して
