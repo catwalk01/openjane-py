@@ -434,3 +434,107 @@ class ViewOpsMixin:
         app_font = QFont(QApplication.instance().font())
         app_font.setPixelSize(13)
         QApplication.instance().setFont(app_font)
+
+    def apply_area_styles(self) -> None:
+        """色・フォント設定を各領域へ当てる（保存で即反映）。
+
+        順序: 既存の文字サイズ設定（apply_font_sizes）を先に当て、
+        領域でフォント種類/サイズが指定されていればそちらで上書き。
+        未指定に戻した領域はスタイルシートを外してテーマへ戻す。
+        スレビューは背景色だけ上書きし、文字色・フォントは
+        スキン優先（描画時に render_thread_tab が背景を差し込む）。
+        書き込み欄・メモ欄はダイアログ生成時に当てる。
+        """
+        from .colors import (apply_style_to_widget, area_style,
+                             sanitize_area_styles)
+        styles = sanitize_area_styles(self.settings.area_styles)
+        self.settings.area_styles = styles
+        # フォント種類を既定に戻したときに前回の setFont が
+        # 残らないよう、管理ウィジェットをアプリフォントへ戻す
+        # （サイズは直後の apply_font_sizes が領域別に当て直す）
+        from PySide6.QtGui import QFont
+        managed = [getattr(self, name, None) for name in (
+            "board_tree", "fav_tree", "thread_table", "list_search",
+            "search_results", "popup", "url_edit", "find_edit",
+            "board_multi_bar", "thread_multi_bar",
+            "thread_multi_bar_b", "status_info")]
+        for tabs_name in ("board_tabs", "thread_tabs", "thread_tabs_b",
+                          "left_tabs"):
+            tabs = getattr(self, tabs_name, None)
+            if tabs is not None:
+                managed.append(tabs.tabBar())
+        if getattr(self, "thread_table", None) is not None:
+            managed.append(self.thread_table.horizontalHeader())
+        managed.append(self.statusBar())
+        for widget in managed:
+            if widget is not None:
+                widget.setFont(QFont(QApplication.instance().font()))
+        # 既存文字サイズを基準に戻してから領域指定で上書きする
+        self.apply_font_sizes()
+
+        def apply(widget, key, selector, extra=()):
+            if widget is not None:
+                apply_style_to_widget(widget, area_style(styles, key),
+                                      selector, extra)
+
+        # 板ツリー（板一覧/お気に入り）
+        for tree in (getattr(self, "board_tree", None),
+                     getattr(self, "fav_tree", None)):
+            apply(tree, "tree", "QTreeWidget",
+                  ("QTreeWidget::item",))
+        # スレ一覧（本体＋見出し）
+        table = getattr(self, "thread_table", None)
+        apply(table, "list", "QTableWidget", ("QTableWidget::item",))
+        if table is not None:
+            apply(table.horizontalHeader(), "list",
+                  "QHeaderView::section")
+        # 抽出（スレ一覧絞込み欄＋検索結果）
+        apply(getattr(self, "list_search", None), "extract", "QComboBox")
+        apply(getattr(self, "search_results", None), "extract",
+              "QListWidget", ("QListWidget::item",))
+        # スレタイトル（スレタブバー＋多段タブボタン）
+        thread_tabs = getattr(self, "thread_tabs", None)
+        if thread_tabs is not None:
+            apply(thread_tabs.tabBar(), "thread_title", "QTabBar::tab")
+        if getattr(self, "thread_tabs_b", None) is not None:
+            apply(self.thread_tabs_b.tabBar(), "thread_title",
+                  "QTabBar::tab")
+        for bar in (getattr(self, "thread_multi_bar", None),
+                    getattr(self, "thread_multi_bar_b", None)):
+            apply(bar, "thread_title", "QPushButton")
+        # ヒント（ポップアップ。表示時の背景・文字色は
+        # _show_popup がスキンと合成するので、ここではフォント）
+        popup = getattr(self, "popup", None)
+        if popup is not None:
+            hint = area_style(styles, "hint")
+            if hint["font_family"] or hint["font_size"]:
+                from PySide6.QtGui import QFont
+                font = QFont(popup.font())
+                if hint["font_family"]:
+                    font.setFamily(hint["font_family"])
+                if hint["font_size"]:
+                    font.setPixelSize(hint["font_size"])
+                popup.setFont(font)
+        # その他（アドレスバー・検索欄・板タブ・ステータスバー）
+        apply(getattr(self, "url_edit", None), "other", "QLineEdit")
+        apply(getattr(self, "find_edit", None), "other", "QComboBox")
+        board_tabs = getattr(self, "board_tabs", None)
+        if board_tabs is not None:
+            apply(board_tabs.tabBar(), "other", "QTabBar::tab")
+        if getattr(self, "left_tabs", None) is not None:
+            apply(self.left_tabs.tabBar(), "other", "QTabBar::tab")
+        apply(getattr(self, "board_multi_bar", None), "other",
+              "QPushButton")
+        apply(self.statusBar(), "other", "QStatusBar")
+        apply(getattr(self, "status_info", None), "other", "QLabel")
+        # スレビュー背景の上書きは開いているタブへ即反映
+        # （文字色はスキンのまま。背景未指定ならスキン色に戻す）
+        from .colors import thread_view_background
+        background = thread_view_background(styles)
+        for thread, view in list(getattr(self, "tabs", {}).values()):
+            skin = getattr(view, "skin", None) or getattr(
+                self, "skin", None)
+            if skin is None:
+                continue
+            skin_bg, skin_fg = skin.base_colors()
+            view.set_skin_colors(background or skin_bg, skin_fg)
