@@ -223,7 +223,20 @@ class SettingsDialog(QDialog):
         # [ビューア] キャッシュ
         self.cache_check = QCheckBox("画像ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
-        add_page("ビューア", "キャッシュ", form_page([("", self.cache_check)]))
+        self.image_two_page_check = QCheckBox(
+            "見開き（二画面）で開く", self)
+        self.image_two_page_check.setChecked(settings.image_two_page)
+        self.image_rtl_check = QCheckBox(
+            "右開き（マンガ式）", self)
+        self.image_rtl_check.setChecked(settings.image_right_to_left)
+        self.image_fit_check = QCheckBox(
+            "画面にフィット（オフ=原寸）", self)
+        self.image_fit_check.setChecked(settings.image_fit)
+        add_page("ビューア", "キャッシュ", form_page([
+            ("", self.cache_check),
+            ("", self.image_two_page_check),
+            ("", self.image_rtl_check),
+            ("", self.image_fit_check)]))
 
         self.tree.itemClicked.connect(self._on_tree_clicked)
         first = self.tree.topLevelItem(0).child(0)
@@ -279,3 +292,6 @@ class SettingsDialog(QDialog):
         settings.font_size_thread_tab = self.font_size_thread_tab.value()
         settings.skin_name = self.skin_name.text().strip() or "default"
         settings.image_cache = self.cache_check.isChecked()
+        settings.image_two_page = self.image_two_page_check.isChecked()
+        settings.image_right_to_left = self.image_rtl_check.isChecked()
+        settings.image_fit = self.image_fit_check.isChecked()
