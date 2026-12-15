@@ -56,6 +56,13 @@ class ContextMenuMixin:
         lock_act.setChecked(board.url in self.locked_boards)
         lock_act.triggered.connect(
             lambda: self.toggle_tab_lock(board=board))
+        multi_act = menu.addAction("多段タブ")
+        multi_act.setCheckable(True)
+        multi_act.setChecked(self.settings.multi_row_board_tabs)
+        multi_act.triggered.connect(
+            lambda on: self.set_multi_row_tabs(on, "board"))
+        menu.addAction("タブサイズの設定…",
+                       lambda: self.set_tab_size("board"))
         others = menu.addMenu("複数のタブを閉じる(&N)")
         others.addAction("他のタブを全て閉じる",
                          lambda: self._close_other_board_tabs(index))
@@ -129,6 +136,13 @@ class ContextMenuMixin:
         lock_act.setChecked(view in self.locked_views)
         lock_act.triggered.connect(
             lambda: self.toggle_tab_lock(view=view))
+        multi_act = menu.addAction("多段タブ")
+        multi_act.setCheckable(True)
+        multi_act.setChecked(self.settings.multi_row_thread_tabs)
+        multi_act.triggered.connect(
+            lambda on: self.set_multi_row_tabs(on, "thread"))
+        menu.addAction("タブサイズの設定…",
+                       lambda: self.set_tab_size("thread"))
         menu.addAction("未読として閉じる(&Q)",
                        lambda: self._close_tab_unread(index, group, thread))
         others = menu.addMenu("複数のタブを閉じる(&U)")
