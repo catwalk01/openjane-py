@@ -78,7 +78,7 @@ from .samba import WriteWait
 from .search import LogSearch
 from .session import RecentList, Session, TextList, append_kakikomi
 from .skin import (Skin, clamp_popup_pos, colorize_date, count_ids,
-                   id_ordinals, id_popup_html)
+                   find_skin_dir, id_ordinals, id_popup_html)
 from .susie import SusieLoader
 
 
@@ -93,6 +93,12 @@ def _resource_root() -> Path:
 
 
 DEFAULT_SKIN = _resource_root() / "skins" / "default"
+
+
+def exe_skin_dir() -> Path:
+    """実行ファイル直下の skin フォルダ（無指定時の候補）。"""
+    return (Path(sys.executable).resolve().parent / "skin"
+            if getattr(sys, "frozen", False) else Path("skin"))
 
 
 def default_log_dir() -> Path:
@@ -642,9 +648,55 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                     self.settings.image_right_to_left
                 self._image_viewer.fit = self.settings.image_fit
                 self._image_viewer._refresh()
+            skin_message = self.reload_skin()
             if self.current_thread is not None:
                 self.render_current_thread()
-            self.statusBar().showMessage("設定を保存しました")
+            self.statusBar().showMessage(
+                skin_message or "設定を保存しました")
+
+    def reload_skin(self) -> str:
+        """設定のスキンフォルダを再起動なしで反映する。
+
+        反映できたら開いている全タブを再描画し、できなければ
+        理由の文字列を返す（現在のスキンはそのまま維持する）。
+        """
+        configured = self.settings.skin_path.strip()
+        if configured:
+            folder, reason = find_skin_dir(configured)
+            if folder is None:
+                return f"スキンを反映できません: {reason}"
+        else:
+            folder, _reason = find_skin_dir(exe_skin_dir())
+            if folder is None:
+                folder = DEFAULT_SKIN
+        skin = Skin(folder)
+        if not skin.is_valid:
+            return f"スキンを反映できません: {skin.load_error}"
+        changed = folder != self.skin_dir
+        self.skin_dir = folder
+        self.skin = skin
+        # 開いているタブ全部に新しいスキンを当てる。
+        # render_thread_tab はタブを前面化するので、表示中タブを戻す
+        groups = [g for g in (getattr(self, "thread_tabs", None),
+                              getattr(self, "thread_tabs_b", None))
+                  if g is not None]
+        current_views = [(g, g.currentWidget()) for g in groups]
+        active_group = self.active_group
+        current = self.current_thread
+        seen: set[int] = set()
+        for thread, _view in list(self.tabs.values()):
+            if id(thread) in seen or not thread.res_list:
+                continue
+            seen.add(id(thread))
+            if thread is not current:
+                self.render_thread_tab(thread)
+        for group, view in current_views:
+            if view is not None:
+                group.setCurrentWidget(view)
+        self.active_group = active_group
+        if changed:
+            return f"スキンを反映しました: {folder}"
+        return ""
 
     def apply_column_visibility(self) -> None:
         for col, name in enumerate(SettingsDialog.COLUMNS):
@@ -1654,10 +1706,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 f'ありません（表示メニューで閾値を下げられます）</div>'
                 "</body></html>", 1)
         if self.settings.font_size != 15:
-            html = html.replace(
-                "</head>",
-                f"<style>body{{font-size:{self.settings.font_size}px}}"
-                "</style></head>", 1)
+            style = (f"<style>body{{font-size:"
+                     f"{self.settings.font_size}px}}</style>")
+            if "</head>" in html:
+                html = html.replace("</head>", style + "</head>", 1)
+            else:
+                html = style + html
         bar = view.verticalScrollBar()
         scroll_pos = bar.value()
         had_content = bool(view.toPlainText())
@@ -1764,14 +1818,24 @@ def main(argv: list[str] | None = None) -> int:
             log_dir / "config.json").skin_path.strip()
     except Exception:  # noqa: BLE001
         configured_skin = ""
-    exe_skin = (Path(sys.executable).resolve().parent / "skin"
-                if getattr(sys, "frozen", False) else Path("skin"))
-    if configured_skin and Path(configured_skin).is_dir():
-        skin_dir = Path(configured_skin)
-    elif exe_skin.is_dir():
-        skin_dir = exe_skin
+    skin_message = ""
+    if configured_skin:
+        found, reason = find_skin_dir(configured_skin)
+        if found is not None:
+            skin_dir = found
+        else:
+            skin_message = f"スキンを反映できません: {reason}"
+    if not configured_skin or skin_message:
+        found, _reason = find_skin_dir(exe_skin_dir())
+        if found is not None:
+            skin_dir = found
     window = MainWindow(log_dir, skin_dir)
     window.show()
+    if skin_message:
+        window.statusBar().showMessage(skin_message)
+    elif not window.skin.is_valid:
+        window.statusBar().showMessage(
+            f"スキンを反映できません: {window.skin.load_error}")
     return app.exec()
 
 
