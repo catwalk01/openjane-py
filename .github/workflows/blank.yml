@@ -32,7 +32,7 @@ jobs:
       - name: Zip dist
         run: Compress-Archive -Path dist\OpenJane-Py -DestinationPath OpenJane-Py-win64.zip
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenJane-Py-win64
           path: OpenJane-Py-win64.zip
