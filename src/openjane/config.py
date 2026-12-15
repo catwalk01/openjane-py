@@ -49,6 +49,9 @@ class Settings:
     auto_reload: bool = False           # オートリロード
     auto_reload_interval: int = 30      # オートリロード間隔（秒）
     image_cache: bool = True            # ビューアのキャッシュ（VwCache）
+    image_two_page: bool = False        # 画像ビューア見開き（二画面）
+    image_right_to_left: bool = True    # 見開きの右開き（マンガ式）
+    image_fit: bool = True              # 画像を画面にフィット
     # 書き込み
     default_name: str = ""
     default_mail: str = ""
