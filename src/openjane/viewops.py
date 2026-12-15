@@ -61,9 +61,14 @@ class ViewOpsMixin:
         style = ("QTabBar::tab{" + ";".join(rules) + "}") if rules else ""
         for tabs in (self.board_tabs, self.thread_tabs):
             tabs.tabBar().setStyleSheet(style)
-        if width:
-            self.board_tabs.setMaximumHeight(
-                max(40, height + 8) if height else 40)
+        # 高さだけ指定した場合も板タブの高さ上限に反映する
+        # （幅未指定だと上限40pxのままタブが切れていた）
+        self.board_tabs.setMaximumHeight(
+            max(40, height + 8) if height else 40)
+        for bar in (getattr(self, "board_multi_bar", None),
+                    getattr(self, "thread_multi_bar", None)):
+            if bar is not None:
+                bar.set_button_size(width, height)
 
     def set_multi_row_tabs(self, on: bool) -> None:
         self.settings.multi_row_tabs = on
@@ -71,6 +76,11 @@ class ViewOpsMixin:
         self.apply_multi_row_tabs()
 
     def apply_multi_row_tabs(self) -> None:
+        self.board_multi_bar.on_context_menu = \
+            lambda index, pos: self._board_tab_menu_at(index, pos)
+        self.thread_multi_bar.on_context_menu = \
+            lambda index, pos: self._thread_tab_menu_at(
+                self.thread_tabs, index, pos)
         on = self.settings.multi_row_tabs
         self.board_multi_bar.setVisible(on)
         self.thread_multi_bar.setVisible(on)
