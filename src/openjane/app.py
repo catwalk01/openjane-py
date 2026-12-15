@@ -249,6 +249,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.thread_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows)
         self.thread_table.verticalHeader().setVisible(False)
+        self.thread_table.setSortingEnabled(True)
         # タイトル列を残り幅いっぱいに広げる
         from PySide6.QtWidgets import QHeaderView
         header = self.thread_table.horizontalHeader()
