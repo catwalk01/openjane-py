@@ -339,6 +339,22 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
         found, _reason = find_skin_dir(exe_base / "skin")
         if found is not None:
             return found
+        # 実行ファイル直下に任意名のスキンフォルダを置いた場合も
+        # 拾う（skin という名前でないと見つからず「反映されない」
+        # になるため）。候補が1つだけのとき限定で、Log や
+        # PyInstaller の _internal は対象外。複数あれば曖昧なので
+        # 既定へ落とし、設定で指定してもらう。
+        try:
+            children = sorted(
+                child for child in exe_base.iterdir()
+                if child.is_dir()
+                and child.name.lower() not in ("log", "_internal"))
+        except OSError:
+            children = []
+        candidates = [child for child in children
+                      if has_res_html(child)]
+        if len(candidates) == 1:
+            return candidates[0]
         return Path(default_skin) if default_skin else None
 
     configured = str(skin_path or "").strip()
@@ -388,28 +404,69 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
 
 
 _HEAD_CLOSE_RE = re.compile(r"</head\s*>", re.IGNORECASE)
-_BODY_OPEN_RE = re.compile(r"<body[^>]*>", re.IGNORECASE)
+_HEAD_OPEN_RE = re.compile(r"<head[^>]*>", re.IGNORECASE)
+_BODY_OPEN_RE = re.compile(r"<body([^>]*)>", re.IGNORECASE)
 _HTML_OPEN_RE = re.compile(r"<html[^>]*>", re.IGNORECASE)
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def inject_style_block(html_text: str, style_block: str) -> str:
     """<style> を HTML へ差し込む。
 
-    </head> があればその直前、無ければ <body> 直後（Jane 系
-    Header.html は </head> が無いことが多い）、それも無ければ
-    <html> 直後、最後は先頭へ前置する。背景色注入と文字サイズ
-    注入で共通に使う。
+    Qt のリッチテキストは <style> を文書スタイルとして読むのが
+    <head> 内にある場合で、<body> 内に置くと効かないことがある。
+    そのため </head> があればその直前、<head> だけあればその
+    直後、どちらも無ければ <html> 直後に <head> を作って入れる
+    （Jane 系 Header.html は </head> が無いことが多い）。
+    背景色注入と文字サイズ注入で共通に使う。
     """
     if not style_block:
         return html_text
     m = _HEAD_CLOSE_RE.search(html_text)
     if m:
         return html_text[:m.start()] + style_block + html_text[m.start():]
-    for pattern in (_BODY_OPEN_RE, _HTML_OPEN_RE):
-        m = pattern.search(html_text)
-        if m:
-            return html_text[:m.end()] + style_block + html_text[m.end():]
-    return style_block + html_text
+    m = _HEAD_OPEN_RE.search(html_text)
+    if m:
+        return html_text[:m.end()] + style_block + html_text[m.end():]
+    m = _HTML_OPEN_RE.search(html_text)
+    if m:
+        return (html_text[:m.end()] + "<head>" + style_block
+                + "</head>" + html_text[m.end():])
+    return "<head>" + style_block + "</head>" + html_text
+
+
+def apply_body_colors(html_text: str, background: str = "",
+                      foreground: str = "") -> str:
+    """<body> へ bgcolor / text 属性を付ける。
+
+    Qt のリッチテキストで body に効くのは CSS の
+    body{background-color:...} ではなく bgcolor 属性
+    （Supported HTML Subset）。attrib.ini の背景色・基本文字色を
+    CSS だけに頼ると、スキンを読み込めても背景が付かず
+    「反映されていない」ように見える。既存の bgcolor / text は
+    スキン側の色で上書きし、他の属性は残す。<body> が無ければ
+    先頭に作る。
+    """
+    attrs = []
+    if background and _HEX_COLOR_RE.match(background):
+        attrs.append(("bgcolor", background))
+    if foreground and _HEX_COLOR_RE.match(foreground):
+        attrs.append(("text", foreground))
+    if not attrs:
+        return html_text
+    m = _BODY_OPEN_RE.search(html_text)
+    if m is None:
+        tag = "<body" + "".join(
+            f' {name}="{value}"' for name, value in attrs) + ">"
+        return tag + html_text
+    rest = m.group(1)
+    for name, _value in attrs:
+        rest = re.sub(
+            rf'\s{name}\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)',
+            "", rest, flags=re.IGNORECASE)
+    tag = "<body" + rest + "".join(
+        f' {name}="{value}"' for name, value in attrs) + ">"
+    return html_text[:m.start()] + tag + html_text[m.end():]
 
 
 # スキン内ローカルリソースとして読んでよい拡張子（画像と CSS）
@@ -791,8 +848,12 @@ class Skin:
         parts: list[str] = []
         header = self._common(self.header, thread, total)
         # </head> が無い Header.html（Jane 系に多い）でも
-        # <body> 直後へ入れる
+        # <head> を作って style を入れる。背景色・基本文字色は
+        # CSS だけでは Qt の body に効かないため bgcolor / text
+        # 属性でも付ける
         header = inject_style_block(header, self._style_block())
+        background, base = self.base_colors()
+        header = apply_body_colors(header, background, base)
         parts.append(header)
         if view_mode in ("outline", "tree"):
             from .tree import tree_order
