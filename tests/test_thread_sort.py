@@ -54,6 +54,27 @@ def test_refill_reapplies_list_filter_and_keeps_column_widths():
     assert "self.thread_table.resizeColumnsToContents()" not in body
 
 
+def test_since_shows_minutes_and_survives_bogus_keys():
+    body = _fill_body()
+    # 分まで表示する
+    assert '"%y/%m/%d %H:%M"' in body
+    # 日時として扱えないキー（外部板の桁数の大きい数字など）で
+    # localtime が例外を投げて一覧表示ごと落ちない
+    assert "except (OverflowError, OSError, ValueError):" in body
+    assert "created = 0" in body
+
+
+def test_since_column_widens_with_list_font():
+    viewops = _src("viewops.py")
+    body = viewops[viewops.index("def apply_font_sizes"):]
+    body = body[:body.index("def change_thread_font")]
+    # 分まで表示したsinceが文字サイズ次第で見切れないよう、
+    # 足りないときだけ列幅を広げる（広げた幅は縮めない）
+    assert 'horizontalAdvance(\n            "99/99/99 99:99")' in body
+    assert "if self.thread_table.columnWidth(5) < needed:" in body
+    assert "self.thread_table.setColumnWidth(5, needed)" in body
+
+
 def test_s_key_toggles_title_sort_order():
     app = _src("app.py")
     body = app[app.index('if text == "S":'):]
