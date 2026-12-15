@@ -89,6 +89,8 @@ class MultiRowTabBar(QWidget):
         self._last_width = self.width()
         self._clear_layout(self._layout)
         self.buttons = []
+        # タブ0件のときは余白の帯だけ残さない
+        self.setMaximumHeight(0 if self.tabs.count() == 0 else 16777215)
         for index in range(self.tabs.count()):
             text = self.tabs.tabText(index)
             if self.is_locked is not None and self.is_locked(index):
@@ -100,7 +102,12 @@ class MultiRowTabBar(QWidget):
             button.clicked.connect(
                 lambda _c=False, i=index: self.tabs.setCurrentIndex(i))
             if self._button_width:
-                button.setFixedWidth(self._button_width)
+                # バーより広い指定でも右が切れて押せなくならないよう、
+                # バーの幅に収まる範囲で頭打ちにする
+                available = self.width() - 4
+                button.setFixedWidth(
+                    min(self._button_width, available)
+                    if available > 0 else self._button_width)
             if self._button_height:
                 button.setFixedHeight(self._button_height)
             # 多段表示でもタブロック等の右クリックメニューを使えるように
@@ -117,8 +124,10 @@ class MultiRowTabBar(QWidget):
         row = None
         row_width = 0
         for position, button in enumerate(self.buttons):
-            button_width = (self._button_width
-                            or button.sizeHint().width())
+            button_width = (
+                min(self._button_width, available)
+                if self._button_width and available > 0
+                else self._button_width or button.sizeHint().width())
             if row is None or (available > 0
                                and row_width + button_width > available
                                and row.count() > 0) or \
