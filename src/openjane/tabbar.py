@@ -18,10 +18,8 @@ class MultiRowTabBar(QWidget):
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(2, 2, 2, 2)
         self._layout.setSpacing(2)
-        tabs.currentChanged.connect(lambda _i: self.refresh())
-        # 現在タブが変わらない追加・削除（右側のタブを閉じる等）でも
-        # ボタン列が古いまま残らないよう、タブバーの増減にも追随する
         bar = tabs.tabBar()
+        bar.currentChanged.connect(lambda _i: self.refresh())
         bar.tabInserted.connect(lambda _i: self.refresh())
         bar.tabRemoved.connect(lambda _i: self.refresh())
         bar.tabMoved.connect(lambda _f, _t: self.refresh())
