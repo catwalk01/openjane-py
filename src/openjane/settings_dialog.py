@@ -212,6 +212,9 @@ class SettingsDialog(QDialog):
         self.font_size_thread_tab.setRange(8, 32)
         self.font_size_thread_tab.setValue(settings.font_size_thread_tab)
         self.skin_name = QLineEdit(settings.skin_name, self)
+        self.skin_name.setPlaceholderText(
+            "default=従来通り。スキンフォルダ内／実行ファイル直下"
+            "skin・直下の同名フォルダを探す（保存で即反映）")
         add_page("外観", "表示", form_page([
             ("スレ欄フォントサイズ", self.font_size),
             ("板一覧フォントサイズ", self.font_size_board),
