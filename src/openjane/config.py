@@ -52,6 +52,8 @@ class Settings:
     image_two_page: bool = False        # 画像ビューア見開き（二画面）
     image_right_to_left: bool = True    # 見開きの右開き（マンガ式）
     image_fit: bool = True              # 画像を画面にフィット
+    image_viewer_always_on_top: bool = False  # 画像ビューア最前面
+    image_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
     # 書き込み
     default_name: str = ""
     default_mail: str = ""
