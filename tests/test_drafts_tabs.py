@@ -64,3 +64,31 @@ def test_locked_tab_not_counted_as_closed():
     assert "if self.close_tab(i, group):" in context
     unread = context[context.index("def _close_tab_unread"):]
     assert "locked_views" in unread[:400]
+
+
+def test_multi_row_bar_packs_by_width_and_skips_hidden():
+    tabbar = _src("tabbar.py")
+    # 1行8個固定ではなく幅で詰める（タブ幅大・狭い窓で右が切れない）
+    assert "available = self.width() - 4" in tabbar
+    assert "row_width + button_width > available" in tabbar
+    assert "def resizeEvent" in tabbar
+    # 非表示中は組み直さず、表示時にまとめて作る
+    assert "if not self.isVisible():" in tabbar
+    assert "def showEvent" in tabbar
+    # ロック中タブは🔒表示
+    assert "🔒 " in tabbar
+
+
+def test_split_group_b_has_context_menu_and_multi_row():
+    app = _src("app.py")
+    body = app[app.index("def split_view"):app.index("def unsplit_view")]
+    # 2つ目のグループでもタブ右クリック（ロック等）が使える
+    assert "_thread_tab_menu(group_b, pos)" in body
+    assert "MultiRowTabBar(group_b, self)" in body
+    assert "self.apply_multi_row_tabs()" in body
+    assert "self.apply_tab_size()" in body
+    viewops = _src("viewops.py")
+    assert "thread_multi_bar_b" in viewops
+    # 分割解除でバーの参照も落とす
+    unsplit = app[app.index("def unsplit_view"):app.index("def move_tab_other")]
+    assert "self.thread_multi_bar_b = None" in unsplit
