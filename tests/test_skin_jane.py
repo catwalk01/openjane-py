@@ -98,9 +98,13 @@ def test_jane_sample_skin_renders(tmp_path):
     # 不正な <font =KleeAA> は face= に読み替え
     assert '<font face="KleeAA">' in html
     # attrib.ini の背景色 (00202000 -> #002020) が
-    # </head> の無い Header にも注入される
+    # </head> の無い Header にも注入される。Qt の body に効く
+    # bgcolor / text 属性でも付き、<style> は作った <head> 内
     assert "background-color:#002020" in html
-    assert html.index("<style>") > html.index("<body>")
+    assert 'bgcolor="#002020"' in html
+    assert 'text="#808080"' in html
+    assert html.index("<style>") < html.index("</head>") \
+        < html.index("<body")
     # ID色分けと [何回目/総数] が効く
     assert "color:#2e7d32" in html
     assert "ID:Mcgrgsqp0 [1/2]" in html
