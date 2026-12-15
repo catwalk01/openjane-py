@@ -41,8 +41,11 @@ from .gesture_dialog import GestureCanvas, GestureDialog
 from .settings_dialog import SettingsDialog
 from .write_dialog import WriteDialog
 
-__all__ = ["GestureCanvas", "GestureDialog", "SettingsDialog",
-           "WriteDialog"]
+__all__ = ["DetachedThreadWindow", "DraftDialog",
+           "ExternalBoardDialog", "GestureCanvas", "GestureDialog",
+           "ImageViewerDialog", "NGDialog", "NGManagerDialog",
+           "SearchDialog", "SettingsDialog", "ThreadView",
+           "WriteDialog", "set_window_on_top"]
 
 
 class SearchDialog(QDialog):
