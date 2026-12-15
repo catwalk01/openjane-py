@@ -179,6 +179,8 @@ class BoardOpsMixin:
     def reload_thread_list(self) -> None:
         if self.current_board is not None:
             self.load_board(self.current_board)
+        else:
+            self.statusBar().showMessage("先に板を開いてください")
 
     def load_board(self, board: Board) -> None:
         self.current_board = board
