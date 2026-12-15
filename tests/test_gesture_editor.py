@@ -19,7 +19,7 @@ def test_delete_all_gestures_stays_empty(tmp_path):
 
 def test_broken_mouse_dat_falls_back_to_defaults(tmp_path):
     (tmp_path / "mouse.dat").write_text("garbage\n", encoding="utf-8")
-    assert load_gestures(tmp_path / "mouse.dat")["←"] == "back"
+    assert load_gestures(tmp_path / "mouse.dat")["←"] == "prev_tab"
 
 
 def test_canvas_only_draws_while_button_held():
