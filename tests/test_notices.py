@@ -10,6 +10,6 @@ def test_notices_bundled_in_exe():
 
 
 def test_about_states_non_affiliation_and_lgpl():
-    app = (ROOT / "src" / "openjane" / "app.py").read_text(encoding="utf-8")
+    app = (ROOT / "src" / "openjane" / "menus.py").read_text(encoding="utf-8")
     assert "非公式な再実装" in app
     assert "LGPLv3" in app
