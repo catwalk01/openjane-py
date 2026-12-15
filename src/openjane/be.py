@@ -29,6 +29,17 @@ class BEAccount:
 BE_COOKIE_NAMES = {"DMDM", "MDMD"}
 
 
+def be_checkout_due(last_used: float, minutes: int, now: float) -> bool:
+    """最後にBEで書いてから指定分経過していたら自動チェックアウト対象。
+
+    last_used が 0（未使用）や minutes が 0（無効）なら対象外。
+    チェックアウト後も last_used は消さないこと。消すと次に書き込み欄を
+    開いたときにBEチェックが復活してしまう。
+    """
+    return bool(last_used and minutes > 0
+                and now - last_used > minutes * 60)
+
+
 def clear_be_cookies(jar) -> int:
     """BEのCookie（DMDM/MDMD）をjarから消す。消した数を返す。
 
