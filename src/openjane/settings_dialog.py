@@ -148,7 +148,7 @@ class SettingsDialog(QDialog):
         self.log_dir_path = QLineEdit(settings.log_dir_path, self)
         self.skin_path = QLineEdit(settings.skin_path, self)
         self.skin_path.setPlaceholderText(
-            "空=実行ファイル直下のskin、無ければ既定（再起動後に反映）")
+            "空=実行ファイル直下のskin、無ければ既定（保存で即反映）")
         self.log_dir_path.setPlaceholderText("空=既定（再起動後に反映）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText("空=ログフォルダ/VwCache")
