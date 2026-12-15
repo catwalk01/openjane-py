@@ -76,13 +76,18 @@ class ContextMenuMixin:
         skin_menu = menu.addMenu("板別スキン")
         skin_menu.addAction("既定スキン",
                             lambda: self._set_board_skin(board, ""))
-        from .skin import load_custom_skins
+        from .skin import has_res_html, load_custom_skins
+        seen_names: set[str] = set()
         for name in load_custom_skins(self.skin_dir):
+            seen_names.add(name.lower())
             skin_menu.addAction(
                 name, lambda n=name: self._set_board_skin(board, n))
         if self.skin_dir.parent.is_dir():
             for folder in sorted(self.skin_dir.parent.iterdir()):
-                if folder.is_dir() and (folder / "Res.html").exists():
+                # res.html 等の大文字小文字違いもスキンとして拾う。
+                # CustomSkin.ini のセクションと同名なら重複させない
+                if folder.is_dir() and has_res_html(folder) \
+                        and folder.name.lower() not in seen_names:
                     skin_menu.addAction(
                         folder.name,
                         lambda n=folder.name:
