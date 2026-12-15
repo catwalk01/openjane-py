@@ -504,6 +504,12 @@ class SettingsDialog(QDialog):
         self.session_id = QLineEdit(settings.session_id, self)
         self.be_mail = QLineEdit(settings.be_mail, self)
         self.be_password = QLineEdit(settings.be_password, self)
+        self.be_confirm = QCheckBox("BE付き書き込み前に確認する", self)
+        self.be_confirm.setChecked(settings.be_confirm)
+        self.be_checkout = QSpinBox(self)
+        self.be_checkout.setRange(0, 1440)
+        self.be_checkout.setSuffix(" 分（0=無効）")
+        self.be_checkout.setValue(settings.be_checkout_minutes)
         self.be_password.setEchoMode(QLineEdit.EchoMode.Password)
         add_page("基本", "User", form_page([
             ("●ユーザーID", self.account_id),
@@ -511,6 +517,8 @@ class SettingsDialog(QDialog):
             ("セッションID (sid)", self.session_id),
             ("BEメール", self.be_mail),
             ("BEパスワード", self.be_password),
+            ("BE確認", self.be_confirm),
+            ("BE自動チェックアウト", self.be_checkout),
             ("", QLabel("※パスワードは設定ファイルに平文で保存されます",
                         self))]))
 
@@ -646,6 +654,8 @@ class SettingsDialog(QDialog):
         settings.session_id = self.session_id.text()
         settings.be_mail = self.be_mail.text()
         settings.be_password = self.be_password.text()
+        settings.be_confirm = self.be_confirm.isChecked()
+        settings.be_checkout_minutes = self.be_checkout.value()
         settings.ng_transparent = self.transparent_check.isChecked()
         settings.proxy_url = self.proxy_url.text().strip()
         settings.external_browser = self.external_browser.text().strip()
@@ -816,7 +826,20 @@ class WriteDialog(QDialog):
             self.be_accounts.insert(
                 0, BEAccount(settings.be_mail, settings.be_password))
         self.be_check = QCheckBox("BE", self)
-        self.be_check.setChecked(bool(self.be_accounts))
+        be_on = bool(self.be_accounts)
+        # 経過時間でBE自動チェックアウト
+        if be_on and window is not None and \
+                settings.be_checkout_minutes > 0:
+            import time as _time
+            last = getattr(window, "be_last_used", 0)
+            if last and _time.time() - last > \
+                    settings.be_checkout_minutes * 60:
+                be_on = False
+                window.be_last_used = 0
+                from .be import clear_be_cookies
+                clear_be_cookies(self.poster.jar)
+                self.poster.save_cookies()
+        self.be_check.setChecked(be_on)
         self.be_combo = QComboBox(self)
         self.be_combo.addItems([a.label for a in self.be_accounts])
         self.be_combo.setEnabled(self.be_check.isChecked())
@@ -918,6 +941,20 @@ class WriteDialog(QDialog):
         be_account = None
         if self.be_check.isChecked() and self.be_accounts:
             be_account = self.be_accounts[self.be_combo.currentIndex()]
+            settings = self.window.settings if self.window else None
+            if settings is not None and settings.be_confirm \
+                    and self.confirm_fields is None:
+                from PySide6.QtWidgets import QMessageBox
+                answer = QMessageBox.question(
+                    self, "BE確認",
+                    f"BE（{be_account.label}）付きで書き込みますか？")
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.post_button.setEnabled(True)
+                    self.status_label.setText("キャンセルしました")
+                    return
+            if self.window is not None:
+                import time as _time
+                self.window.be_last_used = _time.time()
         if self.confirm_fields is not None:
             job = lambda: self.poster.confirm(
                 self.board.url, self.confirm_fields, name=name, mail=mail,
