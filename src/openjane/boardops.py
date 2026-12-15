@@ -1,0 +1,366 @@
+"""板一覧・スレ一覧まわり（MainWindowミックスイン）。"""
+
+from __future__ import annotations
+
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QMessageBox,
+    QPlainTextEdit,
+    QTableWidgetItem,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .asyncutil import _fail_reason, run_async
+from .dat import (
+    decode,
+    parse_bbsmenu,
+    parse_relocation,
+    parse_setting_txt,
+    parse_subject,
+)
+from .favorites import Favorite
+from .loglayout import BoardLog, board_folder
+from .model import Board, Thread
+from .net import fetch
+
+BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
+
+
+class BoardOpsMixin:
+
+    # --- セッション・板一覧キャッシュ ---
+    def _load_board_cache(self) -> None:
+        boards, custom = self.brd_store.load()
+        self.custom_categories = custom
+        if not boards:
+            boards = self.bbsmenu_store.load_boards()
+        if boards:
+            self._fill_board_tree(boards)
+
+    def _open_startup_favorites(self) -> None:
+        """お気に入りの「スタートアップ/」配下を起動時に開く（Jane FAQ）。"""
+        for fav in self.favorites.items:
+            if not fav.name.startswith("スタートアップ/"):
+                continue
+            if fav.kind == "board":
+                self.load_board(Board(name=fav.name.split("/", 1)[1],
+                                      url=fav.board_url))
+            else:
+                self.load_thread(Thread(
+                    board_url=fav.board_url, dat_name=fav.dat_name,
+                    title=fav.name.split("/", 1)[1]))
+
+    def reload_bbsmenu(self) -> None:
+        self.statusBar().showMessage("板一覧を取得中…")
+        self._fetch_bbsmenu()
+
+    def _fetch_bbsmenu(self) -> None:
+        ims = self.bbsmenu_store.last_modified()
+        run_async(self,
+                  lambda: fetch(BBSMENU_URL, if_modified_since=ims,
+                                proxy=self.settings.proxy_url),
+                  self.on_bbsmenu)
+
+    # --- 板一覧 ---
+    def on_bbsmenu(self, result) -> None:
+        if result.status == 304:
+            self.refresh_favorites_tree()
+            self.refresh_external_tree()
+            self.statusBar().showMessage("板一覧は最新です（304）")
+            return
+        if result.status != 200:
+            self.refresh_favorites_tree()
+            self.refresh_external_tree()
+            self.statusBar().showMessage(
+                f"板一覧の取得に失敗（{_fail_reason(result)}）。"
+                "bbsmenu.dat を表示しています")
+            return
+        boards = parse_bbsmenu(result.body)
+        self.bbsmenu_store.save(result.body, result.last_modified)
+        # ユーザー追加カテゴリ（外部板等）は更新で消さない
+        custom_boards, _ = self.brd_store.load()
+        kept = [b for b in custom_boards
+                if b.category in self.custom_categories]
+        self.brd_store.save(kept + boards, self.custom_categories)
+        self._fill_board_tree(kept + boards)
+        self.statusBar().showMessage(f"板 {len(boards)} 件")
+
+    def board_log(self, board_url: str) -> BoardLog:
+        board = self.board_registry.get(board_url)
+        if board is None and self.current_board \
+                and self.current_board.url == board_url:
+            board = self.current_board
+        category = board.category if board else ""
+        name = board.name if board else ""
+        folder = board_folder(self.log_dir, category, name, board_url)
+        return BoardLog(folder, board_name=name, board_url=board_url)
+
+    def _fill_board_tree(self, boards: list[Board]) -> None:
+        for b in boards:
+            self.board_registry[b.url] = b
+        self.board_tree.clear()
+        cats: dict[str, QTreeWidgetItem] = {}
+        for board in boards:
+            cat = cats.get(board.category)
+            if cat is None:
+                cat = QTreeWidgetItem([board.category or "その他"])
+                cats[board.category] = cat
+                self.board_tree.addTopLevelItem(cat)
+            item = QTreeWidgetItem([board.name])
+            item.setData(0, 0x0100, board)  # Qt.UserRole
+            cat.addChild(item)
+        self.refresh_favorites_tree()
+        self.refresh_external_tree()
+
+    def on_board_chosen(self, item: QTreeWidgetItem, _col: int) -> None:
+        data = item.data(0, 0x0100)
+        if isinstance(data, Board):
+            self.load_board(data)
+        elif isinstance(data, Favorite):
+            board = Board(name=data.name, url=data.board_url)
+            self.current_board = board
+            if data.kind == "thread":
+                self.load_thread(Thread(board_url=data.board_url,
+                                        dat_name=data.dat_name,
+                                        title=data.name))
+            else:
+                self.load_board(board)
+
+    def open_board_url(self) -> None:
+        url = self.url_edit.text().strip()
+        if url:
+            if not url.endswith("/"):
+                url += "/"
+            self.load_board(Board(name=url, url=url))
+
+    def close_board_tab(self, index: int) -> None:
+        if 0 <= index < len(self.open_boards) and \
+                self.open_boards[index].url in self.locked_boards:
+            self.statusBar().showMessage("ロックされたタブは閉じられません")
+            return
+        if 0 <= index < len(self.open_boards):
+            del self.open_boards[index]
+        self.board_tabs.removeTab(index)
+
+    def on_board_tab_changed(self, index: int) -> None:
+        if 0 <= index < len(self.open_boards):
+            board = self.open_boards[index]
+            if self.current_board is None or \
+                    board.url != self.current_board.url:
+                self.load_board(board)
+
+    def reload_thread_list(self) -> None:
+        if self.current_board is not None:
+            self.load_board(self.current_board)
+
+    def load_board(self, board: Board) -> None:
+        self.current_board = board
+        self.url_edit.setText(board.url)
+        self.setWindowTitle(f"OpenJane-Py [{board.name}]")
+        # 板タブ（開いた板をタブで保持）
+        urls = [b.url for b in self.open_boards]
+        if board.url in urls:
+            self.board_tabs.setCurrentIndex(urls.index(board.url))
+        else:
+            self.open_boards.append(board)
+            index = self.board_tabs.addTab(QWidget(), board.name)
+            self.board_tabs.setTabToolTip(index, f"{board.name}\n{board.url}")
+            self.board_tabs.setCurrentIndex(index)
+        self.board_registry[board.url] = board
+        cached = self.board_log(board.url).load_subject()
+        if cached:
+            self._show_subject(board, cached)
+        self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
+        ims = (self.subject_modified.get(board.url)
+               or self.board_log(board.url).subject_last_modified())
+        run_async(self,
+                  lambda: fetch(board.subject_url, if_modified_since=ims,
+                                proxy=self.settings.proxy_url),
+                  lambda r: self.on_subject(board, r))
+
+    def on_subject(self, board: Board, result) -> None:
+        self._note_server_date(result.date)
+        if result.status == 304:
+            self.statusBar().showMessage("スレッド一覧は更新されていません")
+            return
+        if result.status == 0:
+            # 接続失敗は移転ではないので移転確認はしない
+            self.statusBar().showMessage(
+                f"subject.txt の取得に失敗（{_fail_reason(result)}）")
+            return
+        if result.status != 200:
+            # 板移転の可能性: 板トップのHTMLに移転先が書いてある（仕様メモ）
+            self.statusBar().showMessage(
+                f"subject.txt の取得に失敗（{_fail_reason(result)}）。移転を確認中…")
+            run_async(self, lambda: fetch(board.url),
+                      lambda r: self.on_board_top(board, r))
+            return
+        if result.last_modified:
+            self.subject_modified[board.url] = result.last_modified
+        self.board_log(board.url).save_subject(result.body,
+                                               result.last_modified)
+        self._fetch_board_files(board)
+        count = self._show_subject(board, result.body)
+        self._play_sound("L_new")
+        self.statusBar().showMessage(f"スレッド {count} 件")
+
+    def _fetch_board_files(self, board: Board) -> None:
+        """head.txt / SETTING.TXT を取得して保存する（条件付き）。"""
+        log = self.board_log(board.url)
+
+        def job():
+            head = fetch(f"{board.url}head.txt",
+                         if_modified_since=log.head_last_modified(),
+                         proxy=self.settings.proxy_url)
+            setting = fetch(f"{board.url}SETTING.TXT",
+                            if_modified_since=log.setting_last_modified(),
+                            proxy=self.settings.proxy_url)
+            return head, setting
+
+        def done(pair):
+            head, setting = pair
+            if head.status == 200:
+                log.save_head(head.body, head.last_modified)
+            if setting.status == 200:
+                log.save_setting(setting.body, setting.last_modified)
+
+        run_async(self, job, done)
+
+    def _show_subject(self, board: Board, raw: bytes) -> int:
+        """subject.txt の生データをスレッド一覧に表示する。"""
+        entries = parse_subject(raw)
+        # NGThread: タイトルがNGのスレッドは一覧から除く
+        entries = [e for e in entries
+                   if not self.ng_filter.is_ng_thread(e.title)]
+        threads = [Thread(board_url=board.url, dat_name=e.dat_name,
+                          title=e.title, res_count=e.res_count)
+                   for e in entries]
+        if self.current_board and self.current_board.url == board.url:
+            self.board_threads = threads
+            self._fill_thread_table(threads)
+        return len(entries)
+
+    def _fill_thread_table(self, threads: list[Thread]) -> None:
+        import time as time_mod
+        self.thread_table.setRowCount(len(threads))
+        for row, t in enumerate(threads):
+            read = self.read_state.read_count(t.board_url, t.dat_name)
+            unread = max(0, t.res_count - read) if read else 0
+            # since: スレキー（作成時刻）から、勢い: レス/日
+            since_text = ""
+            ikioi_text = ""
+            if t.dat_name.isdigit():
+                created = int(t.dat_name)
+                since_text = time_mod.strftime(
+                    "%y/%m/%d", time_mod.localtime(created))
+                days = max((time_mod.time() - created) / 86400, 0.01)
+                ikioi_text = f"{t.res_count / days:.1f}"
+            board_name = self.current_board.name \
+                if self.current_board and \
+                t.board_url == self.current_board.url else ""
+            values = [str(row + 1), t.title, str(t.res_count or ""),
+                      str(read or ""), str(unread or ""), since_text,
+                      ikioi_text, board_name]
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if col == 1:
+                    item.setData(0x0100, t)
+                if col in (0, 2, 3, 4, 6):
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight
+                        | Qt.AlignmentFlag.AlignVCenter)
+                self.thread_table.setItem(row, col, item)
+        self.thread_table.resizeColumnsToContents()
+        self.thread_table.setColumnWidth(1, 520)
+
+    def _note_server_date(self, date_header: str | None) -> None:
+        """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
+        if not date_header:
+            return
+        import email.utils
+        import time as time_mod
+        try:
+            server_time = email.utils.parsedate_to_datetime(
+                date_header).timestamp()
+        except (TypeError, ValueError):
+            return
+        self.server_offset = int(server_time - time_mod.time())
+
+    def server_now(self) -> int:
+        """書き込み time 用のサーバ基準時刻（未来にならないよう少し引く）。"""
+        import time as time_mod
+        return int(time_mod.time()) + self.server_offset - 10
+
+    def on_board_top(self, board: Board, result) -> None:
+        new_url = parse_relocation(result.body) if result.status == 200 \
+            else None
+        if new_url and new_url != board.url:
+            self.statusBar().showMessage(
+                f"板が移転しています: {board.url} → {new_url}")
+            board.url = new_url
+            self.subject_modified.pop(new_url, None)
+            self.load_board(board)
+        else:
+            self.statusBar().showMessage(
+                "subject.txt を取得できませんでした（移転先も不明）")
+
+    def show_board_info(self) -> None:
+        """head.txt（ローカルルール）と SETTING.TXT（板設定）を表示。"""
+        if self.current_board is None:
+            QMessageBox.information(self, "板情報", "先に板を開いてください")
+            return
+        board = self.current_board
+        self.statusBar().showMessage(f"{board.name} の板情報を取得中…")
+
+        def job():
+            head = fetch(f"{board.url}head.txt")
+            setting = fetch(f"{board.url}SETTING.TXT")
+            return head, setting
+
+        run_async(self, job, lambda r: self.on_board_info(board, r))
+
+    def on_board_info(self, board: Board, payload) -> None:
+        head, setting = payload
+        lines = [f"■ {board.name} ({board.url})", ""]
+        if setting.status == 200:
+            settings = parse_setting_txt(setting.body)
+            for key in ("BBS_TITLE", "BBS_MESSAGE_COUNT", "BBS_NAME_COUNT",
+                        "BBS_MAIL_COUNT", "BBS_SUBJECT_COUNT",
+                        "BBS_LINE_NUMBER", "BBS_UNICODE"):
+                if key in settings:
+                    lines.append(f"{key} = {settings[key]}")
+            lines.append("")
+        if head.status == 200:
+            import re as _re
+            text = _re.sub(r"<[^>]+>", "\n", decode(head.body))
+            text = _re.sub(r"\n{3,}", "\n\n", text).strip()
+            lines.append("■ ローカルルール (head.txt)")
+            lines.append(text[:4000])
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"板情報 — {board.name}")
+        dialog.resize(640, 520)
+        view = QPlainTextEdit(dialog)
+        view.setReadOnly(True)
+        view.setPlainText("\n".join(lines))
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(view)
+        dialog.exec()
+
+    # --- 過去ログ検索 ---
+    def _filter_thread_list(self, text: str) -> None:
+        """スレ一覧をタイトルで絞り込み、一致行をハイライトする。"""
+        from PySide6.QtGui import QBrush, QColor
+        query = text.strip().lower()
+        for row in range(self.thread_table.rowCount()):
+            item = self.thread_table.item(row, 1)
+            title = item.text().lower() if item else ""
+            match = not query or query in title
+            self.thread_table.setRowHidden(row, not match)
+            if item is not None:
+                item.setBackground(
+                    QBrush(QColor("#ffe58a")) if query and match
+                    else QBrush())
