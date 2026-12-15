@@ -34,3 +34,57 @@ def test_gesture_table_is_read_only_row_select():
     assert "SelectionBehavior.SelectRows" in DIALOGS
     # 描く/選ぶまで割り当てボタンは押せない（無言の無反応を防ぐ）
     assert "self.add_button.setEnabled(False)" in DIALOGS
+
+
+OLD_DEFAULTS_TEXT = (
+    "// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）\n"
+    "←=back\n→=forward\n↑=prev_tab\n↓=next_tab\n"
+    "↓→=close_tab\n↑↓=check_new\n→↓=next_res\n→↑=prev_res\n"
+)
+
+
+def test_old_default_mouse_dat_migrates_to_new_defaults(tmp_path):
+    # 旧既定のまま保存された mouse.dat は手で消さなくても新既定になる
+    from openjane.keyconf import DEFAULT_GESTURES
+    path = tmp_path / "mouse.dat"
+    path.write_text(OLD_DEFAULTS_TEXT, encoding="utf-8")
+    assert load_gestures(path) == DEFAULT_GESTURES
+    # 書き戻されているので次回も新既定のまま
+    assert "←=prev_tab" in path.read_text(encoding="utf-8")
+    assert load_gestures(path) == DEFAULT_GESTURES
+
+
+def test_custom_mouse_dat_is_not_migrated(tmp_path):
+    # 一部でもカスタムしてあれば旧既定の項目も含めてそのまま尊重する
+    path = tmp_path / "mouse.dat"
+    path.write_text(OLD_DEFAULTS_TEXT + "←→=reload\n", encoding="utf-8")
+    gestures = load_gestures(path)
+    assert gestures["←"] == "back"
+    assert gestures["←→"] == "reload"
+
+
+def test_intentional_old_defaults_saved_by_editor_stay(tmp_path):
+    # 編集画面で意図的に旧既定と同じ割り当てを保存したら移行しない
+    old = {"←": "back", "→": "forward", "↑": "prev_tab",
+           "↓": "next_tab", "↓→": "close_tab", "↑↓": "check_new",
+           "→↓": "next_res", "→↑": "prev_res"}
+    save_gestures(tmp_path / "mouse.dat", old)
+    assert load_gestures(tmp_path / "mouse.dat") == old
+
+
+def test_sample_mouse_dat_matches_defaults():
+    from openjane.keyconf import DEFAULT_GESTURES
+    sample = (Path(__file__).resolve().parents[1]
+              / "sample" / "mouse.dat")
+    assert load_gestures(sample) == DEFAULT_GESTURES
+
+
+def test_gesture_actions_report_why_nothing_happens():
+    root = Path(__file__).resolve().parents[1] / "src" / "openjane"
+    app = (root / "app.py").read_text(encoding="utf-8")
+    boardops = (root / "boardops.py").read_text(encoding="utf-8")
+    # 板一覧・スレ一覧でも未割り当てジェスチャは理由を表示して消費する
+    assert "self.on_gesture(seq)" in app
+    assert "開いているスレッドタブはありません" in app
+    assert "開いているスレッドはありません" in app
+    assert "先に板を開いてください" in boardops
