@@ -70,8 +70,13 @@ def _valid_rules(rules) -> list[tuple[int, str]]:
     return sorted(out)
 
 
-def colorize_date(date_id: str, counts: dict[str, int], rules) -> str:
-    """DATE表示用にエスケープし、閾値を満たすIDを色付けする。"""
+def colorize_date(date_id: str, counts: dict[str, int], rules,
+                  ordinal: int | None = None) -> str:
+    """DATE表示用にエスケープし、IDをリンク化して色付けする。
+
+    IDの横に [何回目/総数] を表示し、ホバーでそのIDのレス一覧を
+    ポップアップできるよう id: リンクにする。
+    """
     date_text = html.escape(date_id)
     ident = extract_id(date_id)
     if not ident:
@@ -81,12 +86,13 @@ def colorize_date(date_id: str, counts: dict[str, int], rules) -> str:
     for threshold, rule_color in _valid_rules(rules):
         if count >= threshold:
             color = rule_color
-    if not color:
-        return date_text
+    style = f' style="color:{color};font-weight:bold"' if color else ""
+    label = f"ID:{html.escape(ident)}"
+    if count:
+        label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
     return date_text.replace(
         f"ID:{html.escape(ident)}",
-        f'<span style="color:{color};font-weight:bold">'
-        f"ID:{html.escape(ident)}({count})</span>", 1)
+        f'<a href="id:{html.escape(ident)}"{style}>{label}</a>', 1)
 
 
 class Skin:
@@ -129,7 +135,8 @@ class Skin:
                       view_mode: str = "normal",
                       total_count: int | None = None,
                       id_color_rules: list | None = None,
-                      id_counts: dict | None = None) -> str:
+                      id_counts: dict | None = None,
+                      id_ordinals: dict | None = None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -148,6 +155,7 @@ class Skin:
         self._id_color_rules = id_color_rules or []
         self._id_counts = dict(id_counts) if id_counts is not None \
             else count_ids(thread.res_list)
+        self._id_ordinals = id_ordinals or {}
         bookmark = self._common(self.bookmark, thread, total)
         new_mark = self._common(self.new_mark, thread, total)
         parts: list[str] = []
@@ -216,7 +224,8 @@ class Skin:
         out = out.replace("<MAIL/>", mail)
         date_text = colorize_date(
             res.date_id, getattr(self, "_id_counts", {}),
-            getattr(self, "_id_color_rules", []))
+            getattr(self, "_id_color_rules", []),
+            ordinal=getattr(self, "_id_ordinals", {}).get(res.number))
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", str(self.folder))
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
