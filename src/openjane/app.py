@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import html as _html
-import re as _re
 import sys
 from pathlib import Path
 
@@ -77,8 +76,10 @@ from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
 from .session import RecentList, Session, TextList, append_kakikomi
-from .skin import (Skin, clamp_popup_pos, colorize_date, count_ids,
-                   find_skin_dir, id_ordinals, id_popup_html)
+from .skin import (Skin, clamp_popup_pos, count_ids, find_child_dir,
+                   has_res_html, id_ordinals, id_popup_html,
+                   inject_style_block, resolve_skin_dir,
+                   skin_for_thread)
 from .susie import SusieLoader
 
 
@@ -95,10 +96,18 @@ def _resource_root() -> Path:
 DEFAULT_SKIN = _resource_root() / "skins" / "default"
 
 
+def exe_base_dir() -> Path:
+    """実行ファイル直下（開発時はカレントフォルダ）。
+
+    スキン名の探索先（skin/<名前> と <名前>）の基準。
+    """
+    return (Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False) else Path.cwd())
+
+
 def exe_skin_dir() -> Path:
     """実行ファイル直下の skin フォルダ（無指定時の候補）。"""
-    return (Path(sys.executable).resolve().parent / "skin"
-            if getattr(sys, "frozen", False) else Path("skin"))
+    return exe_base_dir() / "skin"
 
 
 def default_log_dir() -> Path:
@@ -655,20 +664,20 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 skin_message or "設定を保存しました")
 
     def reload_skin(self) -> str:
-        """設定のスキンフォルダを再起動なしで反映する。
+        """設定のスキンフォルダ＋スキン名を再起動なしで反映する。
 
         反映できたら開いている全タブを再描画し、できなければ
         理由の文字列を返す（現在のスキンはそのまま維持する）。
+        スキン名が見つからず従来へフォールバックした場合は
+        反映した上で理由を返す。解決は起動時（main）と共通の
+        resolve_skin_dir を使う。
         """
-        configured = self.settings.skin_path.strip()
-        if configured:
-            folder, reason = find_skin_dir(configured)
-            if folder is None:
-                return f"スキンを反映できません: {reason}"
-        else:
-            folder, _reason = find_skin_dir(exe_skin_dir())
-            if folder is None:
-                folder = DEFAULT_SKIN
+        resolved = resolve_skin_dir(
+            self.settings.skin_path, self.settings.skin_name,
+            exe_dir=exe_base_dir(), default_skin=DEFAULT_SKIN)
+        if resolved.fatal or resolved.folder is None:
+            return f"スキンを反映できません: {resolved.reason}"
+        folder = resolved.folder
         skin = Skin(folder)
         if not skin.is_valid:
             return f"スキンを反映できません: {skin.load_error}"
@@ -694,6 +703,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             if view is not None:
                 group.setCurrentWidget(view)
         self.active_group = active_group
+        if resolved.reason:
+            # スキン名が見つからずフォールバックした等の理由表示
+            return resolved.reason
         if changed:
             return f"スキンを反映しました: {folder}"
         return ""
@@ -863,21 +875,40 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         elif payload == "forward":
             self.jump_forward()
 
+    def _skin_for_thread(self, thread: Thread) -> Skin:
+        """そのスレの描画に使ったスキン（板別スキン含む）。
+
+        render_thread_tab が view.skin に保持する。まだ描画して
+        いないスレは既定スキン。
+        """
+        return skin_for_thread(self.tabs.values(), thread, self.skin)
+
+    def _id_color_rules(self) -> list:
+        return list(zip(self.settings.id_color_thresholds,
+                        self.settings.id_colors))
+
     def show_res_popup(self, number: int) -> None:
+        """数字キー（Ctrl+数字）のレスポップアップ。
+
+        PopupRes.html テンプレートで描く。NGは伏せる。
+        """
         thread = self.current_thread
         if thread is None:
             return
+        skin = self._skin_for_thread(thread)
         for res in thread.res_list:
             if res.number == number:
                 if self.ng_filter.matches(res):
-                    text = f"<b>{res.number}</b> あぼーん"
+                    text = skin.popup_wrap(
+                        f"<b>{res.number}</b> あぼーん")
                 else:
-                    name = _html.escape(
-                        _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
-                    text = (f"<b>{res.number} {name}</b><br>"
-                            f"{body_to_html(res.body)}")
+                    text = skin.render_popup(
+                        res, body_to_html(res.body),
+                        id_color_rules=self._id_color_rules(),
+                        id_counts=count_ids(thread.res_list),
+                        id_ordinals=id_ordinals(thread.res_list))
                 self._popup_hover_key = None
-                self._show_popup(text, 560)
+                self._show_popup(text, 560, skin=skin)
                 QTimer.singleShot(4000, self.popup.hide)
                 return
 
@@ -1011,12 +1042,19 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             or QGuiApplication.primaryScreen()
         return screen.availableGeometry() if screen else None
 
-    def _show_popup(self, text: str, max_width: int) -> None:
+    def _show_popup(self, text: str, max_width: int,
+                    skin: Skin | None = None) -> None:
         """ポップアップを画面内に収めて表示する。
 
         最大幅は表示のたびに設定し直す（IDポップアップの720が
-        アンカーポップアップに残らないように）。
+        アンカーポップアップに残らないように）。スキンに背景色・
+        基本文字色（attrib.ini）があればラベル自体にも付け、
+        暗い背景スキンで白地に白文字等にならないようにする
+        （本文側の popup_wrap と二重に効いても問題ない）。
+        色が無いスキンではスタイルシートを外して既定に戻す。
         """
+        self.popup.setStyleSheet(
+            skin.popup_stylesheet() if skin else "")
         self.popup.setMaximumWidth(max_width)
         avail = self._popup_avail()
         if avail is not None:
@@ -1035,20 +1073,24 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.popup.show()
 
     def show_id_popup(self, thread: Thread, ident: str) -> None:
-        """IDホバーでそのIDのレス一覧をポップアップする。"""
-        rules = list(zip(self.settings.id_color_thresholds,
-                         self.settings.id_colors))
+        """IDホバーでそのIDのレス一覧をポップアップする。
+
+        各レスはそのスレのスキン（板別含む）の PopupRes.html で
+        描く。NGは伏せ、件数は画面に収まるまで減らす。
+        """
+        skin = self._skin_for_thread(thread)
         avail = self._popup_avail()
         # 画面に収まる件数まで減らす（収まらないと末尾の
         # 「…他 n 件」ごと画面外へ消えてしまう）
         for limit in (20, 10, 5, 2, 1):
-            text = id_popup_html(thread.res_list, ident, rules,
+            text = id_popup_html(thread.res_list, ident,
+                                 self._id_color_rules(),
                                  is_ng=self.ng_filter.matches,
-                                 limit=limit)
+                                 limit=limit, skin=skin)
             if text is None:
                 self.popup.hide()
                 return
-            self._show_popup(text, 720)
+            self._show_popup(text, 720, skin=skin)
             if avail is None or self.popup.height() <= avail.height() \
                     or limit == 1:
                 break
@@ -1091,23 +1133,22 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self._popup_hover_key = None
             return
         self._popup_hover_key = key
+        # そのスレのスキン（板別含む）の PopupRes.html で描く。
+        # 名前のエスケープ・ID色分け・[何回目/総数] は
+        # テンプレート描画側で行う（数はスレ全体で数える）
+        skin = self._skin_for_thread(thread)
         if self.ng_filter.matches(res):
-            self._show_popup(f"<b>{number}</b> あぼーん", 560)
+            self._show_popup(
+                skin.popup_wrap(f"<b>{number}</b> あぼーん"),
+                560, skin=skin)
             return
-        # 名前はトリップ用の </b> 等や引用符・絵文字を含むので、
-        # タグを落としてからエスケープする（生のまま埋めない）
-        popup_name = _html.escape(
-            _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
-        # ポップアップでもID色分けと [何回目/総数] を効かせる
-        # （数はスレ全体で数える）
-        popup_date = colorize_date(
-            res.date_id, count_ids(thread.res_list),
-            list(zip(self.settings.id_color_thresholds,
-                     self.settings.id_colors)),
-            ordinal=id_ordinals(thread.res_list).get(number))
         self._show_popup(
-            f"<b>{number} {popup_name}</b> "
-            f"{popup_date}<br>{body_to_html(res.body)}", 560)
+            skin.render_popup(
+                res, body_to_html(res.body),
+                id_color_rules=self._id_color_rules(),
+                id_counts=count_ids(thread.res_list),
+                id_ordinals=id_ordinals(thread.res_list)),
+            560, skin=skin)
 
     def show_image_popup(self, url: str) -> None:
         """画像リンクのホバーでポップアップビューアを表示する。"""
@@ -1653,6 +1694,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self._step_log(f"render start res={len(thread.res_list)}")
         view = self.open_tab(thread)
         if not thread.res_list and thread.notice:
+            view.skin = self.skin
+            view.set_skin_dirs([self.skin.folder, self.skin_dir])
             view.setHtml(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"
@@ -1674,18 +1717,31 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         view_thread = Thread(board_url=thread.board_url,
                              dat_name=thread.dat_name, title=thread.title,
                              res_list=visible)
-        # 板別スキン（brdcustomize.ini の skin=）
+        # 板別スキン（brdcustomize.ini の skin=）。
+        # CustomSkin.ini のセクション名（大文字小文字違い可）か、
+        # スキンフォルダの兄弟フォルダ（Res.html あり）。
         skin = self.skin
         custom = self.board_customize.for_board(thread.board_url)
         if custom.skin:
             from .skin import load_custom_skins
             custom_skins = load_custom_skins(self.skin_dir)
-            if custom.skin in custom_skins:
-                skin = custom_skins[custom.skin]
+            section = next(
+                (name for name in custom_skins
+                 if name.lower() == custom.skin.lower()), None)
+            if section is not None:
+                skin = custom_skins[section]
             else:
-                skin_path = self.skin_dir.parent / custom.skin
-                if skin_path.is_dir():
-                    skin = Skin(skin_path)
+                sibling = find_child_dir(
+                    self.skin_dir.parent, custom.skin)
+                if sibling is not None and has_res_html(sibling):
+                    candidate = Skin(sibling)
+                    if candidate.is_valid:
+                        skin = candidate
+        # ポップアップ（PopupRes）とスキン内ローカル画像で
+        # このスレに効いているスキンを使えるよう保持する
+        view.skin = skin
+        view.set_skin_dirs([skin.folder, self.skin.folder,
+                            self.skin_dir])
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
         html = skin.render_thread(
@@ -1693,9 +1749,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
             else None, view_mode=self.settings.res_view_mode,
             total_count=max(thread.res_count, len(thread.res_list)),
-            id_color_rules=list(zip(
-                self.settings.id_color_thresholds,
-                self.settings.id_colors)),
+            id_color_rules=self._id_color_rules(),
             id_counts=count_ids(thread.res_list),
             id_ordinals=self._id_ordinals(thread))
         if getattr(self, "popular_only", False) and not visible:
@@ -1706,12 +1760,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 f'ありません（表示メニューで閾値を下げられます）</div>'
                 "</body></html>", 1)
         if self.settings.font_size != 15:
+            # </head> が無い Jane 系 Header でも <body> 直後へ
+            # 入れる（背景色注入と同じ inject_style_block）
             style = (f"<style>body{{font-size:"
                      f"{self.settings.font_size}px}}</style>")
-            if "</head>" in html:
-                html = html.replace("</head>", style + "</head>", 1)
-            else:
-                html = style + html
+            html = inject_style_block(html, style)
         bar = view.verticalScrollBar()
         scroll_pos = bar.value()
         had_content = bool(view.toPlainText())
@@ -1811,24 +1864,25 @@ def main(argv: list[str] | None = None) -> int:
             pass
     install_crash_log(log_dir)
     app = QApplication(sys.argv)
-    # スキン: 設定のパス > 実行ファイル直下の skin フォルダ > 既定
-    skin_dir = Path(args.skin)
+    # スキン: 設定のパス＋スキン名 > 実行ファイル直下の
+    # skin フォルダ > --skin（既定スキン）。解決は設定画面からの
+    # 反映（reload_skin）と共通。使えない設定でも従来
+    # フォールバックで起動し、理由をステータスバーに出す。
     try:
-        configured_skin = Settings.load(
-            log_dir / "config.json").skin_path.strip()
+        configured = Settings.load(log_dir / "config.json")
+        configured_skin = configured.skin_path
+        configured_name = configured.skin_name
     except Exception:  # noqa: BLE001
         configured_skin = ""
+        configured_name = "default"
+    resolved = resolve_skin_dir(
+        configured_skin, configured_name, exe_dir=exe_base_dir(),
+        default_skin=Path(args.skin))
+    skin_dir = resolved.folder or Path(args.skin)
     skin_message = ""
-    if configured_skin:
-        found, reason = find_skin_dir(configured_skin)
-        if found is not None:
-            skin_dir = found
-        else:
-            skin_message = f"スキンを反映できません: {reason}"
-    if not configured_skin or skin_message:
-        found, _reason = find_skin_dir(exe_skin_dir())
-        if found is not None:
-            skin_dir = found
+    if resolved.reason:
+        skin_message = (f"スキンを反映できません: {resolved.reason}"
+                        if resolved.fatal else resolved.reason)
     window = MainWindow(log_dir, skin_dir)
     window.show()
     if skin_message:
