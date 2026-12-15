@@ -43,7 +43,8 @@ from .dialogs import (DetachedThreadWindow,
                       ExternalBoardDialog, GestureDialog,
                       ImageViewerDialog,
                       NGDialog, NGManagerDialog, SearchDialog,
-                      SettingsDialog, ThreadView, WriteDialog)
+                      SettingsDialog, ThreadView, WriteDialog,
+                      set_window_on_top)
 from .loglayout import BoardLog, board_folder, migrate_legacy_log_dir
 from .model import Board, Thread
 from .net import fetch, merge_diff
@@ -2229,14 +2230,7 @@ class MainWindow(ContextMenuMixin, QMainWindow):
 
     @staticmethod
     def set_always_on_top(window, on: bool) -> None:
-        flags = window.windowFlags()
-        if on:
-            window.setWindowFlags(
-                flags | Qt.WindowType.WindowStaysOnTopHint)
-        else:
-            window.setWindowFlags(
-                flags & ~Qt.WindowType.WindowStaysOnTopHint)
-        window.show()
+        set_window_on_top(window, on)
 
     def set_res_view_mode(self, mode: str) -> None:
         self.settings.res_view_mode = mode
@@ -2290,7 +2284,8 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         html = skin.render_thread(
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
-            else None, view_mode=self.settings.res_view_mode)
+            else None, view_mode=self.settings.res_view_mode,
+            total_count=max(thread.res_count, len(thread.res_list)))
         if getattr(self, "popular_only", False) and not visible:
             html = html.replace(
                 "</body></html>",
