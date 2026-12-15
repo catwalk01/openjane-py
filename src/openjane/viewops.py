@@ -30,6 +30,36 @@ class ViewOpsMixin:
                     and self.current_thread is not None:
                 self.render_thread_tab(self.current_thread)
 
+    def set_id_colors(self) -> None:
+        from PySide6.QtWidgets import QColorDialog, QInputDialog
+        from PySide6.QtGui import QColor
+        thresholds = list(self.settings.id_color_thresholds)
+        colors = list(self.settings.id_colors)
+        for i in range(4):
+            value, ok = QInputDialog.getInt(
+                self, "ID色分け", f"{i + 1}段階目の書き込み数",
+                thresholds[i] if i < len(thresholds) else 2, 1, 1000)
+            if not ok:
+                return
+            color = QColorDialog.getColor(
+                QColor(colors[i] if i < len(colors) else "#000000"),
+                self, f"{i + 1}段階目の色")
+            if not color.isValid():
+                return
+            if i < len(thresholds):
+                thresholds[i] = value
+            else:
+                thresholds.append(value)
+            if i < len(colors):
+                colors[i] = color.name()
+            else:
+                colors.append(color.name())
+        self.settings.id_color_thresholds = thresholds
+        self.settings.id_colors = colors
+        self.settings.save(self.log_dir / "config.json")
+        if self.current_thread is not None:
+            self.render_thread_tab(self.current_thread)
+
     @staticmethod
     def set_always_on_top(window, on: bool) -> None:
         set_window_on_top(window, on)
