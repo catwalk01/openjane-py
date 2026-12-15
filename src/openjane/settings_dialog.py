@@ -313,6 +313,11 @@ class SettingsDialog(QDialog):
                 label.setFont(font)
             else:
                 label.setFont(self.font())
+            if key == "list":
+                refresh_rows = getattr(
+                    self, "_refresh_list_row_preview", None)
+                if refresh_rows is not None:
+                    refresh_rows()
 
         def set_style(key: str, **changes) -> None:
             style = area_style(self._area_styles, key)
@@ -349,6 +354,7 @@ class SettingsDialog(QDialog):
             style = area_style(self._area_styles, key)
             initial = QColor(style[field]) if style[field] \
                 else QColor("#000000" if field == "font_color"
+                            else "#d8dce3" if field == "gridline_color"
                             else "#ffffff")
             color = QColorDialog.getColor(initial, self, title)
             if not color.isValid():
@@ -411,10 +417,82 @@ class SettingsDialog(QDialog):
             row += 1
         add_row(row, "all", "すべて（一括）", "すべて", bulk=True)
 
+        # スレ一覧の偶奇行色・グリッド線色（スレ一覧だけの追加項目）
+        from PySide6.QtWidgets import (QHBoxLayout as _HBox,
+                                       QTableWidget,
+                                       QTableWidgetItem,
+                                       QVBoxLayout as _VBox)
+
+        from .colors import row_background, thread_table_qss
+        row_section = QWidget(page)
+        row_layout = _HBox(row_section)
+        preview_table = QTableWidget(3, 2, row_section)
+        preview_table.setHorizontalHeaderLabels(["番号", "タイトル"])
+        for r in range(3):
+            preview_table.setItem(
+                r, 0, QTableWidgetItem(str(r + 1)))
+            preview_table.setItem(
+                r, 1, QTableWidgetItem(f"スレッド{r + 1}"))
+        preview_table.setShowGrid(True)
+        preview_table.setAlternatingRowColors(True)
+        preview_table.verticalHeader().setVisible(False)
+        preview_table.setMaximumHeight(110)
+        row_layout.addWidget(preview_table, 1)
+        row_buttons = _VBox()
+        row_status = QLabel("", row_section)
+
+        def refresh_row_preview() -> None:
+            from PySide6.QtGui import QBrush, QColor
+            style = area_style(self._area_styles, "list")
+            preview_table.setStyleSheet(
+                thread_table_qss(style, settings.theme))
+            for r in range(preview_table.rowCount()):
+                color = row_background(style, r)
+                brush = QBrush(QColor(color)) if color else QBrush()
+                for c in range(preview_table.columnCount()):
+                    item = preview_table.item(r, c)
+                    if item is not None:
+                        item.setBackground(brush)
+            def show(field: str) -> str:
+                return style[field] or "未指定（テーマ）"
+            row_status.setText(
+                f"奇数行: {show('row_odd_background')} / "
+                f"偶数行: {show('row_even_background')} / "
+                f"縦線: {show('gridline_color')}")
+
+        self._refresh_list_row_preview = refresh_row_preview
+        for field, label_text, title in (
+                ("row_odd_background", "奇数行の背景色…",
+                 "奇数行（1・3・5…行目）の背景色を選択"),
+                ("row_even_background", "偶数行の背景色…",
+                 "偶数行（2・4・6…行目）の背景色を選択"),
+                ("gridline_color", "縦線（グリッド線）の色…",
+                 "グリッド線の色を選択")):
+            button = QPushButton(label_text, row_section)
+            button.clicked.connect(
+                lambda _checked=False, f=field, t=title:
+                (lambda changes: changes is not None
+                 and set_style("list", **changes))(
+                     choose_color("list", f, t)))
+            row_buttons.addWidget(button)
+        row_reset = QPushButton(
+            "行色・縦線を既定に戻す", row_section)
+        row_reset.clicked.connect(lambda: set_style(
+            "list", row_odd_background="",
+            row_even_background="", gridline_color=""))
+        row_buttons.addWidget(row_reset)
+        row_buttons.addWidget(row_status)
+        row_layout.addLayout(row_buttons)
+        refresh_row_preview()
+
         scroll = QScrollArea(page)
         scroll.setWidget(grid_widget)
         scroll.setWidgetResizable(True)
         outer.addWidget(scroll, 1)
+        outer.addWidget(QLabel(
+            "スレ一覧の行色・縦線（未指定はテーマの偶奇色分けと"
+            "既定の縦線色）:", page))
+        outer.addWidget(row_section)
         outer.addWidget(QLabel(
             "※スレビューの文字色・フォントはスキン優先です"
             "（背景色だけ上書きできます）。未指定の領域はテーマと"
