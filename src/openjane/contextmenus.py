@@ -296,7 +296,8 @@ class ContextMenuMixin:
     def open_thread_new_tab(self, thread: Thread) -> None:
         """同じスレを新しいタブでも開く（重複タブ）。"""
         dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
-                     title=thread.title, res_list=list(thread.res_list))
+                     title=thread.title, res_list=list(thread.res_list),
+                     res_count=thread.res_count, notice=thread.notice)
         view = ThreadView(self)
         view.on_image = self.open_image_viewer
         view.on_font_size = self.change_thread_font
@@ -312,7 +313,7 @@ class ContextMenuMixin:
         index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
         self.active_group.setTabToolTip(index, dup.title)
         self.active_group.setCurrentIndex(index)
-        if dup.res_list:
+        if dup.res_list or dup.notice:
             self.render_thread_tab(dup)
         else:
             self.load_thread(dup)
