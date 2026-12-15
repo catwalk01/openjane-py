@@ -59,14 +59,17 @@ class ViewOpsMixin:
         if height:
             rules.append(f"min-height:{height}px;max-height:{height}px")
         style = ("QTabBar::tab{" + ";".join(rules) + "}") if rules else ""
-        for tabs in (self.board_tabs, self.thread_tabs):
-            tabs.tabBar().setStyleSheet(style)
+        for tabs in (self.board_tabs, self.thread_tabs,
+                     getattr(self, "thread_tabs_b", None)):
+            if tabs is not None:
+                tabs.tabBar().setStyleSheet(style)
         # 高さだけ指定した場合も板タブの高さ上限に反映する
         # （幅未指定だと上限40pxのままタブが切れていた）
         self.board_tabs.setMaximumHeight(
             max(40, height + 8) if height else 40)
         for bar in (getattr(self, "board_multi_bar", None),
-                    getattr(self, "thread_multi_bar", None)):
+                    getattr(self, "thread_multi_bar", None),
+                    getattr(self, "thread_multi_bar_b", None)):
             if bar is not None:
                 bar.set_button_size(width, height)
 
@@ -78,17 +81,34 @@ class ViewOpsMixin:
     def apply_multi_row_tabs(self) -> None:
         self.board_multi_bar.on_context_menu = \
             lambda index, pos: self._board_tab_menu_at(index, pos)
+        self.board_multi_bar.is_locked = lambda index: \
+            0 <= index < len(self.open_boards) and \
+            self.open_boards[index].url in self.locked_boards
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)
+        self.thread_multi_bar.is_locked = lambda index: \
+            self.thread_tabs.widget(index) in self.locked_views
         on = self.settings.multi_row_tabs
         self.board_multi_bar.setVisible(on)
         self.thread_multi_bar.setVisible(on)
         self.board_tabs.tabBar().setVisible(not on)
         self.thread_tabs.tabBar().setVisible(not on)
+        # 分割ビューの2つ目のグループにも多段・ロック表示を効かせる
+        bar_b = getattr(self, "thread_multi_bar_b", None)
+        group_b = getattr(self, "thread_tabs_b", None)
+        if bar_b is not None and group_b is not None:
+            bar_b.on_context_menu = lambda index, pos: \
+                self._thread_tab_menu_at(group_b, index, pos)
+            bar_b.is_locked = lambda index: \
+                group_b.widget(index) in self.locked_views
+            bar_b.setVisible(on)
+            group_b.tabBar().setVisible(not on)
         if on:
             self.board_multi_bar.refresh()
             self.thread_multi_bar.refresh()
+            if bar_b is not None:
+                bar_b.refresh()
 
     def toggle_tab_lock(self, view=None, board=None) -> None:
         if view is not None:
@@ -105,6 +125,12 @@ class ViewOpsMixin:
             else:
                 self.locked_boards.add(board.url)
                 self.statusBar().showMessage("タブをロックしました")
+        # 多段表示の🔒表示を更新する（非表示中は表示時に作り直す）
+        for bar in (getattr(self, "board_multi_bar", None),
+                    getattr(self, "thread_multi_bar", None),
+                    getattr(self, "thread_multi_bar_b", None)):
+            if bar is not None:
+                bar.refresh()
 
     def set_res_view_mode(self, mode: str) -> None:
         self.settings.res_view_mode = mode
