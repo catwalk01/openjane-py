@@ -67,11 +67,11 @@ def test_multi_row_bar_tracks_tab_changes_and_context_menu():
 
 def test_separate_tab_settings_have_no_stale_state():
     viewops = _src("viewops.py")
-    app = _src("app.py")
+    menus = _src("menus.py")
     tabbar = _src("tabbar.py")
     # 表示メニューからも両方設定できる（以前はスレ欄だけだった）
-    assert 'lambda: self.set_tab_size("board")' in app
-    assert 'lambda: self.set_tab_size("thread")' in app
+    assert 'lambda: self.set_tab_size("board")' in menus
+    assert 'lambda: self.set_tab_size("thread")' in menus
     # 右クリック切替・旧設定移行後も表示メニューのチェックを同期する
     assert "def _sync_multi_row_actions" in viewops
     assert "self._sync_multi_row_actions()" in viewops
@@ -79,9 +79,10 @@ def test_separate_tab_settings_have_no_stale_state():
     assert viewops.count("self.settings.tab_width = 0") >= 2
     # 小さいタブ高さでも入れ物40pxの余白を作らない
     assert "height + 8 if height else 40" in viewops
-    assert "s.board_tab_height + 8" in app
+    assert "s.board_tab_height + 8" in viewops
     # 多段ボタンにもタブ文字サイズを効かせる
-    assert "board_multi_bar" in app[app.index("def apply_font_sizes"):]
+    assert "board_multi_bar" in viewops[viewops.index(
+        "def apply_font_sizes"):]
     # タブ0件の多段バーは帯だけ残さず、広すぎるボタンは幅で頭打ち
     assert "self.tabs.count() == 0" in tabbar
     assert "min(self._button_width, available)" in tabbar
@@ -110,7 +111,7 @@ def test_multi_row_bar_packs_by_width_and_skips_hidden():
 
 
 def test_split_group_b_has_context_menu_and_multi_row():
-    app = _src("app.py")
+    app = _src("windowops.py")
     body = app[app.index("def split_view"):app.index("def unsplit_view")]
     # 2つ目のグループでもタブ右クリック（ロック等）が使える
     assert "_thread_tab_menu(group_b, pos)" in body
