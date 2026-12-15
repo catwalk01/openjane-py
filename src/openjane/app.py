@@ -1327,7 +1327,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             run_async(self, lambda: fetch(thread.dat_url),
                       lambda r: self.on_dat(thread, (b"", r)))
             return
-        elif result.status in (302, 404) and not old:
+        elif result.status in (302, 403, 404, 410) and not old:
             # DAT落ち → 過去ログ倉庫（kako）を探す（仕様メモ）
             self.statusBar().showMessage("DAT落ちのため過去ログを探しています…")
             run_async(self, lambda: self._fetch_kako(thread),
@@ -1383,6 +1383,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if not raw:
             self.statusBar().showMessage(
                 "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
+            # 真っ白のままだと描画不良と誤解するので、スレ欄にも出す
+            view = self.open_tab(thread)
+            view.setHtml(
+                "<html><body><div style='padding:16px'>"
+                "<h3>DAT落ちスレッド</h3>"
+                "<p>過去ログ倉庫にも見つかりませんでした。</p>"
+                f"<p>{_html.escape(thread.title)}</p>"
+                "</div></body></html>")
             return
         thread.res_list = parse_dat(raw)
         title = (thread.res_list[0].title
