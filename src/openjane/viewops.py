@@ -1,0 +1,221 @@
+"""表示まわりの操作（人気レス/タブ/表示モード）。MainWindowミックスイン。"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox,
+                               QTreeWidgetItem)
+
+from .dialogs import ExternalBoardDialog, set_window_on_top
+
+
+class ViewOpsMixin:
+    def toggle_popular(self, checked: bool) -> None:
+        self.popular_only = checked
+        if self.current_thread is not None:
+            self.render_thread_tab(self.current_thread)
+        self.statusBar().showMessage(
+            f"人気レス抽出: {self.settings.popular_threshold}アンカー以上"
+            if checked else "人気レス抽出: OFF")
+
+    def set_popular_threshold(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        value, ok = QInputDialog.getInt(
+            self, "人気レス閾値", "アンカー数の閾値",
+            self.settings.popular_threshold, 1, 100)
+        if ok:
+            self.settings.popular_threshold = value
+            self.settings.save(self.log_dir / "config.json")
+            if getattr(self, "popular_only", False) \
+                    and self.current_thread is not None:
+                self.render_thread_tab(self.current_thread)
+
+    @staticmethod
+    def set_always_on_top(window, on: bool) -> None:
+        set_window_on_top(window, on)
+
+    def set_tab_size(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        width, ok = QInputDialog.getInt(
+            self, "タブサイズ", "タブ幅px（0=自動）",
+            self.settings.tab_width, 0, 400)
+        if not ok:
+            return
+        height, ok = QInputDialog.getInt(
+            self, "タブサイズ", "タブ高さpx（0=自動）",
+            self.settings.tab_height, 0, 80)
+        if not ok:
+            return
+        self.settings.tab_width = width
+        self.settings.tab_height = height
+        self.settings.save(self.log_dir / "config.json")
+        self.apply_tab_size()
+
+    def apply_tab_size(self) -> None:
+        width, height = self.settings.tab_width, self.settings.tab_height
+        rules = []
+        if width:
+            rules.append(f"min-width:{width}px;max-width:{width}px")
+        if height:
+            rules.append(f"min-height:{height}px;max-height:{height}px")
+        style = ("QTabBar::tab{" + ";".join(rules) + "}") if rules else ""
+        for tabs in (self.board_tabs, self.thread_tabs):
+            tabs.tabBar().setStyleSheet(style)
+        if width:
+            self.board_tabs.setMaximumHeight(
+                max(40, height + 8) if height else 40)
+
+    def set_multi_row_tabs(self, on: bool) -> None:
+        self.settings.multi_row_tabs = on
+        self.settings.save(self.log_dir / "config.json")
+        self.apply_multi_row_tabs()
+
+    def apply_multi_row_tabs(self) -> None:
+        on = self.settings.multi_row_tabs
+        self.board_multi_bar.setVisible(on)
+        self.thread_multi_bar.setVisible(on)
+        self.board_tabs.tabBar().setVisible(not on)
+        self.thread_tabs.tabBar().setVisible(not on)
+        if on:
+            self.board_multi_bar.refresh()
+            self.thread_multi_bar.refresh()
+
+    def toggle_tab_lock(self, view=None, board=None) -> None:
+        if view is not None:
+            if view in self.locked_views:
+                self.locked_views.discard(view)
+                self.statusBar().showMessage("タブロック解除")
+            else:
+                self.locked_views.add(view)
+                self.statusBar().showMessage("タブをロックしました")
+        if board is not None:
+            if board.url in self.locked_boards:
+                self.locked_boards.discard(board.url)
+                self.statusBar().showMessage("タブロック解除")
+            else:
+                self.locked_boards.add(board.url)
+                self.statusBar().showMessage("タブをロックしました")
+
+    def set_res_view_mode(self, mode: str) -> None:
+        self.settings.res_view_mode = mode
+        self.settings.save(self.log_dir / "config.json")
+        for m, act in self.res_mode_actions.items():
+            act.setChecked(m == mode)
+        if self.current_thread is not None:
+            self.render_thread_tab(self.current_thread)
+
+    def toggle_search_bar(self) -> None:
+        """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
+        focus = QApplication.focusWidget()
+        if focus is self.thread_table or focus is self.list_search \
+                or (focus is not None and self.list_pane.isAncestorOf(focus)):
+            if self.list_search_bar.isVisible():
+                self.list_search_bar.hide()
+                self.thread_table.setFocus()
+            else:
+                self.list_search_bar.show()
+                self.list_search.setFocus()
+                self.list_search.lineEdit().selectAll()
+            return
+        self.toggle_find_bar()
+
+    def toggle_find_bar(self) -> None:
+        if self.find_bar.isVisible():
+            self.find_bar.hide()
+            view = self.active_group.currentWidget()
+            if view is not None:
+                view.setExtraSelections([])
+                view.setFocus()
+        else:
+            self.find_bar.show()
+            self.find_edit.setFocus()
+            self.find_edit.lineEdit().selectAll()
+
+    def find_in_thread(self, forward: bool) -> None:
+        """F3/Shift+F3: 検索欄の語でスレッド内を次/前検索（Jane FAQ）。"""
+        query = (self.find_edit.currentText().strip()
+                 if self.find_bar.isVisible()
+                 else self.search_edit.currentText().strip())
+        view = self.active_group.currentWidget()
+        if not query or view is None:
+            return
+        self._record_search_history(query)
+        from PySide6.QtGui import QTextDocument
+        flags = (QTextDocument.FindFlag(0) if forward
+                 else QTextDocument.FindFlag.FindBackward)
+        view.find(query, flags)
+        self._highlight_thread_matches(view, query)
+
+    def _highlight_thread_matches(self, view, query: str) -> None:
+        """スレッド欄の検索ワードを全件ハイライトする。"""
+        from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
+        from PySide6.QtWidgets import QTextEdit
+        selections = []
+        fmt = QTextCharFormat()
+        fmt.setBackground(QColor("#ffe58a"))
+        doc = view.document()
+        cursor = QTextCursor(doc)
+        capped = False
+        while True:
+            cursor = doc.find(query, cursor)
+            if cursor.isNull():
+                break
+            if len(selections) >= 500:
+                capped = True
+                break
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = cursor
+            selection.format = fmt
+            selections.append(selection)
+        view.setExtraSelections(selections)
+        if selections:
+            suffix = "件以上（先頭500件をハイライト）" if capped else "件"
+            self.statusBar().showMessage(
+                f"「{query}」{len(selections)} {suffix}")
+
+    def focus_search(self) -> None:
+        self.search_edit.setFocus()
+        self.search_edit.lineEdit().selectAll()
+
+    def refresh_favorites_tree(self) -> None:
+        self.fav_tree.clear()
+        for fav in self.favorites.items:
+            label = fav.name if fav.kind == "board" else f"★ {fav.name}"
+            item = QTreeWidgetItem([label])
+            item.setData(0, 0x0100, fav)
+            self.fav_tree.addTopLevelItem(item)
+
+    def refresh_external_tree(self) -> None:
+        for i in range(self.board_tree.topLevelItemCount()):
+            if self.board_tree.topLevelItem(i).text(0) == "外部板":
+                self.board_tree.takeTopLevelItem(i)
+                break
+        if not self.external_boards.boards:
+            return
+        cat = QTreeWidgetItem(["外部板"])
+        for board in self.external_boards.boards:
+            item = QTreeWidgetItem([board.name])
+            item.setData(0, 0x0100, board)
+            cat.addChild(item)
+        # お気に入りの直後に入れる
+        index = 1 if (self.board_tree.topLevelItemCount() > 0
+                      and self.board_tree.topLevelItem(0).text(0)
+                      == "お気に入り") else 0
+        self.board_tree.insertTopLevelItem(index, cat)
+        cat.setExpanded(True)
+
+    def add_external_board(self) -> None:
+        dialog = ExternalBoardDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        name, url = dialog.values()
+        board = self.external_boards.add(name, url)
+        if board is None:
+            QMessageBox.warning(self, "外部板登録",
+                                "板名と http(s):// で始まるURLを入力してください")
+            return
+        self.external_boards.save(self.log_dir / "external_boards.json")
+        self.refresh_external_tree()
+        self.statusBar().showMessage(f"外部板を登録: {board.name} ({board.url})")
+        self.load_board(board)
+
