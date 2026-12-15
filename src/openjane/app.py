@@ -59,7 +59,7 @@ from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
 from .session import RecentList, Session, TextList, append_kakikomi
-from .skin import Skin
+from .skin import Skin, colorize_date, count_ids
 from .susie import SusieLoader
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
@@ -1819,9 +1819,14 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         # タグを落としてからエスケープする（生のまま埋めない）
         popup_name = _html.escape(
             _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
+        # ポップアップでもID色分けを効かせる（数はスレ全体で数える）
+        popup_date = colorize_date(
+            res.date_id, count_ids(thread.res_list),
+            list(zip(self.settings.id_color_thresholds,
+                     self.settings.id_colors)))
         self.popup.setText(
             f"<b>{number} {popup_name}</b> "
-            f"{_html.escape(res.date_id)}<br>{body}")
+            f"{popup_date}<br>{body}")
         self.popup.adjustSize()
         self.popup.move(QCursor.pos() + self.popup.rect().topLeft()
                         + type(self.popup.pos())(12, 16))
@@ -2336,7 +2341,8 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=list(zip(
                 self.settings.id_color_thresholds,
-                self.settings.id_colors)))
+                self.settings.id_colors)),
+            id_counts=count_ids(thread.res_list))
         if getattr(self, "popular_only", False) and not visible:
             html = html.replace(
                 "</body></html>",
