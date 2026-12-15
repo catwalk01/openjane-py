@@ -10,7 +10,8 @@
     <SAGEONLY/>    sage のときだけメール欄を表示
     <DATE/>        日付・ID
     <MESSAGE/>     本文
-    <SKINPATH/>    スキンフォルダのパス
+    <SKINPATH/>    スキンフォルダの file URI（末尾に / 付き。
+                    <SKINPATH/>img.png でも <SKINPATH/>/img.png でも可）
     <THREADNAME/>  スレッドタイトル（Header.html 用、Jane Doe 互換の拡張）
 
 Jane Style 系スキンの追加要素にも対応する:
@@ -28,8 +29,11 @@ Jane Style 系スキンの追加要素にも対応する:
 from __future__ import annotations
 
 import html
+import os
 import re
 from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import unquote, urlparse
 
 from .model import Res, Thread
 
@@ -135,12 +139,14 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
 
 
 def id_popup_html(res_list, ident: str, rules, is_ng=None,
-                  limit: int = 20) -> str | None:
+                  limit: int = 20, skin=None) -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
     伏せたものをポップアップで漏らさない）。件数・何回目かは
-    表示絞り込み前の全レスで数える。
+    表示絞り込み前の全レスで数える。skin が渡されれば各レスを
+    PopupRes.html テンプレートで描き、スキンの背景色・基本文字色
+    （attrib.ini）を全体に付ける。
     """
     posts = [r for r in res_list if extract_id(r.date_id) == ident]
     if not posts:
@@ -153,6 +159,11 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
         if is_ng is not None and is_ng(res):
             parts.append(f"<b>{res.number}</b> あぼーん")
             continue
+        if skin is not None:
+            parts.append(skin.render_popup_res(
+                res, body_to_html(res.body), id_color_rules=rules,
+                id_counts=counts, id_ordinals=ordinals))
+            continue
         name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         date = colorize_date(res.date_id, counts, rules,
                              ordinal=ordinals.get(res.number))
@@ -160,7 +171,29 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                      f"{body_to_html(res.body)}")
     if len(posts) > limit:
         parts.append(f"…他 {len(posts) - limit} 件")
-    return "<br>".join(parts)
+    text = "<br>".join(parts)
+    return skin.popup_wrap(text) if skin is not None else text
+
+
+def skin_for_thread(tab_items, thread, default_skin):
+    """タブ一覧から、そのスレの描画に使ったスキンを選ぶ。
+
+    tab_items は (Thread, view) の並びで、view.skin に描画時の
+    スキン（板別スキン含む）が保持されている前提。同一
+    オブジェクトのタブを最優先し、無ければ同じ板・同じ dat の
+    タブ、それも無ければ default_skin。
+    """
+    fallback = None
+    for tab_thread, view in tab_items or []:
+        skin = getattr(view, "skin", None)
+        if skin is None:
+            continue
+        if tab_thread is thread:
+            return skin
+        if (tab_thread.board_url, tab_thread.dat_name) == \
+                (thread.board_url, thread.dat_name):
+            fallback = skin
+    return fallback if fallback is not None else default_skin
 
 
 
@@ -183,13 +216,43 @@ _FALLBACK_RES = ("<div><NUMBER/> <NAME/> [<MAIL/>] <DATE/>"
                  "<div><MESSAGE/></div></div>")
 
 
-def _has_res_html(folder: Path) -> bool:
+def has_res_html(folder: str | Path) -> bool:
+    """フォルダ直下に Res.html（大文字小文字違い可）があるか。"""
     try:
         return any(child.is_file()
                    and child.name.lower() == "res.html"
-                   for child in folder.iterdir())
+                   for child in Path(folder).iterdir())
     except OSError:
         return False
+
+
+# 旧名（互換用）
+_has_res_html = has_res_html
+
+
+def find_child_dir(parent: str | Path, name: str) -> Path | None:
+    """parent 直下の name フォルダを探す（大文字小文字違い可）。
+
+    name にパス区切りが含まれる場合はフォルダ名ではないので
+    None（スキン名から外へ出る指定を受け付けない）。
+    """
+    name = (name or "").strip()
+    if not name or "/" in name or "\\" in name \
+            or name in (".", ".."):
+        return None
+    parent = Path(parent)
+    exact = parent / name
+    if exact.is_dir():
+        return exact
+    try:
+        children = sorted(child for child in parent.iterdir()
+                          if child.is_dir())
+    except OSError:
+        return None
+    for child in children:
+        if child.name.lower() == name.lower():
+            return child
+    return None
 
 
 def find_skin_dir(path: str | Path) -> tuple[Path | None, str]:
@@ -229,6 +292,224 @@ def find_skin_dir(path: str | Path) -> tuple[Path | None, str]:
         return candidates[0], ""
     return None, (f"Res.html が見つかりません: {folder}"
                   "（サブフォルダも探しました）")
+
+
+class SkinResolution(NamedTuple):
+    """resolve_skin_dir の結果。
+
+    folder: 使うスキンフォルダ（フォールバック先を含む）。
+    reason: 理由・注意（空なら問題なし）。フォールバックした
+            場合も理由を入れて呼び出し側で表示できるようにする。
+    fatal: 設定のスキンフォルダ自体が使えない場合 True。
+           設定画面からの反映では現在のスキンを維持し、
+           起動時は folder（従来フォールバック）で起動して
+           reason を表示する、という従来挙動の出し分け用。
+    """
+
+    folder: Path | None
+    reason: str = ""
+    fatal: bool = False
+
+
+def resolve_skin_dir(skin_path: str | Path | None = "",
+                     skin_name: str | None = "default", *,
+                     exe_dir: str | Path | None = None,
+                     default_skin: str | Path | None = None,
+                     ) -> SkinResolution:
+    """設定（スキンフォルダ＋スキン名）から使うフォルダを決める。
+
+    - skin_name が "default"（または空）なら従来通り:
+      skin_path 指定があればそのフォルダ（サブフォルダ探索あり）、
+      空なら実行ファイル直下 skin フォルダ、無ければ既定スキン。
+    - skin_name 指定時は、skin_path フォルダ内の同名サブフォルダ
+      （Res.html あり）を優先する。skin_path が空なら実行ファイル
+      直下の skin/<スキン名>、次に <スキン名> フォルダを探す。
+    - スキン名が見つからなければ従来の解決へフォールバックし、
+      reason にその旨を入れる（黙って別のスキンにしない）。
+    - skin_path 自体が使えなければ fatal=True で、folder には
+      従来フォールバック先を入れる。
+    """
+    name = (skin_name or "").strip()
+    named = bool(name) and name.lower() != "default"
+    name_invalid = named and ("/" in name or "\\" in name
+                              or name in (".", ".."))
+    exe_base = Path(exe_dir).expanduser() if exe_dir else Path.cwd()
+
+    def conventional() -> Path | None:
+        found, _reason = find_skin_dir(exe_base / "skin")
+        if found is not None:
+            return found
+        return Path(default_skin) if default_skin else None
+
+    configured = str(skin_path or "").strip()
+    if configured:
+        base = Path(configured).expanduser()
+        search_base = base.parent if base.is_file() else base
+        if named and not name_invalid:
+            child = find_child_dir(search_base, name)
+            if child is not None and has_res_html(child):
+                return SkinResolution(child)
+        found, reason = find_skin_dir(configured)
+        if found is None:
+            if name_invalid:
+                reason += f"（スキン名「{name}」もフォルダ名として" \
+                          "使えません）"
+            elif named:
+                reason += f"（Res.html のあるスキン名「{name}」の" \
+                          "フォルダも見つかりません）"
+            return SkinResolution(conventional(), reason, fatal=True)
+        if named and found.name.lower() != name.lower():
+            if name_invalid:
+                reason = (f"スキン名「{name}」はフォルダ名として"
+                          f"使えません（{found} を使います）")
+            else:
+                reason = (f"Res.html のあるスキン名「{name}」の"
+                          f"フォルダが {search_base} 内に"
+                          f"見つかりません（{found} を使います）")
+            return SkinResolution(found, reason)
+        return SkinResolution(found)
+    if named and not name_invalid:
+        for parent in (exe_base / "skin", exe_base):
+            child = find_child_dir(parent, name)
+            if child is not None and has_res_html(child):
+                return SkinResolution(child)
+    fallback = conventional()
+    if named:
+        if name_invalid:
+            reason = (f"スキン名「{name}」はフォルダ名として"
+                      "使えません（従来のスキンを使います）")
+        else:
+            reason = (f"Res.html のあるスキン名「{name}」の"
+                      "フォルダが見つかりません"
+                      f"（{exe_base / 'skin'} と {exe_base} を"
+                      "探しました。従来のスキンを使います）")
+        return SkinResolution(fallback, reason)
+    return SkinResolution(fallback)
+
+
+_HEAD_CLOSE_RE = re.compile(r"</head\s*>", re.IGNORECASE)
+_BODY_OPEN_RE = re.compile(r"<body[^>]*>", re.IGNORECASE)
+_HTML_OPEN_RE = re.compile(r"<html[^>]*>", re.IGNORECASE)
+
+
+def inject_style_block(html_text: str, style_block: str) -> str:
+    """<style> を HTML へ差し込む。
+
+    </head> があればその直前、無ければ <body> 直後（Jane 系
+    Header.html は </head> が無いことが多い）、それも無ければ
+    <html> 直後、最後は先頭へ前置する。背景色注入と文字サイズ
+    注入で共通に使う。
+    """
+    if not style_block:
+        return html_text
+    m = _HEAD_CLOSE_RE.search(html_text)
+    if m:
+        return html_text[:m.start()] + style_block + html_text[m.start():]
+    for pattern in (_BODY_OPEN_RE, _HTML_OPEN_RE):
+        m = pattern.search(html_text)
+        if m:
+            return html_text[:m.end()] + style_block + html_text[m.end():]
+    return style_block + html_text
+
+
+# スキン内ローカルリソースとして読んでよい拡張子（画像と CSS）
+_RESOURCE_EXTS = {".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp",
+                  ".webp", ".svg", ".ico", ".cur", ".css"}
+
+
+def _case_insensitive_child(base: Path, parts) -> Path | None:
+    """base 配下を parts の順に、大文字小文字違いを吸収して辿る。"""
+    current = base
+    for part in parts:
+        if part in ("", "."):
+            continue
+        exact = current / part
+        if exact.exists():
+            current = exact
+            continue
+        try:
+            children = sorted(current.iterdir())
+        except OSError:
+            return None
+        match = next((c for c in children
+                      if c.name.lower() == part.lower()), None)
+        if match is None:
+            return None
+        current = match
+    return current
+
+
+def resolve_skin_resource(url_text: str, skin_dirs) -> Path | None:
+    """スキン内ローカルファイル（画像/CSS）の実パスを解決する。
+
+    読めるのは skin_dirs（現在のスキン＋板別スキンのフォルダ）
+    配下のファイルだけ。外部 URL（http 等）は None、相対パスは
+    スキンフォルダ基準、file URI（<SKINPATH/> 置換結果）はその
+    まま、ただし最終的にスキンフォルダ外へ出るもの（../ や
+    シンボリックリンク経由を含む）は None。
+    """
+    text = str(url_text or "").strip()
+    if not text:
+        return None
+    windows_drive = re.match(r"^[a-zA-Z]:[\\/]", text)
+    if windows_drive:
+        candidate = Path(text.split("?")[0].split("#")[0])
+    else:
+        parsed = urlparse(text)
+        scheme = parsed.scheme.lower()
+        if scheme and scheme != "file":
+            return None
+        if scheme == "file":
+            if parsed.netloc and parsed.netloc.lower() != "localhost":
+                return None  # file://host/... は外部扱い
+            raw = unquote(parsed.path)
+            if re.match(r"^/[a-zA-Z]:/", raw):
+                raw = raw[1:]  # file:///C:/... → C:/...
+            candidate = Path(raw)
+        else:
+            raw = unquote(parsed.path)
+            if not raw:
+                return None
+            candidate = Path(raw.replace("\\", "/"))
+    if candidate.suffix.lower() not in _RESOURCE_EXTS:
+        return None
+    roots: list[Path] = []
+    for folder in skin_dirs or []:
+        if not folder:
+            continue
+        try:
+            root = Path(folder).expanduser().resolve()
+        except OSError:
+            continue
+        if root not in roots:
+            roots.append(root)
+    if not roots:
+        return None
+    candidates = [candidate] if candidate.is_absolute() else \
+        [root / candidate for root in roots]
+    for cand in candidates:
+        try:
+            resolved = Path(os.path.normpath(cand)).resolve()
+        except OSError:
+            continue
+        for root in roots:
+            try:
+                rel = resolved.relative_to(root)
+            except ValueError:
+                continue
+            actual = _case_insensitive_child(root, rel.parts)
+            if actual is None:
+                continue
+            try:
+                final = actual.resolve()
+            except OSError:
+                continue
+            # シンボリックリンクでスキンフォルダ外へ出るものは不可
+            if not any(final.is_relative_to(r) for r in roots):
+                continue
+            if final.is_file():
+                return final
+    return None
 
 
 def _colorref_to_css(value: str) -> str:
@@ -386,21 +667,78 @@ class Skin:
                 continue
         return raw.decode("utf-8", errors="replace")
 
+    @property
+    def skinpath_uri(self) -> str:
+        """<SKINPATH/> の置換先。file URI（末尾 / 付き）。
+
+        生パスだと <img src="C:\\...\\img.png"> の形になって
+        QTextBrowser が読めない。末尾に / を付けることで
+        <SKINPATH/>img.png と <SKINPATH/>/img.png の両方に対応
+        する（後者は // になるが解決側で正規化する）。
+        """
+        try:
+            uri = self.folder.resolve().as_uri()
+        except (OSError, ValueError):
+            uri = Path(self.folder).absolute().as_uri()
+        return uri.rstrip("/") + "/"
+
+    def base_colors(self) -> tuple[str, str]:
+        """attrib.ini の (背景色, 基本文字色)。無ければ空文字。
+
+        背景だけあって基本文字色が無いときは、暗い背景なら白、
+        明るい背景なら黒を補う（白地に白文字等で読めなく
+        ならないように）。
+        """
+        background = self.background or ""
+        base = self.attribs.get(0, ("", 0))[0]
+        if background and not base:
+            r = int(background[1:3], 16)
+            g = int(background[3:5], 16)
+            b = int(background[5:7], 16)
+            base = "#ffffff" if (r * 299 + g * 587 + b * 114) \
+                / 1000 < 128 else "#000000"
+        return background, base
+
+    def popup_wrap(self, fragment: str) -> str:
+        """ポップアップHTMLへスキンの背景色・基本文字色を付ける。"""
+        background, base = self.base_colors()
+        rules = []
+        if background:
+            rules.append(f"background-color:{background}")
+        if base:
+            rules.append(f"color:{base}")
+        if not rules:
+            return fragment
+        return (f'<div style="{";".join(rules)};padding:6px">'
+                f"{fragment}</div>")
+
+    def popup_stylesheet(self) -> str:
+        """ポップアップ用 QLabel のスタイルシート。
+
+        背景色・基本文字色が無ければ空文字（既定のツールチップ
+        配色に戻す）。本文側の popup_wrap と合わせて、暗い背景
+        スキンで白地に白文字等にならないようにする。
+        """
+        background, base = self.base_colors()
+        if not background and not base:
+            return ""
+        rules = []
+        if background:
+            rules.append(f"background:{background}")
+        if base:
+            rules.append(f"color:{base}")
+        rules.append("border:1px solid #888888")
+        rules.append("padding:6px")
+        return ";".join(rules) + ";"
+
     def _style_block(self) -> str:
         """style.css と attrib.ini の背景色・基本文字色の style。"""
+        background, base = self.base_colors()
         rules = []
-        if self.background:
-            rules.append(f"background-color:{self.background}")
-            base = self.attribs.get(0, ("", 0))[0]
-            if base:
-                rules.append(f"color:{base}")
-            else:
-                # 暗い背景で黒文字のまま読めなくならないように
-                r = int(self.background[1:3], 16)
-                g = int(self.background[3:5], 16)
-                b = int(self.background[5:7], 16)
-                if (r * 299 + g * 587 + b * 114) / 1000 < 128:
-                    rules.append("color:#ffffff")
+        if background:
+            rules.append(f"background-color:{background}")
+        if base:
+            rules.append(f"color:{base}")
         css = self.css or ""
         if rules:
             css = "body{" + ";".join(rules) + "}" + css
@@ -411,7 +749,7 @@ class Skin:
         text = text.replace("<THREADNAME/>", html.escape(thread.title))
         text = text.replace("<THREADURL/>", thread.thread_url)
         text = text.replace("<GETRESCOUNT/>", str(total))
-        text = text.replace("<SKINPATH/>", str(self.folder))
+        text = text.replace("<SKINPATH/>", self.skinpath_uri)
         return text
 
     def render_thread(self, thread: Thread, body_html: dict[int, str],
@@ -452,17 +790,9 @@ class Skin:
         new_mark = self._common(self.new_mark, thread, total)
         parts: list[str] = []
         header = self._common(self.header, thread, total)
-        style = self._style_block()
-        if style:
-            if "</head>" in header:
-                header = header.replace("</head>", style + "</head>", 1)
-            else:
-                # Header.html に </head> が無いスキン（Jane 系に多い）
-                m = re.search(r"<body[^>]*>", header, re.IGNORECASE)
-                if m:
-                    header = header[:m.end()] + style + header[m.end():]
-                else:
-                    header = style + header
+        # </head> が無い Header.html（Jane 系に多い）でも
+        # <body> 直後へ入れる
+        header = inject_style_block(header, self._style_block())
         parts.append(header)
         if view_mode in ("outline", "tree"):
             from .tree import tree_order
@@ -503,7 +833,37 @@ class Skin:
         parts.append("</body></html>")
         return "".join(parts)
 
-    def _render_res(self, tmpl: str, res: Res, body_html: str) -> str:
+    def render_popup_res(self, res: Res, body_html: str, *,
+                         id_color_rules: list | None = None,
+                         id_counts: dict | None = None,
+                         id_ordinals: dict | None = None) -> str:
+        """1レスを PopupRes.html テンプレートで描く（包み無し）。
+
+        ID色分けと [何回目/総数] は呼び出し側がスレ全体で数えた
+        id_counts / id_ordinals を渡すこと。
+        """
+        return self._render_res(
+            self.popup_res, res, body_html,
+            id_color_rules=id_color_rules, id_counts=id_counts,
+            id_ordinals=id_ordinals)
+
+    def render_popup(self, res: Res, body_html: str, *,
+                     id_color_rules: list | None = None,
+                     id_counts: dict | None = None,
+                     id_ordinals: dict | None = None) -> str:
+        """アンカー/数字キー用ポップアップHTML。
+
+        PopupRes.html で描き、スキンの背景色・基本文字色を付ける。
+        NGあぼーんの判定は呼び出し側（伏せる場合は本文を渡さない）。
+        """
+        return self.popup_wrap(self.render_popup_res(
+            res, body_html, id_color_rules=id_color_rules,
+            id_counts=id_counts, id_ordinals=id_ordinals))
+
+    def _render_res(self, tmpl: str, res: Res, body_html: str, *,
+                    id_color_rules: list | None = None,
+                    id_counts: dict | None = None,
+                    id_ordinals: dict | None = None) -> str:
         name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         mail = html.escape(res.mail)
         if res.mail and not res.is_sage:
@@ -526,12 +886,17 @@ class Skin:
         out = out.replace("<SAGEONLY/>", mail if res.is_sage else "")
         out = out.replace("<SAGE/>", sage_mark)
         out = out.replace("<MAIL/>", mail)
+        counts = id_counts if id_counts is not None \
+            else getattr(self, "_id_counts", {})
+        rules = id_color_rules if id_color_rules is not None \
+            else getattr(self, "_id_color_rules", [])
+        ordinals = id_ordinals if id_ordinals is not None \
+            else getattr(self, "_id_ordinals", {})
         date_text = colorize_date(
-            res.date_id, getattr(self, "_id_counts", {}),
-            getattr(self, "_id_color_rules", []),
-            ordinal=getattr(self, "_id_ordinals", {}).get(res.number))
+            res.date_id, counts, rules,
+            ordinal=ordinals.get(res.number))
         out = out.replace("<DATE/>", date_text)
-        out = out.replace("<SKINPATH/>", str(self.folder))
+        out = out.replace("<SKINPATH/>", self.skinpath_uri)
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
         nobr = re.sub(r"<br\s*/?>", " ", body_html, flags=re.I)
         out = out.replace("<MESSAGENOBR/>", nobr)
@@ -549,8 +914,15 @@ def load_custom_skins(folder: str | Path) -> dict[str, "Skin"]:
     """
     import configparser
     folder = Path(folder)
-    ini = folder / "CustomSkin.ini"
-    if not ini.exists():
+    # customskin.ini / CUSTOMSKIN.INI 等の大文字小文字違いも拾う
+    ini = None
+    try:
+        ini = next((child for child in sorted(folder.iterdir())
+                    if child.is_file()
+                    and child.name.lower() == "customskin.ini"), None)
+    except OSError:
+        ini = None
+    if ini is None:
         return {}
     parser = configparser.ConfigParser(interpolation=None)
     raw = ini.read_bytes()
