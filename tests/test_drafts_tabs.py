@@ -1,5 +1,6 @@
 """下書き・多段タブ・タブロックの回帰テスト。"""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -47,8 +48,13 @@ def test_draft_dialog_typing_with_no_drafts_autocreates():
 
 def test_multi_row_bar_tracks_tab_changes_and_context_menu():
     tabbar = _src("tabbar.py")
-    assert "bar.tabInserted.connect" in tabbar
-    assert "bar.tabRemoved.connect" in tabbar
+    # tabInserted/tabRemovedはシグナルではなくprotected仮想関数。
+    # connectすると起動時に落ちる（2026-12-15の2回のクラッシュ）。
+    # 追加・削除は定期チェック、切替はcurrentChangedで追随する
+    assert "tabInserted.connect" not in tabbar
+    assert "tabRemoved.connect" not in tabbar
+    assert "tabs.currentChanged.connect" in tabbar
+    assert "self._timer.timeout.connect(self._poll)" in tabbar
     assert "on_context_menu" in tabbar
     viewops = _src("viewops.py")
     assert "_board_tab_menu_at" in viewops
@@ -92,3 +98,29 @@ def test_split_group_b_has_context_menu_and_multi_row():
     # 分割解除でバーの参照も落とす
     unsplit = app[app.index("def unsplit_view"):app.index("def move_tab_other")]
     assert "self.thread_multi_bar_b = None" in unsplit
+
+
+def test_no_connect_to_nonexistent_qt_signals():
+    """実在しないシグナルへのconnectは起動時クラッシュになる。
+
+    tabInserted/tabRemoved（protected仮想関数）への接続で
+    2026-12-15に2回起動できなくなった再発防止。全ソースの
+    ``.名前.connect`` を、実在するQtシグナル＋自前Signalの
+    許可リストと照合する（新しい接続を足したらここにも足す）。
+    """
+    known = {
+        # QtWidgets/QtCore/QtGuiの実在シグナル（PySide6スタブで確認）
+        "accepted", "anchorClicked", "clicked", "currentChanged",
+        "currentIndexChanged", "currentRowChanged",
+        "customContextMenuRequested", "dateChanged", "editTextChanged",
+        "finished", "itemClicked", "itemDoubleClicked", "rejected",
+        "returnPressed", "started", "tabCloseRequested", "textChanged",
+        "timeout", "toggled", "triggered",
+        # asyncutil.Workerの自前Signal
+        "done", "failed",
+    }
+    used = set()
+    for path in (ROOT / "src" / "openjane").glob("*.py"):
+        used |= set(re.findall(r"\.(\w+)\.connect\b",
+                               path.read_text(encoding="utf-8")))
+    assert used <= known, f"実在未確認のシグナル接続: {sorted(used - known)}"
