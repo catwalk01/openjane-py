@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -69,6 +69,37 @@ def next_index(current: int, count: int, step: int,
     return max(0, min(count - 1, current + move))
 
 
+def reorder(items: list, from_index: int, to_index: int) -> list:
+    """タブのドラッグ並べ替えに合わせて中身の並びも動かす。"""
+    items = list(items)
+    if 0 <= from_index < len(items) and 0 <= to_index < len(items):
+        items.insert(to_index, items.pop(from_index))
+    return items
+
+
+def clamp_geometry(values, screens) -> tuple[int, int, int, int] | None:
+    """保存した [x, y, w, h] を検証し、画面内に収まる形に直す。
+
+    screens は各画面の (x, y, w, h)。値が壊れていれば None。
+    モニタを外した後など保存位置が画面外なら、重なりが最大の
+    画面（無ければ先頭画面）の中へ寄せる。
+    """
+    try:
+        x, y, w, h = (int(v) for v in values)
+    except (TypeError, ValueError):
+        return None
+    if w < 200 or h < 150 or not screens:
+        return None
+    def overlap(sx, sy, sw, sh):
+        return (max(0, min(x + w, sx + sw) - max(x, sx))
+                * max(0, min(y + h, sy + sh) - max(y, sy)))
+    sx, sy, sw, sh = max(screens, key=lambda scr: overlap(*scr))
+    w, h = min(w, sw), min(h, sh)
+    x = min(max(x, sx), sx + sw - w)
+    y = min(max(y, sy), sy + sh - h)
+    return (x, y, w, h)
+
+
 def tab_title(url: str, limit: int = 24) -> str:
     """タブ表示名（URL末尾のファイル名）。"""
     name = url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
@@ -114,6 +145,9 @@ class ImageViewerWidget(QWidget):
         self.tabs.setExpanding(False)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(lambda _i: self._refresh())
+        # ドラッグ並べ替えはタブだけ動くので pages も合わせる
+        # （合わせないと表示・閉じる対象が別の画像になる）
+        self.tabs.tabMoved.connect(self._on_tab_moved)
         self.tabs.installEventFilter(self)
         self.tabs.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu)
@@ -170,6 +204,10 @@ class ImageViewerWidget(QWidget):
                   lambda r, p=page: self._on_loaded(p, r))
         self._refresh()
         return index
+
+    def _on_tab_moved(self, from_index: int, to_index: int) -> None:
+        self.pages = reorder(self.pages, from_index, to_index)
+        self._refresh()
 
     def close_tab(self, index: int) -> None:
         if not 0 <= index < len(self.pages):
@@ -283,6 +321,17 @@ class ImageViewerWidget(QWidget):
     # --- ホイール / キー ----------------------------------------------
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.KeyPress:
+            window = self.window()
+            if hasattr(window, "toggle_fullscreen"):
+                if event.key() == Qt.Key.Key_F11:
+                    window.toggle_fullscreen()
+                    return True
+                if event.key() == Qt.Key.Key_Escape \
+                        and window.isFullScreen():
+                    # 全画面の Esc で窓ごと閉じない
+                    window.toggle_fullscreen(False)
+                    return True
         if event.type() == QEvent.Type.Wheel:
             on_tab_bar = obj is self.tabs
             ctrl = bool(event.modifiers()
@@ -298,6 +347,13 @@ class ImageViewerWidget(QWidget):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         key = event.key()
+        window = self.window()
+        if hasattr(window, "toggle_fullscreen") and (
+                key == Qt.Key.Key_F11 or (
+                    key == Qt.Key.Key_Escape and window.isFullScreen())):
+            window.toggle_fullscreen(
+                False if key == Qt.Key.Key_Escape else None)
+            return
         forward = Qt.Key.Key_Left if self.right_to_left \
             else Qt.Key.Key_Right
         backward = Qt.Key.Key_Right if self.right_to_left \
@@ -320,8 +376,22 @@ class ImageViewerWidget(QWidget):
             self.tabs.setCurrentIndex(index)
         self._context_menu(self.tabs.mapToGlobal(pos))
 
+    def _page_at(self, global_pos):
+        """右クリックした位置の画像（見開きの左右どちらか）。"""
+        current = self.tabs.currentIndex()
+        shown = spread_indices(current, len(self.pages),
+                               self.two_page, self.right_to_left)
+        for slot, label in enumerate(self._labels):
+            index = shown[slot]
+            if index is None or not 0 <= index < len(self.pages):
+                continue
+            if label.isVisible() and label.rect().contains(
+                    label.mapFromGlobal(global_pos)):
+                return self.pages[index]
+        return self.current_page()
+
     def _context_menu(self, global_pos) -> None:
-        page = self.current_page()
+        page = self._page_at(global_pos)
         menu = QMenu(self)
         if page is not None:
             menu.addAction("外部ブラウザで開く",
@@ -329,8 +399,10 @@ class ImageViewerWidget(QWidget):
             menu.addAction("URLをコピー",
                            lambda: QGuiApplication.clipboard()
                            .setText(page.url))
-            menu.addAction("画像をコピー", self._copy_image)
-            menu.addAction("画像を保存…", self._save_image)
+            menu.addAction("画像をコピー",
+                           lambda p=page: self._copy_image(p))
+            menu.addAction("画像を保存…",
+                           lambda p=page: self._save_image(p))
             menu.addSeparator()
         menu.addAction("次の画像", lambda: self.move_tab(1))
         menu.addAction("前の画像", lambda: self.move_tab(-1))
@@ -372,13 +444,13 @@ class ImageViewerWidget(QWidget):
         if self._open_external is not None:
             self._open_external(url)
 
-    def _copy_image(self) -> None:
-        page = self.current_page()
+    def _copy_image(self, page=None) -> None:
+        page = page or self.current_page()
         if page is not None and page.pixmap is not None:
             QGuiApplication.clipboard().setPixmap(page.pixmap)
 
-    def _save_image(self) -> None:
-        page = self.current_page()
+    def _save_image(self, page=None) -> None:
+        page = page or self.current_page()
         if page is None or page.pixmap is None:
             return
         name = tab_title(page.url, limit=128)
@@ -389,9 +461,10 @@ class ImageViewerWidget(QWidget):
             "画像 (*.png *.jpg *.jpeg *.gif *.webp *.bmp)")
         if not path:
             return
-        if page.body is not None and \
-                path.lower().endswith(
-                    (".jpg", ".jpeg", ".gif", ".webp", ".png")):
+        orig = Path(tab_title(page.url, limit=128)).suffix.lower()
+        chosen = Path(path).suffix.lower()
+        same = chosen == orig or {chosen, orig} <= {".jpg", ".jpeg"}
+        if page.body is not None and same:
             Path(path).write_bytes(page.body)  # 元データをそのまま保存
         else:
             page.pixmap.save(path)
@@ -427,20 +500,37 @@ class ImageViewerDialog(QDialog):
         layout.addWidget(self.viewer)
         self._on_geometry_changed = None
         self._on_always_on_top_changed = None
+        self._normal_geometry = None
+        self._was_maximized = False
+        # 移動・リサイズのたびに config を書かないよう少し待つ
+        self._geometry_timer = QTimer(self)
+        self._geometry_timer.setSingleShot(True)
+        self._geometry_timer.setInterval(500)
+        self._geometry_timer.timeout.connect(self._save_geometry)
+        self.viewer.tabs.currentChanged.connect(
+            lambda _i: self._sync_title())
         if url:
             self.open_image(url)
+
+    def _sync_title(self) -> None:
+        page = self.viewer.current_page()
+        self.setWindowTitle(page.url if page is not None
+                            else "画像ビューア")
 
     def toggle_fullscreen(self, on: bool | None = None) -> None:
         if on is None:
             on = not self.isFullScreen()
         if on:
-            self._normal_geometry = self.geometry()
+            self._was_maximized = self.isMaximized()
+            if not self._was_maximized:
+                self._normal_geometry = self.geometry()
             self.showFullScreen()
         else:
             self.showNormal()
-            geometry = getattr(self, "_normal_geometry", None)
-            if geometry is not None:
-                self.setGeometry(geometry)
+            if self._was_maximized:
+                self.showMaximized()
+            elif self._normal_geometry is not None:
+                self.setGeometry(self._normal_geometry)
 
     def set_always_on_top(self, on: bool) -> None:
         flags = self.windowFlags()
@@ -449,9 +539,15 @@ class ImageViewerDialog(QDialog):
         else:
             flags &= ~Qt.WindowType.WindowStaysOnTopHint
         was_visible = self.isVisible()
-        self.setWindowFlags(flags)
+        state = self.windowState()
+        geometry = self.geometry()
+        self.setWindowFlags(flags)  # 窓が一旦隠れ、全画面・最大化が外れる
         if was_visible:
+            self.setGeometry(geometry)
             self.show()
+            if state & (Qt.WindowState.WindowMaximized
+                        | Qt.WindowState.WindowFullScreen):
+                self.setWindowState(state)
         if self._on_always_on_top_changed is not None:
             self._on_always_on_top_changed(on)
 
@@ -464,19 +560,39 @@ class ImageViewerDialog(QDialog):
             return
         super().keyPressEvent(event)
 
+    def _save_geometry(self) -> None:
+        if self._on_geometry_changed is None or self.isFullScreen() \
+                or self.isMaximized():
+            return
+        geo = self.geometry()
+        self._on_geometry_changed(
+            [geo.x(), geo.y(), geo.width(), geo.height()])
+
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        if self.isVisible():
+            self._geometry_timer.start()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.isVisible():
+            self._geometry_timer.start()
+
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self._on_geometry_changed is not None \
-                and not self.isFullScreen():
-            geo = self.geometry()
-            self._on_geometry_changed(
-                [geo.x(), geo.y(), geo.width(), geo.height()])
+        self._geometry_timer.stop()
+        if self.isFullScreen() and self._normal_geometry is not None:
+            # 全画面のまま閉じても、元の位置・サイズを覚える
+            geo = self._normal_geometry
+            if self._on_geometry_changed is not None:
+                self._on_geometry_changed(
+                    [geo.x(), geo.y(), geo.width(), geo.height()])
+        else:
+            self._save_geometry()
         super().closeEvent(event)
 
     def open_image(self, url: str) -> None:
         self.viewer.open_image(url)
-        page = self.viewer.current_page()
-        if page is not None:
-            self.setWindowTitle(page.url)
+        self._sync_title()
         self.show()
         self.raise_()
         self.activateWindow()
