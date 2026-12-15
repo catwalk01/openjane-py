@@ -54,6 +54,14 @@ class NGFilter:
     rules: list[NGRule] = field(default_factory=list)
     transparent: bool = False  # True: 透明あぼーん（非表示）
 
+    def matches(self, res: Res) -> bool:
+        """NGに当たるかだけを見る（ヒット数は数えない）。
+
+        ポップアップ等、表示のたびに何度も判定する場所では
+        こちらを使う。check() を使うとヒット数が水増しされる。
+        """
+        return any(rule.matches(res) for rule in self.rules)
+
     def check(self, res: Res) -> NGRule | None:
         for rule in self.rules:
             if rule.matches(res):
