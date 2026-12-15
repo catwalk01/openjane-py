@@ -98,3 +98,55 @@ def test_wiring_source():
     assert "VwCache" in app
     assert "run_async" in viewer and ".vch" in viewer
     assert "decode_image" in app
+
+
+def _logic2():
+    tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
+    names = {"reorder", "clamp_geometry"}
+    nodes = [n for n in tree.body
+             if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in nodes} == names
+    namespace: dict = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]),
+                 "image_viewer_logic2", "exec"), namespace)
+    return namespace
+
+
+def test_tab_reorder_syncs_pages():
+    reorder = _logic2()["reorder"]
+    assert reorder(["a", "b", "c"], 0, 2) == ["b", "c", "a"]
+    assert reorder(["a", "b", "c"], 2, 0) == ["c", "a", "b"]
+    assert reorder(["a"], 5, 0) == ["a"]
+
+
+def test_clamp_geometry():
+    clamp = _logic2()["clamp_geometry"]
+    screens = [(0, 0, 1920, 1080)]
+    assert clamp([100, 100, 900, 700], screens) == (100, 100, 900, 700)
+    # モニタを外した後の画面外位置は画面内へ寄せる
+    assert clamp([3000, 100, 900, 700], screens) == (1020, 100, 900, 700)
+    assert clamp([-500, -500, 900, 700], screens) == (0, 0, 900, 700)
+    # 壊れた保存値では落ちない
+    assert clamp([], screens) is None
+    assert clamp(["x", 0, 900, 700], screens) is None
+    assert clamp([0, 0, 10, 10], screens) is None
+    assert clamp([0, 0, 900, 700], []) is None
+
+
+def test_fullscreen_top_geometry_wiring():
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    # タブ並べ替えで pages も動く
+    assert "tabMoved.connect(self._on_tab_moved)" in viewer
+    # 最前面切替で全画面・最大化を失わない
+    assert "WindowFullScreen" in viewer
+    assert "self.setWindowState(state)" in viewer
+    # 全画面のまま閉じても元の位置・サイズを保存、移動でも保存
+    assert "_normal_geometry" in viewer
+    assert "_geometry_timer" in viewer
+    # Esc/F11 はビューア側でも拾う（窓ごと閉じない）
+    assert "Key_F11" in viewer and "Key_Escape" in viewer
+    # 保存位置は画面内に収めてから復元、ドック⇔窓の付け直しは親で判定
+    assert "clamp_geometry" in app
+    assert "viewer.parent() is not self.viewer_dock" in app
+    assert "viewer.parent() is not self._image_dialog" in app
