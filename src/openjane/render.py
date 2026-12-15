@@ -10,8 +10,13 @@ from __future__ import annotations
 
 import html
 import re
+from html.entities import html5 as _HTML5_ENTITIES
 
 _NCR_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);?")
+# 数値文字参照はセミコロン無し（&#127994）も5chのdatに現れる。
+# 名前付き実体参照（&quot; 等）はセミコロン付きだけを対象にする。
+_ENTITY_RE = re.compile(
+    r"&(?:#(x[0-9a-fA-F]+|\d+);?|([a-zA-Z][a-zA-Z0-9]+);)")
 _ANCHOR_RE = re.compile(r"&gt;&gt;(\d+(?:-\d+)?)")
 _URL_RE = re.compile(r"https?://[^\s<>\"]+")
 _IMAGE_URL_RE = re.compile(
@@ -21,19 +26,39 @@ _IMAGE_URL_RE = re.compile(
 
 def image_urls(body: str) -> list[str]:
     """本文中の画像URLを抜き出す（画像ビューア用）。"""
-    return _IMAGE_URL_RE.findall(html.unescape(decode_ncr(body)))
+    return _IMAGE_URL_RE.findall(decode_entities(body))
+
+
+def _chr_or_replacement(cp: int) -> str:
+    # NUL・サロゲート・範囲外はそのまま渡すとQt/SQLite側で壊れる
+    if cp <= 0 or cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+        return "\ufffd"
+    return chr(cp)
 
 
 def decode_ncr(text: str) -> str:
     """数値文字参照を実文字へ。絵文字はここで Unicode になる。"""
     def repl(m: re.Match) -> str:
         code = m.group(1)
-        try:
-            cp = int(code[1:], 16) if code[0] in "xX" else int(code)
-            return chr(cp)
-        except (ValueError, OverflowError):
-            return m.group(0)
+        cp = int(code[1:], 16) if code[0] in "xX" else int(code)
+        return _chr_or_replacement(cp)
     return _NCR_RE.sub(repl, text)
+
+
+def decode_entities(text: str) -> str:
+    """datのプレーン欄（名前・タイトル等）の実体参照を1回だけほどく。
+
+    &quot; → "、&#127994; / &#127994 → 🏺。1パスで置換するので
+    &amp;#127994;（文字として書かれた &#127994;）や &#38;quot; を
+    二重にほどいて絵文字・引用符に化けさせない。
+    """
+    def repl(m: re.Match) -> str:
+        code, name = m.group(1), m.group(2)
+        if code is not None:
+            cp = int(code[1:], 16) if code[0] in "xX" else int(code)
+            return _chr_or_replacement(cp)
+        return _HTML5_ENTITIES.get(name + ";", m.group(0))
+    return _ENTITY_RE.sub(repl, text)
 
 
 def body_to_html(body: str, embed_images: bool = False) -> str:
@@ -42,18 +67,16 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
     embed_images=True のとき画像URLの下にサムネイルを埋め込む。
     クリックで画像ビューアを開けるよう class="image-link" を付ける。
     """
-    # まず数値文字参照（絵文字）を復元し、dat 内の実体参照（&gt; 等）を
-    # 一度ほどいてから、表示用にエスケープし直す。
-    # 本文中の <br> は改行として残す。
-    text = decode_ncr(body)
+    # 本文中の <br> は改行として残す。実体参照はタグ除去の後に
+    # 1回だけほどく（&lt;b&gt; をタグと誤認して消さないため）。
+    text = body
     # dat内のアンカーリンク <a href="../test/read.cgi/.../42">>>42</a>
     # は >>42 のテキストに戻してからリンク化する
     text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.IGNORECASE)
     text = text.replace("<br>", "\n")
     # 残りのHTMLタグ（<b>等）は除去
     text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
-    text = html.unescape(text)
-    text = html.escape(text)
+    text = html.escape(decode_entities(text))
     text = text.replace("\n", "<br>")
     # アンカー >>123 をリンク化
     text = _ANCHOR_RE.sub(
@@ -73,11 +96,11 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
 
 def body_to_text(body: str) -> str:
     """検索インデックス用のプレーンテキスト。"""
-    text = decode_ncr(body)
+    text = body
     # dat内のアンカーリンク <a href="../test/read.cgi/.../42">>>42</a>
     # は >>42 のテキストに戻してからリンク化する
     text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.IGNORECASE)
     text = text.replace("<br>", "\n")
     # 残りのHTMLタグ（<b>等）は除去
     text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
-    return html.unescape(text)
+    return decode_entities(text)
