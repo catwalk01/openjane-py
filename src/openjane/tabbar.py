@@ -15,8 +15,9 @@ class MultiRowTabBar(QWidget):
     非表示の間は組み直さず、表示されたときにまとめて作る
     （多段OFFでもタブ切替のたびにボタンを作り直していた）。
 
-    性能面: ポーリングは表示中だけ回し、タブ数が変わらない限り
-    ボタンは再利用してテキスト・チェック状態だけ更新する
+    性能面: ポーリングは表示中だけ回し、ボタンは位置で再利用して
+    テキスト・チェック状態だけ更新する。タブ増減時も増えた分だけ
+    作り、余った分だけ捨てる
     （以前は500ms×最大3本が常時回り、変化のたび全ボタン再構築）。
     """
 
@@ -53,6 +54,8 @@ class MultiRowTabBar(QWidget):
         if not self.isVisible():
             self._dirty = True
             return
+        # showEventを取りこぼしていても、切替を機にポーリングを戻す
+        self._ensure_polling()
         if len(self.buttons) == self.tabs.count():
             current = self.tabs.currentIndex()
             for index, button in enumerate(self.buttons):
@@ -79,8 +82,24 @@ class MultiRowTabBar(QWidget):
             self._dirty = True
             self.refresh()
 
+    def _ensure_polling(self) -> None:
+        # 表示中なのにポーリングが止まっていたら戻す。showEventは
+        # 通常は親の表示切替でも届くが、届かない経路（親への
+        # 組み込み順・ドックの浮動化等）があっても、タブ切替・
+        # resize・refreshのどれかで自己修復させる。開始直後に
+        # 一度照合し、止まっていた間の変化も取りこぼさない
+        if self.isVisible() and not self._timer.isActive():
+            self._timer.start(500)
+            self._poll()
+
     def set_button_size(self, width: int, height: int) -> None:
         if (width, height) == (self._button_width, self._button_height):
+            # 同値でも、非表示中に溜まった未反映分があれば反映する
+            # （表示時にshowEventを取りこぼした場合の保険）
+            if self._dirty:
+                self.refresh()
+            else:
+                self._ensure_polling()
             return
         self._button_width = width
         self._button_height = height
@@ -99,20 +118,11 @@ class MultiRowTabBar(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if self.isVisible():
+            self._ensure_polling()
         # 幅が変わったら行の詰め方も変わる（高さだけの変化では作り直さない）
         if self.isVisible() and self.width() != self._last_width:
             self.refresh()
-
-    def _clear_layout(self, layout) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.deleteLater()
-            elif item.layout() is not None:
-                self._clear_layout(item.layout())
-                item.layout().deleteLater()
 
     def _button_text(self, index: int) -> str:
         text = self.tabs.tabText(index)
@@ -126,7 +136,7 @@ class MultiRowTabBar(QWidget):
         button.setChecked(index == self.tabs.currentIndex())
         button.setToolTip(self.tabs.tabToolTip(index))
         button.clicked.connect(
-            lambda _c=False, i=index: self.tabs.setCurrentIndex(i))
+            lambda _c=False, i=index: self._on_button_clicked(i))
         # 多段表示でもタブロック等の右クリックメニューを使えるように
         button.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu)
@@ -135,6 +145,14 @@ class MultiRowTabBar(QWidget):
             self.on_context_menu(i, b.mapToGlobal(pos))
             if self.on_context_menu else None)
         return button
+
+    def _on_button_clicked(self, index: int) -> None:
+        self.tabs.setCurrentIndex(index)
+        # 表示中タブのボタンを押すと、チェック可能ボタンが自分で
+        # チェックを外すのにcurrentChangedは出ない（同じindex）。
+        # 署名も変わらないのでポーリングでも直らず、表示中タブが
+        # 未選択に見えたままになる。押した直後に付け直す
+        self._on_current_changed()
 
     def _apply_button_size(self, button: QPushButton) -> None:
         if self._button_width:
@@ -163,28 +181,38 @@ class MultiRowTabBar(QWidget):
         # タブ0件のときは余白の帯だけ残さない
         self.setMaximumHeight(
             0 if self.tabs.count() == 0 else 16777215)
-        if len(self.buttons) != count:
-            # 増減時だけ全再構築（ボタンのindex紐付けを保つため）
-            self._clear_layout(self._layout)
-            self.buttons = [self._make_button(i) for i in range(count)]
-            self._layout_key = None
-        else:
-            # 同数ならボタン再利用: テキスト・ツールチップ・
-            # チェック状態だけ差分更新する
-            current = self.tabs.currentIndex()
-            for index, button in enumerate(self.buttons):
-                text = self._button_text(index)
-                if button.text() != text:
-                    button.setText(text)
-                tooltip = self.tabs.tabToolTip(index)
-                if button.toolTip() != tooltip:
-                    button.setToolTip(tooltip)
-                checked = index == current
-                if button.isChecked() != checked:
-                    button.setChecked(checked)
+        # ボタンは位置（index）で再利用する。増えた分だけ作り、
+        # 余った分だけ捨てる（増減のたび全再構築すると
+        # 「他のタブを全て閉じる」等で生成が二乗になる）。
+        # 余ったボタンは行レイアウトに残っていても、直後の
+        # _relayout が行を組み直すときに取り除く
+        # （widthsの長さが変わるので行詰めスキップにはならない）
+        if len(self.buttons) < count:
+            self.buttons.extend(
+                self._make_button(i)
+                for i in range(len(self.buttons), count))
+        elif len(self.buttons) > count:
+            for button in self.buttons[count:]:
+                button.hide()
+                button.deleteLater()
+            del self.buttons[count:]
+        # テキスト・ツールチップ・チェック状態は差分更新する
+        # （タブがずれても位置のボタンが新しいタブを引き継ぐ）
+        current = self.tabs.currentIndex()
+        for index, button in enumerate(self.buttons):
+            text = self._button_text(index)
+            if button.text() != text:
+                button.setText(text)
+            tooltip = self.tabs.tabToolTip(index)
+            if button.toolTip() != tooltip:
+                button.setToolTip(tooltip)
+            checked = index == current
+            if button.isChecked() != checked:
+                button.setChecked(checked)
         for button in self.buttons:
             self._apply_button_size(button)
         self._relayout()
+        self._ensure_polling()
 
     def _relayout(self) -> None:
         # 幅に収まる分だけ1行に詰める（幅未確定の間は8個/行で仮置きし、
