@@ -496,7 +496,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def cycle_tab(self, step: int) -> None:
         group = self.active_group
         count = group.count()
-        if count:
+        if count == 0:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+        elif count == 1:
+            self.statusBar().showMessage("スレッドタブは1つだけです")
+        else:
             group.setCurrentIndex((group.currentIndex() + step) % count)
 
     def _record_search_history(self, query: str) -> None:
@@ -536,6 +541,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def scroll_res(self, step: int) -> None:
         view = self.active_group.currentWidget()
         if view is None:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
             return
         bar = view.verticalScrollBar()
         bar.setValue(bar.value() + step * 400)
@@ -787,14 +794,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 points = [(p.x(), p.y()) for p in self._gesture_points]
                 self._gesture_points = []
                 seq = gesture_sequence(points)
-                if seq and seq in self.gestures:
+                if seq:
                     self._gesture_done = True
                     # ContextMenuイベントが来ない場合に次の右クリックを
                     # 飲み込まないよう、少し待って解除する
                     QTimer.singleShot(
                         200,
                         lambda: setattr(self, "_gesture_done", False))
-                    self.run_action(self.gestures[seq])
+                    # 未割り当てでも右クリックメニューを出さず理由を表示
+                    # （スレ表示欄のジェスチャと挙動をそろえる）
+                    self.on_gesture(seq)
                     return True
                 return False
         if event.type() == QEvent.Type.ContextMenu and \
@@ -1345,6 +1354,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def reload_thread(self) -> None:
         if self.current_thread is not None:
             self.load_thread(self.current_thread)
+        else:
+            self.statusBar().showMessage(
+                "開いているスレッドはありません")
 
     def check_new_only(self) -> None:
         """更新だけチェック: 差分取得し、新着がなければ再描画しない。
