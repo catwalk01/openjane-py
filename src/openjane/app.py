@@ -32,6 +32,7 @@ from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .brd import BrdStore
 from .contextmenus import ContextMenuMixin
+from .viewops import ViewOpsMixin
 from .commands import CommandSet
 from .config import Settings
 from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
@@ -190,7 +191,7 @@ def install_crash_log(log_dir: Path) -> None:
         pass
 
 
-class MainWindow(ContextMenuMixin, QMainWindow):
+class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
         self.setWindowTitle("OpenJane-Py")
@@ -244,6 +245,8 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         self.jump_history: list[tuple[str, str, int]] = []
         self.jump_index = -1
         self.detached_windows: list[QMainWindow] = []
+        self.locked_views: set = set()
+        self.locked_boards: set[str] = set()
 
         self.list_search_bar = QToolBar("スレ一覧検索バー", self)
         self.list_search_bar.setObjectName("list_search_toolbar")
@@ -346,6 +349,9 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         upper_layout = QVBoxLayout(upper_central)
         upper_layout.setContentsMargins(0, 0, 0, 0)
         upper_layout.setSpacing(0)
+        from .tabbar import MultiRowTabBar
+        self.board_multi_bar = MultiRowTabBar(self.board_tabs, self)
+        upper_layout.addWidget(self.board_multi_bar)
         upper_layout.addWidget(self.board_tabs)
         self.list_search = QComboBox(self)
         from PySide6.QtWidgets import QSizePolicy
@@ -404,6 +410,9 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         find_layout.addWidget(find_close_button)
         self.find_bar.hide()
         self.find_bar.setMaximumHeight(40)
+        from .tabbar import MultiRowTabBar as _MRTB
+        self.thread_multi_bar = _MRTB(self.thread_tabs, self)
+        lower_layout.addWidget(self.thread_multi_bar)
         lower_layout.addWidget(self.find_bar)
         lower_layout.addWidget(self.thread_splitter, 1)
         self.setCentralWidget(lower)
@@ -488,6 +497,8 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             self.resizeDocks([self.list_dock], [420],
                              Qt.Orientation.Vertical)
         self.apply_font_sizes()
+        self.apply_multi_row_tabs()
+        self.apply_tab_size()
         self._restore_session()
         self._open_startup_favorites()
 
@@ -615,79 +626,6 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             self._highlight_thread_matches(view, text.strip())
         else:
             view.setExtraSelections([])
-
-    def toggle_search_bar(self) -> None:
-        """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
-        focus = QApplication.focusWidget()
-        if focus is self.thread_table or focus is self.list_search \
-                or (focus is not None and self.list_pane.isAncestorOf(focus)):
-            if self.list_search_bar.isVisible():
-                self.list_search_bar.hide()
-                self.thread_table.setFocus()
-            else:
-                self.list_search_bar.show()
-                self.list_search.setFocus()
-                self.list_search.lineEdit().selectAll()
-            return
-        self.toggle_find_bar()
-
-    def toggle_find_bar(self) -> None:
-        if self.find_bar.isVisible():
-            self.find_bar.hide()
-            view = self.active_group.currentWidget()
-            if view is not None:
-                view.setExtraSelections([])
-                view.setFocus()
-        else:
-            self.find_bar.show()
-            self.find_edit.setFocus()
-            self.find_edit.lineEdit().selectAll()
-
-    def find_in_thread(self, forward: bool) -> None:
-        """F3/Shift+F3: 検索欄の語でスレッド内を次/前検索（Jane FAQ）。"""
-        query = (self.find_edit.currentText().strip()
-                 if self.find_bar.isVisible()
-                 else self.search_edit.currentText().strip())
-        view = self.active_group.currentWidget()
-        if not query or view is None:
-            return
-        self._record_search_history(query)
-        from PySide6.QtGui import QTextDocument
-        flags = (QTextDocument.FindFlag(0) if forward
-                 else QTextDocument.FindFlag.FindBackward)
-        view.find(query, flags)
-        self._highlight_thread_matches(view, query)
-
-    def _highlight_thread_matches(self, view, query: str) -> None:
-        """スレッド欄の検索ワードを全件ハイライトする。"""
-        from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
-        from PySide6.QtWidgets import QTextEdit
-        selections = []
-        fmt = QTextCharFormat()
-        fmt.setBackground(QColor("#ffe58a"))
-        doc = view.document()
-        cursor = QTextCursor(doc)
-        capped = False
-        while True:
-            cursor = doc.find(query, cursor)
-            if cursor.isNull():
-                break
-            if len(selections) >= 500:
-                capped = True
-                break
-            selection = QTextEdit.ExtraSelection()
-            selection.cursor = cursor
-            selection.format = fmt
-            selections.append(selection)
-        view.setExtraSelections(selections)
-        if selections:
-            suffix = "件以上（先頭500件をハイライト）" if capped else "件"
-            self.statusBar().showMessage(
-                f"「{query}」{len(selections)} {suffix}")
-
-    def focus_search(self) -> None:
-        self.search_edit.setFocus()
-        self.search_edit.lineEdit().selectAll()
 
     def jump_url_dialog(self) -> None:
         url, ok = QInputDialog.getText(self, "URLにジャンプ", "アドレス")
@@ -964,6 +902,12 @@ class MainWindow(ContextMenuMixin, QMainWindow):
                 lambda _c=False, m=mode: self.set_res_view_mode(m))
             res_mode_menu.addAction(act)
             self.res_mode_actions[mode] = act
+        self.multi_row_action = QAction("多段タブ", self)
+        self.multi_row_action.setCheckable(True)
+        self.multi_row_action.setChecked(self.settings.multi_row_tabs)
+        self.multi_row_action.triggered.connect(self.set_multi_row_tabs)
+        view_menu.addAction(self.multi_row_action)
+        view_menu.addAction("タブサイズの設定…", self.set_tab_size)
         self.popular_action = QAction("人気レスのみ抽出", self)
         self.popular_action.setCheckable(True)
         self.popular_action.triggered.connect(self.toggle_popular)
@@ -1383,48 +1327,6 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             "詳細は THIRD_PARTY_NOTICES.md を参照してください。")
 
     # --- 板一覧 ---
-    def refresh_favorites_tree(self) -> None:
-        self.fav_tree.clear()
-        for fav in self.favorites.items:
-            label = fav.name if fav.kind == "board" else f"★ {fav.name}"
-            item = QTreeWidgetItem([label])
-            item.setData(0, 0x0100, fav)
-            self.fav_tree.addTopLevelItem(item)
-
-    def refresh_external_tree(self) -> None:
-        for i in range(self.board_tree.topLevelItemCount()):
-            if self.board_tree.topLevelItem(i).text(0) == "外部板":
-                self.board_tree.takeTopLevelItem(i)
-                break
-        if not self.external_boards.boards:
-            return
-        cat = QTreeWidgetItem(["外部板"])
-        for board in self.external_boards.boards:
-            item = QTreeWidgetItem([board.name])
-            item.setData(0, 0x0100, board)
-            cat.addChild(item)
-        # お気に入りの直後に入れる
-        index = 1 if (self.board_tree.topLevelItemCount() > 0
-                      and self.board_tree.topLevelItem(0).text(0)
-                      == "お気に入り") else 0
-        self.board_tree.insertTopLevelItem(index, cat)
-        cat.setExpanded(True)
-
-    def add_external_board(self) -> None:
-        dialog = ExternalBoardDialog(self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        name, url = dialog.values()
-        board = self.external_boards.add(name, url)
-        if board is None:
-            QMessageBox.warning(self, "外部板登録",
-                                "板名と http(s):// で始まるURLを入力してください")
-            return
-        self.external_boards.save(self.log_dir / "external_boards.json")
-        self.refresh_external_tree()
-        self.statusBar().showMessage(f"外部板を登録: {board.name} ({board.url})")
-        self.load_board(board)
-
     def on_bbsmenu(self, result) -> None:
         if result.status == 304:
             self.refresh_favorites_tree()
@@ -1526,6 +1428,10 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             self.load_board(Board(name=url, url=url))
 
     def close_board_tab(self, index: int) -> None:
+        if 0 <= index < len(self.open_boards) and \
+                self.open_boards[index].url in self.locked_boards:
+            self.statusBar().showMessage("ロックされたタブは閉じられません")
+            return
         if 0 <= index < len(self.open_boards):
             del self.open_boards[index]
         self.board_tabs.removeTab(index)
@@ -1784,6 +1690,9 @@ class MainWindow(ContextMenuMixin, QMainWindow):
                   group: QTabWidget | None = None) -> None:
         group = group or self.active_group
         view = group.widget(index)
+        if view in self.locked_views:
+            self.statusBar().showMessage("ロックされたタブは閉じられません")
+            return
         for key, (thread, tab_view) in list(self.tabs.items()):
             if tab_view is view:
                 self.recent_closed.add(thread.board_url, thread.dat_name,
@@ -2258,38 +2167,6 @@ class MainWindow(ContextMenuMixin, QMainWindow):
             f"過去ログから取得: {thread.res_count} レス")
 
     def render_current_thread(self) -> None:
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
-
-    def toggle_popular(self, checked: bool) -> None:
-        self.popular_only = checked
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
-        self.statusBar().showMessage(
-            f"人気レス抽出: {self.settings.popular_threshold}アンカー以上"
-            if checked else "人気レス抽出: OFF")
-
-    def set_popular_threshold(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-        value, ok = QInputDialog.getInt(
-            self, "人気レス閾値", "アンカー数の閾値",
-            self.settings.popular_threshold, 1, 100)
-        if ok:
-            self.settings.popular_threshold = value
-            self.settings.save(self.log_dir / "config.json")
-            if getattr(self, "popular_only", False) \
-                    and self.current_thread is not None:
-                self.render_thread_tab(self.current_thread)
-
-    @staticmethod
-    def set_always_on_top(window, on: bool) -> None:
-        set_window_on_top(window, on)
-
-    def set_res_view_mode(self, mode: str) -> None:
-        self.settings.res_view_mode = mode
-        self.settings.save(self.log_dir / "config.json")
-        for m, act in self.res_mode_actions.items():
-            act.setChecked(m == mode)
         if self.current_thread is not None:
             self.render_thread_tab(self.current_thread)
 
