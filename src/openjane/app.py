@@ -378,6 +378,7 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                          self.list_search_bar)
         # スレッド表示エリア（分割ビュー対応: タブグループを2つまで）
         self.thread_tabs_b: QTabWidget | None = None
+        self.thread_multi_bar_b = None
         self.active_group = self.thread_tabs
         self.thread_splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.thread_splitter.addWidget(self.thread_tabs)
@@ -727,10 +728,26 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             lambda i: self.close_tab(i, group_b))
         group_b.currentChanged.connect(
             lambda _i: self._activate_group(group_b))
+        # 2つ目のグループでもタブ右クリック（ロック等）を使えるように
+        group_b.tabBar().setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        group_b.tabBar().customContextMenuRequested.connect(
+            lambda pos: self._thread_tab_menu(group_b, pos))
         self.thread_tabs_b = group_b
+        # 多段タブ用バーをグループの上に置く（1つ目のグループと同じ形）
+        from .tabbar import MultiRowTabBar
+        self.thread_multi_bar_b = MultiRowTabBar(group_b, self)
+        container = QWidget(self)
+        container_layout = QVBoxLayout(container)
+        container_layout.setContentsMargins(0, 0, 0, 0)
+        container_layout.setSpacing(0)
+        container_layout.addWidget(self.thread_multi_bar_b)
+        container_layout.addWidget(group_b, 1)
         self.apply_font_sizes()
         self.thread_splitter.setOrientation(orientation)
-        self.thread_splitter.addWidget(group_b)
+        self.thread_splitter.addWidget(container)
+        self.apply_multi_row_tabs()
+        self.apply_tab_size()
         self.move_tab_other()
         sizes = self.thread_splitter.sizes()
         total = sum(sizes) or 800
@@ -746,8 +763,11 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             group_b.removeTab(0)
             idx = self.thread_tabs.addTab(view, title)
             self.thread_tabs.setTabToolTip(idx, title)
-        self.thread_splitter.widget(1).setParent(None)
+        container = self.thread_splitter.widget(1)
+        container.setParent(None)
+        container.deleteLater()
         self.thread_tabs_b = None
+        self.thread_multi_bar_b = None
         self.active_group = self.thread_tabs
 
     def move_tab_other(self) -> None:
