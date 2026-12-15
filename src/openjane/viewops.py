@@ -371,6 +371,14 @@ class ViewOpsMixin:
         set_font(self.fav_tree, s.font_size_board)
         set_font(self.thread_table, s.font_size_list)
         set_font(self.thread_table.horizontalHeader(), s.font_size_list)
+        # since列は分まで表示するようになった分、文字を大きくすると
+        # 固定幅116pxでは「26/12/15 14:…」と見切れる。必要な幅に
+        # 足りないときだけ広げる（ユーザーが広げた幅は縮めない）
+        from PySide6.QtGui import QFontMetrics
+        needed = QFontMetrics(self.thread_table.font()).horizontalAdvance(
+            "99/99/99 99:99") + 16
+        if self.thread_table.columnWidth(5) < needed:
+            self.thread_table.setColumnWidth(5, needed)
         # QTabWidget への setFont はタブバーへ伝わらないことがあるため
         # タブバー自体にも設定する
         set_font(self.board_tabs, s.font_size_board_tab)
