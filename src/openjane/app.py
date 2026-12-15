@@ -478,6 +478,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.resizeDocks([self.list_dock], [420],
                              Qt.Orientation.Vertical)
         self.apply_font_sizes()
+        self.apply_area_styles()
         self.apply_multi_row_tabs()
         self.apply_tab_size()
         self._restore_session()
@@ -650,6 +651,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.poster.session_id = self.settings.session_id
             self.apply_theme(self.settings.theme)
             self.apply_font_sizes()
+            self.apply_area_styles()
             self.apply_column_visibility()
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page
@@ -661,6 +663,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             if not skin_message:
                 skin_message = f"スキン: {self.skin_dir}"
             if self.current_thread is not None:
+                # 板別スキンが上書きしていると、全体のスキンを
+                # 変えても表示が変わらず「反映されない」に見える
+                board_skin = self.board_customize.for_board(
+                    self.current_thread.board_url).skin
+                if board_skin:
+                    skin_message += (
+                        f"（この板は板別スキン「{board_skin}」"
+                        "が上書き中）")
                 self.render_current_thread()
             self.statusBar().showMessage(
                 skin_message or "設定を保存しました")
@@ -1055,8 +1065,17 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         （本文側の popup_wrap と二重に効いても問題ない）。
         色が無いスキンではスタイルシートを外して既定に戻す。
         """
-        self.popup.setStyleSheet(
-            skin.popup_stylesheet() if skin else "")
+        from .colors import area_style, qss_rules
+        hint = area_style(self.settings.area_styles, "hint")
+        if hint["background"] or hint["font_color"]:
+            rules = qss_rules({**hint, "font_family": "",
+                               "font_size": 0})
+            rules.append("border:1px solid #888888")
+            rules.append("padding:6px")
+            self.popup.setStyleSheet(";".join(rules) + ";")
+        else:
+            self.popup.setStyleSheet(
+                skin.popup_stylesheet() if skin else "")
         self.popup.setMaximumWidth(max_width)
         avail = self._popup_avail()
         if avail is not None:
@@ -1698,6 +1717,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if not thread.res_list and thread.notice:
             view.skin = self.skin
             view.set_skin_dirs([self.skin.folder, self.skin_dir])
+            from .colors import thread_view_background
+            _bg, _fg = self.skin.base_colors()
+            view.set_skin_colors(
+                thread_view_background(self.settings.area_styles)
+                or _bg, _fg)
             view.setHtml(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"
@@ -1744,6 +1768,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         view.skin = skin
         view.set_skin_dirs([skin.folder, self.skin.folder,
                             self.skin_dir])
+        # 背景色・基本文字色は文書だけでなくビューにも当てる
+        # （テーマ QSS にビューポートを塗り戻されないように）
+        from .colors import thread_view_background
+        view_bg = thread_view_background(self.settings.area_styles)
+        skin_bg, skin_fg = skin.base_colors()
+        view.set_skin_colors(view_bg or skin_bg, skin_fg)
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
         html = skin.render_thread(
@@ -1761,8 +1791,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 f'{self.settings.popular_threshold}アンカー以上のレスは'
                 f'ありません（表示メニューで閾値を下げられます）</div>'
                 "</body></html>", 1)
+        if view_bg:
+            # 背景色だけ設定で上書き（文字色はスキンのまま）。
+            # スキンの body スタイルより後に効くよう最後に差し込む
+            html = inject_style_block(
+                html, f"<style>body{{background-color:{view_bg}}}"
+                      "</style>")
         if self.settings.font_size != 15:
-            # </head> が無い Jane 系 Header でも <body> 直後へ
+            # </head> が無い Jane 系 Header でも <head> を作って
             # 入れる（背景色注入と同じ inject_style_block）
             style = (f"<style>body{{font-size:"
                      f"{self.settings.font_size}px}}</style>")
