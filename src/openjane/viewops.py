@@ -434,6 +434,10 @@ class ViewOpsMixin:
         app_font = QFont(QApplication.instance().font())
         app_font.setPixelSize(13)
         QApplication.instance().setFont(app_font)
+        # テーマ切替でスレ一覧の選択色・グリッド線既定も追随させる
+        # （起動直後はまだウィジェットが無いのでその場合は何もしない）
+        if getattr(self, "thread_table", None) is not None:
+            self.apply_area_styles()
 
     def apply_area_styles(self) -> None:
         """色・フォント設定を各領域へ当てる（保存で即反映）。
@@ -482,12 +486,19 @@ class ViewOpsMixin:
                      getattr(self, "fav_tree", None)):
             apply(tree, "tree", "QTreeWidget",
                   ("QTreeWidget::item",))
-        # スレ一覧（本体＋見出し）
+        # スレ一覧（本体＋見出し）。本体は偶奇行色・グリッド線色・
+        # 選択ハイライトを扱う専用適用（::item 背景で潰さない）
         table = getattr(self, "thread_table", None)
-        apply(table, "list", "QTableWidget", ("QTableWidget::item",))
         if table is not None:
+            from .colors import apply_thread_table_style
+            apply_thread_table_style(
+                table, area_style(styles, "list"), self.settings.theme)
             apply(table.horizontalHeader(), "list",
                   "QHeaderView::section")
+            # 表示順基準の偶奇色をセルへ当て直す
+            refresh = getattr(self, "_refresh_thread_row_colors", None)
+            if refresh is not None:
+                refresh()
         # 抽出（スレ一覧絞込み欄＋検索結果）
         apply(getattr(self, "list_search", None), "extract", "QComboBox")
         apply(getattr(self, "search_results", None), "extract",
