@@ -1139,6 +1139,23 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if self._image_dialog is None:
             self._image_dialog = ImageViewerDialog(
                 self, viewer=viewer)
+            dialog = self._image_dialog
+            geometry = self.settings.image_viewer_geometry
+            if len(geometry) == 4:
+                dialog.setGeometry(*[int(v) for v in geometry])
+            if self.settings.image_viewer_always_on_top:
+                dialog.set_always_on_top(True)
+
+            def save_geometry(values):
+                self.settings.image_viewer_geometry = values
+                self.settings.save(self.log_dir / "config.json")
+
+            def save_top(on):
+                self.settings.image_viewer_always_on_top = on
+                self.settings.save(self.log_dir / "config.json")
+
+            dialog._on_geometry_changed = save_geometry
+            dialog._on_always_on_top_changed = save_top
         elif self._image_dialog.viewer is not viewer:
             self._image_dialog.viewer = viewer
             self._image_dialog.layout().addWidget(viewer)
