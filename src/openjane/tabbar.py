@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
@@ -14,6 +14,10 @@ class MultiRowTabBar(QWidget):
     （タブ幅を大きく設定したときや窓が狭いときに右側が切れない）。
     非表示の間は組み直さず、表示されたときにまとめて作る
     （多段OFFでもタブ切替のたびにボタンを作り直していた）。
+
+    性能面: ポーリングは表示中だけ回し、タブ数が変わらない限り
+    ボタンは再利用してテキスト・チェック状態だけ更新する
+    （以前は500ms×最大3本が常時回り、変化のたび全ボタン再構築）。
     """
 
     def __init__(self, tabs: QTabWidget, parent=None):
@@ -26,6 +30,7 @@ class MultiRowTabBar(QWidget):
         self._button_height = 0
         self._dirty = True
         self._last_width = 0
+        self._layout_key = None  # 行詰めをやり直す条件
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(2, 2, 2, 2)
         self._layout.setSpacing(2)
@@ -36,14 +41,35 @@ class MultiRowTabBar(QWidget):
         # 追加・削除・タイトル変更は定期チェックで拾い、
         # タブ切替だけは実在するcurrentChangedで即時反映する
         # （ボタンが2つチェックされたまま最大0.5秒残るのを防ぐ）。
-        from PySide6.QtCore import QTimer
         self._signature = None
-        tabs.currentChanged.connect(lambda _i: self._poll())
+        tabs.currentChanged.connect(lambda _i: self._on_current_changed())
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
-        self._timer.start(500)
+        # 表示中だけポーリングする（showEvent/hideEventで開始/停止）
+
+    def _on_current_changed(self) -> None:
+        # 切替だけなら署名（全タブテキスト）を作らず、
+        # チェック状態の付け替えで済ませる
+        if not self.isVisible():
+            self._dirty = True
+            return
+        if len(self.buttons) == self.tabs.count():
+            current = self.tabs.currentIndex()
+            for index, button in enumerate(self.buttons):
+                checked = index == current
+                if button.isChecked() != checked:
+                    button.setChecked(checked)
+            # 署名の現在位置だけ追随させる（次のポーリングで
+            # 無駄な再描画をしないため）
+            if self._signature is not None:
+                self._signature = (self._signature[0], current,
+                                   self._signature[2])
+        else:
+            self._poll()
 
     def _poll(self) -> None:
+        if not self.isVisible():
+            return
         signature = (self.tabs.count(), self.tabs.currentIndex(),
                      tuple((self.tabs.tabText(i),
                             self.tabs.tabToolTip(i))
@@ -51,18 +77,25 @@ class MultiRowTabBar(QWidget):
         if signature != self._signature:
             self._signature = signature
             self._dirty = True
-            if self.isVisible():
-                self.refresh()
+            self.refresh()
 
     def set_button_size(self, width: int, height: int) -> None:
+        if (width, height) == (self._button_width, self._button_height):
+            return
         self._button_width = width
         self._button_height = height
         self.refresh()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if self._dirty:
-            self.refresh()
+        self._timer.start(500)
+        # 非表示中はポーリングしていないので、表示時に必ず照合する
+        self._signature = None
+        self._poll()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._timer.stop()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -81,53 +114,104 @@ class MultiRowTabBar(QWidget):
                 self._clear_layout(item.layout())
                 item.layout().deleteLater()
 
+    def _button_text(self, index: int) -> str:
+        text = self.tabs.tabText(index)
+        if self.is_locked is not None and self.is_locked(index):
+            text = "🔒 " + text
+        return text
+
+    def _make_button(self, index: int) -> QPushButton:
+        button = QPushButton(self._button_text(index), self)
+        button.setCheckable(True)
+        button.setChecked(index == self.tabs.currentIndex())
+        button.setToolTip(self.tabs.tabToolTip(index))
+        button.clicked.connect(
+            lambda _c=False, i=index: self.tabs.setCurrentIndex(i))
+        # 多段表示でもタブロック等の右クリックメニューを使えるように
+        button.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        button.customContextMenuRequested.connect(
+            lambda pos, i=index, b=button:
+            self.on_context_menu(i, b.mapToGlobal(pos))
+            if self.on_context_menu else None)
+        return button
+
+    def _apply_button_size(self, button: QPushButton) -> None:
+        if self._button_width:
+            # バーより広い指定でも右が切れて押せなくならないよう、
+            # バーの幅に収まる範囲で頭打ちにする
+            available = self.width() - 4
+            button.setFixedWidth(
+                min(self._button_width, available)
+                if available > 0 else self._button_width)
+        elif button.maximumWidth() != 16777215:
+            button.setMinimumWidth(0)
+            button.setMaximumWidth(16777215)
+        if self._button_height:
+            button.setFixedHeight(self._button_height)
+        elif button.maximumHeight() != 16777215:
+            button.setMinimumHeight(0)
+            button.setMaximumHeight(16777215)
+
     def refresh(self) -> None:
         if not self.isVisible():
             self._dirty = True
             return
         self._dirty = False
         self._last_width = self.width()
-        self._clear_layout(self._layout)
-        self.buttons = []
+        count = self.tabs.count()
         # タブ0件のときは余白の帯だけ残さない
-        self.setMaximumHeight(0 if self.tabs.count() == 0 else 16777215)
-        for index in range(self.tabs.count()):
-            text = self.tabs.tabText(index)
-            if self.is_locked is not None and self.is_locked(index):
-                text = "🔒 " + text
-            button = QPushButton(text, self)
-            button.setCheckable(True)
-            button.setChecked(index == self.tabs.currentIndex())
-            button.setToolTip(self.tabs.tabToolTip(index))
-            button.clicked.connect(
-                lambda _c=False, i=index: self.tabs.setCurrentIndex(i))
-            if self._button_width:
-                # バーより広い指定でも右が切れて押せなくならないよう、
-                # バーの幅に収まる範囲で頭打ちにする
-                available = self.width() - 4
-                button.setFixedWidth(
-                    min(self._button_width, available)
-                    if available > 0 else self._button_width)
-            if self._button_height:
-                button.setFixedHeight(self._button_height)
-            # 多段表示でもタブロック等の右クリックメニューを使えるように
-            button.setContextMenuPolicy(
-                Qt.ContextMenuPolicy.CustomContextMenu)
-            button.customContextMenuRequested.connect(
-                lambda pos, i=index, b=button:
-                self.on_context_menu(i, b.mapToGlobal(pos))
-                if self.on_context_menu else None)
-            self.buttons.append(button)
+        self.setMaximumHeight(
+            0 if self.tabs.count() == 0 else 16777215)
+        if len(self.buttons) != count:
+            # 増減時だけ全再構築（ボタンのindex紐付けを保つため）
+            self._clear_layout(self._layout)
+            self.buttons = [self._make_button(i) for i in range(count)]
+            self._layout_key = None
+        else:
+            # 同数ならボタン再利用: テキスト・ツールチップ・
+            # チェック状態だけ差分更新する
+            current = self.tabs.currentIndex()
+            for index, button in enumerate(self.buttons):
+                text = self._button_text(index)
+                if button.text() != text:
+                    button.setText(text)
+                tooltip = self.tabs.tabToolTip(index)
+                if button.toolTip() != tooltip:
+                    button.setToolTip(tooltip)
+                checked = index == current
+                if button.isChecked() != checked:
+                    button.setChecked(checked)
+        for button in self.buttons:
+            self._apply_button_size(button)
+        self._relayout()
+
+    def _relayout(self) -> None:
         # 幅に収まる分だけ1行に詰める（幅未確定の間は8個/行で仮置きし、
-        # resizeEventで詰め直す）
+        # resizeEventで詰め直す）。詰め方が変わらない場合は
+        # レイアウトを触らない
         available = self.width() - 4
+        widths = tuple(
+            min(self._button_width, available)
+            if self._button_width and available > 0
+            else self._button_width or button.sizeHint().width()
+            for button in self.buttons)
+        key = (available, widths)
+        if key == self._layout_key and self._layout.count():
+            return
+        self._layout_key = key
+        # ボタン自体は捨てず、行レイアウトだけ組み直す
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            if item.layout() is not None:
+                row_layout = item.layout()
+                while row_layout.count():
+                    row_layout.takeAt(0)
+                row_layout.deleteLater()
         row = None
         row_width = 0
-        for position, button in enumerate(self.buttons):
-            button_width = (
-                min(self._button_width, available)
-                if self._button_width and available > 0
-                else self._button_width or button.sizeHint().width())
+        for position, (button, button_width) in enumerate(
+                zip(self.buttons, widths)):
             if row is None or (available > 0
                                and row_width + button_width > available
                                and row.count() > 0) or \
@@ -137,6 +221,7 @@ class MultiRowTabBar(QWidget):
                 self._layout.addLayout(row)
                 row_width = 0
             row.addWidget(button)
+            button.show()
             row_width += button_width + 2
         for i in range(self._layout.count()):
             row_layout = self._layout.itemAt(i).layout()
