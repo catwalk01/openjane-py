@@ -1,0 +1,342 @@
+"""メニュー・ツールバー・アクション構築（MainWindowミックスイン）。"""
+
+from __future__ import annotations
+
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QComboBox, QLineEdit, QMessageBox, QToolBar
+
+from .keyconf import KeyConf, load_gestures
+from .model import Thread
+
+
+
+class MenuMixin:
+
+    # --- アクション・メニュー・ツールバー ---
+    def _build_actions(self) -> None:
+        """keyconf.ini の割り当てで全アクションを作る。"""
+        self.keyconf = KeyConf.load(self.log_dir / "keyconf.ini")
+        self.gestures = load_gestures(self.log_dir / "mouse.dat")
+        handlers = {
+            "close_tab": lambda: self.close_tab(
+                self.active_group.currentIndex(), self.active_group),
+            "check_new": self.reload_thread,
+            "jump_url": self.jump_url_dialog,
+            "next_pane": lambda: self.cycle_pane(1),
+            "prev_pane": lambda: self.cycle_pane(-1),
+            "back": self.jump_back,
+            "forward": self.jump_forward,
+            "favorites_board": self.open_favorites_board,
+            "log_list": self.open_log_list,
+            "open_one_new": self.open_one_new,
+            "next_res": lambda: self.scroll_res(1),
+            "prev_res": lambda: self.scroll_res(-1),
+            "toggle_viewer": self.toggle_viewer,
+            "search_focus": self.toggle_search_bar,
+            "next_tab": lambda: self.cycle_tab(1),
+            "prev_tab": lambda: self.cycle_tab(-1),
+            "cascade": lambda: self.arrange_windows("cascade"),
+            "tile_h": lambda: self.arrange_windows("tile_h"),
+            "tile_v": lambda: self.arrange_windows("tile_v"),
+            "restore_windows": lambda: self.arrange_windows("restore"),
+            "maximize_windows": lambda: self.arrange_windows("maximize"),
+            "detach_tab": self.detach_tab,
+            "split_h": lambda: self.split_view(Qt.Orientation.Horizontal),
+            "split_v": lambda: self.split_view(Qt.Orientation.Vertical),
+            "unsplit": self.unsplit_view,
+            "move_tab_other": self.move_tab_other,
+            "detach_board_pane": lambda: self.board_dock.setFloating(
+                not self.board_dock.isFloating()),
+            "detach_list_pane": lambda: self.list_dock.setFloating(
+                not self.list_dock.isFloating()),
+            "reattach_all": self.reattach_all,
+            "toggle_menubar": lambda: self.menubar_toolbar.setVisible(
+                not self.menubar_toolbar.isVisible()),
+            "toggle_toolbar": lambda: self.main_toolbar.setVisible(
+                not self.main_toolbar.isVisible()),
+            "toggle_address": lambda: self.address_toolbar.setVisible(
+                not self.address_toolbar.isVisible()),
+            "search_dialog": self.open_search_dialog,
+            "find_next": lambda: self.find_in_thread(True),
+            "find_prev": lambda: self.find_in_thread(False),
+            "reload": self.reload_thread,
+            "write": lambda: self.open_write_dialog(False),
+            "new_thread": lambda: self.open_write_dialog(True),
+            "favorite": self.add_favorite,
+            "ng_add": self.add_ng,
+            "ng_manage": self.manage_ng,
+            "external": self.add_external_board,
+            "board_info": self.show_board_info,
+            "board_reload": self.reload_bbsmenu,
+            "list_reload": self.reload_thread_list,
+            "settings": self.open_settings,
+            "keyconf_update": self.update_keyconf,
+            "about": self.show_about,
+            "quit": self.close,
+            "aa_list": lambda: None,  # 書き込み画面内で処理
+        }
+        self.actions: dict[str, QAction] = {}
+        for name, handler in handlers.items():
+            action = QAction(self.keyconf.captions[name], self)
+            action.triggered.connect(handler)
+            key = self.keyconf.keys.get(name, "")
+            if key:
+                action.setShortcut(key)
+            self.actions[name] = action
+            self.addAction(action)  # ウィンドウ全体で効かせる
+
+    def update_keyconf(self) -> None:
+        """ツール→keyconf.ini更新: 現在の割り当てを書き出す。"""
+        self.keyconf.save(self.log_dir / "keyconf.ini")
+        self.statusBar().showMessage(
+            "keyconf.ini を書き出しました（編集後は再起動で反映）")
+
+    def run_action(self, name: str) -> None:
+        action = self.actions.get(name)
+        if action is not None:
+            action.trigger()
+
+    def _build_menus(self) -> None:
+        """JaneXeno式メニュー: 板覧/スレ覧/スレ/お気に入り/検索/更新/
+        表示/ツール/窓/ヘルプ"""
+        from PySide6.QtWidgets import QMenuBar
+        self.menu_bar = QMenuBar(self)
+        menu_bar = self.menu_bar
+        a = self.actions
+
+        board_menu = menu_bar.addMenu("板覧(&B)")
+        board_menu.addAction(a["board_reload"])
+        board_menu.addAction(a["external"])
+        board_menu.addAction(a["board_info"])
+        board_menu.addSeparator()
+        board_menu.addAction(a["quit"])
+
+        list_menu = menu_bar.addMenu("スレ覧(&L)")
+        list_menu.addAction(a["new_thread"])
+        list_menu.addAction(a["favorites_board"])
+        list_menu.addAction(a["log_list"])
+        list_menu.addAction(a["open_one_new"])
+
+        thread_menu = menu_bar.addMenu("スレ(&T)")
+        thread_menu.addAction(a["write"])
+        thread_menu.addAction(a["check_new"])
+        thread_menu.addAction(a["close_tab"])
+        thread_menu.addAction(a["detach_tab"])
+        thread_menu.addSeparator()
+        thread_menu.addAction(a["next_res"])
+        thread_menu.addAction(a["prev_res"])
+        thread_menu.addAction(a["back"])
+        thread_menu.addAction(a["forward"])
+
+        fav_menu = menu_bar.addMenu("お気に入り(&F)")
+        fav_menu.addAction(a["favorite"])
+        fav_menu.addAction(a["favorites_board"])
+
+        search_menu = menu_bar.addMenu("検索(&S)")
+        search_menu.addAction(a["search_dialog"])
+        search_menu.addAction(a["search_focus"])
+        search_menu.addAction(a["jump_url"])
+
+        update_menu = menu_bar.addMenu("更新(&U)")
+        update_menu.addAction(a["check_new"])
+        update_menu.addAction("更新だけチェック", self.check_new_only)
+        self.auto_reload_action = update_menu.addAction(
+            "オートリロード", self.toggle_auto_reload)
+        self.auto_reload_action.setCheckable(True)
+        self.auto_reload_action.setChecked(self.settings.auto_reload)
+        interval_menu = update_menu.addMenu("オートリロード間隔")
+        for seconds in (10, 15, 30, 60, 120):
+            interval_menu.addAction(
+                f"{seconds}秒",
+                lambda s=seconds: self.set_auto_reload_interval(s))
+        update_menu.addAction(a["board_reload"])
+
+        view_menu = menu_bar.addMenu("表示(&V)")
+        self.view_menu = view_menu
+        view_menu.addAction(a["toggle_viewer"])
+        view_menu.addAction(a["next_pane"])
+        view_menu.addAction(a["prev_pane"])
+        view_menu.addSeparator()
+        for name in ("split_h", "split_v", "unsplit", "move_tab_other",
+                     "detach_board_pane", "detach_list_pane",
+                     "reattach_all"):
+            view_menu.addAction(a[name])
+        view_menu.addSeparator()
+        for name in ("toggle_menubar", "toggle_toolbar",
+                     "toggle_address"):
+            view_menu.addAction(a[name])
+        res_mode_menu = view_menu.addMenu("レス表示")
+        self.res_mode_actions = {}
+        for mode, label in (("normal", "通常表示"),
+                            ("outline", "アウトライン表示"),
+                            ("tree", "ツリー表示")):
+            act = QAction(label, self)
+            act.setCheckable(True)
+            act.setChecked(self.settings.res_view_mode == mode)
+            act.triggered.connect(
+                lambda _c=False, m=mode: self.set_res_view_mode(m))
+            res_mode_menu.addAction(act)
+            self.res_mode_actions[mode] = act
+        self.multi_row_board_action = QAction("多段タブ（スレ一覧）", self)
+        self.multi_row_board_action.setCheckable(True)
+        self.multi_row_board_action.setChecked(
+            self.settings.multi_row_board_tabs)
+        self.multi_row_board_action.triggered.connect(
+            lambda on: self.set_multi_row_tabs(on, "board"))
+        view_menu.addAction(self.multi_row_board_action)
+        self.multi_row_thread_action = QAction("多段タブ（スレ欄）", self)
+        self.multi_row_thread_action.setCheckable(True)
+        self.multi_row_thread_action.setChecked(
+            self.settings.multi_row_thread_tabs)
+        self.multi_row_thread_action.triggered.connect(
+            lambda on: self.set_multi_row_tabs(on, "thread"))
+        view_menu.addAction(self.multi_row_thread_action)
+        # タブサイズもスレ一覧／スレ欄で別設定（右クリックと同じ）。
+        # 以前は表示メニューからだとスレ欄側しか変えられなかった
+        tab_size_menu = view_menu.addMenu("タブサイズの設定")
+        tab_size_menu.addAction(
+            "スレ一覧タブ…", lambda: self.set_tab_size("board"))
+        tab_size_menu.addAction(
+            "スレ欄タブ…", lambda: self.set_tab_size("thread"))
+        self.popular_action = QAction("人気レスのみ抽出", self)
+        self.popular_action.setCheckable(True)
+        self.popular_action.triggered.connect(self.toggle_popular)
+        view_menu.addAction(self.popular_action)
+        view_menu.addAction("人気レス閾値の設定…",
+                            self.set_popular_threshold)
+        view_menu.addAction("ID色分けの設定…", self.set_id_colors)
+        view_menu.addAction(self.list_search_bar.toggleViewAction())
+        find_act = QAction("スレ内検索バー (Ctrl+F)", self)
+        find_act.triggered.connect(self.toggle_find_bar)
+        view_menu.addAction(find_act)
+        view_menu.addSeparator()
+        light_act = QAction("ライトテーマ", self)
+        light_act.triggered.connect(lambda: self.apply_theme("light"))
+        dark_act = QAction("ダークテーマ", self)
+        dark_act.triggered.connect(lambda: self.apply_theme("dark"))
+        view_menu.addAction(light_act)
+        view_menu.addAction(dark_act)
+
+        tool_menu = menu_bar.addMenu("ツール(&O)")
+        tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
+        for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
+            tool_menu.addAction(a[name])
+        if self.commands.commands:
+            cmd_menu = tool_menu.addMenu("外部コマンド")
+            for cmd in self.commands.commands:
+                action = QAction(cmd.name, self)
+                action.triggered.connect(
+                    lambda _=False, c=cmd: self._run_command(c))
+                cmd_menu.addAction(action)
+
+        window_menu = menu_bar.addMenu("窓(&W)")
+        self.always_on_top_action = QAction("最前面に固定", self)
+        self.always_on_top_action.setCheckable(True)
+        self.always_on_top_action.triggered.connect(
+            lambda checked: self.set_always_on_top(self, checked))
+        window_menu.addAction(self.always_on_top_action)
+        window_menu.addSeparator()
+        for name in ("next_tab", "prev_tab", "cascade", "tile_h",
+                     "tile_v", "restore_windows", "maximize_windows"):
+            window_menu.addAction(a[name])
+
+        self.history_menu = menu_bar.addMenu("履歴")
+        self._refresh_history_menu()
+
+        help_menu = menu_bar.addMenu("ヘルプ(&H)")
+        help_menu.addAction(a["about"])
+
+    def _refresh_history_menu(self) -> None:
+        self.history_menu.clear()
+        for label, recent in (("最近閉じたスレ", self.recent_closed),
+                              ("最近読んだスレ", self.recent_read),
+                              ("最近書いたスレ", self.recent_wrote)):
+            sub = self.history_menu.addMenu(label)
+            if not recent.entries:
+                sub.addAction("（なし）").setEnabled(False)
+            for entry in recent.entries[:20]:
+                action = QAction(entry.title or entry.dat_name, self)
+                action.triggered.connect(
+                    lambda _=False, e=entry: self.load_thread(Thread(
+                        board_url=e.board_url, dat_name=e.dat_name,
+                        title=e.title)))
+                sub.addAction(action)
+
+    def _run_command(self, cmd) -> None:
+        thread = self.current_thread
+        url = thread.thread_url if thread else (
+            self.current_board.url if self.current_board else "")
+        title = thread.title if thread else ""
+        cmd.run(url=url, title=title)
+
+    def _build_toolbar(self) -> None:
+        toolbar = QToolBar("ツールバー", self)
+        toolbar.setObjectName("main_toolbar")
+        toolbar.setMovable(True)
+        toolbar.setFloatable(True)
+        self.main_toolbar = toolbar
+        self.addToolBar(toolbar)
+        # mtoolbar.txt（1行1アクション名）でツールバー構成を変更できる
+        names = ["check_new", "write", "new_thread", "favorite",
+                 "ng_add", "external", "board_info", "settings"]
+        mtoolbar = self.log_dir / "mtoolbar.txt"
+        if mtoolbar.exists():
+            listed = [line.strip() for line in
+                      mtoolbar.read_text(encoding="utf-8",
+                                         errors="replace").splitlines()
+                      if line.strip() in self.actions]
+            if listed:
+                names = listed
+        for name in names:
+            toolbar.addAction(self.actions[name])
+        toolbar.addSeparator()
+        self.search_edit = QComboBox(self)
+        self.search_edit.setEditable(True)
+        self.search_edit.addItems(self.search_history.items)
+        self.search_edit.setCurrentText("")
+        self.search_edit.lineEdit().setPlaceholderText("過去ログ検索（Enter）")
+        self.search_edit.lineEdit().returnPressed.connect(self.do_search)
+        toolbar.addWidget(self.search_edit)
+        # アドレスバー（ツールバーの下段、移動・分離・非表示可能）
+        address_bar = QToolBar("アドレスバー", self)
+        address_bar.setObjectName("address_toolbar")
+        address_bar.setMovable(True)
+        address_bar.setFloatable(True)
+        self.address_toolbar = address_bar
+        self.addToolBarBreak()
+        self.addToolBar(address_bar)
+        self.url_edit = QLineEdit(self)
+        self.url_edit.setPlaceholderText(
+            "アドレス（例: https://hayabusa9.5ch.io/news4vip/）")
+        self.url_edit.returnPressed.connect(self.open_board_url)
+        from PySide6.QtWidgets import QSizePolicy
+        self.url_edit.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                    QSizePolicy.Policy.Fixed)
+        address_bar.addWidget(self.url_edit)
+
+    def show_about(self) -> None:
+        QMessageBox.about(
+            self, "OpenJane-Py",
+            "OpenJane-Py 0.1.0\n"
+            "dat互換・3ペイン・スキン対応の現代版2ch/5chブラウザ\n"
+            "Delphi製OpenJaneのPython置き換え\n\n"
+            "Project Open Jane / Jane Style / Jane Xeno / 5ch とは無関係の"
+            "非公式な再実装です。\n"
+            "PySide6 / Qt を LGPLv3 で使用しています。"
+            "詳細は THIRD_PARTY_NOTICES.md を参照してください。")
+
+    def _auto_reload_submenu(self, menu) -> None:
+        sub = menu.addMenu("オートリロード")
+        action = sub.addAction("有効にする", self.toggle_auto_reload)
+        action.setCheckable(True)
+        action.setChecked(self.settings.auto_reload)
+        sub.addSeparator()
+        for seconds in (10, 15, 30, 60, 120):
+            item = sub.addAction(
+                f"{seconds}秒",
+                lambda s=seconds: self.set_auto_reload_interval(s))
+            item.setCheckable(True)
+            item.setChecked(
+                self.settings.auto_reload_interval == seconds)
