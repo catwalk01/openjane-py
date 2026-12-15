@@ -47,6 +47,11 @@ class ContextMenuMixin:
         menu = QMenu(self)
         menu.addAction("このタブを閉じる(&C)",
                        lambda: self.close_board_tab(index))
+        lock_act = menu.addAction("タブをロック")
+        lock_act.setCheckable(True)
+        lock_act.setChecked(board.url in self.locked_boards)
+        lock_act.triggered.connect(
+            lambda: self.toggle_tab_lock(board=board))
         others = menu.addMenu("複数のタブを閉じる(&N)")
         others.addAction("他のタブを全て閉じる",
                          lambda: self._close_other_board_tabs(index))
@@ -111,6 +116,11 @@ class ContextMenuMixin:
         menu = QMenu(self)
         menu.addAction("このタブを閉じる(&C)",
                        lambda: self.close_tab(index, group))
+        lock_act = menu.addAction("タブをロック")
+        lock_act.setCheckable(True)
+        lock_act.setChecked(view in self.locked_views)
+        lock_act.triggered.connect(
+            lambda: self.toggle_tab_lock(view=view))
         menu.addAction("未読として閉じる(&Q)",
                        lambda: self._close_tab_unread(index, group, thread))
         others = menu.addMenu("複数のタブを閉じる(&U)")
