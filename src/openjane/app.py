@@ -231,6 +231,8 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         self.name_history = TextList.load(log_dir / "name.dat")
         self.mail_history = TextList.load(log_dir / "mail.dat")
         self.search_history = TextList.load(log_dir / "SearchHistory.txt")
+        from .drafts import DraftStore
+        self.draft_store = DraftStore(log_dir / "drafts.json")
         self.recent_closed = RecentList.load(log_dir / "RecentlyClosed.dat")
         self.recent_read = RecentList.load(log_dir / "RecentlyRead.dat")
         self.recent_wrote = RecentList.load(log_dir / "RecentlyWrote.dat")
@@ -310,7 +312,9 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         self.statusBar().installEventFilter(self)
         self.setAcceptDrops(True)
 
-        self.statusBar().setToolTip("クリックで書き込み")
+        self.statusBar().setToolTip(
+            "クリックで書き込み / Shift+クリックでレス下書き / "
+            "Ctrl+右クリックでスレ立て下書き")
         self.auto_reload_timer = QTimer(self)
         self.auto_reload_timer.timeout.connect(self.check_new_only)
         if self.settings.auto_reload:
@@ -1235,7 +1239,14 @@ class MainWindow(ContextMenuMixin, QMainWindow):
                 return True
         if obj is self.statusBar() \
                 and event.type() == QEvent.Type.MouseButtonRelease:
-            self.open_write_dialog(False)
+            mods = event.modifiers()
+            if event.button() == Qt.MouseButton.RightButton and \
+                    mods & Qt.KeyboardModifier.ControlModifier:
+                self.open_drafts("thread")
+            elif mods & Qt.KeyboardModifier.ShiftModifier:
+                self.open_drafts("reply")
+            elif event.button() == Qt.MouseButton.LeftButton:
+                self.open_write_dialog(False)
             return True
         # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧）
         if event.type() == QEvent.Type.MouseButtonPress and \
@@ -2071,6 +2082,33 @@ class MainWindow(ContextMenuMixin, QMainWindow):
         self.statusBar().showMessage(f"オートリロード間隔: {seconds}秒")
 
     # --- 書き込み ---
+    def open_drafts(self, kind: str) -> None:
+        from .dialogs import DraftDialog
+        DraftDialog(self, self, kind).exec()
+
+    def open_draft(self, draft) -> None:
+        board = self.board_registry.get(draft.board_url) \
+            or self.current_board
+        if board is None and draft.board_url:
+            board = Board(name=draft.board_name, url=draft.board_url)
+        if board is None:
+            QMessageBox.information(self, "下書き", "先に板を開いてください")
+            return
+        thread = None
+        if draft.kind == "reply":
+            thread = self.current_thread
+            if thread is None:
+                QMessageBox.information(
+                    self, "下書き", "先にスレッドを開いてください")
+                return
+        dialog = WriteDialog(self, self.poster, board, thread,
+                             time_value=self.server_now(), window=self,
+                             draft=draft)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.draft_store.remove(draft)
+            if draft.kind == "thread":
+                self.load_board(board)
+
     def open_write_dialog(self, new_thread: bool) -> None:
         if not new_thread and self.current_thread is None:
             QMessageBox.information(self, "書き込み",
@@ -2094,6 +2132,21 @@ class MainWindow(ContextMenuMixin, QMainWindow):
                 self.load_board(self.current_board)
             else:
                 self.reload_thread()
+        elif dialog.message_edit.toPlainText().strip() or \
+                dialog.subject_edit.text().strip():
+            # 閉じても消えないよう下書きへ自動保存
+            from .drafts import Draft
+            thread = self.current_thread
+            self.draft_store.add(Draft(
+                kind="thread" if new_thread else "reply",
+                subject=dialog.subject_edit.text(),
+                name=dialog.name_edit.currentText(),
+                mail=dialog.mail_edit.currentText(),
+                message=dialog.message_edit.toPlainText(),
+                board_url=board.url, board_name=board.name,
+                dat_name=thread.dat_name if thread else "",
+                thread_title=thread.title if thread else ""))
+            self.statusBar().showMessage("下書きに保存しました")
 
     def on_post_success(self, board: Board, thread: Thread | None,
                         name: str, mail: str, message: str,
