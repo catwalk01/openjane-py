@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QDialog,
     QMessageBox,
@@ -269,8 +269,68 @@ class BoardOpsMixin:
             self._fill_thread_table(threads)
         return len(entries)
 
+    def _remember_thread_selection(self, *_args) -> None:
+        """並べ替え前に選択中のスレを覚える（行番号は並べ替えで変わる）。"""
+        row = self.thread_table.currentRow()
+        thread = self._table_thread(row) if row >= 0 else None
+        self._sort_selection = (
+            (thread, self.thread_table.currentColumn())
+            if thread is not None else None)
+
+    def _restore_thread_selection(self, thread, column: int = 1) -> bool:
+        """同じスレ（板URL+キー）の行へ選択を戻す。隠れた行は選ばない。"""
+        if thread is None:
+            return False
+        matches = []
+        for row in range(self.thread_table.rowCount()):
+            item = self.thread_table.item(row, 1)
+            cand = item.data(0x0100) if item is not None else None
+            if isinstance(cand, Thread) and \
+                    cand.board_url == thread.board_url and \
+                    cand.dat_name == thread.dat_name:
+                matches.append((row, cand))
+        if not matches:
+            return False
+        # 同じキーが複数ある場合（ログ一覧等）はタイトル一致を優先
+        row = next((r for r, cand in matches
+                    if cand is thread or cand.title == thread.title),
+                   matches[0][0])
+        if self.thread_table.isRowHidden(row):
+            return False
+        col = column if 0 <= column < self.thread_table.columnCount() \
+            else 1
+        self.thread_table.setCurrentCell(row, col)
+        item = self.thread_table.item(row, 1)
+        if item is not None:
+            self.thread_table.scrollToItem(item)
+        return True
+
+    def _on_thread_sort_changed(self, *_args) -> None:
+        # 見出しクリックの並べ替えが終わってから後始末する。
+        # 隠れた行の状態は行番号に付くので、並べ替えると絞り込みと
+        # 食い違う。選択も行番号のままでは別のスレを指してしまう
+        QTimer.singleShot(0, self._after_thread_sort)
+
+    def _after_thread_sort(self) -> None:
+        search = getattr(self, "list_search", None)
+        if search is not None:
+            self._filter_thread_list(search.currentText())
+        remembered = getattr(self, "_sort_selection", None)
+        self._sort_selection = None
+        if remembered is not None:
+            thread, column = remembered
+            if not self._restore_thread_selection(thread, column):
+                # 絞り込みで隠れたスレを選択したままにしない
+                self.thread_table.clearSelection()
+                self.thread_table.setCurrentCell(-1, -1)
+
     def _fill_thread_table(self, threads: list[Thread]) -> None:
         import time as time_mod
+        # 再読み込みで選択が消えないよう、詰め直す前に覚えておく
+        selected_row = self.thread_table.currentRow()
+        selected = self._table_thread(selected_row) \
+            if selected_row >= 0 else None
+        selected_col = self.thread_table.currentColumn()
         # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
         self.thread_table.setSortingEnabled(False)
         self.thread_table.setRowCount(len(threads))
@@ -337,10 +397,15 @@ class BoardOpsMixin:
         # 詰めるたび resizeColumnsToContents() すると全セル走査で
         # 重い上に、ユーザーが調整した列幅も毎回上書きされてしまう
         # 検索欄に文字が残っているのに一覧だけ全件表示に戻る
-        # 不整合を避けるため、絞り込みを掛け直す
+        # 不整合を避けるため、絞り込みを掛け直す。空の場合も
+        # 前回の隠れた行が残らないよう全行表示に戻す
         search = getattr(self, "list_search", None)
-        if search is not None and search.currentText().strip():
+        if search is not None:
             self._filter_thread_list(search.currentText())
+        else:
+            self._refresh_thread_row_colors()
+        if selected is not None:
+            self._restore_thread_selection(selected, selected_col)
 
     def _note_server_date(self, date_header: str | None) -> None:
         """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
@@ -415,17 +480,47 @@ class BoardOpsMixin:
         layout.addWidget(view)
         dialog.exec()
 
+    def _refresh_thread_row_colors(self, query: str = "") -> None:
+        """スレ一覧の行背景を、見えている順の偶奇で当て直す。
+
+        QSS の alternate-background-color は行番号基準なので、
+        絞り込みで隠れた行があると見えている行同士で色が連続して
+        しまう。セル背景で表示順基準に当てることで、ソート・
+        絞り込み・再読み込みの後も偶奇が保たれる。未指定の行は
+        ブラシを外してテーマの偶奇色分けに任せる。絞り込み一致の
+        タイトルハイライトは行色より優先する。選択行は QSS の
+        ::item:selected が行背景より優先される。
+        """
+        from PySide6.QtGui import QBrush, QColor
+
+        from .colors import area_style, row_background
+        style = area_style(
+            getattr(self.settings, "area_styles", {}), "list")
+        query = query.strip().lower()
+        visible_index = 0
+        for row in range(self.thread_table.rowCount()):
+            if self.thread_table.isRowHidden(row):
+                continue
+            color = row_background(style, visible_index)
+            visible_index += 1
+            brush = QBrush(QColor(color)) if color else QBrush()
+            for col in range(self.thread_table.columnCount()):
+                item = self.thread_table.item(row, col)
+                if item is None:
+                    continue
+                if col == 1 and query:
+                    item.setBackground(QBrush(QColor("#ffe58a")))
+                else:
+                    item.setBackground(brush)
+
     # --- 過去ログ検索 ---
     def _filter_thread_list(self, text: str) -> None:
         """スレ一覧をタイトルで絞り込み、一致行をハイライトする。"""
-        from PySide6.QtGui import QBrush, QColor
         query = text.strip().lower()
         for row in range(self.thread_table.rowCount()):
             item = self.thread_table.item(row, 1)
             title = item.text().lower() if item else ""
             match = not query or query in title
             self.thread_table.setRowHidden(row, not match)
-            if item is not None:
-                item.setBackground(
-                    QBrush(QColor("#ffe58a")) if query and match
-                    else QBrush())
+        # 隠れた行を除いた表示順で偶奇色（と一致ハイライト）を当てる
+        self._refresh_thread_row_colors(query)
