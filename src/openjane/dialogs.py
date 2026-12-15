@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from .asyncutil import run_async
 from .ng import NGFilter
+from .skin import resolve_skin_resource
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
@@ -216,7 +217,19 @@ class ThreadView(QTextBrowser):
         self._gesture_points: list = []
         self.on_hover = lambda url: None
         self._digit_buffer = ""
+        # このタブで使っているスキンと、ローカル画像/CSSを
+        # 読んでよいフォルダ（板別スキン＋既定スキン）。
+        # render_thread_tab が描画のたびに設定する
+        self.skin = None
+        self.skin_dirs: list = []
         self.anchorClicked.connect(self._on_anchor)
+
+    def set_skin_dirs(self, dirs) -> None:
+        seen: list = []
+        for folder in dirs or []:
+            if folder and folder not in seen:
+                seen.append(folder)
+        self.skin_dirs = seen
 
     def wheelEvent(self, event) -> None:
         # Ctrl+ホイールでスレ欄の文字サイズ変更
@@ -235,8 +248,28 @@ class ThreadView(QTextBrowser):
         self.on_context_menu(event.pos())
 
     def loadResource(self, resource_type, url):  # noqa: N802
-        # 外部リソース（画像等）は読み込まない（同期取得で固まるため）
-        return None
+        # スキンフォルダ配下のローカル画像/CSSだけ読む
+        # （<SKINPATH/> の file URI と相対パス）。外部URLは
+        # 従来通り読み込まない（同期取得で固まるため）。
+        # スキンフォルダ外へのパストラバーサルも不可。
+        text = url.toString() if hasattr(url, "toString") else str(url)
+        path = resolve_skin_resource(
+            text, getattr(self, "skin_dirs", []))
+        if path is None:
+            return None
+        if path.suffix.lower() == ".css":
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                return None
+            for enc in ("utf-8", "cp932"):
+                try:
+                    return raw.decode(enc)
+                except UnicodeDecodeError:
+                    continue
+            return raw.decode("utf-8", errors="replace")
+        pixmap = QPixmap(str(path))
+        return pixmap if not pixmap.isNull() else None
 
     def _on_anchor(self, url: QUrl) -> None:
         text = url.toString()
