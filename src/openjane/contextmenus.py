@@ -39,8 +39,12 @@ class ContextMenuMixin:
         return thread.board_url
 
     def _board_tab_menu(self, pos) -> None:
-        from PySide6.QtWidgets import QMenu
         index = self.board_tabs.tabBar().tabAt(pos)
+        self._board_tab_menu_at(
+            index, self.board_tabs.tabBar().mapToGlobal(pos))
+
+    def _board_tab_menu_at(self, index, global_pos) -> None:
+        from PySide6.QtWidgets import QMenu
         if index < 0 or index >= len(self.open_boards):
             return
         board = self.open_boards[index]
@@ -89,7 +93,7 @@ class ContextMenuMixin:
                             lambda: self._copy_text(board.url))
         menu.addSeparator()
         menu.addAction("再読み込み(&R)", lambda: self.load_board(board))
-        menu.exec(self.board_tabs.tabBar().mapToGlobal(pos))
+        menu.exec(global_pos)
 
     def _close_other_board_tabs(self, keep: int) -> None:
         for i in range(len(self.open_boards) - 1, -1, -1):
@@ -107,9 +111,13 @@ class ContextMenuMixin:
         self.statusBar().showMessage(f"お気に入りに追加: {board.name}")
 
     def _thread_tab_menu(self, group, pos) -> None:
-        from PySide6.QtWidgets import QMenu
         index = group.tabBar().tabAt(pos)
-        if index < 0:
+        self._thread_tab_menu_at(
+            group, index, group.tabBar().mapToGlobal(pos))
+
+    def _thread_tab_menu_at(self, group, index, global_pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        if index < 0 or index >= group.count():
             return
         view = group.widget(index)
         thread = next((t for t, v in self.tabs.values() if v is view), None)
@@ -161,9 +169,12 @@ class ContextMenuMixin:
                            lambda: self._delete_thread_log(thread))
             menu.addAction("再読み込み(&O)",
                            lambda: self.load_thread(thread))
-        menu.exec(group.tabBar().mapToGlobal(pos))
+        menu.exec(global_pos)
 
     def _close_tab_unread(self, index, group, thread) -> None:
+        if group.widget(index) in self.locked_views:
+            self.statusBar().showMessage("ロックされたタブは閉じられません")
+            return
         if thread is not None:
             self.read_state.mark_read(thread.board_url, thread.dat_name, 0)
             self.read_state.save(self.log_dir / "readstate.json")
@@ -310,8 +321,8 @@ class ContextMenuMixin:
                     continue
                 key = (thread.board_url, thread.dat_name)
                 if key in seen:
-                    self.close_tab(i, group)
-                    closed += 1
+                    if self.close_tab(i, group):
+                        closed += 1
                 else:
                     seen.add(key)
         self.statusBar().showMessage(f"重複タブを{closed}件閉じました")
