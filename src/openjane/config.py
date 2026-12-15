@@ -69,6 +69,7 @@ class Settings:
     be_password: str = ""
     be_confirm: bool = False            # BE付き書き込み前に確認する
     be_checkout_minutes: int = 0        # 経過でBE自動チェックアウト（0=無効）
+    be_last_used: float = 0.0           # 最後にBEで書いた時刻（epoch秒、再起動後も有効）
     # その他
     extra: dict = field(default_factory=dict)
 
