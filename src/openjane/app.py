@@ -942,7 +942,13 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         self.multi_row_thread_action.triggered.connect(
             lambda on: self.set_multi_row_tabs(on, "thread"))
         view_menu.addAction(self.multi_row_thread_action)
-        view_menu.addAction("タブサイズの設定…", self.set_tab_size)
+        # タブサイズもスレ一覧／スレ欄で別設定（右クリックと同じ）。
+        # 以前は表示メニューからだとスレ欄側しか変えられなかった
+        tab_size_menu = view_menu.addMenu("タブサイズの設定")
+        tab_size_menu.addAction(
+            "スレ一覧タブ…", lambda: self.set_tab_size("board"))
+        tab_size_menu.addAction(
+            "スレ欄タブ…", lambda: self.set_tab_size("thread"))
         self.popular_action = QAction("人気レスのみ抽出", self)
         self.popular_action.setCheckable(True)
         self.popular_action.triggered.connect(self.toggle_popular)
@@ -1006,9 +1012,25 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         set_font(self.board_tabs, s.font_size_board_tab)
         set_font(self.board_tabs.tabBar(), s.font_size_board_tab)
         # 板タブはタブバーだけの高さに固定しているので、
-        # 文字を大きくしたら高さも追随させる（見切れ防止）
-        self.board_tabs.setMaximumHeight(
-            max(40, s.font_size_board_tab + 20))
+        # 文字を大きくしたら高さも追随させる（見切れ防止）。
+        # ただしタブ高さを明示している場合はそちらを正とする
+        # （設定画面で文字サイズを変えると高さ指定が上書きされていた）
+        if s.board_tab_height:
+            self.board_tabs.setMaximumHeight(s.board_tab_height + 8)
+        else:
+            self.board_tabs.setMaximumHeight(
+                max(40, s.font_size_board_tab + 20))
+        # 多段タブのボタンにも各タブの文字サイズを効かせる
+        for bar, size in (
+                (getattr(self, "board_multi_bar", None),
+                 s.font_size_board_tab),
+                (getattr(self, "thread_multi_bar", None),
+                 s.font_size_thread_tab),
+                (getattr(self, "thread_multi_bar_b", None),
+                 s.font_size_thread_tab)):
+            if bar is not None:
+                set_font(bar, size)
+                bar.refresh()
         if getattr(self, "left_tabs", None) is not None:
             set_font(self.left_tabs, s.font_size_board_tab)
             set_font(self.left_tabs.tabBar(), s.font_size_board_tab)
