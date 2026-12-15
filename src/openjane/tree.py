@@ -50,7 +50,6 @@ def tree_order(res_list: list[Res]) -> list[tuple[Res, int]]:
     parents = reply_parents(res_list)
     children: dict[int, list[Res]] = {}
     roots: list[Res] = []
-    by_number = {r.number: r for r in res_list}
     for res in res_list:
         parent = parents.get(res.number)
         if parent is None:
