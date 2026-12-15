@@ -871,7 +871,25 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         key = (thread.board_url, thread.dat_name)
         if key in self.tabs:
             existing, view = self.tabs[key]
-            thread.res_list = existing.res_list
+            # 同じスレを一覧等から開き直すと Thread は別オブジェクトになる。
+            # 空の新規側で既存表示（DAT落ち理由含む）を潰さず、取得済みの
+            # 新規側は既存側へ反映する（再描画で古い／真っ白に戻らない）。
+            if thread.res_list or thread.notice:
+                existing.res_list = thread.res_list
+                existing.res_count = thread.res_count
+                existing.notice = thread.notice
+                if thread.title:
+                    existing.title = thread.title
+            else:
+                thread.res_list = existing.res_list
+                thread.res_count = existing.res_count
+                thread.notice = existing.notice
+                if not thread.title:
+                    thread.title = existing.title
+            if thread.last_modified:
+                existing.last_modified = thread.last_modified
+            else:
+                thread.last_modified = existing.last_modified
             group = self._group_of(view)
             if group is not None:
                 group.setCurrentWidget(view)
