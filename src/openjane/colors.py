@@ -8,7 +8,9 @@ Jane の仕様通りスキン優先で、背景色だけ設定で上書きでき
 設定の保存形式（config.json の area_styles）:
     {"tree": {"font_family": "MS PGothic", "font_size": 14,
               "font_color": "#00ff00", "background": "#002020"}, ...}
-空文字・0 は未指定。
+空文字・0 は未指定。スレ一覧（list）だけは追加で
+row_odd_background / row_even_background（奇数行・偶数行の背景色）と
+gridline_color（カラム間の縦線などグリッド線の色）を持てる。
 """
 
 from __future__ import annotations
@@ -33,12 +35,27 @@ AREA_KEYS = [key for key, _label, _preview in AREAS]
 BACKGROUND_ONLY_AREAS = {"thread_view"}
 
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-_FIELDS = ("font_family", "font_size", "font_color", "background")
+# スレ一覧だけの追加項目（行の偶奇色分けとグリッド線色）
+LIST_EXTRA_FIELDS = ("row_odd_background", "row_even_background",
+                     "gridline_color")
+_FIELDS = ("font_family", "font_size", "font_color", "background",
+           *LIST_EXTRA_FIELDS)
+_COLOR_FIELDS = ("font_color", "background", *LIST_EXTRA_FIELDS)
+
+# テーマ別の既定（グリッド線・選択行）。theme.py の QSS と揃える
+_THEME_TABLE_DEFAULTS = {
+    "light": {"gridline": "#d8dce3", "selected_bg": "#e3ebfd",
+              "selected_fg": "#1c1e21"},
+    "dark": {"gridline": "#33373f", "selected_bg": "#2c3a57",
+             "selected_fg": "#ffffff"},
+}
 
 
 def empty_style() -> dict:
     return {"font_family": "", "font_size": 0,
-            "font_color": "", "background": ""}
+            "font_color": "", "background": "",
+            "row_odd_background": "", "row_even_background": "",
+            "gridline_color": ""}
 
 
 def sanitize_area_styles(raw) -> dict:
@@ -65,7 +82,7 @@ def sanitize_area_styles(raw) -> dict:
         if isinstance(size, int) and not isinstance(size, bool) \
                 and 6 <= size <= 72:
             style["font_size"] = size
-        for field in ("font_color", "background"):
+        for field in _COLOR_FIELDS:
             value = entry.get(field)
             if isinstance(value, str) and _COLOR_RE.match(value.strip()):
                 style[field] = value.strip().lower()
@@ -73,6 +90,10 @@ def sanitize_area_styles(raw) -> dict:
             style["font_family"] = ""
             style["font_size"] = 0
             style["font_color"] = ""
+        if key != "list":
+            # 行色・グリッド線色はスレ一覧だけの項目
+            for field in LIST_EXTRA_FIELDS:
+                style[field] = ""
         if any(style[field] for field in _FIELDS):
             out[key] = style
     return out
@@ -121,6 +142,85 @@ def apply_style_to_widget(widget, style: dict, selector: str,
     現在のフォントサイズ（既存の文字サイズ設定）を維持する。
     """
     widget.setStyleSheet(widget_qss(selector, style, extra_selectors))
+    if style.get("font_family") or style.get("font_size"):
+        from PySide6.QtGui import QFont
+        font = QFont(widget.font())
+        if style.get("font_family"):
+            font.setFamily(style["font_family"])
+        if style.get("font_size"):
+            font.setPixelSize(style["font_size"])
+        widget.setFont(font)
+
+
+def list_row_colors(style: dict) -> tuple[str, str, str]:
+    """スレ一覧の (奇数行背景, 偶数行背景, グリッド線色)。
+
+    奇数行が未指定なら従来の背景色（background）を奇数行の色として
+    使う。偶数行・グリッド線は未指定なら空（テーマ任せ）。
+    """
+    odd = style.get("row_odd_background") or style.get("background", "")
+    return odd, style.get("row_even_background", ""), \
+        style.get("gridline_color", "")
+
+
+def row_background(style: dict, visible_index: int) -> str:
+    """表示順 visible_index（0始まり）の行背景色。未指定は空。
+
+    1行目・3行目…が奇数行、2行目・4行目…が偶数行。ソートや
+    絞り込みで表示順が変わっても、見えている順で偶奇が保たれる
+    よう、呼び出し側は隠れた行を数えずに渡すこと。
+    """
+    odd, even, _grid = list_row_colors(style)
+    return odd if visible_index % 2 == 0 else even
+
+
+def thread_table_qss(style: dict, theme: str = "light") -> str:
+    """スレ一覧（QTableWidget）用 QSS。
+
+    背景は QTableWidget 自体（奇数行）と alternate-background-color
+    （偶数行）へ入れ、::item には背景を入れない。::item に背景を
+    入れると偶奇色分けと選択ハイライトの両方を潰してしまうため。
+    選択行はテーマ色を明示して、行背景より優先させる。
+    グリッド線は指定時のみ出す（未指定はテーマ QSS の既定色）。
+    何も指定がなければ空（テーマ任せ）。
+    """
+    odd, even, grid = list_row_colors(style)
+    table_rules = []
+    if odd:
+        table_rules.append(f"background-color:{odd}")
+    if even:
+        table_rules.append(f"alternate-background-color:{even}")
+    if grid:
+        table_rules.append(f"gridline-color:{grid}")
+    item_rules = [r for r in qss_rules(style)
+                  if not r.startswith("background-color:")]
+    if not table_rules and not item_rules:
+        return ""
+    defaults = _THEME_TABLE_DEFAULTS.get(
+        theme, _THEME_TABLE_DEFAULTS["light"])
+    parts = []
+    if table_rules:
+        parts.append("QTableWidget{" + ";".join(table_rules) + "}")
+    if item_rules:
+        parts.append("QTableWidget::item{" + ";".join(item_rules) + "}")
+    parts.append(
+        "QTableWidget::item:selected{"
+        f"background:{defaults['selected_bg']};"
+        f"color:{defaults['selected_fg']}" + "}")
+    return "".join(parts)
+
+
+def apply_thread_table_style(widget, style: dict,
+                             theme: str = "light") -> None:
+    """スレ一覧へ領域スタイルを当てる（未指定なら解除してテーマへ）。
+
+    グリッド線（縦線）が消えないよう showGrid と偶奇色分けは
+    常に有効にする。表示順基準の偶奇はセル背景でも当てるので、
+    呼び出し側で _refresh_thread_row_colors を呼ぶこと。
+    """
+    widget.setShowGrid(True)
+    widget.setAlternatingRowColors(True)
+    widget.setStyleSheet(thread_table_qss(style, theme))
     if style.get("font_family") or style.get("font_size"):
         from PySide6.QtGui import QFont
         font = QFont(widget.font())
