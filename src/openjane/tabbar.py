@@ -29,16 +29,24 @@ class MultiRowTabBar(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(2, 2, 2, 2)
         self._layout.setSpacing(2)
-        # シグナル接続が環境によって使えないため、定期チェックで追随する
+        # QTabBar/QTabWidgetにtabInserted/tabRemovedというシグナルは無い
+        # （同名のprotected仮想関数があるだけ。connectすると
+        # 'builtin_function_or_method' object has no attribute 'connect'
+        # で起動時に落ちる。2026-12-15に2回踏んだ）。
+        # 追加・削除・タイトル変更は定期チェックで拾い、
+        # タブ切替だけは実在するcurrentChangedで即時反映する
+        # （ボタンが2つチェックされたまま最大0.5秒残るのを防ぐ）。
         from PySide6.QtCore import QTimer
         self._signature = None
+        tabs.currentChanged.connect(lambda _i: self._poll())
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
         self._timer.start(500)
 
     def _poll(self) -> None:
         signature = (self.tabs.count(), self.tabs.currentIndex(),
-                     tuple(self.tabs.tabText(i)
+                     tuple((self.tabs.tabText(i),
+                            self.tabs.tabToolTip(i))
                            for i in range(self.tabs.count())))
         if signature != self._signature:
             self._signature = signature
