@@ -62,8 +62,8 @@ class Settings:
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
     # 表示
-    skin_name: str = "default"
-    skin_path: str = ""                  # スキンフォルダ（空=既定）
+    skin_name: str = "default"           # 同名サブフォルダを優先（default=従来）
+    skin_path: str = ""                  # スキンフォルダ（空=実行ファイル直下skin/既定）
     font_size: int = 15                  # スレ欄
     font_size_board: int = 13            # 板一覧
     font_size_list: int = 13             # スレ一覧
