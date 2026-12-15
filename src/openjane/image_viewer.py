@@ -348,6 +348,18 @@ class ImageViewerWidget(QWidget):
         fit.setCheckable(True)
         fit.setChecked(self.fit)
         fit.triggered.connect(self.set_fit)
+        window = self.window()
+        if hasattr(window, "toggle_fullscreen"):
+            menu.addSeparator()
+            full = menu.addAction("全画面表示 (F11)")
+            full.setCheckable(True)
+            full.setChecked(window.isFullScreen())
+            full.triggered.connect(window.toggle_fullscreen)
+            top = menu.addAction("最前面に固定")
+            top.setCheckable(True)
+            top.setChecked(bool(window.windowFlags()
+                                & Qt.WindowType.WindowStaysOnTopHint))
+            top.triggered.connect(window.set_always_on_top)
         menu.addSeparator()
         menu.addAction("このタブを閉じる",
                        lambda: self.close_tab(self.tabs.currentIndex()))
@@ -413,8 +425,52 @@ class ImageViewerDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.viewer)
+        self._on_geometry_changed = None
+        self._on_always_on_top_changed = None
         if url:
             self.open_image(url)
+
+    def toggle_fullscreen(self, on: bool | None = None) -> None:
+        if on is None:
+            on = not self.isFullScreen()
+        if on:
+            self._normal_geometry = self.geometry()
+            self.showFullScreen()
+        else:
+            self.showNormal()
+            geometry = getattr(self, "_normal_geometry", None)
+            if geometry is not None:
+                self.setGeometry(geometry)
+
+    def set_always_on_top(self, on: bool) -> None:
+        flags = self.windowFlags()
+        if on:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        else:
+            flags &= ~Qt.WindowType.WindowStaysOnTopHint
+        was_visible = self.isVisible()
+        self.setWindowFlags(flags)
+        if was_visible:
+            self.show()
+        if self._on_always_on_top_changed is not None:
+            self._on_always_on_top_changed(on)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_F11:
+            self.toggle_fullscreen()
+            return
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self.toggle_fullscreen(False)
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self._on_geometry_changed is not None \
+                and not self.isFullScreen():
+            geo = self.geometry()
+            self._on_geometry_changed(
+                [geo.x(), geo.y(), geo.width(), geo.height()])
+        super().closeEvent(event)
 
     def open_image(self, url: str) -> None:
         self.viewer.open_image(url)
