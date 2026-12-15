@@ -1310,6 +1310,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def on_dat(self, thread: Thread, payload) -> None:
         old, result = payload
         self._note_server_date(result.date)
+        fail_note = ""
+        if result.status == 304 and not old and thread.last_modified:
+            # ローカルに何も無いのに304（ログ削除後など）→ 条件なしで取り直す
+            thread.last_modified = None
+            run_async(self, lambda: fetch(thread.dat_url),
+                      lambda r: self.on_dat(thread, (b"", r)))
+            return
         if result.status == 304:
             raw = old
         elif result.status in (200, 206):
@@ -1333,10 +1340,32 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             run_async(self, lambda: self._fetch_kako(thread),
                       lambda r: self.on_kako(thread, r))
             return
+        elif result.status in (302, 403, 404, 410):
+            # DAT落ちだがローカルログがある → それを表示し、状態を明示する
+            fail_note = "DAT落ち（ローカルログを表示中）"
+            raw = old
+        elif not old:
+            # 取得失敗で表示できるものが無い → 真っ白にせず理由をスレ欄に出す
+            thread.res_list = []
+            thread.res_count = 0
+            thread.notice = \
+                f"スレッドを取得できませんでした（{_fail_reason(result)}）"
+            self.render_thread_tab(thread)
+            self.statusBar().showMessage(thread.notice)
+            return
         else:
-            self.statusBar().showMessage(f"dat の取得に失敗（{_fail_reason(result)}）")
+            fail_note = (f"dat の取得に失敗（{_fail_reason(result)}）"
+                         "— ローカルログを表示中")
             raw = old
         thread.res_list = parse_dat(raw)
+        if not thread.res_list:
+            # 空／datでない応答を保存してログを汚さない
+            thread.res_count = 0
+            thread.notice = "レスが見つかりませんでした"
+            self.render_thread_tab(thread)
+            self.statusBar().showMessage(thread.notice)
+            return
+        thread.notice = ""
         if raw:
             title = (thread.res_list[0].title
                      if thread.res_list and thread.res_list[0].title
@@ -1362,7 +1391,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.setWindowTitle(f"{thread.title} — OpenJane-Py")
         unread_note = (f"（新着 {thread.res_count - prev_read}）"
                        if new_from else "")
-        self.statusBar().showMessage(f"{thread.res_count} レス{unread_note}")
+        self.statusBar().showMessage(
+            fail_note or f"{thread.res_count} レス{unread_note}")
 
     def _fetch_kako(self, thread: Thread):
         """過去ログ倉庫から dat を探す（.dat.gz → .dat の順）。"""
@@ -1374,25 +1404,24 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                     import gzip as _gzip
                     try:
                         body = _gzip.decompress(body)
-                    except OSError:
+                    except Exception:  # noqa: BLE001 — 壊れたgzip(EOF/zlib含む)は次候補へ
                         continue
                 return body
         return None
 
     def on_kako(self, thread: Thread, raw: bytes | None) -> None:
-        if not raw:
+        thread.res_list = parse_dat(raw) if raw else []
+        if not thread.res_list:
+            # 真っ白のままだと描画不良と誤解するので、理由を保持して出す
+            # （datでない応答を保存してログを汚すことも避ける）
+            thread.res_count = 0
+            thread.notice = ("DAT落ちスレッド — "
+                             "過去ログ倉庫にも見つかりませんでした")
+            self.render_thread_tab(thread)
             self.statusBar().showMessage(
                 "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
-            # 真っ白のままだと描画不良と誤解するので、スレ欄にも出す
-            view = self.open_tab(thread)
-            view.setHtml(
-                "<html><body><div style='padding:16px'>"
-                "<h3>DAT落ちスレッド</h3>"
-                "<p>過去ログ倉庫にも見つかりませんでした。</p>"
-                f"<p>{_html.escape(thread.title)}</p>"
-                "</div></body></html>")
             return
-        thread.res_list = parse_dat(raw)
+        thread.notice = ""
         title = (thread.res_list[0].title
                  if thread.res_list and thread.res_list[0].title
                  else thread.title)
@@ -1421,6 +1450,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                           new_from: int | None = None) -> None:
         self._step_log(f"render start res={len(thread.res_list)}")
         view = self.open_tab(thread)
+        if not thread.res_list and thread.notice:
+            view.setHtml(
+                "<html><body><div style='padding:16px'>"
+                f"<h3>{_html.escape(thread.notice)}</h3>"
+                f"<p>{_html.escape(thread.title)}</p>"
+                "</div></body></html>")
+            return
         visible = self.ng_filter.apply(thread.res_list)
         if getattr(self, "popular_only", False):
             from .tree import anchor_counts
