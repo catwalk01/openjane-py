@@ -29,7 +29,7 @@ class SettingsDialog(QDialog):
 
     [基本] 一般/書き込み/User
     [機能] あぼーん/接続
-    [外観] スレ覧項目/表示
+    [外観] スレ覧項目/表示/色・フォント
     [ビューア] キャッシュ
     """
 
@@ -40,7 +40,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.window = window
         self.setWindowTitle("設定")
-        self.resize(720, 540)
+        self.resize(880, 600)
         from PySide6.QtWidgets import QStackedWidget
         self.tree = QTreeWidget(self)
         self.tree.setHeaderHidden(True)
@@ -223,6 +223,10 @@ class SettingsDialog(QDialog):
             ("スレタブフォントサイズ", self.font_size_thread_tab),
             ("スキン名", self.skin_name)]))
 
+        # [外観] 色・フォント（Jane Style「色・フォント」相当）
+        add_page("外観", "色・フォント",
+                 self._build_color_font_page(settings))
+
         # [ビューア] キャッシュ
         self.cache_check = QCheckBox("画像ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
@@ -263,6 +267,161 @@ class SettingsDialog(QDialog):
         if index is not None:
             self.pages.setCurrentIndex(index)
 
+    def _build_color_font_page(self, settings: Settings) -> QWidget:
+        """色・フォントページ。プレビュー付きで領域ごとに設定する。
+
+        フォント（種類・サイズ）/文字色/背景色を個別に指定でき、
+        「既定に戻す」で未指定（テーマ・既存文字サイズ設定）へ戻る。
+        「すべて」は全領域へ一括適用。スレビューは Jane の仕様通り
+        文字色・フォントがスキン優先のため背景色のみ設定できる。
+        変更はプレビューへ即反映し、OK（保存）で本体へ即反映する。
+        """
+        import copy
+
+        from PySide6.QtWidgets import QGridLayout, QScrollArea
+
+        from .colors import (AREAS, BACKGROUND_ONLY_AREAS, area_style,
+                             qss_rules,
+                             sanitize_area_styles)
+
+        self._area_styles = sanitize_area_styles(
+            copy.deepcopy(settings.area_styles or {}))
+        self._area_previews: dict[str, QLabel] = {}
+
+        page = QWidget(self)
+        outer = QVBoxLayout(page)
+        grid_widget = QWidget(page)
+        grid = QGridLayout(grid_widget)
+        headers = ["プレビュー", "フォント", "文字色", "背景色", ""]
+        for col, text in enumerate(headers):
+            grid.addWidget(QLabel(text, grid_widget), 0, col)
+
+        def refresh_preview(key: str) -> None:
+            label = self._area_previews[key]
+            style = area_style(self._area_styles, key)
+            rules = qss_rules(style)
+            rules.append("border:1px solid #888888")
+            rules.append("padding:6px")
+            label.setStyleSheet(";".join(rules) + ";")
+            if style["font_family"] or style["font_size"]:
+                from PySide6.QtGui import QFont
+                font = QFont(label.font())
+                if style["font_family"]:
+                    font.setFamily(style["font_family"])
+                if style["font_size"]:
+                    font.setPixelSize(style["font_size"])
+                label.setFont(font)
+            else:
+                label.setFont(self.font())
+
+        def set_style(key: str, **changes) -> None:
+            style = area_style(self._area_styles, key)
+            style.update(changes)
+            if any(style.values()):
+                self._area_styles[key] = style
+            else:
+                self._area_styles.pop(key, None)
+            refresh_preview(key)
+
+        def choose_font(key: str) -> dict | None:
+            from PySide6.QtGui import QFont
+            from PySide6.QtWidgets import QFontDialog
+            style = area_style(self._area_styles, key)
+            initial = QFont(self.font())
+            if style["font_family"]:
+                initial.setFamily(style["font_family"])
+            if style["font_size"]:
+                initial.setPixelSize(style["font_size"])
+            font, ok = QFontDialog.getFont(
+                initial, self, "フォントを選択")
+            if not ok:
+                return None
+            size = font.pixelSize()
+            if size <= 0 and font.pointSizeF() > 0:
+                size = round(font.pointSizeF() * 96 / 72)
+            return {"font_family": font.family(),
+                    "font_size": max(6, min(72, size)) if size else 0}
+
+        def choose_color(key: str, field: str,
+                         title: str) -> dict | None:
+            from PySide6.QtGui import QColor
+            from PySide6.QtWidgets import QColorDialog
+            style = area_style(self._area_styles, key)
+            initial = QColor(style[field]) if style[field] \
+                else QColor("#000000" if field == "font_color"
+                            else "#ffffff")
+            color = QColorDialog.getColor(initial, self, title)
+            if not color.isValid():
+                return None
+            return {field: color.name()}
+
+        def add_row(row: int, key: str, label_text: str,
+                    preview_text: str, bulk: bool = False) -> None:
+            preview = QLabel(preview_text, grid_widget)
+            preview.setMinimumWidth(150)
+            grid.addWidget(preview, row, 0)
+            if not bulk:
+                self._area_previews[key] = preview
+            bg_only = key in BACKGROUND_ONLY_AREAS
+
+            def apply_choice(choose, skip_bg_only: bool) -> None:
+                # 一括でもダイアログは1回だけ開いて全領域へ当てる
+                changes = choose(key if not bulk else AREAS[0][0])
+                if changes is None:
+                    return
+                keys = [k for k, _l, _p in AREAS] if bulk else [key]
+                for area_key in keys:
+                    if skip_bg_only \
+                            and area_key in BACKGROUND_ONLY_AREAS:
+                        continue
+                    set_style(area_key, **changes)
+
+            font_button = QPushButton("フォント…", grid_widget)
+            font_button.setEnabled(not bg_only)
+            font_button.clicked.connect(
+                lambda: apply_choice(choose_font, True))
+            grid.addWidget(font_button, row, 1)
+            color_button = QPushButton("文字色…", grid_widget)
+            color_button.setEnabled(not bg_only)
+            color_button.clicked.connect(lambda: apply_choice(
+                lambda k: choose_color(k, "font_color",
+                                       "文字色を選択"), True))
+            grid.addWidget(color_button, row, 2)
+            bg_button = QPushButton("背景色…", grid_widget)
+            bg_button.clicked.connect(lambda: apply_choice(
+                lambda k: choose_color(k, "background",
+                                       "背景色を選択"), False))
+            grid.addWidget(bg_button, row, 3)
+            reset_button = QPushButton("既定に戻す", grid_widget)
+
+            def reset() -> None:
+                keys = [k for k, _l, _p in AREAS] if bulk else [key]
+                for area_key in keys:
+                    self._area_styles.pop(area_key, None)
+                    refresh_preview(area_key)
+
+            reset_button.clicked.connect(reset)
+            grid.addWidget(reset_button, row, 4)
+            grid.addWidget(QLabel(label_text, grid_widget), row, 5)
+
+        row = 1
+        for key, label_text, preview_text in AREAS:
+            add_row(row, key, label_text, preview_text)
+            refresh_preview(key)
+            row += 1
+        add_row(row, "all", "すべて（一括）", "すべて", bulk=True)
+
+        scroll = QScrollArea(page)
+        scroll.setWidget(grid_widget)
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll, 1)
+        outer.addWidget(QLabel(
+            "※スレビューの文字色・フォントはスキン優先です"
+            "（背景色だけ上書きできます）。未指定の領域はテーマと"
+            "既存の文字サイズ設定のままです。OKで即反映されます。",
+            page))
+        return page
+
     def apply_to(self, settings: Settings) -> None:
         settings.restore_session = self.restore_check.isChecked()
         settings.sound_on_update = self.sound_check.isChecked()
@@ -298,3 +457,5 @@ class SettingsDialog(QDialog):
         settings.image_two_page = self.image_two_page_check.isChecked()
         settings.image_right_to_left = self.image_rtl_check.isChecked()
         settings.image_fit = self.image_fit_check.isChecked()
+        from .colors import sanitize_area_styles
+        settings.area_styles = sanitize_area_styles(self._area_styles)
