@@ -1,0 +1,426 @@
+"""画像ビューア（タブ式・見開き対応）。
+
+- 画像を開くたびにタブを追加する（同じURLは既存タブへ）
+- 見開き（二画面）: 現在のタブと次のタブの画像を左右に並べる。
+  右開き（マンガ式: 現在が右・次が左）/ 左開きを切替可能
+- タブバー上のホイール、Ctrl+ホイール、フィット表示中のホイールで
+  タブ移動。原寸表示中の通常ホイールはスクロール
+- 右クリックメニュー: 外部ブラウザ / URLコピー / 画像保存 /
+  画像コピー / 次・前 / 見開き・右開き・フィット切替 / タブを閉じる
+
+取得は VwCache（キャッシュ）＋ run_async の非同期取得。
+コールバックは run_async の仕組みでGUIスレッドに届く。
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QGuiApplication, QPixmap
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QScrollArea,
+    QTabBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .asyncutil import _fail_reason, run_async
+from .net import fetch
+
+
+# --- 純粋ロジック（テスト対象） -------------------------------------
+
+def spread_indices(current: int, count: int, two_page: bool,
+                   right_to_left: bool) -> tuple[int, int | None]:
+    """見開きで左右に置くタブ番号 (左, 右) を返す。
+
+    単画面、または次が無い場合は (current, None)。
+    右開き: 現在が右・次が左。左開き: 現在が左・次が右。
+    """
+    if not two_page or current < 0 or current + 1 >= count:
+        return (current, None)
+    if right_to_left:
+        return (current + 1, current)
+    return (current, current + 1)
+
+
+def wheel_step(angle_delta_y: int) -> int:
+    """ホイール量からタブ移動方向（+1=次 / -1=前 / 0=なし）。"""
+    if angle_delta_y < 0:
+        return 1
+    if angle_delta_y > 0:
+        return -1
+    return 0
+
+
+def next_index(current: int, count: int, step: int,
+               two_page: bool = False) -> int:
+    """次/前タブ番号。見開き時は2枚ずつ進む（端では1枚）。"""
+    if count <= 0:
+        return -1
+    move = step * (2 if two_page else 1)
+    return max(0, min(count - 1, current + move))
+
+
+def tab_title(url: str, limit: int = 24) -> str:
+    """タブ表示名（URL末尾のファイル名）。"""
+    name = url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+    name = name or url
+    return name if len(name) <= limit else name[:limit - 1] + "…"
+
+
+# --- ビューア本体 ----------------------------------------------------
+
+class _ImagePage:
+    """タブ1枚分の画像状態。"""
+
+    def __init__(self, url: str):
+        self.url = url
+        self.pixmap: QPixmap | None = None
+        self.body: bytes | None = None
+        self.status = "読み込み中…"
+        self.cache_path: Path | None = None
+
+
+class ImageViewerWidget(QWidget):
+    """タブ式画像ビューア本体（ダイアログにもドックにも置ける）。"""
+
+    def __init__(self, parent=None, *, cache_dir: Path | None = None,
+                 proxy: str = "", decode=None, open_external=None,
+                 two_page: bool = False, right_to_left: bool = True,
+                 fit: bool = True, on_settings_changed=None):
+        super().__init__(parent)
+        self.cache_dir = cache_dir
+        self.proxy = proxy
+        # decode(url, body) -> QPixmap | None（Susie対応は呼び出し側）
+        self._decode = decode
+        self._open_external = open_external
+        self.two_page = two_page
+        self.right_to_left = right_to_left
+        self.fit = fit
+        self._on_settings_changed = on_settings_changed
+        self.pages: list[_ImagePage] = []
+
+        self.tabs = QTabBar(self)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setExpanding(False)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(lambda _i: self._refresh())
+        self.tabs.installEventFilter(self)
+        self.tabs.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabs.customContextMenuRequested.connect(
+            self._tab_context_menu)
+
+        # 表示エリア（見開き時はラベル2枚を横並び）
+        self._labels = [QLabel(self), QLabel(self)]
+        for label in self._labels:
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        container = QWidget(self)
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        for label in self._labels:
+            row.addWidget(label, 1)
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidget(container)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.viewport().installEventFilter(self)
+        self.scroll.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.scroll.customContextMenuRequested.connect(
+            lambda pos: self._context_menu(
+                self.scroll.viewport().mapToGlobal(pos)))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.tabs)
+        layout.addWidget(self.scroll, 1)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    # --- 開く / 閉じる ------------------------------------------------
+
+    def open_image(self, url: str) -> int:
+        """画像をタブで開く。既に開いていればそのタブへ移動。"""
+        for i, page in enumerate(self.pages):
+            if page.url == url:
+                self.tabs.setCurrentIndex(i)
+                return i
+        page = _ImagePage(url)
+        self.pages.append(page)
+        index = self.tabs.addTab(tab_title(url))
+        self.tabs.setTabToolTip(index, url)
+        self.tabs.setCurrentIndex(index)
+        if self.cache_dir is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256(url.encode()).hexdigest()
+            page.cache_path = self.cache_dir / f"{digest}.vch"
+            if page.cache_path.exists():
+                self._set_body(page, page.cache_path.read_bytes())
+                return index
+        run_async(self, lambda u=url: fetch(u, proxy=self.proxy),
+                  lambda r, p=page: self._on_loaded(p, r))
+        self._refresh()
+        return index
+
+    def close_tab(self, index: int) -> None:
+        if not 0 <= index < len(self.pages):
+            return
+        del self.pages[index]
+        self.tabs.removeTab(index)
+        self._refresh()
+
+    def close_other_tabs(self, keep: int) -> None:
+        for i in range(len(self.pages) - 1, -1, -1):
+            if i != keep:
+                self.close_tab(i)
+
+    def current_page(self) -> _ImagePage | None:
+        index = self.tabs.currentIndex()
+        return self.pages[index] if 0 <= index < len(self.pages) \
+            else None
+
+    def move_tab(self, step: int) -> None:
+        index = next_index(self.tabs.currentIndex(), len(self.pages),
+                           step, two_page=self.two_page)
+        if index >= 0:
+            self.tabs.setCurrentIndex(index)
+
+    # --- 取得 ---------------------------------------------------------
+
+    def _on_loaded(self, page: _ImagePage, result) -> None:
+        if page not in self.pages:
+            return  # 取得中にタブが閉じられた
+        if result.status != 200:
+            page.status = f"取得に失敗（{_fail_reason(result)}）"
+            self._refresh()
+            return
+        if self._set_body(page, result.body) \
+                and page.cache_path is not None:
+            page.cache_path.write_bytes(result.body)
+
+    def _set_body(self, page: _ImagePage, body: bytes) -> bool:
+        pixmap = self._decode(page.url, body) if self._decode else None
+        if pixmap is None:
+            pixmap = QPixmap()
+            if not pixmap.loadFromData(body):
+                pixmap = None
+        if pixmap is None:
+            page.status = "画像として読めませんでした"
+            self._refresh()
+            return False
+        page.pixmap = pixmap
+        page.body = body
+        page.status = ""
+        self._refresh()
+        return True
+
+    # --- 表示 ---------------------------------------------------------
+
+    def _refresh(self) -> None:
+        current = self.tabs.currentIndex()
+        left, right = spread_indices(current, len(self.pages),
+                                     self.two_page, self.right_to_left)
+        shown = [left, right]
+        viewport = self.scroll.viewport().size()
+        for slot, label in enumerate(self._labels):
+            index = shown[slot] if slot < len(shown) else None
+            if index is None or not 0 <= index < len(self.pages):
+                label.clear()
+                if slot == 0 and not self.pages:
+                    label.setText("画像をクリックするとここに表示")
+                label.setVisible(slot == 0)
+                continue
+            label.setVisible(True)
+            page = self.pages[index]
+            if page.pixmap is None:
+                label.setText(page.status)
+                continue
+            if self.fit:
+                width = viewport.width() // (2 if right is not None else 1)
+                scaled = page.pixmap.scaled(
+                    max(width - 4, 1), max(viewport.height() - 4, 1),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation)
+                label.setPixmap(scaled)
+            else:
+                label.setPixmap(page.pixmap)
+            label.resize(label.pixmap().size())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.fit:
+            self._refresh()
+
+    # --- 設定切替 -----------------------------------------------------
+
+    def _settings_changed(self) -> None:
+        if self._on_settings_changed is not None:
+            self._on_settings_changed(self.two_page, self.right_to_left,
+                                      self.fit)
+        self._refresh()
+
+    def set_two_page(self, on: bool) -> None:
+        self.two_page = on
+        self._settings_changed()
+
+    def set_right_to_left(self, on: bool) -> None:
+        self.right_to_left = on
+        self._settings_changed()
+
+    def set_fit(self, on: bool) -> None:
+        self.fit = on
+        self._settings_changed()
+
+    # --- ホイール / キー ----------------------------------------------
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Wheel:
+            on_tab_bar = obj is self.tabs
+            ctrl = bool(event.modifiers()
+                        & Qt.KeyboardModifier.ControlModifier)
+            # タブバー上 / Ctrl+ホイール / フィット中（スクロール不要）
+            # はタブ移動。原寸表示中の通常ホイールはスクロールに任せる
+            if on_tab_bar or ctrl or self.fit:
+                step = wheel_step(event.angleDelta().y())
+                if step:
+                    self.move_tab(step)
+                    return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        forward = Qt.Key.Key_Left if self.right_to_left \
+            else Qt.Key.Key_Right
+        backward = Qt.Key.Key_Right if self.right_to_left \
+            else Qt.Key.Key_Left
+        if key == forward or key == Qt.Key.Key_PageDown:
+            self.move_tab(1)
+        elif key == backward or key == Qt.Key.Key_PageUp:
+            self.move_tab(-1)
+        elif key == Qt.Key.Key_W and event.modifiers() \
+                & Qt.KeyboardModifier.ControlModifier:
+            self.close_tab(self.tabs.currentIndex())
+        else:
+            super().keyPressEvent(event)
+
+    # --- コンテクストメニュー ------------------------------------------
+
+    def _tab_context_menu(self, pos) -> None:
+        index = self.tabs.tabAt(pos)
+        if index >= 0:
+            self.tabs.setCurrentIndex(index)
+        self._context_menu(self.tabs.mapToGlobal(pos))
+
+    def _context_menu(self, global_pos) -> None:
+        page = self.current_page()
+        menu = QMenu(self)
+        if page is not None:
+            menu.addAction("外部ブラウザで開く",
+                           lambda: self._external(page.url))
+            menu.addAction("URLをコピー",
+                           lambda: QGuiApplication.clipboard()
+                           .setText(page.url))
+            menu.addAction("画像をコピー", self._copy_image)
+            menu.addAction("画像を保存…", self._save_image)
+            menu.addSeparator()
+        menu.addAction("次の画像", lambda: self.move_tab(1))
+        menu.addAction("前の画像", lambda: self.move_tab(-1))
+        menu.addSeparator()
+        two = menu.addAction("見開き（二画面）")
+        two.setCheckable(True)
+        two.setChecked(self.two_page)
+        two.triggered.connect(self.set_two_page)
+        rtl = menu.addAction("右開き（マンガ式）")
+        rtl.setCheckable(True)
+        rtl.setChecked(self.right_to_left)
+        rtl.setEnabled(self.two_page)
+        rtl.triggered.connect(self.set_right_to_left)
+        fit = menu.addAction("画面にフィット")
+        fit.setCheckable(True)
+        fit.setChecked(self.fit)
+        fit.triggered.connect(self.set_fit)
+        menu.addSeparator()
+        menu.addAction("このタブを閉じる",
+                       lambda: self.close_tab(self.tabs.currentIndex()))
+        menu.addAction("他のタブを全て閉じる",
+                       lambda: self.close_other_tabs(
+                           self.tabs.currentIndex()))
+        menu.exec(global_pos)
+
+    def _external(self, url: str) -> None:
+        if self._open_external is not None:
+            self._open_external(url)
+
+    def _copy_image(self) -> None:
+        page = self.current_page()
+        if page is not None and page.pixmap is not None:
+            QGuiApplication.clipboard().setPixmap(page.pixmap)
+
+    def _save_image(self) -> None:
+        page = self.current_page()
+        if page is None or page.pixmap is None:
+            return
+        name = tab_title(page.url, limit=128)
+        if "." not in name:
+            name += ".png"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "画像を保存", name,
+            "画像 (*.png *.jpg *.jpeg *.gif *.webp *.bmp)")
+        if not path:
+            return
+        if page.body is not None and \
+                path.lower().endswith(
+                    (".jpg", ".jpeg", ".gif", ".webp", ".png")):
+            Path(path).write_bytes(page.body)  # 元データをそのまま保存
+        else:
+            page.pixmap.save(path)
+
+
+class ImageViewerDialog(QDialog):
+    """画像ビューア窓（従来互換: url を渡すと1枚目を開く）。"""
+
+    def __init__(self, parent, url: str | None = None,
+                 cache_dir: Path | None = None, proxy: str = "",
+                 decode=None, open_external=None,
+                 two_page: bool = False, right_to_left: bool = True,
+                 fit: bool = True, on_settings_changed=None,
+                 viewer: ImageViewerWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("画像ビューア")
+        self.resize(900, 700)
+        # decode は旧来 (body) 形式も受ける
+        def decode_fn(url_, body, _d=decode):
+            if _d is None:
+                return None
+            import inspect
+            if len(inspect.signature(_d).parameters) >= 2:
+                return _d(url_, body)
+            return _d(body)
+        self.viewer = viewer or ImageViewerWidget(
+            self, cache_dir=cache_dir, proxy=proxy, decode=decode_fn,
+            open_external=open_external, two_page=two_page,
+            right_to_left=right_to_left, fit=fit,
+            on_settings_changed=on_settings_changed)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.viewer)
+        if url:
+            self.open_image(url)
+
+    def open_image(self, url: str) -> None:
+        self.viewer.open_image(url)
+        page = self.viewer.current_page()
+        if page is not None:
+            self.setWindowTitle(page.url)
+        self.show()
+        self.raise_()
+        self.activateWindow()
