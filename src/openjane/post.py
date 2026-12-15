@@ -42,9 +42,13 @@ class PostResult:
 
 
 def _enc(text: str) -> str:
-    """Shift_JIS バイト列として URL エンコードする。"""
-    return urllib.parse.quote_from_bytes(text.encode("cp932", errors="replace"),
-                                         safe="")
+    """Shift_JIS バイト列として URL エンコードする。
+
+    絵文字など Shift_JIS にない文字は数値文字参照（&#127994; 等）に
+    変換して送る（5ch 側で絵文字として表示される）。
+    """
+    return urllib.parse.quote_from_bytes(
+        text.encode("cp932", errors="xmlcharrefreplace"), safe="")
 
 
 def build_params(board: str, *, name: str, mail: str, message: str,
