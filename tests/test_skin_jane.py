@@ -172,7 +172,10 @@ def test_settings_reload_skin_wiring():
     # 設定保存で再起動なしにスキンを再読み込みする
     assert "skin_message = self.reload_skin()" in app
     assert "def reload_skin" in app
-    assert "find_skin_dir(configured)" in app
+    # スキンフォルダ＋スキン名の解決は起動時と共通の純粋関数
+    assert app.count("resolve_skin_dir(") >= 2
+    assert "self.settings.skin_name" in app
+    assert "configured_name" in app
     # 反映できない理由をステータスバーに出す
     assert "スキンを反映できません" in app
     dialog = (ROOT / "src" / "openjane"
