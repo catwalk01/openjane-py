@@ -1,8 +1,8 @@
 """3ペインGUI — 板ツリー | スレッド一覧 | スレッド表示。
 
 旧 OpenJane の Main.pas（3ペイン）に対応する現代版。
-スレッド表示は QWebEngineView でスキンHTMLを描画するので、
-絵文字はカラーフォントでそのまま表示される。
+スレッド表示は QTextBrowser でスキンHTMLを描画する。
+メニュー/板/窓/表示/右クリックは各ミックスインに分割。
 
 起動: python -m openjane.app [--log-dir DIR] [--skin DIR]
 """
@@ -15,44 +15,60 @@ import re as _re
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import (QObject, Qt, QThread, QTimer, QUrl, Signal,
-                            Slot)
-from PySide6.QtGui import QAction, QCursor, QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QDockWidget, QFormLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow,
-                               QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QScrollArea, QTextBrowser,
-                               QSpinBox, QSplitter, QTabWidget, QTableWidget,
-                               QTableWidgetItem, QToolBar, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QCursor, QDesktopServices, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDockWidget,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolBar,
+    QTreeWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
-from .aa import load_aa_list
 from .asyncutil import _fail_reason, run_async
 from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .brd import BrdStore
+from .boardops import BoardOpsMixin
 from .contextmenus import ContextMenuMixin
+from .menus import MenuMixin
 from .viewops import ViewOpsMixin
+from .windowops import WindowOpsMixin
 from .commands import CommandSet
 from .config import Settings
-from .dat import (decode, parse_bbsmenu, parse_dat, parse_relocation,
-                  parse_setting_txt, parse_subject)
+from .dat import parse_dat
 from .external import ExternalBoards
-from .favorites import Favorite, Favorites
-from .keyconf import KeyConf, load_gestures
-from .dialogs import (DetachedThreadWindow,
-                      ExternalBoardDialog, GestureDialog,
-                      ImageViewerDialog,
-                      NGDialog, NGManagerDialog, SearchDialog,
-                      SettingsDialog, ThreadView, WriteDialog,
-                      set_window_on_top)
-from .loglayout import BoardLog, board_folder, migrate_legacy_log_dir
+from .favorites import Favorites
+from .dialogs import (
+    GestureDialog,
+    ImageViewerDialog,
+    NGDialog,
+    NGManagerDialog,
+    SearchDialog,
+    SettingsDialog,
+    ThreadView,
+    WriteDialog,
+)
+from .loglayout import migrate_legacy_log_dir
 from .model import Board, Thread
 from .net import fetch, merge_diff
 from .ng import NGFilter
-from .post import Poster, PostResult, PostStatus
+from .post import Poster
 from .readstate import ReadState
 from .render import body_to_html, image_urls
 from .replace import Replacer
@@ -62,76 +78,8 @@ from .session import RecentList, Session, TextList, append_kakikomi
 from .skin import Skin, colorize_date, count_ids
 from .susie import SusieLoader
 
-BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
 # レス表示欄の固定キー＋マウスジェスチャ（mouse.dat）
-RES_VIEW_JS = r"""
-(function() {
-  if (window.__ojInstalled) return;
-  window.__ojInstalled = true;
-  function resList() {
-    return Array.from(document.querySelectorAll('.res[id^="res"]'));
-  }
-  window.__ojScrollRes = function(step) {
-    const list = resList();
-    if (!list.length) return;
-    const y = window.scrollY + 4;
-    let idx = 0;
-    list.forEach((el, i) => { if (el.offsetTop <= y) idx = i; });
-    const next = list[Math.min(list.length - 1, Math.max(0, idx + step))];
-    next.scrollIntoView({block: 'start'});
-  };
-  let numBuf = '', numTimer = null;
-  document.addEventListener('keydown', function(e) {
-    if (/^[0-9]$/.test(e.key)) {
-      numBuf += e.key;
-      clearTimeout(numTimer);
-      numTimer = setTimeout(function() {
-        const n = parseInt(numBuf, 10);
-        numBuf = '';
-        if (n > 0) {
-          if (e.ctrlKey) location.href = 'ojkey:popup:' + n;
-          else location.href = 'ojkey:jump:' + n;
-        }
-      }, 600);
-      return;
-    }
-    if (e.key === 'Backspace') {
-      e.preventDefault();
-      location.href = e.shiftKey ? 'ojkey:back' : 'ojkey:forward';
-    } else if (e.key === 'Home') {
-      window.scrollTo(0, 0);
-    } else if (e.key === 'End') {
-      window.scrollTo(0, document.body.scrollHeight);
-    }
-  });
-  // 右ボタンドラッグのジェスチャ
-  let points = null;
-  document.addEventListener('contextmenu', function(e) {
-    if (points && points.length > 2) e.preventDefault();
-  });
-  document.addEventListener('mousedown', function(e) {
-    if (e.button === 2) points = [[e.clientX, e.clientY]];
-  });
-  document.addEventListener('mousemove', function(e) {
-    if (points) points.push([e.clientX, e.clientY]);
-  });
-  document.addEventListener('mouseup', function(e) {
-    if (e.button !== 2 || !points) return;
-    const pts = points; points = null;
-    let seq = [], ax = pts[0][0], ay = pts[0][1];
-    for (const [x, y] of pts.slice(1)) {
-      const dx = x - ax, dy = y - ay;
-      if (Math.abs(dx) < 24 && Math.abs(dy) < 24) continue;
-      const dir = Math.abs(dx) >= Math.abs(dy)
-        ? (dx > 0 ? '→' : '←') : (dy > 0 ? '↓' : '↑');
-      if (seq[seq.length - 1] !== dir) seq.push(dir);
-      ax = x; ay = y;
-    }
-    if (seq.length) location.href = 'ojgesture:' + encodeURIComponent(seq.join(''));
-  });
-})();
-"""
 
 
 def _resource_root() -> Path:
@@ -193,7 +141,8 @@ def install_crash_log(log_dir: Path) -> None:
         pass
 
 
-class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
+class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
+                 ViewOpsMixin, ContextMenuMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
         self.setWindowTitle("OpenJane-Py")
@@ -510,89 +459,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         self._restore_session()
         self._open_startup_favorites()
 
-    # --- アクション・メニュー・ツールバー ---
-    def _build_actions(self) -> None:
-        """keyconf.ini の割り当てで全アクションを作る。"""
-        self.keyconf = KeyConf.load(self.log_dir / "keyconf.ini")
-        self.gestures = load_gestures(self.log_dir / "mouse.dat")
-        handlers = {
-            "close_tab": lambda: self.close_tab(
-                self.active_group.currentIndex(), self.active_group),
-            "check_new": self.reload_thread,
-            "jump_url": self.jump_url_dialog,
-            "next_pane": lambda: self.cycle_pane(1),
-            "prev_pane": lambda: self.cycle_pane(-1),
-            "back": self.jump_back,
-            "forward": self.jump_forward,
-            "favorites_board": self.open_favorites_board,
-            "log_list": self.open_log_list,
-            "open_one_new": self.open_one_new,
-            "next_res": lambda: self.scroll_res(1),
-            "prev_res": lambda: self.scroll_res(-1),
-            "toggle_viewer": self.toggle_viewer,
-            "search_focus": self.toggle_search_bar,
-            "next_tab": lambda: self.cycle_tab(1),
-            "prev_tab": lambda: self.cycle_tab(-1),
-            "cascade": lambda: self.arrange_windows("cascade"),
-            "tile_h": lambda: self.arrange_windows("tile_h"),
-            "tile_v": lambda: self.arrange_windows("tile_v"),
-            "restore_windows": lambda: self.arrange_windows("restore"),
-            "maximize_windows": lambda: self.arrange_windows("maximize"),
-            "detach_tab": self.detach_tab,
-            "split_h": lambda: self.split_view(Qt.Orientation.Horizontal),
-            "split_v": lambda: self.split_view(Qt.Orientation.Vertical),
-            "unsplit": self.unsplit_view,
-            "move_tab_other": self.move_tab_other,
-            "detach_board_pane": lambda: self.board_dock.setFloating(
-                not self.board_dock.isFloating()),
-            "detach_list_pane": lambda: self.list_dock.setFloating(
-                not self.list_dock.isFloating()),
-            "reattach_all": self.reattach_all,
-            "toggle_menubar": lambda: self.menubar_toolbar.setVisible(
-                not self.menubar_toolbar.isVisible()),
-            "toggle_toolbar": lambda: self.main_toolbar.setVisible(
-                not self.main_toolbar.isVisible()),
-            "toggle_address": lambda: self.address_toolbar.setVisible(
-                not self.address_toolbar.isVisible()),
-            "search_dialog": self.open_search_dialog,
-            "find_next": lambda: self.find_in_thread(True),
-            "find_prev": lambda: self.find_in_thread(False),
-            "reload": self.reload_thread,
-            "write": lambda: self.open_write_dialog(False),
-            "new_thread": lambda: self.open_write_dialog(True),
-            "favorite": self.add_favorite,
-            "ng_add": self.add_ng,
-            "ng_manage": self.manage_ng,
-            "external": self.add_external_board,
-            "board_info": self.show_board_info,
-            "board_reload": self.reload_bbsmenu,
-            "list_reload": self.reload_thread_list,
-            "settings": self.open_settings,
-            "keyconf_update": self.update_keyconf,
-            "about": self.show_about,
-            "quit": self.close,
-            "aa_list": lambda: None,  # 書き込み画面内で処理
-        }
-        self.actions: dict[str, QAction] = {}
-        for name, handler in handlers.items():
-            action = QAction(self.keyconf.captions[name], self)
-            action.triggered.connect(handler)
-            key = self.keyconf.keys.get(name, "")
-            if key:
-                action.setShortcut(key)
-            self.actions[name] = action
-            self.addAction(action)  # ウィンドウ全体で効かせる
-
-    def update_keyconf(self) -> None:
-        """ツール→keyconf.ini更新: 現在の割り当てを書き出す。"""
-        self.keyconf.save(self.log_dir / "keyconf.ini")
-        self.statusBar().showMessage(
-            "keyconf.ini を書き出しました（編集後は再起動で反映）")
-
-    def run_action(self, name: str) -> None:
-        action = self.actions.get(name)
-        if action is not None:
-            action.trigger()
 
     # --- ショートカット系ハンドラ ---
     def cycle_pane(self, step: int) -> None:
@@ -704,457 +570,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                 return
         self.statusBar().showMessage("新着のあるスレッドはありません")
 
-    def toggle_viewer(self) -> None:
-        self.viewer_dock.setVisible(not self.viewer_dock.isVisible())
-
-    # --- 分割ビュー・ウィンドウ分離（マルチモニタ対応） ---
-    def _activate_group(self, group: QTabWidget) -> None:
-        self.active_group = group
-        self.on_thread_tab_changed(group.currentIndex())
-
-    def _group_of(self, view) -> QTabWidget | None:
-        for group in (self.thread_tabs, self.thread_tabs_b):
-            if group is not None and group.indexOf(view) >= 0:
-                return group
-        return None
-
-    def split_view(self, orientation) -> None:
-        """スレッド表示を左右／上下に分割し、現在のタブを反対側へ。"""
-        if self.thread_tabs_b is not None:
-            self.thread_splitter.setOrientation(orientation)
-            return
-        group_b = QTabWidget(self)
-        group_b.setTabsClosable(True)
-        group_b.setDocumentMode(True)
-        group_b.tabCloseRequested.connect(
-            lambda i: self.close_tab(i, group_b))
-        group_b.currentChanged.connect(
-            lambda _i: self._activate_group(group_b))
-        # 2つ目のグループでもタブ右クリック（ロック等）を使えるように
-        group_b.tabBar().setContextMenuPolicy(
-            Qt.ContextMenuPolicy.CustomContextMenu)
-        group_b.tabBar().customContextMenuRequested.connect(
-            lambda pos: self._thread_tab_menu(group_b, pos))
-        self.thread_tabs_b = group_b
-        # 多段タブ用バーをグループの上に置く（1つ目のグループと同じ形）
-        from .tabbar import MultiRowTabBar
-        self.thread_multi_bar_b = MultiRowTabBar(group_b, self)
-        container = QWidget(self)
-        container_layout = QVBoxLayout(container)
-        container_layout.setContentsMargins(0, 0, 0, 0)
-        container_layout.setSpacing(0)
-        container_layout.addWidget(self.thread_multi_bar_b)
-        container_layout.addWidget(group_b, 1)
-        self.apply_font_sizes()
-        self.thread_splitter.setOrientation(orientation)
-        self.thread_splitter.addWidget(container)
-        self.apply_multi_row_tabs()
-        self.apply_tab_size()
-        self.move_tab_other()
-        sizes = self.thread_splitter.sizes()
-        total = sum(sizes) or 800
-        self.thread_splitter.setSizes([total // 2, total // 2])
-
-    def unsplit_view(self) -> None:
-        if self.thread_tabs_b is None:
-            return
-        group_b = self.thread_tabs_b
-        while group_b.count():
-            view = group_b.widget(0)
-            title = group_b.tabText(0)
-            group_b.removeTab(0)
-            idx = self.thread_tabs.addTab(view, title)
-            self.thread_tabs.setTabToolTip(idx, title)
-        container = self.thread_splitter.widget(1)
-        container.setParent(None)
-        container.deleteLater()
-        self.thread_tabs_b = None
-        self.thread_multi_bar_b = None
-        self.active_group = self.thread_tabs
-
-    def move_tab_other(self) -> None:
-        if self.thread_tabs_b is None:
-            self.split_view(Qt.Orientation.Horizontal)
-            return
-        src_group = self.active_group
-        dst_group = self.thread_tabs_b \
-            if src_group is self.thread_tabs else self.thread_tabs
-        index = src_group.currentIndex()
-        if index < 0:
-            return
-        view = src_group.widget(index)
-        title = src_group.tabText(index)
-        src_group.removeTab(index)
-        idx = dst_group.addTab(view, title)
-        dst_group.setTabToolTip(idx, title)
-        dst_group.setCurrentWidget(view)
-        self.active_group = dst_group
-
-    def reattach_all(self) -> None:
-        """分離したドックとスレッドウィンドウをすべて戻す。"""
-        for dock in (self.board_dock, self.list_dock, self.viewer_dock):
-            dock.setFloating(False)
-            dock.show()
-        for window in list(self.detached_windows):
-            window.close()  # closeEvent でタブに戻る
-
-    def detach_tab(self) -> None:
-        """現在のタブを別ウィンドウで開く（閉じるとタブに戻る）。"""
-        group = self.active_group
-        index = group.currentIndex()
-        if index < 0:
-            return
-        view = group.widget(index)
-        title = group.tabText(index)
-        group.removeTab(index)
-        window = DetachedThreadWindow(self, view, title)
-        window.show()
-        self.detached_windows.append(window)
-
-    def reattach_view(self, view, title: str) -> None:
-        idx = self.active_group.addTab(view, title)
-        self.active_group.setTabToolTip(idx, title)
-        self.active_group.setCurrentWidget(view)
-
-    def arrange_windows(self, mode: str) -> None:
-        """別ウィンドウのスレッドを重ねて/並べて/最大化表示。"""
-        windows = [w for w in self.detached_windows if w.isVisible()]
-        if not windows:
-            self.statusBar().showMessage(
-                "別ウィンドウのスレッドがありません"
-                "（タブを別ウィンドウで開いてください）")
-            return
-        screen = QApplication.primaryScreen().availableGeometry()
-        if mode == "cascade":
-            for i, w in enumerate(windows):
-                w.showNormal()
-                w.setGeometry(screen.x() + i * 32, screen.y() + i * 32,
-                              900, 700)
-        elif mode in ("tile_h", "tile_v"):
-            n = len(windows)
-            for i, w in enumerate(windows):
-                w.showNormal()
-                if mode == "tile_h":
-                    width = screen.width() // n
-                    w.setGeometry(screen.x() + i * width, screen.y(),
-                                  width, screen.height())
-                else:
-                    height = screen.height() // n
-                    w.setGeometry(screen.x(), screen.y() + i * height,
-                                  screen.width(), height)
-        elif mode == "maximize":
-            for w in windows:
-                w.showMaximized()
-        elif mode == "restore":
-            for w in windows:
-                w.showNormal()
-
-    def _build_menus(self) -> None:
-        """JaneXeno式メニュー: 板覧/スレ覧/スレ/お気に入り/検索/更新/
-        表示/ツール/窓/ヘルプ"""
-        from PySide6.QtWidgets import QMenuBar
-        self.menu_bar = QMenuBar(self)
-        menu_bar = self.menu_bar
-        a = self.actions
-
-        board_menu = menu_bar.addMenu("板覧(&B)")
-        board_menu.addAction(a["board_reload"])
-        board_menu.addAction(a["external"])
-        board_menu.addAction(a["board_info"])
-        board_menu.addSeparator()
-        board_menu.addAction(a["quit"])
-
-        list_menu = menu_bar.addMenu("スレ覧(&L)")
-        list_menu.addAction(a["new_thread"])
-        list_menu.addAction(a["favorites_board"])
-        list_menu.addAction(a["log_list"])
-        list_menu.addAction(a["open_one_new"])
-
-        thread_menu = menu_bar.addMenu("スレ(&T)")
-        thread_menu.addAction(a["write"])
-        thread_menu.addAction(a["check_new"])
-        thread_menu.addAction(a["close_tab"])
-        thread_menu.addAction(a["detach_tab"])
-        thread_menu.addSeparator()
-        thread_menu.addAction(a["next_res"])
-        thread_menu.addAction(a["prev_res"])
-        thread_menu.addAction(a["back"])
-        thread_menu.addAction(a["forward"])
-
-        fav_menu = menu_bar.addMenu("お気に入り(&F)")
-        fav_menu.addAction(a["favorite"])
-        fav_menu.addAction(a["favorites_board"])
-
-        search_menu = menu_bar.addMenu("検索(&S)")
-        search_menu.addAction(a["search_dialog"])
-        search_menu.addAction(a["search_focus"])
-        search_menu.addAction(a["jump_url"])
-
-        update_menu = menu_bar.addMenu("更新(&U)")
-        update_menu.addAction(a["check_new"])
-        update_menu.addAction("更新だけチェック", self.check_new_only)
-        self.auto_reload_action = update_menu.addAction(
-            "オートリロード", self.toggle_auto_reload)
-        self.auto_reload_action.setCheckable(True)
-        self.auto_reload_action.setChecked(self.settings.auto_reload)
-        interval_menu = update_menu.addMenu("オートリロード間隔")
-        for seconds in (10, 15, 30, 60, 120):
-            interval_menu.addAction(
-                f"{seconds}秒",
-                lambda s=seconds: self.set_auto_reload_interval(s))
-        update_menu.addAction(a["board_reload"])
-
-        view_menu = menu_bar.addMenu("表示(&V)")
-        self.view_menu = view_menu
-        view_menu.addAction(a["toggle_viewer"])
-        view_menu.addAction(a["next_pane"])
-        view_menu.addAction(a["prev_pane"])
-        view_menu.addSeparator()
-        for name in ("split_h", "split_v", "unsplit", "move_tab_other",
-                     "detach_board_pane", "detach_list_pane",
-                     "reattach_all"):
-            view_menu.addAction(a[name])
-        view_menu.addSeparator()
-        for name in ("toggle_menubar", "toggle_toolbar",
-                     "toggle_address"):
-            view_menu.addAction(a[name])
-        res_mode_menu = view_menu.addMenu("レス表示")
-        self.res_mode_actions = {}
-        for mode, label in (("normal", "通常表示"),
-                            ("outline", "アウトライン表示"),
-                            ("tree", "ツリー表示")):
-            act = QAction(label, self)
-            act.setCheckable(True)
-            act.setChecked(self.settings.res_view_mode == mode)
-            act.triggered.connect(
-                lambda _c=False, m=mode: self.set_res_view_mode(m))
-            res_mode_menu.addAction(act)
-            self.res_mode_actions[mode] = act
-        self.multi_row_board_action = QAction("多段タブ（スレ一覧）", self)
-        self.multi_row_board_action.setCheckable(True)
-        self.multi_row_board_action.setChecked(
-            self.settings.multi_row_board_tabs)
-        self.multi_row_board_action.triggered.connect(
-            lambda on: self.set_multi_row_tabs(on, "board"))
-        view_menu.addAction(self.multi_row_board_action)
-        self.multi_row_thread_action = QAction("多段タブ（スレ欄）", self)
-        self.multi_row_thread_action.setCheckable(True)
-        self.multi_row_thread_action.setChecked(
-            self.settings.multi_row_thread_tabs)
-        self.multi_row_thread_action.triggered.connect(
-            lambda on: self.set_multi_row_tabs(on, "thread"))
-        view_menu.addAction(self.multi_row_thread_action)
-        # タブサイズもスレ一覧／スレ欄で別設定（右クリックと同じ）。
-        # 以前は表示メニューからだとスレ欄側しか変えられなかった
-        tab_size_menu = view_menu.addMenu("タブサイズの設定")
-        tab_size_menu.addAction(
-            "スレ一覧タブ…", lambda: self.set_tab_size("board"))
-        tab_size_menu.addAction(
-            "スレ欄タブ…", lambda: self.set_tab_size("thread"))
-        self.popular_action = QAction("人気レスのみ抽出", self)
-        self.popular_action.setCheckable(True)
-        self.popular_action.triggered.connect(self.toggle_popular)
-        view_menu.addAction(self.popular_action)
-        view_menu.addAction("人気レス閾値の設定…",
-                            self.set_popular_threshold)
-        view_menu.addAction("ID色分けの設定…", self.set_id_colors)
-        view_menu.addAction(self.list_search_bar.toggleViewAction())
-        find_act = QAction("スレ内検索バー (Ctrl+F)", self)
-        find_act.triggered.connect(self.toggle_find_bar)
-        view_menu.addAction(find_act)
-        view_menu.addSeparator()
-        light_act = QAction("ライトテーマ", self)
-        light_act.triggered.connect(lambda: self.apply_theme("light"))
-        dark_act = QAction("ダークテーマ", self)
-        dark_act.triggered.connect(lambda: self.apply_theme("dark"))
-        view_menu.addAction(light_act)
-        view_menu.addAction(dark_act)
-
-        tool_menu = menu_bar.addMenu("ツール(&O)")
-        tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
-        for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
-            tool_menu.addAction(a[name])
-        if self.commands.commands:
-            cmd_menu = tool_menu.addMenu("外部コマンド")
-            for cmd in self.commands.commands:
-                action = QAction(cmd.name, self)
-                action.triggered.connect(
-                    lambda _=False, c=cmd: self._run_command(c))
-                cmd_menu.addAction(action)
-
-        window_menu = menu_bar.addMenu("窓(&W)")
-        self.always_on_top_action = QAction("最前面に固定", self)
-        self.always_on_top_action.setCheckable(True)
-        self.always_on_top_action.triggered.connect(
-            lambda checked: self.set_always_on_top(self, checked))
-        window_menu.addAction(self.always_on_top_action)
-        window_menu.addSeparator()
-        for name in ("next_tab", "prev_tab", "cascade", "tile_h",
-                     "tile_v", "restore_windows", "maximize_windows"):
-            window_menu.addAction(a[name])
-
-        self.history_menu = menu_bar.addMenu("履歴")
-        self._refresh_history_menu()
-
-        help_menu = menu_bar.addMenu("ヘルプ(&H)")
-        help_menu.addAction(a["about"])
-
-    def apply_font_sizes(self) -> None:
-        from PySide6.QtGui import QFont
-        s = self.settings
-        def set_font(widget, size):
-            font = QFont(widget.font())
-            font.setPixelSize(size)
-            widget.setFont(font)
-        set_font(self.board_tree, s.font_size_board)
-        set_font(self.fav_tree, s.font_size_board)
-        set_font(self.thread_table, s.font_size_list)
-        set_font(self.thread_table.horizontalHeader(), s.font_size_list)
-        # QTabWidget への setFont はタブバーへ伝わらないことがあるため
-        # タブバー自体にも設定する
-        set_font(self.board_tabs, s.font_size_board_tab)
-        set_font(self.board_tabs.tabBar(), s.font_size_board_tab)
-        # 板タブはタブバーだけの高さに固定しているので、
-        # 文字を大きくしたら高さも追随させる（見切れ防止）。
-        # ただしタブ高さを明示している場合はそちらを正とする
-        # （設定画面で文字サイズを変えると高さ指定が上書きされていた）
-        if s.board_tab_height:
-            self.board_tabs.setMaximumHeight(s.board_tab_height + 8)
-        else:
-            self.board_tabs.setMaximumHeight(
-                max(40, s.font_size_board_tab + 20))
-        # 多段タブのボタンにも各タブの文字サイズを効かせる
-        for bar, size in (
-                (getattr(self, "board_multi_bar", None),
-                 s.font_size_board_tab),
-                (getattr(self, "thread_multi_bar", None),
-                 s.font_size_thread_tab),
-                (getattr(self, "thread_multi_bar_b", None),
-                 s.font_size_thread_tab)):
-            if bar is not None:
-                set_font(bar, size)
-                bar.refresh()
-        if getattr(self, "left_tabs", None) is not None:
-            set_font(self.left_tabs, s.font_size_board_tab)
-            set_font(self.left_tabs.tabBar(), s.font_size_board_tab)
-        set_font(self.thread_tabs, s.font_size_thread_tab)
-        set_font(self.thread_tabs.tabBar(), s.font_size_thread_tab)
-        if self.thread_tabs_b is not None:
-            set_font(self.thread_tabs_b, s.font_size_thread_tab)
-            set_font(self.thread_tabs_b.tabBar(),
-                     s.font_size_thread_tab)
-
-    def change_thread_font(self, delta: int) -> None:
-        self.settings.font_size = max(
-            8, min(40, self.settings.font_size + delta))
-        self.settings.save(self.log_dir / "config.json")
-        self.statusBar().showMessage(
-            f"スレ欄フォントサイズ: {self.settings.font_size}px")
-        thread = self.current_thread
-        if thread is not None:
-            self.render_thread_tab(thread)
-
-    def apply_theme(self, theme: str) -> None:
-        from .theme import THEMES
-        self.settings.theme = theme if theme in THEMES else "light"
-        QApplication.instance().setStyleSheet(THEMES[self.settings.theme])
-        # 既定サイズは QSS の * ではなくアプリフォントで与える。
-        # QSS で font-size を指定すると各ウィジェットの setFont
-        # （文字サイズ設定）が上書きされて効かなくなるため
-        from PySide6.QtGui import QFont
-        app_font = QFont(QApplication.instance().font())
-        app_font.setPixelSize(13)
-        QApplication.instance().setFont(app_font)
-
-    def _refresh_history_menu(self) -> None:
-        self.history_menu.clear()
-        for label, recent in (("最近閉じたスレ", self.recent_closed),
-                              ("最近読んだスレ", self.recent_read),
-                              ("最近書いたスレ", self.recent_wrote)):
-            sub = self.history_menu.addMenu(label)
-            if not recent.entries:
-                sub.addAction("（なし）").setEnabled(False)
-            for entry in recent.entries[:20]:
-                action = QAction(entry.title or entry.dat_name, self)
-                action.triggered.connect(
-                    lambda _=False, e=entry: self.load_thread(Thread(
-                        board_url=e.board_url, dat_name=e.dat_name,
-                        title=e.title)))
-                sub.addAction(action)
-
-    def _run_command(self, cmd) -> None:
-        thread = self.current_thread
-        url = thread.thread_url if thread else (
-            self.current_board.url if self.current_board else "")
-        title = thread.title if thread else ""
-        cmd.run(url=url, title=title)
-
-    def _build_toolbar(self) -> None:
-        toolbar = QToolBar("ツールバー", self)
-        toolbar.setObjectName("main_toolbar")
-        toolbar.setMovable(True)
-        toolbar.setFloatable(True)
-        self.main_toolbar = toolbar
-        self.addToolBar(toolbar)
-        # mtoolbar.txt（1行1アクション名）でツールバー構成を変更できる
-        names = ["check_new", "write", "new_thread", "favorite",
-                 "ng_add", "external", "board_info", "settings"]
-        mtoolbar = self.log_dir / "mtoolbar.txt"
-        if mtoolbar.exists():
-            listed = [line.strip() for line in
-                      mtoolbar.read_text(encoding="utf-8",
-                                         errors="replace").splitlines()
-                      if line.strip() in self.actions]
-            if listed:
-                names = listed
-        for name in names:
-            toolbar.addAction(self.actions[name])
-        toolbar.addSeparator()
-        self.search_edit = QComboBox(self)
-        self.search_edit.setEditable(True)
-        self.search_edit.addItems(self.search_history.items)
-        self.search_edit.setCurrentText("")
-        self.search_edit.lineEdit().setPlaceholderText("過去ログ検索（Enter）")
-        self.search_edit.lineEdit().returnPressed.connect(self.do_search)
-        toolbar.addWidget(self.search_edit)
-        # アドレスバー（ツールバーの下段、移動・分離・非表示可能）
-        address_bar = QToolBar("アドレスバー", self)
-        address_bar.setObjectName("address_toolbar")
-        address_bar.setMovable(True)
-        address_bar.setFloatable(True)
-        self.address_toolbar = address_bar
-        self.addToolBarBreak()
-        self.addToolBar(address_bar)
-        self.url_edit = QLineEdit(self)
-        self.url_edit.setPlaceholderText(
-            "アドレス（例: https://hayabusa9.5ch.io/news4vip/）")
-        self.url_edit.returnPressed.connect(self.open_board_url)
-        from PySide6.QtWidgets import QSizePolicy
-        self.url_edit.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                    QSizePolicy.Policy.Fixed)
-        address_bar.addWidget(self.url_edit)
-
-    # --- セッション・板一覧キャッシュ ---
-    def _load_board_cache(self) -> None:
-        boards, custom = self.brd_store.load()
-        self.custom_categories = custom
-        if not boards:
-            boards = self.bbsmenu_store.load_boards()
-        if boards:
-            self._fill_board_tree(boards)
-
-    def _open_startup_favorites(self) -> None:
-        """お気に入りの「スタートアップ/」配下を起動時に開く（Jane FAQ）。"""
-        for fav in self.favorites.items:
-            if not fav.name.startswith("スタートアップ/"):
-                continue
-            if fav.kind == "board":
-                self.load_board(Board(name=fav.name.split("/", 1)[1],
-                                      url=fav.board_url))
-            else:
-                self.load_thread(Thread(
-                    board_url=fav.board_url, dat_name=fav.dat_name,
-                    title=fav.name.split("/", 1)[1]))
 
     def _restore_session(self) -> None:
         session = Session.load(self.log_dir / "session.dat")
@@ -1387,92 +802,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                 QTimer.singleShot(4000, self.popup.hide)
                 return
 
-    def reload_bbsmenu(self) -> None:
-        self.statusBar().showMessage("板一覧を取得中…")
-        self._fetch_bbsmenu()
-
-    def _fetch_bbsmenu(self) -> None:
-        ims = self.bbsmenu_store.last_modified()
-        run_async(self,
-                  lambda: fetch(BBSMENU_URL, if_modified_since=ims,
-                                proxy=self.settings.proxy_url),
-                  self.on_bbsmenu)
-
-    def show_about(self) -> None:
-        QMessageBox.about(
-            self, "OpenJane-Py",
-            "OpenJane-Py 0.1.0\n"
-            "dat互換・3ペイン・スキン対応の現代版2ch/5chブラウザ\n"
-            "Delphi製OpenJaneのPython置き換え\n\n"
-            "Project Open Jane / Jane Style / Jane Xeno / 5ch とは無関係の"
-            "非公式な再実装です。\n"
-            "PySide6 / Qt を LGPLv3 で使用しています。"
-            "詳細は THIRD_PARTY_NOTICES.md を参照してください。")
-
-    # --- 板一覧 ---
-    def on_bbsmenu(self, result) -> None:
-        if result.status == 304:
-            self.refresh_favorites_tree()
-            self.refresh_external_tree()
-            self.statusBar().showMessage("板一覧は最新です（304）")
-            return
-        if result.status != 200:
-            self.refresh_favorites_tree()
-            self.refresh_external_tree()
-            self.statusBar().showMessage(
-                f"板一覧の取得に失敗（{_fail_reason(result)}）。"
-                "bbsmenu.dat を表示しています")
-            return
-        boards = parse_bbsmenu(result.body)
-        self.bbsmenu_store.save(result.body, result.last_modified)
-        # ユーザー追加カテゴリ（外部板等）は更新で消さない
-        custom_boards, _ = self.brd_store.load()
-        kept = [b for b in custom_boards
-                if b.category in self.custom_categories]
-        self.brd_store.save(kept + boards, self.custom_categories)
-        self._fill_board_tree(kept + boards)
-        self.statusBar().showMessage(f"板 {len(boards)} 件")
-
-    def board_log(self, board_url: str) -> BoardLog:
-        board = self.board_registry.get(board_url)
-        if board is None and self.current_board \
-                and self.current_board.url == board_url:
-            board = self.current_board
-        category = board.category if board else ""
-        name = board.name if board else ""
-        folder = board_folder(self.log_dir, category, name, board_url)
-        return BoardLog(folder, board_name=name, board_url=board_url)
-
-    def _fill_board_tree(self, boards: list[Board]) -> None:
-        for b in boards:
-            self.board_registry[b.url] = b
-        self.board_tree.clear()
-        cats: dict[str, QTreeWidgetItem] = {}
-        for board in boards:
-            cat = cats.get(board.category)
-            if cat is None:
-                cat = QTreeWidgetItem([board.category or "その他"])
-                cats[board.category] = cat
-                self.board_tree.addTopLevelItem(cat)
-            item = QTreeWidgetItem([board.name])
-            item.setData(0, 0x0100, board)  # Qt.UserRole
-            cat.addChild(item)
-        self.refresh_favorites_tree()
-        self.refresh_external_tree()
-
-    def on_board_chosen(self, item: QTreeWidgetItem, _col: int) -> None:
-        data = item.data(0, 0x0100)
-        if isinstance(data, Board):
-            self.load_board(data)
-        elif isinstance(data, Favorite):
-            board = Board(name=data.name, url=data.board_url)
-            self.current_board = board
-            if data.kind == "thread":
-                self.load_thread(Thread(board_url=data.board_url,
-                                        dat_name=data.dat_name,
-                                        title=data.name))
-            else:
-                self.load_board(board)
 
     def add_favorite(self) -> None:
         if self.current_thread is not None and self.current_board is not None:
@@ -1503,28 +832,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                 if self.current_thread is not None:
                     self.render_current_thread()
 
-    def open_board_url(self) -> None:
-        url = self.url_edit.text().strip()
-        if url:
-            if not url.endswith("/"):
-                url += "/"
-            self.load_board(Board(name=url, url=url))
-
-    def close_board_tab(self, index: int) -> None:
-        if 0 <= index < len(self.open_boards) and \
-                self.open_boards[index].url in self.locked_boards:
-            self.statusBar().showMessage("ロックされたタブは閉じられません")
-            return
-        if 0 <= index < len(self.open_boards):
-            del self.open_boards[index]
-        self.board_tabs.removeTab(index)
-
-    def on_board_tab_changed(self, index: int) -> None:
-        if 0 <= index < len(self.open_boards):
-            board = self.open_boards[index]
-            if self.current_board is None or \
-                    board.url != self.current_board.url:
-                self.load_board(board)
 
     def on_thread_tab_changed(self, _index: int) -> None:
         thread = self.current_thread
@@ -1533,202 +840,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             self.status_info.setText(
                 f"{thread.title}  全{thread.res_count}レス")
 
-    def reload_thread_list(self) -> None:
-        if self.current_board is not None:
-            self.load_board(self.current_board)
-
-    def load_board(self, board: Board) -> None:
-        self.current_board = board
-        self.url_edit.setText(board.url)
-        self.setWindowTitle(f"OpenJane-Py [{board.name}]")
-        # 板タブ（開いた板をタブで保持）
-        urls = [b.url for b in self.open_boards]
-        if board.url in urls:
-            self.board_tabs.setCurrentIndex(urls.index(board.url))
-        else:
-            self.open_boards.append(board)
-            index = self.board_tabs.addTab(QWidget(), board.name)
-            self.board_tabs.setTabToolTip(index, f"{board.name}\n{board.url}")
-            self.board_tabs.setCurrentIndex(index)
-        self.board_registry[board.url] = board
-        cached = self.board_log(board.url).load_subject()
-        if cached:
-            self._show_subject(board, cached)
-        self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
-        ims = (self.subject_modified.get(board.url)
-               or self.board_log(board.url).subject_last_modified())
-        run_async(self,
-                  lambda: fetch(board.subject_url, if_modified_since=ims,
-                                proxy=self.settings.proxy_url),
-                  lambda r: self.on_subject(board, r))
-
-    def on_subject(self, board: Board, result) -> None:
-        self._note_server_date(result.date)
-        if result.status == 304:
-            self.statusBar().showMessage("スレッド一覧は更新されていません")
-            return
-        if result.status == 0:
-            # 接続失敗は移転ではないので移転確認はしない
-            self.statusBar().showMessage(
-                f"subject.txt の取得に失敗（{_fail_reason(result)}）")
-            return
-        if result.status != 200:
-            # 板移転の可能性: 板トップのHTMLに移転先が書いてある（仕様メモ）
-            self.statusBar().showMessage(
-                f"subject.txt の取得に失敗（{_fail_reason(result)}）。移転を確認中…")
-            run_async(self, lambda: fetch(board.url),
-                      lambda r: self.on_board_top(board, r))
-            return
-        if result.last_modified:
-            self.subject_modified[board.url] = result.last_modified
-        self.board_log(board.url).save_subject(result.body,
-                                               result.last_modified)
-        self._fetch_board_files(board)
-        count = self._show_subject(board, result.body)
-        self._play_sound("L_new")
-        self.statusBar().showMessage(f"スレッド {count} 件")
-
-    def _fetch_board_files(self, board: Board) -> None:
-        """head.txt / SETTING.TXT を取得して保存する（条件付き）。"""
-        log = self.board_log(board.url)
-
-        def job():
-            head = fetch(f"{board.url}head.txt",
-                         if_modified_since=log.head_last_modified(),
-                         proxy=self.settings.proxy_url)
-            setting = fetch(f"{board.url}SETTING.TXT",
-                            if_modified_since=log.setting_last_modified(),
-                            proxy=self.settings.proxy_url)
-            return head, setting
-
-        def done(pair):
-            head, setting = pair
-            if head.status == 200:
-                log.save_head(head.body, head.last_modified)
-            if setting.status == 200:
-                log.save_setting(setting.body, setting.last_modified)
-
-        run_async(self, job, done)
-
-    def _show_subject(self, board: Board, raw: bytes) -> int:
-        """subject.txt の生データをスレッド一覧に表示する。"""
-        entries = parse_subject(raw)
-        # NGThread: タイトルがNGのスレッドは一覧から除く
-        entries = [e for e in entries
-                   if not self.ng_filter.is_ng_thread(e.title)]
-        threads = [Thread(board_url=board.url, dat_name=e.dat_name,
-                          title=e.title, res_count=e.res_count)
-                   for e in entries]
-        if self.current_board and self.current_board.url == board.url:
-            self.board_threads = threads
-            self._fill_thread_table(threads)
-        return len(entries)
-
-    def _fill_thread_table(self, threads: list[Thread]) -> None:
-        import time as time_mod
-        self.thread_table.setRowCount(len(threads))
-        for row, t in enumerate(threads):
-            read = self.read_state.read_count(t.board_url, t.dat_name)
-            unread = max(0, t.res_count - read) if read else 0
-            # since: スレキー（作成時刻）から、勢い: レス/日
-            since_text = ""
-            ikioi_text = ""
-            if t.dat_name.isdigit():
-                created = int(t.dat_name)
-                since_text = time_mod.strftime(
-                    "%y/%m/%d", time_mod.localtime(created))
-                days = max((time_mod.time() - created) / 86400, 0.01)
-                ikioi_text = f"{t.res_count / days:.1f}"
-            board_name = self.current_board.name \
-                if self.current_board and \
-                t.board_url == self.current_board.url else ""
-            values = [str(row + 1), t.title, str(t.res_count or ""),
-                      str(read or ""), str(unread or ""), since_text,
-                      ikioi_text, board_name]
-            for col, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if col == 1:
-                    item.setData(0x0100, t)
-                if col in (0, 2, 3, 4, 6):
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignRight
-                        | Qt.AlignmentFlag.AlignVCenter)
-                self.thread_table.setItem(row, col, item)
-        self.thread_table.resizeColumnsToContents()
-        self.thread_table.setColumnWidth(1, 520)
-
-    def _note_server_date(self, date_header: str | None) -> None:
-        """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
-        if not date_header:
-            return
-        import email.utils
-        import time as time_mod
-        try:
-            server_time = email.utils.parsedate_to_datetime(
-                date_header).timestamp()
-        except (TypeError, ValueError):
-            return
-        self.server_offset = int(server_time - time_mod.time())
-
-    def server_now(self) -> int:
-        """書き込み time 用のサーバ基準時刻（未来にならないよう少し引く）。"""
-        import time as time_mod
-        return int(time_mod.time()) + self.server_offset - 10
-
-    def on_board_top(self, board: Board, result) -> None:
-        new_url = parse_relocation(result.body) if result.status == 200 \
-            else None
-        if new_url and new_url != board.url:
-            self.statusBar().showMessage(
-                f"板が移転しています: {board.url} → {new_url}")
-            board.url = new_url
-            self.subject_modified.pop(new_url, None)
-            self.load_board(board)
-        else:
-            self.statusBar().showMessage(
-                "subject.txt を取得できませんでした（移転先も不明）")
-
-    def show_board_info(self) -> None:
-        """head.txt（ローカルルール）と SETTING.TXT（板設定）を表示。"""
-        if self.current_board is None:
-            QMessageBox.information(self, "板情報", "先に板を開いてください")
-            return
-        board = self.current_board
-        self.statusBar().showMessage(f"{board.name} の板情報を取得中…")
-
-        def job():
-            head = fetch(f"{board.url}head.txt")
-            setting = fetch(f"{board.url}SETTING.TXT")
-            return head, setting
-
-        run_async(self, job, lambda r: self.on_board_info(board, r))
-
-    def on_board_info(self, board: Board, payload) -> None:
-        head, setting = payload
-        lines = [f"■ {board.name} ({board.url})", ""]
-        if setting.status == 200:
-            settings = parse_setting_txt(setting.body)
-            for key in ("BBS_TITLE", "BBS_MESSAGE_COUNT", "BBS_NAME_COUNT",
-                        "BBS_MAIL_COUNT", "BBS_SUBJECT_COUNT",
-                        "BBS_LINE_NUMBER", "BBS_UNICODE"):
-                if key in settings:
-                    lines.append(f"{key} = {settings[key]}")
-            lines.append("")
-        if head.status == 200:
-            import re as _re
-            text = _re.sub(r"<[^>]+>", "\n", decode(head.body))
-            text = _re.sub(r"\n{3,}", "\n\n", text).strip()
-            lines.append("■ ローカルルール (head.txt)")
-            lines.append(text[:4000])
-        dialog = QDialog(self)
-        dialog.setWindowTitle(f"板情報 — {board.name}")
-        dialog.resize(640, 520)
-        view = QPlainTextEdit(dialog)
-        view.setReadOnly(True)
-        view.setPlainText("\n".join(lines))
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(view)
-        dialog.exec()
 
     # --- スレッドタブ ---
     @property
@@ -2005,19 +1116,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             import webbrowser
             webbrowser.open(url)
 
-    def _auto_reload_submenu(self, menu) -> None:
-        sub = menu.addMenu("オートリロード")
-        action = sub.addAction("有効にする", self.toggle_auto_reload)
-        action.setCheckable(True)
-        action.setChecked(self.settings.auto_reload)
-        sub.addSeparator()
-        for seconds in (10, 15, 30, 60, 120):
-            item = sub.addAction(
-                f"{seconds}秒",
-                lambda s=seconds: self.set_auto_reload_interval(s))
-            item.setCheckable(True)
-            item.setChecked(
-                self.settings.auto_reload_interval == seconds)
 
     def edit_gestures(self) -> None:
         dialog = GestureDialog(self, self.gestures)
@@ -2391,20 +1489,6 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             QTextDocument.ResourceType.ImageResource, QUrl(url), pixmap)
         view.document().markContentsDirty(0, view.document().characterCount())
 
-    # --- 過去ログ検索 ---
-    def _filter_thread_list(self, text: str) -> None:
-        """スレ一覧をタイトルで絞り込み、一致行をハイライトする。"""
-        from PySide6.QtGui import QBrush, QColor
-        query = text.strip().lower()
-        for row in range(self.thread_table.rowCount()):
-            item = self.thread_table.item(row, 1)
-            title = item.text().lower() if item else ""
-            match = not query or query in title
-            self.thread_table.setRowHidden(row, not match)
-            if item is not None:
-                item.setBackground(
-                    QBrush(QColor("#ffe58a")) if query and match
-                    else QBrush())
 
     def do_search(self) -> None:
         query = self.search_edit.currentText().strip()
@@ -2423,7 +1507,7 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         for hit in hits:
             label = (f"[{hit.board}] {hit.title} >>{hit.res_number} "
                      f"{hit.name}: {hit.snippet}")
-            item = self.search_results.addItem(label)
+            self.search_results.addItem(label)
             self.search_results.item(self.search_results.count() - 1) \
                 .setData(0x0100, hit)
         self.search_results.setVisible(bool(hits))
