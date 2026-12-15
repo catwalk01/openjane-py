@@ -64,7 +64,8 @@ class Skin:
                       new_from: int | None = None,
                       bookmark_at: int | None = None,
                       view_mode: str = "normal",
-                      total_count: int | None = None) -> str:
+                      total_count: int | None = None,
+                      id_color_rules: list | None = None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -77,6 +78,15 @@ class Skin:
         """
         total = len(thread.res_list) if total_count is None \
             else total_count
+        # IDごとの書き込み数（色分け用）
+        self._id_counts: dict[str, int] = {}
+        self._id_color_rules = id_color_rules or []
+        if self._id_color_rules:
+            for res in thread.res_list:
+                m = re.search(r"ID:(\S+)", res.date_id)
+                if m:
+                    self._id_counts[m.group(1)] = \
+                        self._id_counts.get(m.group(1), 0) + 1
         bookmark = self._common(self.bookmark, thread, total)
         new_mark = self._common(self.new_mark, thread, total)
         parts: list[str] = []
@@ -143,7 +153,23 @@ class Skin:
         out = out.replace("<SAGEONLY/>", mail if res.is_sage else "")
         out = out.replace("<SAGE/>", sage_mark)
         out = out.replace("<MAIL/>", mail)
-        out = out.replace("<DATE/>", html.escape(res.date_id))
+        date_text = html.escape(res.date_id)
+        rules = getattr(self, "_id_color_rules", [])
+        if rules:
+            m = re.search(r"ID:(\S+)", res.date_id)
+            if m:
+                count = self._id_counts.get(m.group(1), 0)
+                color = ""
+                for threshold, rule_color in sorted(rules):
+                    if count >= threshold:
+                        color = rule_color
+                if color:
+                    date_text = date_text.replace(
+                        f"ID:{html.escape(m.group(1))}",
+                        f'<span style="color:{color};'
+                        f'font-weight:bold">ID:{html.escape(m.group(1))}'
+                        f"({count})</span>", 1)
+        out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", str(self.folder))
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
         nobr = re.sub(r"<br\s*/?>", " ", body_html, flags=re.I)
