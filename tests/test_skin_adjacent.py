@@ -189,10 +189,10 @@ def test_resolve_skin_name_from_exe_dir(tmp_path):
                            default_skin=default)
     assert got.folder == exe / "myskin"
     # どちらも無ければ従来フォールバック＋理由
-    # （exe/skin 配下に Res.html が無いので既定スキン）
+    # （exe直下に残った唯一のスキンフォルダ myskin を使う）
     got = resolve_skin_dir("", "nosuch", exe_dir=exe,
                            default_skin=default)
-    assert got.folder == default
+    assert got.folder == exe / "myskin"
     assert "nosuch" in got.reason and not got.fatal
 
 
@@ -311,23 +311,27 @@ def test_inject_style_block_positions():
     assert out.index(style) < out.index("</head>")
     out = inject_style_block("<HTML><HEAD></HEAD><BODY>x", style)
     assert out.index(style) < out.index("</HEAD>")
-    # </head> 無し Jane 系 Header は <body> 直後
+    # </head> 無し Jane 系 Header は <head> を作ってその中へ
+    # （Qt は body 内の <style> を文書スタイルとして読まない）
     out = inject_style_block('<html><body class="jane">本文', style)
-    assert out.index("<body") < out.index(style) < out.index("本文")
+    assert out.index("<head>") < out.index(style) \
+        < out.index("</head>") < out.index("<body")
     out = inject_style_block("<html>本文", style)
     assert out.index(style) < out.index("本文")
-    assert inject_style_block("本文", style) == style + "本文"
+    assert inject_style_block("本文", style) == \
+        "<head>" + style + "</head>本文"
     assert inject_style_block("本文", "") == "本文"
 
 
 def test_font_size_style_after_body_in_jane_header(tmp_path):
     skin = Skin(_write_skin(tmp_path / "myskin"))
     html = skin.render_thread(_thread([_res(1)]), {1: "本文その1"})
-    assert "</head>" not in html
+    # Header に </head> が無くても描画時に <head> が作られる
+    assert "</head>" in html
     styled = inject_style_block(
         html, "<style>body{font-size:20px}</style>")
-    assert styled.index("<body") \
-        < styled.index("font-size:20px") \
+    assert styled.index("font-size:20px") \
+        < styled.index("</head>") \
         < styled.index("本文その1")
 
 
@@ -382,3 +386,67 @@ def test_app_and_dialogs_wiring():
     dialog = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
     assert "同名フォルダを探す" in dialog
+
+
+# --- 6. 背景色が実際に見える経路 ----------------------------------
+# 「スキンフォルダを指定しても反映されない」対策:
+# Qt の body に効くのは CSS でなく bgcolor 属性で、テーマ QSS が
+# ビューポートを塗り戻すためビュー自体にも色を当てる。
+
+def test_apply_body_colors():
+    from openjane.skin import apply_body_colors
+    out = apply_body_colors(
+        '<html><body class="jane" bgcolor="#ffffff">本文',
+        "#002020", "#808080")
+    assert 'class="jane"' in out
+    assert 'bgcolor="#002020"' in out
+    assert "#ffffff" not in out  # 既存 bgcolor は上書き
+    assert 'text="#808080"' in out
+    # body が無ければ作る / 色が無ければそのまま / 不正な色は無視
+    assert apply_body_colors("本文", "#002020", "").startswith(
+        '<body bgcolor="#002020">')
+    assert apply_body_colors("<body>本文", "", "") == "<body>本文"
+    assert apply_body_colors("<body>本文", "red;}", "") == \
+        "<body>本文"
+
+
+def test_render_thread_body_colors_and_head_style(tmp_path):
+    skin = Skin(_write_skin(tmp_path / "myskin"))
+    html = skin.render_thread(_thread([_res(1)]), {1: "本文"})
+    assert 'bgcolor="#002020"' in html
+    assert 'text="#808080"' in html
+    assert html.index("<style>") < html.index("</head>")
+
+
+def test_exe_adjacent_named_skin_folder(tmp_path):
+    # 実行ファイル直下に任意名のスキンフォルダを置いた場合
+    exe_dir = tmp_path / "exe"
+    _write_skin(exe_dir / "Doe")
+    (exe_dir / "Log").mkdir(parents=True)
+    default = _write_skin(tmp_path / "default")
+    resolved = resolve_skin_dir(
+        "", "default", exe_dir=exe_dir, default_skin=default)
+    assert resolved.folder == exe_dir / "Doe"
+    # 候補が複数あれば曖昧なので既定へ
+    _write_skin(exe_dir / "Other")
+    resolved = resolve_skin_dir(
+        "", "default", exe_dir=exe_dir, default_skin=default)
+    assert resolved.folder == default
+    # skin フォルダがあればそちらが優先
+    _write_skin(exe_dir / "skin")
+    resolved = resolve_skin_dir(
+        "", "default", exe_dir=exe_dir, default_skin=default)
+    assert resolved.folder == exe_dir / "skin"
+
+
+def test_skin_colors_view_wiring():
+    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    # 通常描画と DAT落ち表示の両方でビューへ色を当てる
+    assert app.count("view.set_skin_colors(") >= 2
+    assert "base_colors()" in app
+    # 板別スキンの上書きは設定保存時に分かるようにする
+    assert "板別スキン" in app and "上書き中" in app
+    dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
+        encoding="utf-8")
+    assert "def set_skin_colors" in dialogs
+    assert "QTextBrowser{" in dialogs
