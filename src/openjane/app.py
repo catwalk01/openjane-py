@@ -957,6 +957,7 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         view_menu.addAction(self.popular_action)
         view_menu.addAction("人気レス閾値の設定…",
                             self.set_popular_threshold)
+        view_menu.addAction("ID色分けの設定…", self.set_id_colors)
         view_menu.addAction(self.list_search_bar.toggleViewAction())
         find_act = QAction("スレ内検索バー (Ctrl+F)", self)
         find_act.triggered.connect(self.toggle_find_bar)
@@ -2332,7 +2333,10 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
             else None, view_mode=self.settings.res_view_mode,
-            total_count=max(thread.res_count, len(thread.res_list)))
+            total_count=max(thread.res_count, len(thread.res_list)),
+            id_color_rules=list(zip(
+                self.settings.id_color_thresholds,
+                self.settings.id_colors)))
         if getattr(self, "popular_only", False) and not visible:
             html = html.replace(
                 "</body></html>",
