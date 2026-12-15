@@ -73,5 +73,7 @@ def test_on_top_preserves_window_state():
     assert "set_window_on_top(self, checked)" in dialogs
     app = (ROOT / "src" / "openjane" / "app.py").read_text(
         encoding="utf-8")
-    assert "set_window_on_top(window, on)" in app
+    viewops = (ROOT / "src" / "openjane" / "viewops.py").read_text(
+        encoding="utf-8")
+    assert "set_window_on_top(window, on)" in viewops
     assert "total_count=max(thread.res_count" in app
