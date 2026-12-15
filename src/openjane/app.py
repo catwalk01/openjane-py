@@ -658,6 +658,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 self._image_viewer.fit = self.settings.image_fit
                 self._image_viewer._refresh()
             skin_message = self.reload_skin()
+            if not skin_message:
+                skin_message = f"スキン: {self.skin_dir}"
             if self.current_thread is not None:
                 self.render_current_thread()
             self.statusBar().showMessage(
