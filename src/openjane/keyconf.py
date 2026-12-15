@@ -66,6 +66,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "external": ("", "外部板登録"),
     "board_info": ("", "板情報"),
     "board_reload": ("", "板一覧を再取得"),
+    "list_reload": ("", "スレ一覧を更新"),
     "settings": ("", "設定"),
     "keyconf_update": ("", "keyconf.ini更新"),
     "about": ("", "バージョン情報"),
