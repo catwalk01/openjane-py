@@ -29,11 +29,22 @@ class MultiRowTabBar(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(2, 2, 2, 2)
         self._layout.setSpacing(2)
-        bar = tabs.tabBar()
-        bar.currentChanged.connect(lambda _i: self.refresh())
-        bar.tabInserted.connect(lambda _i: self.refresh())
-        bar.tabRemoved.connect(lambda _i: self.refresh())
-        bar.tabMoved.connect(lambda _f, _t: self.refresh())
+        # シグナル接続が環境によって使えないため、定期チェックで追随する
+        from PySide6.QtCore import QTimer
+        self._signature = None
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._poll)
+        self._timer.start(500)
+
+    def _poll(self) -> None:
+        signature = (self.tabs.count(), self.tabs.currentIndex(),
+                     tuple(self.tabs.tabText(i)
+                           for i in range(self.tabs.count())))
+        if signature != self._signature:
+            self._signature = signature
+            self._dirty = True
+            if self.isVisible():
+                self.refresh()
 
     def set_button_size(self, width: int, height: int) -> None:
         self._button_width = width
