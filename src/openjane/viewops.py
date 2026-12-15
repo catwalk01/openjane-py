@@ -57,8 +57,24 @@ class ViewOpsMixin:
         self.settings.id_color_thresholds = thresholds
         self.settings.id_colors = colors
         self.settings.save(self.log_dir / "config.json")
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
+        # 開いている全タブへ反映する（renderはタブを切り替えるので
+        # 各グループの表示中タブとアクティブグループを戻す）
+        groups = [g for g in (getattr(self, "thread_tabs", None),
+                              getattr(self, "thread_tabs_b", None))
+                  if g is not None]
+        current = [(g, g.currentWidget()) for g in groups]
+        active = getattr(self, "active_group", None)
+        seen = set()
+        for thread, _view in list(getattr(self, "tabs", {}).values()):
+            if id(thread) in seen:
+                continue
+            seen.add(id(thread))
+            self.render_thread_tab(thread)
+        for group, widget in current:
+            if widget is not None:
+                group.setCurrentWidget(widget)
+        if active is not None:
+            self.active_group = active
 
     @staticmethod
     def set_always_on_top(window, on: bool) -> None:
