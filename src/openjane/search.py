@@ -52,6 +52,14 @@ class LogSearch:
         if "date_id" not in cols:
             self.db.execute(
                 "ALTER TABLE res_meta ADD COLUMN date_id TEXT DEFAULT ''")
+        # v2: 名前・タイトルの実体参照（&quot; / &#127994; 等）をほどいて
+        # 索引するようになった。旧索引のままだと絵文字・引用符で
+        # 検索しても当たらないので、差分判定を捨てて再索引させる。
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version < 2:
+            self.db.execute("DELETE FROM files")
+            self.db.execute("PRAGMA user_version = 2")
+            self.db.commit()
 
     def index_all(self) -> int:
         """変更のあった dat だけ再インデックスする。処理したファイル数を返す。"""
