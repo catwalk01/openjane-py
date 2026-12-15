@@ -1288,6 +1288,11 @@ class DraftDialog(QDialog):
             self._load(self._drafts()[row])
         else:
             self._current = None
+            for edit in (self.subject_edit, self.name_edit,
+                         self.mail_edit, self.message_edit):
+                edit.blockSignals(True)
+                edit.clear()
+                edit.blockSignals(False)
 
     def _load(self, draft) -> None:
         self._current = draft
@@ -1308,7 +1313,29 @@ class DraftDialog(QDialog):
 
     def _autosave(self) -> None:
         if self._current is None:
-            return
+            # 下書き0件の画面で直接打ち始めても消えないよう新規作成する
+            if not (self.subject_edit.text().strip()
+                    or self.message_edit.toPlainText().strip()):
+                return
+            from .drafts import Draft
+            board = self.window.current_board
+            thread = self.window.current_thread
+            self._current = Draft(
+                kind=self.kind,
+                board_url=board.url if board else "",
+                board_name=board.name if board else "",
+                dat_name=thread.dat_name
+                if thread and self.kind == "reply" else "",
+                thread_title=thread.title
+                if thread and self.kind == "reply" else "")
+            self.store.add(self._current)
+            self.list_widget.blockSignals(True)
+            self.list_widget.clear()
+            for draft in self._drafts():
+                self.list_widget.addItem(draft.label)
+            self.list_widget.setCurrentRow(
+                self._drafts().index(self._current))
+            self.list_widget.blockSignals(False)
         self._current.subject = self.subject_edit.text()
         self._current.name = self.name_edit.text()
         self._current.mail = self.mail_edit.text()
