@@ -83,3 +83,50 @@ def test_s_key_toggles_title_sort_order():
     assert "Qt.SortOrder.DescendingOrder" in body
     assert "header.setSortIndicator(1, order)" in body
     assert "self.thread_table.sortItems(1, order)" in body
+
+
+def test_startup_sort_is_number_ascending():
+    app = _src("app.py")
+    # Qt既定は番号の降順で、起動直後の一覧が逆順になる
+    assert "header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)" in app
+
+
+def test_s_key_works_without_selection():
+    app = _src("app.py")
+    body = app[app.index("def _thread_table_key"):]
+    body = body[:body.index("def on_gesture")]
+    # Sは一覧全体の操作。未選択で return False する前に処理する
+    assert body.index('if text == "S":') < body.index(
+        "if thread is None:")
+    assert "self._remember_thread_selection()" in body
+
+
+def test_sort_keeps_filter_and_selection():
+    app = _src("app.py")
+    boardops = _src("boardops.py")
+    # 見出しクリック前に選択を覚え、並べ替え後に後始末する配線
+    assert "header.sectionPressed.connect(" \
+        "self._remember_thread_selection)" in app
+    assert "header.sortIndicatorChanged.connect(" \
+        "self._on_thread_sort_changed)" in app
+    after = boardops[boardops.index("def _after_thread_sort"):]
+    after = after[:after.index("def _fill_thread_table")]
+    # 隠れた行は行番号に付くので、並べ替え後に絞り込みを掛け直す
+    assert "self._filter_thread_list(search.currentText())" in after
+    assert "self._restore_thread_selection(thread, column)" in after
+    restore = boardops[boardops.index("def _restore_thread_selection"):]
+    restore = restore[:restore.index("def _on_thread_sort_changed")]
+    # 同じスレを板URL+キーで探し、隠れた行は選択しない
+    assert "cand.board_url == thread.board_url" in restore
+    assert "cand.dat_name == thread.dat_name" in restore
+    assert "isRowHidden(row)" in restore
+
+
+def test_refill_keeps_selection_and_clears_stale_hidden_rows():
+    body = _fill_body()
+    # 再読み込みで選択が消えない
+    assert "selected = self._table_thread(selected_row)" in body
+    assert "self._restore_thread_selection(selected, selected_col)" in body
+    # 絞り込みが空でも前回の隠れた行を残さない
+    assert "if search is not None:\n" \
+        "            self._filter_thread_list(search.currentText())" in body
