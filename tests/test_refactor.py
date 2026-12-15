@@ -36,6 +36,19 @@ def test_dialogs_reexport_split_dialogs():
     assert "class SettingsDialog" in _src("settings_dialog.py")
     assert "class WriteDialog" in _src("write_dialog.py")
     assert "class GestureDialog" in _src("gesture_dialog.py")
+    # __all__ が再エクスポート分だけでなく dialogs 自身の
+    # クラスも含むこと（star importで欠けない）
+    tree = ast.parse(dialogs)
+    exported = next(
+        {elt.value for elt in node.value.elts}
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and getattr(node.targets[0], "id", "") == "__all__")
+    defined = {node.name for node in tree.body
+               if isinstance(node, ast.ClassDef)}
+    assert defined <= exported
+    assert {"SettingsDialog", "WriteDialog", "GestureDialog",
+            "GestureCanvas"} <= exported
 
 
 def test_multi_row_polling_only_while_visible():
@@ -53,3 +66,40 @@ def test_multi_row_polling_only_while_visible():
     # 実在しないシグナルには接続しない
     assert "tabInserted.connect" not in tabbar
     assert "tabRemoved.connect" not in tabbar
+
+
+def test_multi_row_current_button_click_rechecks():
+    tabbar = _src("tabbar.py")
+    # 表示中タブのボタンを押すとチェックが外れるのに
+    # currentChangedは出ず、署名も変わらないのでポーリングでも
+    # 直らない。クリック直後にチェックを付け直すこと
+    body = tabbar[tabbar.index("def _on_button_clicked"):]
+    body = body[:body.index("def _apply_button_size")]
+    assert "self.tabs.setCurrentIndex(index)" in body
+    assert "self._on_current_changed()" in body
+    assert "self._on_button_clicked(i)" in tabbar
+
+
+def test_multi_row_polling_self_heals_without_show_event():
+    tabbar = _src("tabbar.py")
+    # showEventを取りこぼしても表示中のままポーリングが
+    # 死なないよう、切替・resize・refresh・同値サイズ指定で戻す
+    assert "def _ensure_polling" in tabbar
+    assert "not self._timer.isActive()" in tabbar
+    # refresh / _on_current_changed / resizeEvent / set_button_size
+    assert tabbar.count("self._ensure_polling()") >= 4
+    # 同値のset_button_sizeでも未反映分（_dirty）は反映する
+    body = tabbar[tabbar.index("def set_button_size"):]
+    body = body[:body.index("def showEvent")]
+    assert "if self._dirty:" in body
+    assert "self.refresh()" in body
+
+
+def test_multi_row_buttons_reused_on_count_change():
+    tabbar = _src("tabbar.py")
+    # タブ増減でも全ボタン再構築しない（増えた分だけ作り、
+    # 余った分だけ捨てる）。「他のタブを全て閉じる」で
+    # ボタン生成が二乗になるのを防ぐ
+    assert "_clear_layout" not in tabbar
+    assert "del self.buttons[count:]" in tabbar
+    assert "range(len(self.buttons), count)" in tabbar
