@@ -1148,6 +1148,29 @@ class GestureDialog(QDialog):
             self._refresh()
 
 
+def set_window_on_top(window, on: bool) -> None:
+    """最前面固定を切り替える。
+
+    setWindowFlags はウィンドウを一旦隠すので、そのまま show() すると
+    最大化・全画面が解除されてしまう。状態と位置・サイズを保存して
+    復元する。
+    """
+    state = window.windowState()
+    geometry = window.geometry()
+    flags = window.windowFlags()
+    if on:
+        window.setWindowFlags(
+            flags | Qt.WindowType.WindowStaysOnTopHint)
+    else:
+        window.setWindowFlags(
+            flags & ~Qt.WindowType.WindowStaysOnTopHint)
+    window.setGeometry(geometry)
+    window.show()
+    if state & (Qt.WindowState.WindowMaximized
+                | Qt.WindowState.WindowFullScreen):
+        window.setWindowState(state)
+
+
 class DetachedThreadWindow(QMainWindow):
     """分離したスレッドウィンドウ。閉じると元のタブに戻る。"""
 
@@ -1170,14 +1193,7 @@ class DetachedThreadWindow(QMainWindow):
         menu.addAction("閉じる(&C)", self.close)
 
     def _toggle_on_top(self, checked: bool) -> None:
-        flags = self.windowFlags()
-        if checked:
-            self.setWindowFlags(
-                flags | Qt.WindowType.WindowStaysOnTopHint)
-        else:
-            self.setWindowFlags(
-                flags & ~Qt.WindowType.WindowStaysOnTopHint)
-        self.show()
+        set_window_on_top(self, checked)
 
     def reattach(self) -> None:
         """タブに戻す（閉じずに戻す）。"""
