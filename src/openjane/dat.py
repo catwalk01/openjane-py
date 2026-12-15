@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from .model import Board, Res, SubjectEntry
+from .render import decode_entities
 
 ENCODING = "cp932"
 
@@ -44,8 +45,13 @@ def parse_dat_line(line: str, number: int) -> Res | None:
         body = body[1:]
     if body.endswith(" "):
         body = body[:-1]
-    return Res(number=number, name=name, mail=mail, date_id=date_id,
-               body=body, title=title)
+    # 名前・メール・日付・タイトルはプレーン欄なので、&quot; や
+    # &#127994; 等の実体参照をここでほどく。本文は <br> 等の
+    # マークアップを含むため render 側で処理する。
+    return Res(number=number, name=decode_entities(name),
+               mail=decode_entities(mail),
+               date_id=decode_entities(date_id),
+               body=body, title=decode_entities(title))
 
 
 _SUBJECT_RE = re.compile(r"^(\d+)\.dat<>(.*) \((\d+)\)$")
@@ -58,7 +64,7 @@ def parse_subject(raw: bytes) -> list[SubjectEntry]:
         m = _SUBJECT_RE.match(line.strip())
         if m:
             entries.append(SubjectEntry(dat_name=m.group(1),
-                                        title=m.group(2),
+                                        title=decode_entities(m.group(2)),
                                         res_count=int(m.group(3))))
     return entries
 
@@ -77,7 +83,7 @@ def parse_bbsmenu(raw: bytes) -> list[Board]:
     for line in text.split("\n"):
         m = _BBSMENU_CAT_RE.search(line)
         if m:
-            category = m.group(1).strip()
+            category = decode_entities(m.group(1).strip())
             continue
         m = _BBSMENU_LINK_RE.search(line)
         if m and category:
@@ -89,7 +95,8 @@ def parse_bbsmenu(raw: bytes) -> list[Board]:
             if path.count("/") != 1 or not path.strip("/") \
                     or "?" in path or "#" in path:
                 continue
-            boards.append(Board(name=m.group(2).strip(), url=url,
+            boards.append(Board(name=decode_entities(m.group(2).strip()),
+                                url=url,
                                 category=category))
     return boards
 
