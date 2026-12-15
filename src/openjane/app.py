@@ -457,6 +457,8 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         # 固定キー操作（板一覧・スレッド一覧）
         self.board_tree.installEventFilter(self)
         self.thread_table.installEventFilter(self)
+        self.board_tree.viewport().installEventFilter(self)
+        self.thread_table.viewport().installEventFilter(self)
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
@@ -561,6 +563,7 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             "external": self.add_external_board,
             "board_info": self.show_board_info,
             "board_reload": self.reload_bbsmenu,
+            "list_reload": self.reload_thread_list,
             "settings": self.open_settings,
             "keyconf_update": self.update_keyconf,
             "about": self.show_about,
@@ -1214,9 +1217,14 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             self._gesture_points = []
             seq = gesture_sequence(points)
             if seq and seq in self.gestures:
+                self._gesture_done = True
                 self.run_action(self.gestures[seq])
                 return True
             return False
+        if event.type() == QEvent.Type.ContextMenu and \
+                getattr(self, "_gesture_done", False):
+            self._gesture_done = False
+            return True
         if event.type() != QEvent.Type.KeyPress:
             return super().eventFilter(obj, event)
         key = event.key()
@@ -1454,6 +1462,10 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             self.url_edit.setText(thread.thread_url)
             self.status_info.setText(
                 f"{thread.title}  全{thread.res_count}レス")
+
+    def reload_thread_list(self) -> None:
+        if self.current_board is not None:
+            self.load_board(self.current_board)
 
     def load_board(self, board: Board) -> None:
         self.current_board = board
