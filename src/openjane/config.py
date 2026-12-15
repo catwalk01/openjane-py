@@ -33,6 +33,9 @@ class Settings:
     embed_images: bool = True           # 画像サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス抽出の閾値
+    multi_row_tabs: bool = False        # 多段タブ
+    tab_width: int = 0                  # タブ幅px（0=自動）
+    tab_height: int = 0                 # タブ高さpx（0=自動）
     auto_reload: bool = False           # オートリロード
     auto_reload_interval: int = 30      # オートリロード間隔（秒）
     image_cache: bool = True            # ビューアのキャッシュ（VwCache）
