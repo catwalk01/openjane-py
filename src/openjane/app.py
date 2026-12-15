@@ -65,6 +65,7 @@ from .dialogs import (
     ThreadView,
     WriteDialog,
 )
+from .image_viewer import clamp_geometry
 from .loglayout import migrate_legacy_log_dir
 from .model import Board, Thread
 from .net import fetch, merge_diff
@@ -1131,7 +1132,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         そうでなければビューア窓にタブ追加する。"""
         viewer = self._ensure_image_viewer()
         if self.viewer_dock.isVisible():
-            if self.viewer_dock.widget() is not viewer:
+            # 窓へ移した後も dock.widget() が古い参照を返すことが
+            # あるので、実際の親で判定して付け直す
+            if viewer.parent() is not self.viewer_dock:
                 self.viewer_dock.setWidget(viewer)
             viewer.open_image(url)
             viewer.setFocus()
@@ -1140,9 +1143,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self._image_dialog = ImageViewerDialog(
                 self, viewer=viewer)
             dialog = self._image_dialog
-            geometry = self.settings.image_viewer_geometry
-            if len(geometry) == 4:
-                dialog.setGeometry(*[int(v) for v in geometry])
+            from PySide6.QtGui import QGuiApplication
+            screens = [(scr.availableGeometry().x(),
+                        scr.availableGeometry().y(),
+                        scr.availableGeometry().width(),
+                        scr.availableGeometry().height())
+                       for scr in QGuiApplication.screens()]
+            geometry = clamp_geometry(
+                self.settings.image_viewer_geometry, screens)
+            if geometry is not None:
+                dialog.setGeometry(*geometry)
             if self.settings.image_viewer_always_on_top:
                 dialog.set_always_on_top(True)
 
@@ -1156,7 +1166,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
 
             dialog._on_geometry_changed = save_geometry
             dialog._on_always_on_top_changed = save_top
-        elif self._image_dialog.viewer is not viewer:
+        elif viewer.parent() is not self._image_dialog:
+            # ドックへ移した後でも窓へ付け直す（同じオブジェクト
+            # なので identity 判定では移し替えを検出できない）
             self._image_dialog.viewer = viewer
             self._image_dialog.layout().addWidget(viewer)
         self._image_dialog.open_image(url)
