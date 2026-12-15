@@ -60,7 +60,31 @@ def test_multi_row_bar_tracks_tab_changes_and_context_menu():
     assert "_board_tab_menu_at" in viewops
     assert "_thread_tab_menu_at" in viewops
     # 高さだけ指定でも板タブ上限に反映し、多段ボタンにもサイズを効かせる
-    assert "set_button_size(width, height)" in viewops
+    # （スレ一覧／スレ欄で別設定）
+    assert "set_button_size(self.settings.board_tab_width," in viewops
+    assert "set_button_size(self.settings.thread_tab_width," in viewops
+
+
+def test_separate_tab_settings_have_no_stale_state():
+    viewops = _src("viewops.py")
+    app = _src("app.py")
+    tabbar = _src("tabbar.py")
+    # 表示メニューからも両方設定できる（以前はスレ欄だけだった）
+    assert 'lambda: self.set_tab_size("board")' in app
+    assert 'lambda: self.set_tab_size("thread")' in app
+    # 右クリック切替・旧設定移行後も表示メニューのチェックを同期する
+    assert "def _sync_multi_row_actions" in viewops
+    assert "self._sync_multi_row_actions()" in viewops
+    # 旧共通サイズは移行・再設定で消し、両方0に戻しても復活させない
+    assert viewops.count("self.settings.tab_width = 0") >= 2
+    # 小さいタブ高さでも入れ物40pxの余白を作らない
+    assert "height + 8 if height else 40" in viewops
+    assert "s.board_tab_height + 8" in app
+    # 多段ボタンにもタブ文字サイズを効かせる
+    assert "board_multi_bar" in app[app.index("def apply_font_sizes"):]
+    # タブ0件の多段バーは帯だけ残さず、広すぎるボタンは幅で頭打ち
+    assert "self.tabs.count() == 0" in tabbar
+    assert "min(self._button_width, available)" in tabbar
 
 
 def test_locked_tab_not_counted_as_closed():
