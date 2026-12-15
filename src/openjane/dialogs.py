@@ -231,6 +231,46 @@ class ThreadView(QTextBrowser):
                 seen.append(folder)
         self.skin_dirs = seen
 
+    def set_skin_colors(self, background: str = "",
+                        foreground: str = "") -> None:
+        """スキンの背景色・基本文字色をビュー自体にも当てる。
+
+        文書側の body bgcolor だけでは、テーマ QSS の
+        QWidget{background:...} がビューポートを塗ってしまい
+        余白や短いスレで背景色が見えない。ウィジェット単位の
+        スタイルシート＋パレットで上書きし、色が無いスキンでは
+        解除してテーマに戻す。
+        """
+        import re as _re
+        hex_color = _re.compile(r"^#[0-9a-fA-F]{6}$")
+        background = background if background \
+            and hex_color.match(background) else ""
+        foreground = foreground if foreground \
+            and hex_color.match(foreground) else ""
+        if not background and not foreground:
+            self.setStyleSheet("")
+            return
+        rules = []
+        if background:
+            rules.append(f"background-color:{background}")
+        if foreground:
+            rules.append(f"color:{foreground}")
+        self.setStyleSheet(
+            "QTextBrowser{" + ";".join(rules) + "}")
+        try:
+            from PySide6.QtGui import QColor, QPalette
+            palette = self.palette()
+            if background:
+                palette.setColor(QPalette.ColorRole.Base,
+                                 QColor(background))
+            if foreground:
+                palette.setColor(QPalette.ColorRole.Text,
+                                 QColor(foreground))
+            self.setPalette(palette)
+            self.viewport().setPalette(palette)
+        except Exception:  # noqa: BLE001 - 色が付かなくても表示は続ける
+            pass
+
     def wheelEvent(self, event) -> None:
         # Ctrl+ホイールでスレ欄の文字サイズ変更
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -604,6 +644,16 @@ class DraftDialog(QDialog):
         layout = QHBoxLayout(self)
         layout.addLayout(left, 1)
         layout.addLayout(right, 2)
+        # 色・フォント設定（メモ欄・下書き）
+        settings = getattr(window, "settings", None)
+        if settings is not None:
+            from .colors import apply_style_to_widget, area_style
+            memo = area_style(settings.area_styles, "memo")
+            apply_style_to_widget(self.message_edit, memo,
+                                  "QPlainTextEdit")
+            apply_style_to_widget(self.list_widget, memo,
+                                  "QListWidget",
+                                  ("QListWidget::item",))
         self._current = None
         self._refresh(select=0)
 
