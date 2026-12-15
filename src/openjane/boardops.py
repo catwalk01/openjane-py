@@ -283,7 +283,7 @@ class BoardOpsMixin:
             if t.dat_name.isdigit():
                 created = int(t.dat_name)
                 since_text = time_mod.strftime(
-                    "%y/%m/%d", time_mod.localtime(created))
+                    "%y/%m/%d %H:%M", time_mod.localtime(created))
                 days = max((time_mod.time() - created) / 86400, 0.01)
                 # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
                 # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
