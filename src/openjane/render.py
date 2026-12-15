@@ -11,7 +11,7 @@ from __future__ import annotations
 import html
 import re
 
-_NCR_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);")
+_NCR_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);?")
 _ANCHOR_RE = re.compile(r"&gt;&gt;(\d+(?:-\d+)?)")
 _URL_RE = re.compile(r"https?://[^\s<>\"]+")
 _IMAGE_URL_RE = re.compile(
