@@ -131,6 +131,12 @@ class WriteDialog(QDialog):
                 self.mail_edit.setCurrentText(draft.mail)
             self.message_edit.setPlainText(draft.message)
         form.addRow("本文", self.message_edit)
+        # 色・フォント設定（書き込み欄）
+        from .colors import apply_style_to_widget, area_style
+        apply_style_to_widget(
+            self.message_edit,
+            area_style(settings.area_styles, "write"),
+            "QPlainTextEdit")
 
         self.status_label = QLineEdit(self)
         self.status_label.setReadOnly(True)
