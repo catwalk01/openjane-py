@@ -67,6 +67,8 @@ class Settings:
     session_id: str = ""                # ログインで得た sid
     be_mail: str = ""
     be_password: str = ""
+    be_confirm: bool = False            # BE付き書き込み前に確認する
+    be_checkout_minutes: int = 0        # 経過でBE自動チェックアウト（0=無効）
     # その他
     extra: dict = field(default_factory=dict)
 
