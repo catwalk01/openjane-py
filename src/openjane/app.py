@@ -766,7 +766,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.statusBar().showMessage("コピーしました")
             return True
         if text == "S":
-            self.thread_table.sortItems(1)
+            # 見出しクリックと同じく、押すたび昇順／降順を切り替える
+            # （以前は常に昇順で、降順にできなかった）
+            header = self.thread_table.horizontalHeader()
+            order = Qt.SortOrder.AscendingOrder
+            if header.sortIndicatorSection() == 1 and \
+                    header.sortIndicatorOrder() == \
+                    Qt.SortOrder.AscendingOrder:
+                order = Qt.SortOrder.DescendingOrder
+            header.setSortIndicator(1, order)
+            self.thread_table.sortItems(1, order)
             return True
         return False
 
