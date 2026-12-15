@@ -11,8 +11,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.colors import (  # noqa: E402
-    AREAS, area_style, qss_rules, sanitize_area_styles,
-    thread_view_background, widget_qss)
+    AREAS, area_style, list_row_colors, qss_rules, row_background,
+    sanitize_area_styles, thread_table_qss, thread_view_background,
+    widget_qss)
 from openjane.config import Settings  # noqa: E402
 
 SRC = ROOT / "src" / "openjane"
@@ -28,9 +29,13 @@ def test_sanitize_keeps_valid_and_drops_broken():
         "hint": "not-a-dict",
     }
     out = sanitize_area_styles(raw)
-    assert out["tree"] == {"font_family": "MS PGothic", "font_size": 14,
-                           "font_color": "#00ff00",
-                           "background": "#002020"}
+    assert out["tree"]["font_family"] == "MS PGothic"
+    assert out["tree"]["font_size"] == 14
+    assert out["tree"]["font_color"] == "#00ff00"
+    assert out["tree"]["background"] == "#002020"
+    # 行色・グリッド線色はスレ一覧以外では未指定に寄る
+    assert out["tree"]["row_odd_background"] == ""
+    assert out["tree"]["gridline_color"] == ""
     # 壊れた項目だけ落ちて全項目未指定になった領域は残らない
     assert "list" not in out
     assert "unknown_area" not in out
@@ -140,3 +145,96 @@ def test_areas_cover_required():
     imports = [n.names[0].name for n in ast.walk(tree)
                if isinstance(n, ast.Import)]
     assert not any("PySide6" in name for name in imports)
+
+
+def test_list_row_and_gridline_sanitize():
+    out = sanitize_area_styles({
+        "list": {"row_odd_background": "#FFFFFF",
+                 "row_even_background": "#E8F0FE",
+                 "gridline_color": "#999999"},
+        "tree": {"row_even_background": "#000000",
+                 "gridline_color": "#000000",
+                 "background": "#002020"},
+        "hint": {"gridline_color": "evil;}"},
+    })
+    assert out["list"]["row_odd_background"] == "#ffffff"
+    assert out["list"]["row_even_background"] == "#e8f0fe"
+    assert out["list"]["gridline_color"] == "#999999"
+    # スレ一覧以外へは持ち込まない
+    assert out["tree"]["row_even_background"] == ""
+    assert out["tree"]["gridline_color"] == ""
+    assert "hint" not in out  # 壊れた色は落ちて未指定に戻る
+
+
+def test_row_background_visible_parity():
+    style = area_style({"list": {
+        "row_odd_background": "#ffffff",
+        "row_even_background": "#e8f0fe"}}, "list")
+    # 表示順 1・3・5行目が奇数行、2・4行目が偶数行
+    assert [row_background(style, i) for i in range(5)] == [
+        "#ffffff", "#e8f0fe", "#ffffff", "#e8f0fe", "#ffffff"]
+    # 奇数行未指定なら従来の背景色が奇数行になる
+    legacy = area_style({"list": {"background": "#002020"}}, "list")
+    assert list_row_colors(legacy) == ("#002020", "", "")
+    # 全て未指定なら空（テーマの偶奇色分けに任せる）
+    assert row_background(area_style({}, "list"), 0) == ""
+    assert row_background(area_style({}, "list"), 1) == ""
+
+
+def test_thread_table_qss():
+    # 未指定なら空（テーマ任せで現行の見た目を保つ）
+    assert thread_table_qss(area_style({}, "list")) == ""
+    style = area_style({"list": {
+        "row_odd_background": "#ffffff",
+        "row_even_background": "#e8f0fe",
+        "gridline_color": "#999999",
+        "font_color": "#111111"}}, "list")
+    qss = thread_table_qss(style, "light")
+    assert "background-color:#ffffff" in qss
+    assert "alternate-background-color:#e8f0fe" in qss
+    assert "gridline-color:#999999" in qss
+    # ::item に背景を入れない（偶奇と選択ハイライトを潰さない）
+    item_rule = qss[qss.index("QTableWidget::item{"):]
+    item_rule = item_rule[:item_rule.index("}")]
+    assert "background" not in item_rule
+    assert "color:#111111" in item_rule
+    # 選択行はテーマ色で明示（ライト/ダークで切り替わる）
+    assert "QTableWidget::item:selected{background:#e3ebfd" in qss
+    assert "background:#2c3a57" in thread_table_qss(style, "dark")
+
+
+def test_list_row_colors_roundtrip(tmp_path):
+    settings = Settings()
+    settings.area_styles = {"list": {
+        "row_odd_background": "#ffffff",
+        "row_even_background": "#e8f0fe",
+        "gridline_color": "#999999"}}
+    path = tmp_path / "config.json"
+    settings.save(path)
+    loaded = Settings.load(path)
+    assert loaded.area_styles["list"]["row_even_background"] == "#e8f0fe"
+    assert loaded.area_styles["list"]["gridline_color"] == "#999999"
+
+
+def test_thread_table_row_color_wiring():
+    settings = _source("settings_dialog.py")
+    assert "奇数行の背景色" in settings
+    assert "偶数行の背景色" in settings
+    assert "縦線（グリッド線）の色" in settings
+    assert "行色・縦線を既定に戻す" in settings
+    boardops = _source("boardops.py")
+    assert "def _refresh_thread_row_colors" in boardops
+    # 絞り込み・再読み込みの後に表示順で当て直す
+    assert boardops.count("_refresh_thread_row_colors") >= 3
+    assert "isRowHidden" in boardops  # 隠れた行は偶奇に数えない
+    app = _source("app.py")
+    assert "self.thread_table.setShowGrid(True)" in app
+    # Sキーソート後も当て直す
+    skey = app[app.index("sortItems(1, order)"):]
+    assert "_refresh_thread_row_colors" in skey[:200]
+    viewops = _source("viewops.py")
+    assert "apply_thread_table_style" in viewops
+    # テーマ既定のグリッド線は透明でない（縦線が消えない）
+    theme = _source("theme.py")
+    assert "gridline-color: transparent" not in theme
+    assert theme.count("gridline-color:") == 2
