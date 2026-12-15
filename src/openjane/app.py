@@ -255,7 +255,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         header = self.thread_table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         for col, width in ((0, 48), (2, 56), (3, 56), (4, 56),
-                           (5, 76), (6, 72), (7, 130)):
+                           (5, 116), (6, 72), (7, 130)):
             self.thread_table.setColumnWidth(col, width)
         self.thread_table.itemDoubleClicked.connect(self.on_thread_chosen)
 
