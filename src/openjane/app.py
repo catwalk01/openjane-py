@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import argparse
+import html as _html
+import re as _re
 import sys
 from pathlib import Path
 
@@ -1812,8 +1814,13 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             self.popup.hide()
             return
         body = body_to_html(res.body)
+        # 名前はトリップ用の </b> 等や引用符・絵文字を含むので、
+        # タグを落としてからエスケープする（生のまま埋めない）
+        popup_name = _html.escape(
+            _re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         self.popup.setText(
-            f"<b>{number} {res.name}</b> {res.date_id}<br>{body}")
+            f"<b>{number} {popup_name}</b> "
+            f"{_html.escape(res.date_id)}<br>{body}")
         self.popup.adjustSize()
         self.popup.move(QCursor.pos() + self.popup.rect().topLeft()
                         + type(self.popup.pos())(12, 16))
