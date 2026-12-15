@@ -85,3 +85,26 @@ def test_merge_diff():
     assert merge_diff(old, b"\ndef\n") == b"abc\ndef\n"
     assert merge_diff(old, b"Xdef\n") is None  # 末尾不一致 → 作り直し
     assert merge_diff(b"", b"new\n") == b"new\n"
+
+
+def test_entities_in_plain_fields_and_body():
+    # &quot; / セミコロン無し数値参照が名前・タイトル・本文でほどける
+    raw = ("&quot;&#127994;名<>&#127994;<>2026 ID:&#127994;<> "
+           "&quot;本文&#127994 &amp;#127994; &lt;b&gt; <>"
+           "&quot;&#127994;題\n").encode("cp932")
+    res = parse_dat(raw)[0]
+    assert res.name == '"\U0001F3FA名'
+    assert res.mail == "\U0001F3FA"
+    assert res.title == '"\U0001F3FA題'
+    html = body_to_html(res.body)
+    assert "&quot;本文\U0001F3FA" in html
+    # 文字として書かれた &#127994; は絵文字に化けない（二重デコード防止）
+    assert "&amp;#127994;" in html
+    assert "&lt;b&gt;" in html
+    entries = parse_subject(
+        "1700000000.dat<>&quot;&#127994;題 (3)\n".encode("cp932"))
+    assert entries[0].title == '"\U0001F3FA題'
+    # 不正な数値参照で落ちない・サロゲートを渡さない
+    assert decode_ncr("&#0;") == "\ufffd"
+    assert decode_ncr("&#xD800;") == "\ufffd"
+    assert decode_ncr("&#999999999;") == "\ufffd"
