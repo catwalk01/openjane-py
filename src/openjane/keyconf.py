@@ -8,7 +8,7 @@ keyconf.ini 書式:
 メニューの「ツール」→「keyconf.ini更新」で現在の割り当てを書き出す。
 
 mouse.dat 書式（1行1件）:
-    ←=back
+    ←=prev_tab
     ↓→=close_tab
 右ボタンドラッグの方向列（←→↑↓）をアクション名に対応付ける。
 """
@@ -87,6 +87,19 @@ DEFAULT_GESTURES: dict[str, str] = {
     "→↑": "prev_res",
 }
 
+# 2026-12-16に変える前の既定。mouse.dat がこれと完全一致する場合は
+# 未カスタマイズとみなして新しい既定へ移行する（カスタム済みは触らない）。
+_OLD_DEFAULT_GESTURES: dict[str, str] = {
+    "←": "back",
+    "→": "forward",
+    "↑": "prev_tab",
+    "↓": "next_tab",
+    "↓→": "close_tab",
+    "↑↓": "check_new",
+    "→↓": "next_res",
+    "→↑": "prev_res",
+}
+
 
 @dataclass
 class KeyConf:
@@ -127,6 +140,9 @@ class KeyConf:
 
 
 _GESTURE_HEADER = "// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）"
+# 編集画面で保存したファイルの目印。これがあれば旧既定と完全一致しても
+# 意図的な割り当てとして移行しない。
+_GESTURE_VERSION_LINE = "// gesture-defaults: 2"
 
 
 def load_gestures(path: str | Path) -> dict[str, str]:
@@ -135,11 +151,15 @@ def load_gestures(path: str | Path) -> dict[str, str]:
         return dict(DEFAULT_GESTURES)
     gestures: dict[str, str] = {}
     saved_by_editor = False
+    has_version_line = False
     for line in p.read_text(encoding="utf-8",
                             errors="replace").splitlines():
         line = line.strip()
         if line == _GESTURE_HEADER:
             saved_by_editor = True
+            continue
+        if line == _GESTURE_VERSION_LINE:
+            has_version_line = True
             continue
         if not line or line.startswith("//") or "=" not in line:
             continue
@@ -149,13 +169,22 @@ def load_gestures(path: str | Path) -> dict[str, str]:
             gestures[seq] = action
     # 編集画面で全部削除して保存した場合は空のまま（既定を復活させない）。
     # ヘッダーのない壊れた/旧形式ファイルだけ既定にフォールバックする。
+    if gestures == _OLD_DEFAULT_GESTURES and not has_version_line:
+        # 旧既定のまま保存されていただけなら新既定へ移行して書き戻す。
+        # 書き戻しに失敗しても今回の起動では新既定を使う。
+        migrated = dict(DEFAULT_GESTURES)
+        try:
+            save_gestures(p, migrated)
+        except OSError:
+            pass
+        return migrated
     if gestures or saved_by_editor:
         return gestures
     return dict(DEFAULT_GESTURES)
 
 
 def save_gestures(path: str | Path, gestures: dict[str, str]) -> None:
-    lines = [_GESTURE_HEADER]
+    lines = [_GESTURE_HEADER, _GESTURE_VERSION_LINE]
     lines += [f"{seq}={action}" for seq, action in gestures.items()]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
