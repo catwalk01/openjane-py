@@ -1200,27 +1200,43 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                     and not ctrl:
                 self.open_write_dialog(False)
             return True
-        # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧）
-        if event.type() == QEvent.Type.MouseButtonPress and \
-                event.button() == Qt.MouseButton.RightButton:
-            self._gesture_points = [event.position().toPoint()]
-            return False
-        if event.type() == QEvent.Type.MouseMove and \
-                getattr(self, "_gesture_points", None):
-            self._gesture_points.append(event.position().toPoint())
-            return False
-        if event.type() == QEvent.Type.MouseButtonRelease and \
-                event.button() == Qt.MouseButton.RightButton and \
-                getattr(self, "_gesture_points", None):
-            from .keyconf import gesture_sequence
-            points = [(p.x(), p.y()) for p in self._gesture_points]
-            self._gesture_points = []
-            seq = gesture_sequence(points)
-            if seq and seq in self.gestures:
-                self._gesture_done = True
-                self.run_action(self.gestures[seq])
-                return True
-            return False
+        # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧の表示部だけ。
+        # ステータスバーや検索欄の右ドラッグまで拾わない）
+        gesture_views = tuple(
+            w.viewport() for w in (getattr(self, "board_tree", None),
+                                   getattr(self, "thread_table", None))
+            if w is not None)
+        if obj in gesture_views:
+            if event.type() == QEvent.Type.MouseButtonPress and \
+                    event.button() == Qt.MouseButton.RightButton:
+                self._gesture_points = [event.position().toPoint()]
+                return False
+            if event.type() == QEvent.Type.MouseMove and \
+                    getattr(self, "_gesture_points", None):
+                if event.buttons() & Qt.MouseButton.RightButton:
+                    self._gesture_points.append(
+                        event.position().toPoint())
+                else:
+                    # 右ボタンを離したあとの移動で軌跡を伸ばさない
+                    self._gesture_points = []
+                return False
+            if event.type() == QEvent.Type.MouseButtonRelease and \
+                    event.button() == Qt.MouseButton.RightButton and \
+                    getattr(self, "_gesture_points", None):
+                from .keyconf import gesture_sequence
+                points = [(p.x(), p.y()) for p in self._gesture_points]
+                self._gesture_points = []
+                seq = gesture_sequence(points)
+                if seq and seq in self.gestures:
+                    self._gesture_done = True
+                    # ContextMenuイベントが来ない場合に次の右クリックを
+                    # 飲み込まないよう、少し待って解除する
+                    QTimer.singleShot(
+                        200,
+                        lambda: setattr(self, "_gesture_done", False))
+                    self.run_action(self.gestures[seq])
+                    return True
+                return False
         if event.type() == QEvent.Type.ContextMenu and \
                 getattr(self, "_gesture_done", False):
             self._gesture_done = False
