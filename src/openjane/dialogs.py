@@ -758,7 +758,7 @@ class WriteDialog(QDialog):
 
     def __init__(self, parent, poster: Poster, board: Board,
                  thread: Thread | None, time_value: int | None = None,
-                 window=None):
+                 window=None, draft=None):
         super().__init__(parent)
         self.poster = poster
         self.board = board
@@ -828,6 +828,13 @@ class WriteDialog(QDialog):
         be_layout.addWidget(self.be_combo, 1)
         form.addRow("BE", be_row)
         self.message_edit = QPlainTextEdit(self)
+        if draft is not None:
+            self.subject_edit.setText(draft.subject)
+            if draft.name:
+                self.name_edit.setCurrentText(draft.name)
+            if draft.mail:
+                self.mail_edit.setCurrentText(draft.mail)
+            self.message_edit.setPlainText(draft.message)
         form.addRow("本文", self.message_edit)
 
         self.status_label = QLineEdit(self)
@@ -1211,3 +1218,130 @@ class DetachedThreadWindow(QMainWindow):
         super().closeEvent(event)
 
 
+
+
+class DraftDialog(QDialog):
+    """下書きリスト＋編集。入力のたび自動保存する。"""
+
+    def __init__(self, parent, window, kind: str):
+        super().__init__(parent)
+        self.window = window
+        self.kind = kind
+        self.store = window.draft_store
+        self.setWindowTitle(
+            "スレ立て下書き" if kind == "thread" else "レス下書き")
+        self.resize(640, 480)
+        from PySide6.QtWidgets import QListWidget
+        self.list_widget = QListWidget(self)
+        self.list_widget.currentRowChanged.connect(self._on_select)
+        self.subject_edit = QLineEdit(self)
+        self.subject_edit.setPlaceholderText("スレッドタイトル")
+        self.subject_edit.setVisible(kind == "thread")
+        self.name_edit = QLineEdit(self)
+        self.name_edit.setPlaceholderText("名前")
+        self.mail_edit = QLineEdit(self)
+        self.mail_edit.setPlaceholderText("メール")
+        self.message_edit = QPlainTextEdit(self)
+        self.message_edit.setPlaceholderText("本文（自動保存）")
+        for edit in (self.subject_edit, self.name_edit, self.mail_edit):
+            edit.textChanged.connect(self._autosave)
+        self.message_edit.textChanged.connect(self._autosave)
+        new_button = QPushButton("新規下書き", self)
+        new_button.clicked.connect(self._new)
+        del_button = QPushButton("削除", self)
+        del_button.clicked.connect(self._delete)
+        post_button = QPushButton(
+            "この下書きでスレ立て" if kind == "thread"
+            else "この下書きで書き込む", self)
+        post_button.clicked.connect(self._post)
+        close_button = QPushButton("閉じる", self)
+        close_button.clicked.connect(self.accept)
+        left = QVBoxLayout()
+        left.addWidget(self.list_widget, 1)
+        left.addWidget(new_button)
+        left.addWidget(del_button)
+        right = QVBoxLayout()
+        right.addWidget(self.subject_edit)
+        right.addWidget(self.name_edit)
+        right.addWidget(self.mail_edit)
+        right.addWidget(self.message_edit, 1)
+        right.addWidget(post_button)
+        right.addWidget(close_button)
+        layout = QHBoxLayout(self)
+        layout.addLayout(left, 1)
+        layout.addLayout(right, 2)
+        self._current = None
+        self._refresh(select=0)
+
+    def _drafts(self):
+        return self.store.of_kind(self.kind)
+
+    def _refresh(self, select: int = -1) -> None:
+        self.list_widget.blockSignals(True)
+        self.list_widget.clear()
+        for draft in self._drafts():
+            self.list_widget.addItem(draft.label)
+        self.list_widget.blockSignals(False)
+        if self._drafts():
+            row = select if 0 <= select < len(self._drafts()) else 0
+            self.list_widget.setCurrentRow(row)
+            self._load(self._drafts()[row])
+        else:
+            self._current = None
+
+    def _load(self, draft) -> None:
+        self._current = draft
+        for edit, value in ((self.subject_edit, draft.subject),
+                            (self.name_edit, draft.name),
+                            (self.mail_edit, draft.mail)):
+            edit.blockSignals(True)
+            edit.setText(value)
+            edit.blockSignals(False)
+        self.message_edit.blockSignals(True)
+        self.message_edit.setPlainText(draft.message)
+        self.message_edit.blockSignals(False)
+
+    def _on_select(self, row: int) -> None:
+        drafts = self._drafts()
+        if 0 <= row < len(drafts):
+            self._load(drafts[row])
+
+    def _autosave(self) -> None:
+        if self._current is None:
+            return
+        self._current.subject = self.subject_edit.text()
+        self._current.name = self.name_edit.text()
+        self._current.mail = self.mail_edit.text()
+        self._current.message = self.message_edit.toPlainText()
+        self.store.update(self._current)
+        row = self.list_widget.currentRow()
+        if row >= 0:
+            self.list_widget.item(row).setText(self._current.label)
+
+    def _new(self) -> None:
+        from .drafts import Draft
+        board = self.window.current_board
+        thread = self.window.current_thread
+        draft = Draft(
+            kind=self.kind,
+            board_url=board.url if board else "",
+            board_name=board.name if board else "",
+            dat_name=thread.dat_name if thread and self.kind == "reply"
+            else "",
+            thread_title=thread.title if thread else "")
+        self.store.add(draft)
+        self._refresh(select=0)
+        self.message_edit.setFocus()
+
+    def _delete(self) -> None:
+        if self._current is not None:
+            self.store.remove(self._current)
+            self._current = None
+            self._refresh(select=0)
+
+    def _post(self) -> None:
+        if self._current is None:
+            return
+        self._autosave()
+        self.accept()
+        self.window.open_draft(self._current)
