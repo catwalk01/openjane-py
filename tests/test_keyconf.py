@@ -31,7 +31,7 @@ def test_keyconf_defaults_and_override(tmp_path):
 
 def test_gestures(tmp_path):
     gestures = load_gestures(tmp_path / "mouse.dat")
-    assert gestures["←"] == "back"
+    assert gestures["←"] == "prev_tab"
     assert gestures["↓→"] == "close_tab"
     save_gestures(tmp_path / "mouse.dat", {"←→": "reload"})
     assert load_gestures(tmp_path / "mouse.dat") == {"←→": "reload"}
