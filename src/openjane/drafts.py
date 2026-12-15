@@ -35,16 +35,28 @@ class DraftStore:
         if self.path.exists():
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-                self.drafts = [Draft(**d) for d in data]
-            except (ValueError, TypeError):
-                self.drafts = []
+            except ValueError:
+                data = []
+            # 壊れた1件や未知キーで全下書きを失わないよう、件ごとに読む
+            fields = set(Draft.__dataclass_fields__)
+            for entry in data if isinstance(data, list) else []:
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    self.drafts.append(Draft(
+                        **{k: v for k, v in entry.items() if k in fields}))
+                except TypeError:
+                    continue
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
+        # 自動保存の途中で落ちても既存の下書きが壊れないよう置換で書く
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(
             json.dumps([asdict(d) for d in self.drafts],
                        ensure_ascii=False, indent=1),
             encoding="utf-8")
+        tmp.replace(self.path)
 
     def add(self, draft: Draft) -> Draft:
         self.drafts.insert(0, draft)
