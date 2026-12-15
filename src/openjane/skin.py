@@ -52,6 +52,37 @@ def count_ids(res_list) -> dict[str, int]:
     return counts
 
 
+def id_ordinals(res_list) -> dict[int, int]:
+    """レス番号 → そのIDの何回目の書き込みか（表示絞り込み前の全レスで）。"""
+    seen: dict[str, int] = {}
+    ordinals: dict[int, int] = {}
+    for res in res_list:
+        ident = extract_id(res.date_id)
+        if ident:
+            seen[ident] = seen.get(ident, 0) + 1
+            ordinals[res.number] = seen[ident]
+    return ordinals
+
+
+def clamp_popup_pos(cursor_x: int, cursor_y: int, width: int, height: int,
+                    avail_x: int, avail_y: int,
+                    avail_w: int, avail_h: int) -> tuple[int, int]:
+    """ポップアップ位置を画面内へ収める。
+
+    基本はカーソルの右下。右・下にはみ出すときはカーソルの
+    左・上に回し、それでも収まらなければ画面端へ寄せる。
+    """
+    x = cursor_x + 12
+    if x + width > avail_x + avail_w:
+        x = cursor_x - width - 12
+    x = max(avail_x, min(x, avail_x + avail_w - width))
+    y = cursor_y + 16
+    if y + height > avail_y + avail_h:
+        y = cursor_y - height - 8
+    y = max(avail_y, min(y, avail_y + avail_h - height))
+    return x, y
+
+
 def _valid_rules(rules) -> list[tuple[int, str]]:
     """設定ファイルが壊れていても描画で落ちないよう、
     閾値が正の整数で色が安全な表記のルールだけを通す。"""
@@ -93,6 +124,35 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     return date_text.replace(
         f"ID:{html.escape(ident)}",
         f'<a href="id:{html.escape(ident)}"{style}>{label}</a>', 1)
+
+
+def id_popup_html(res_list, ident: str, rules, is_ng=None,
+                  limit: int = 20) -> str | None:
+    """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
+
+    NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
+    伏せたものをポップアップで漏らさない）。件数・何回目かは
+    表示絞り込み前の全レスで数える。
+    """
+    posts = [r for r in res_list if extract_id(r.date_id) == ident]
+    if not posts:
+        return None
+    from .render import body_to_html
+    counts = count_ids(res_list)
+    ordinals = id_ordinals(res_list)
+    parts = [f"<b>抽出ID:{html.escape(ident)} ({len(posts)}回)</b>"]
+    for res in posts[:limit]:
+        if is_ng is not None and is_ng(res):
+            parts.append(f"<b>{res.number}</b> あぼーん")
+            continue
+        name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
+        date = colorize_date(res.date_id, counts, rules,
+                             ordinal=ordinals.get(res.number))
+        parts.append(f"<b>{res.number}</b> 名前:{name} {date}<br>"
+                     f"{body_to_html(res.body)}")
+    if len(posts) > limit:
+        parts.append(f"…他 {len(posts) - limit} 件")
+    return "<br>".join(parts)
 
 
 class Skin:
