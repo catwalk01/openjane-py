@@ -8,7 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from openjane.config import Settings
 from openjane.model import Res, Thread
-from openjane.skin import Skin, colorize_date, count_ids, extract_id
+from openjane.ng import NGFilter, NGRule
+from openjane.skin import (Skin, clamp_popup_pos, colorize_date,
+                           count_ids, extract_id, id_ordinals,
+                           id_popup_html)
 
 ROOT = Path(__file__).resolve().parent.parent
 RULES = [(2, "#2e7d32"), (3, "#1565c0"), (10, "#e65100"), (20, "#c62828")]
@@ -45,7 +48,7 @@ def test_render_uses_full_thread_counts(tmp_path):
                     res_list=[_res(1, "2026 ID:abcd1234")])
     html = skin.render_thread(thread, {1: "x"}, id_color_rules=RULES,
                               id_counts={"abcd1234": 20})
-    assert "#c62828" in html and "ID:abcd1234(20)" in html
+    assert "#c62828" in html and "ID:abcd1234 [20]" in html
 
 
 def test_colorize_date_tolerates_broken_rules():
@@ -78,3 +81,33 @@ def test_app_wires_full_counts_and_popup():
     viewops = (ROOT / "src/openjane/viewops.py").read_text(encoding="utf-8")
     assert "thread_tabs_b" in viewops
     assert "開いている全タブへ反映" in viewops
+
+
+def test_id_ordinals_counts_per_id():
+    res = [_res(1, "2026 ID:aaaa"), _res(2, "2026 ID:bbbb"),
+           _res(3, "2026 ID:aaaa"), _res(4, "2026 ID:???")]
+    assert id_ordinals(res) == {1: 1, 2: 1, 3: 2}
+
+
+def test_id_popup_hides_ng_and_limits():
+    res = [_res(i, "2026 ID:abcd1234") for i in range(1, 26)]
+    res[1].body = "NGワード入り"
+    ng = NGFilter(rules=[NGRule("word", "NGワード")])
+    out = id_popup_html(res, "abcd1234", RULES, is_ng=ng.matches,
+                        limit=20)
+    assert "抽出ID:abcd1234 (25回)" in out
+    assert "[2/25]" not in out and "NGワード入り" not in out
+    assert "<b>2</b> あぼーん" in out
+    assert "…他 5 件" in out
+    # ポップアップ判定でNGヒット数を水増ししない
+    assert ng.rules[0].hits == 0
+    assert id_popup_html(res, "none", RULES) is None
+
+
+def test_clamp_popup_pos_stays_on_screen():
+    assert clamp_popup_pos(100, 100, 300, 200, 0, 0, 1920, 1080) \
+        == (112, 116)
+    x, y = clamp_popup_pos(1900, 1050, 720, 600, 0, 0, 1920, 1080)
+    assert x + 720 <= 1920 and y + 600 <= 1080 and x >= 0 and y >= 0
+    x, y = clamp_popup_pos(500, 500, 2000, 1200, 0, 0, 1920, 1080)
+    assert (x, y) == (0, 0)
