@@ -34,47 +34,74 @@ class ViewOpsMixin:
     def set_always_on_top(window, on: bool) -> None:
         set_window_on_top(window, on)
 
-    def set_tab_size(self) -> None:
+    def set_tab_size(self, kind: str = "thread") -> None:
         from PySide6.QtWidgets import QInputDialog
+        label = "スレ一覧タブ" if kind == "board" else "スレ欄タブ"
         width, ok = QInputDialog.getInt(
-            self, "タブサイズ", "タブ幅px（0=自動）",
-            self.settings.tab_width, 0, 400)
+            self, "タブサイズ", f"{label}の幅px（0=自動）",
+            getattr(self.settings, f"{kind}_tab_width"), 0, 400)
         if not ok:
             return
         height, ok = QInputDialog.getInt(
-            self, "タブサイズ", "タブ高さpx（0=自動）",
-            self.settings.tab_height, 0, 80)
+            self, "タブサイズ", f"{label}の高さpx（0=自動）",
+            getattr(self.settings, f"{kind}_tab_height"), 0, 80)
         if not ok:
             return
-        self.settings.tab_width = width
-        self.settings.tab_height = height
+        setattr(self.settings, f"{kind}_tab_width", width)
+        setattr(self.settings, f"{kind}_tab_height", height)
         self.settings.save(self.log_dir / "config.json")
         self.apply_tab_size()
 
     def apply_tab_size(self) -> None:
-        width, height = self.settings.tab_width, self.settings.tab_height
-        rules = []
-        if width:
-            rules.append(f"min-width:{width}px;max-width:{width}px")
-        if height:
-            rules.append(f"min-height:{height}px;max-height:{height}px")
-        style = ("QTabBar::tab{" + ";".join(rules) + "}") if rules else ""
-        for tabs in (self.board_tabs, self.thread_tabs,
+        # 旧共通設定からの移行
+        if (self.settings.tab_width or self.settings.tab_height) and not (
+                self.settings.board_tab_width
+                or self.settings.board_tab_height
+                or self.settings.thread_tab_width
+                or self.settings.thread_tab_height):
+            self.settings.board_tab_width = self.settings.tab_width
+            self.settings.board_tab_height = self.settings.tab_height
+            self.settings.thread_tab_width = self.settings.tab_width
+            self.settings.thread_tab_height = self.settings.tab_height
+
+        def style_for(kind):
+            width = getattr(self.settings, f"{kind}_tab_width")
+            height = getattr(self.settings, f"{kind}_tab_height")
+            rules = []
+            if width:
+                rules.append(f"min-width:{width}px;max-width:{width}px")
+            if height:
+                rules.append(
+                    f"min-height:{height}px;max-height:{height}px")
+            return ("QTabBar::tab{" + ";".join(rules) + "}"
+                    if rules else "")
+
+        self.board_tabs.tabBar().setStyleSheet(style_for("board"))
+        for tabs in (self.thread_tabs,
                      getattr(self, "thread_tabs_b", None)):
             if tabs is not None:
-                tabs.tabBar().setStyleSheet(style)
-        # 高さだけ指定した場合も板タブの高さ上限に反映する
-        # （幅未指定だと上限40pxのままタブが切れていた）
+                tabs.tabBar().setStyleSheet(style_for("thread"))
+        height = self.settings.board_tab_height
         self.board_tabs.setMaximumHeight(
             max(40, height + 8) if height else 40)
-        for bar in (getattr(self, "board_multi_bar", None),
-                    getattr(self, "thread_multi_bar", None),
+        board_bar = getattr(self, "board_multi_bar", None)
+        if board_bar is not None:
+            board_bar.set_button_size(self.settings.board_tab_width,
+                                      self.settings.board_tab_height)
+        for bar in (getattr(self, "thread_multi_bar", None),
                     getattr(self, "thread_multi_bar_b", None)):
             if bar is not None:
-                bar.set_button_size(width, height)
+                bar.set_button_size(self.settings.thread_tab_width,
+                                    self.settings.thread_tab_height)
 
-    def set_multi_row_tabs(self, on: bool) -> None:
-        self.settings.multi_row_tabs = on
+    def set_multi_row_tabs(self, on: bool, kind: str = "both") -> None:
+        if kind in ("both", "board"):
+            self.settings.multi_row_board_tabs = on
+        if kind in ("both", "thread"):
+            self.settings.multi_row_thread_tabs = on
+        self.settings.multi_row_tabs = (
+            self.settings.multi_row_board_tabs
+            and self.settings.multi_row_thread_tabs)
         self.settings.save(self.log_dir / "config.json")
         self.apply_multi_row_tabs()
 
@@ -89,11 +116,21 @@ class ViewOpsMixin:
                 self.thread_tabs, index, pos)
         self.thread_multi_bar.is_locked = lambda index: \
             self.thread_tabs.widget(index) in self.locked_views
-        on = self.settings.multi_row_tabs
-        self.board_multi_bar.setVisible(on)
-        self.thread_multi_bar.setVisible(on)
-        self.board_tabs.tabBar().setVisible(not on)
-        self.thread_tabs.tabBar().setVisible(not on)
+        # 旧設定（両方共通）からの移行
+        if self.settings.multi_row_tabs and not (
+                self.settings.multi_row_board_tabs
+                or self.settings.multi_row_thread_tabs):
+            self.settings.multi_row_board_tabs = True
+            self.settings.multi_row_thread_tabs = True
+        on_board = self.settings.multi_row_board_tabs
+        on_thread = self.settings.multi_row_thread_tabs
+        self.board_multi_bar.setVisible(on_board)
+        self.thread_multi_bar.setVisible(on_thread)
+        # 板タブはタブバーだけの入れ物なので、多段時は丸ごと隠して
+        # 余白を残さない
+        self.board_tabs.setVisible(not on_board)
+        self.thread_tabs.tabBar().setVisible(not on_thread)
+        on = on_thread
         # 分割ビューの2つ目のグループにも多段・ロック表示を効かせる
         bar_b = getattr(self, "thread_multi_bar_b", None)
         group_b = getattr(self, "thread_tabs_b", None)
@@ -104,8 +141,9 @@ class ViewOpsMixin:
                 group_b.widget(index) in self.locked_views
             bar_b.setVisible(on)
             group_b.tabBar().setVisible(not on)
-        if on:
+        if on_board:
             self.board_multi_bar.refresh()
+        if on_thread:
             self.thread_multi_bar.refresh()
             if bar_b is not None:
                 bar_b.refresh()
