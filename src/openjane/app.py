@@ -272,6 +272,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         from PySide6.QtWidgets import QHeaderView
         header = self.thread_table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        # Qt既定の並べ替え表示は番号の降順で、起動直後の一覧が
+        # 逆順になってしまう。番号の昇順（1番から）を既定にする
+        header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         for col, width in ((0, 48), (2, 56), (3, 56), (4, 56),
                            (5, 116), (6, 72), (7, 130)):
             self.thread_table.setColumnWidth(col, width)
