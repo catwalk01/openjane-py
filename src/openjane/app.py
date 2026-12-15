@@ -1187,12 +1187,14 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         if obj is self.statusBar() \
                 and event.type() == QEvent.Type.MouseButtonRelease:
             mods = event.modifiers()
-            if event.button() == Qt.MouseButton.RightButton and \
-                    mods & Qt.KeyboardModifier.ControlModifier:
+            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            if event.button() == Qt.MouseButton.RightButton and ctrl:
                 self.open_drafts("thread")
-            elif mods & Qt.KeyboardModifier.ShiftModifier:
+            elif event.button() == Qt.MouseButton.LeftButton and shift:
                 self.open_drafts("reply")
-            elif event.button() == Qt.MouseButton.LeftButton:
+            elif event.button() == Qt.MouseButton.LeftButton \
+                    and not ctrl:
                 self.open_write_dialog(False)
             return True
         # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧）
@@ -1690,12 +1692,12 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         return view
 
     def close_tab(self, index: int,
-                  group: QTabWidget | None = None) -> None:
+                  group: QTabWidget | None = None) -> bool:
         group = group or self.active_group
         view = group.widget(index)
         if view in self.locked_views:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
-            return
+            return False
         for key, (thread, tab_view) in list(self.tabs.items()):
             if tab_view is view:
                 self.recent_closed.add(thread.board_url, thread.dat_name,
@@ -1705,6 +1707,7 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                 self._refresh_history_menu()
                 del self.tabs[key]
         group.removeTab(index)
+        return True
 
     def on_link_hovered(self, thread: Thread, url) -> None:
         """アンカー >>N はレス、画像リンクは画像をポップアップ表示。"""
@@ -1999,16 +2002,32 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
         DraftDialog(self, self, kind).exec()
 
     def open_draft(self, draft) -> None:
-        board = self.board_registry.get(draft.board_url) \
-            or self.current_board
-        if board is None and draft.board_url:
-            board = Board(name=draft.board_name, url=draft.board_url)
+        # 下書きに保存された板が正。開いている板へ流用すると
+        # 別の板・別のスレに誤投稿しかねない
+        if draft.board_url:
+            board = self.board_registry.get(draft.board_url) or Board(
+                name=draft.board_name, url=draft.board_url)
+        else:
+            board = self.current_board
         if board is None:
             QMessageBox.information(self, "下書き", "先に板を開いてください")
             return
         thread = None
         if draft.kind == "reply":
-            thread = self.current_thread
+            if draft.dat_name:
+                thread = next(
+                    (t for t, _v in self.tabs.values()
+                     if t.board_url == board.url
+                     and t.dat_name == draft.dat_name), None)
+                if thread is None:
+                    thread = Thread(board_url=board.url,
+                                    dat_name=draft.dat_name,
+                                    title=draft.thread_title)
+            else:
+                thread = self.current_thread
+                if thread is not None and draft.board_url and \
+                        thread.board_url != draft.board_url:
+                    thread = None
             if thread is None:
                 QMessageBox.information(
                     self, "下書き", "先にスレッドを開いてください")
@@ -2020,6 +2039,15 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
             self.draft_store.remove(draft)
             if draft.kind == "thread":
                 self.load_board(board)
+        elif dialog.message_edit.toPlainText().strip() or \
+                dialog.subject_edit.text().strip():
+            # 投稿せず閉じても編集が消えないよう下書きへ書き戻す
+            draft.subject = dialog.subject_edit.text()
+            draft.name = dialog.name_edit.currentText()
+            draft.mail = dialog.mail_edit.currentText()
+            draft.message = dialog.message_edit.toPlainText()
+            self.draft_store.update(draft)
+            self.statusBar().showMessage("下書きに保存しました")
 
     def open_write_dialog(self, new_thread: bool) -> None:
         if not new_thread and self.current_thread is None:
@@ -2048,7 +2076,7 @@ class MainWindow(ViewOpsMixin, ContextMenuMixin, QMainWindow):
                 dialog.subject_edit.text().strip():
             # 閉じても消えないよう下書きへ自動保存
             from .drafts import Draft
-            thread = self.current_thread
+            thread = None if new_thread else self.current_thread
             self.draft_store.add(Draft(
                 kind="thread" if new_thread else "reply",
                 subject=dialog.subject_edit.text(),
