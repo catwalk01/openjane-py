@@ -25,6 +25,69 @@ from pathlib import Path
 
 from .model import Res, Thread
 
+_ID_RE = re.compile(r"ID:(\S+)")
+_COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
+
+
+def extract_id(date_id: str) -> str | None:
+    """date_id から ID を取り出す。ID非表示（???）は同一人物として
+    数えないよう None を返す。末尾の閉じ括弧等は ID の一部ではない。"""
+    m = _ID_RE.search(date_id or "")
+    if not m:
+        return None
+    ident = m.group(1).rstrip(")]}>,")
+    if not ident or set(ident) == {"?"}:
+        return None
+    return ident
+
+
+def count_ids(res_list) -> dict[str, int]:
+    """IDごとの書き込み数。NG・人気レス抽出で表示を絞る前の
+    スレ全体で数えるために、呼び出し側で全レスを渡すこと。"""
+    counts: dict[str, int] = {}
+    for res in res_list:
+        ident = extract_id(res.date_id)
+        if ident:
+            counts[ident] = counts.get(ident, 0) + 1
+    return counts
+
+
+def _valid_rules(rules) -> list[tuple[int, str]]:
+    """設定ファイルが壊れていても描画で落ちないよう、
+    閾値が正の整数で色が安全な表記のルールだけを通す。"""
+    out = []
+    for rule in rules or []:
+        try:
+            threshold, color = rule
+        except (TypeError, ValueError):
+            continue
+        if isinstance(threshold, bool) or not isinstance(threshold, int):
+            continue
+        if threshold < 1 or not isinstance(color, str) \
+                or not _COLOR_RE.match(color):
+            continue
+        out.append((threshold, color))
+    return sorted(out)
+
+
+def colorize_date(date_id: str, counts: dict[str, int], rules) -> str:
+    """DATE表示用にエスケープし、閾値を満たすIDを色付けする。"""
+    date_text = html.escape(date_id)
+    ident = extract_id(date_id)
+    if not ident:
+        return date_text
+    count = counts.get(ident, 0)
+    color = ""
+    for threshold, rule_color in _valid_rules(rules):
+        if count >= threshold:
+            color = rule_color
+    if not color:
+        return date_text
+    return date_text.replace(
+        f"ID:{html.escape(ident)}",
+        f'<span style="color:{color};font-weight:bold">'
+        f"ID:{html.escape(ident)}({count})</span>", 1)
+
 
 class Skin:
     def __init__(self, folder: str | Path):
@@ -65,7 +128,8 @@ class Skin:
                       bookmark_at: int | None = None,
                       view_mode: str = "normal",
                       total_count: int | None = None,
-                      id_color_rules: list | None = None) -> str:
+                      id_color_rules: list | None = None,
+                      id_counts: dict | None = None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -78,15 +142,12 @@ class Skin:
         """
         total = len(thread.res_list) if total_count is None \
             else total_count
-        # IDごとの書き込み数（色分け用）
-        self._id_counts: dict[str, int] = {}
+        # IDごとの書き込み数（色分け用）。表示を絞る前の全レスで
+        # 数えた id_counts が渡されればそちらを使う（NG・人気レス
+        # 抽出で数が減って色が下がらないように）。
         self._id_color_rules = id_color_rules or []
-        if self._id_color_rules:
-            for res in thread.res_list:
-                m = re.search(r"ID:(\S+)", res.date_id)
-                if m:
-                    self._id_counts[m.group(1)] = \
-                        self._id_counts.get(m.group(1), 0) + 1
+        self._id_counts = dict(id_counts) if id_counts is not None \
+            else count_ids(thread.res_list)
         bookmark = self._common(self.bookmark, thread, total)
         new_mark = self._common(self.new_mark, thread, total)
         parts: list[str] = []
@@ -153,22 +214,9 @@ class Skin:
         out = out.replace("<SAGEONLY/>", mail if res.is_sage else "")
         out = out.replace("<SAGE/>", sage_mark)
         out = out.replace("<MAIL/>", mail)
-        date_text = html.escape(res.date_id)
-        rules = getattr(self, "_id_color_rules", [])
-        if rules:
-            m = re.search(r"ID:(\S+)", res.date_id)
-            if m:
-                count = self._id_counts.get(m.group(1), 0)
-                color = ""
-                for threshold, rule_color in sorted(rules):
-                    if count >= threshold:
-                        color = rule_color
-                if color:
-                    date_text = date_text.replace(
-                        f"ID:{html.escape(m.group(1))}",
-                        f'<span style="color:{color};'
-                        f'font-weight:bold">ID:{html.escape(m.group(1))}'
-                        f"({count})</span>", 1)
+        date_text = colorize_date(
+            res.date_id, getattr(self, "_id_counts", {}),
+            getattr(self, "_id_color_rules", []))
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", str(self.folder))
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
