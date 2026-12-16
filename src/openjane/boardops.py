@@ -142,15 +142,19 @@ class BoardOpsMixin:
     def on_board_chosen(self, item: QTreeWidgetItem, _col: int) -> None:
         data = item.data(0, 0x0100)
         if isinstance(data, Board):
+            # 2ペイン時は右側をスレ一覧へ寄せる（Jane式）
+            self.show_pane_right_side("list")
             self.load_board(data)
         elif isinstance(data, Favorite):
             board = Board(name=data.name, url=data.board_url)
             self.current_board = board
             if data.kind == "thread":
+                self.show_pane_right_side("review")
                 self.load_thread(Thread(board_url=data.board_url,
                                         dat_name=data.dat_name,
                                         title=data.name))
             else:
+                self.show_pane_right_side("list")
                 self.load_board(board)
 
     def open_board_url(self) -> None:
