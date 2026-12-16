@@ -346,11 +346,14 @@ class BoardOpsMixin:
         return -1 if self.thread_table.isRowHidden(row) else row
 
     def _restore_thread_selections(self, threads, current=None,
-                                   column: int = 1) -> bool:
+                                   column: int = 1,
+                                   scroll: bool = True) -> bool:
         """選択全部と現在行をスレ基準で戻す。隠れた行は選ばない。
 
         1件でも戻せたら True。現在行のスレが居なければ、
-        戻せた選択の先頭を現在行にする。
+        戻せた選択の先頭を現在行にする。scroll=False は既読反映など
+        ユーザーが一覧を操作していない並べ替え用（一覧が勝手に
+        スクロールして読んでいる場所を見失わないように）。
         """
         col = column if 0 <= column < self.thread_table.columnCount() \
             else 1
@@ -379,7 +382,7 @@ class BoardOpsMixin:
             current_row, col,
             QItemSelectionModel.SelectionFlag.NoUpdate)
         item = self.thread_table.item(current_row, 1)
-        if item is not None:
+        if item is not None and scroll:
             self.thread_table.scrollToItem(item)
         return True
 
@@ -431,15 +434,12 @@ class BoardOpsMixin:
         order = unread_first_order(flags)
         if order == list(range(len(flags))):
             return False
-        rows = []
-        for row in range(table.rowCount()):
-            rows.append((table.isRowHidden(row),
-                         [table.takeItem(row, col)
-                          for col in range(table.columnCount())]))
         # 移動中に並べ替えが割り込むと行が壊れるので止める。
         # ただし setSortingEnabled(True) は現在のソート列で即座に
         # 並べ直して分割を打ち消すため、再有効化の間だけソート
         # インジケータを -1（並べ替えなし）に退避して戻す。
+        # 退避は行を動かす前に行う（途中で例外が出ても、finally の
+        # 再有効化が半端に移動した行を再ソートしないため）。
         # インジケータ変更で後始末が二重に走らないよう信号も止める
         header = table.horizontalHeader()
         section = header.sortIndicatorSection()
@@ -447,14 +447,19 @@ class BoardOpsMixin:
         sorting = table.isSortingEnabled()
         with QSignalBlocker(header):
             table.setSortingEnabled(False)
+            header.setSortIndicator(-1, sort_order)
             try:
+                rows = []
+                for row in range(table.rowCount()):
+                    rows.append((table.isRowHidden(row),
+                                 [table.takeItem(row, col)
+                                  for col in range(table.columnCount())]))
                 for new_row, old_row in enumerate(order):
                     hidden, items = rows[old_row]
                     for col, item in enumerate(items):
                         if item is not None:
                             table.setItem(new_row, col, item)
                     table.setRowHidden(new_row, hidden)
-                header.setSortIndicator(-1, sort_order)
             finally:
                 table.setSortingEnabled(sorting)
                 header.setSortIndicator(section, sort_order)
@@ -492,6 +497,113 @@ class BoardOpsMixin:
             "取得済み新着スレを上位に並べます"
             if self.settings.unread_first else
             "取得済み新着スレの上位表示を解除しました")
+
+    def _sync_thread_list_row(self, thread) -> bool:
+        """既読が変わったスレの一覧行をその場で最新にする。
+
+        スレを開く／新着チェック／過去ログ取得で既読が進んだ後や
+        「未読として閉じる」で既読を消した後、一覧を再読み込みする
+        まで取得・新着列と上位表示の判定が古いままだと、読み終わった
+        スレが上位グループに残り続ける。該当行（お気に入り一覧の
+        重複行含む）のレス・取得・新着・勢いと新着判定を当て直し、
+        上位表示がオンなら現在のソート→分割の順で並べ直す。
+        オフのときは並びを変えない（従来どおり）。一覧に居なければ
+        何もしない。選択はスレ基準で戻し、一覧はスクロールさせない。
+        """
+        if thread is None or not thread.board_url or not thread.dat_name:
+            return False
+        table = getattr(self, "thread_table", None)
+        if table is None:
+            return False
+        rows = []
+        for row in range(table.rowCount()):
+            item = table.item(row, 1)
+            cand = item.data(0x0100) if item is not None else None
+            if isinstance(cand, Thread) and \
+                    cand.board_url == thread.board_url and \
+                    cand.dat_name == thread.dat_name:
+                rows.append((row, cand))
+        if not rows:
+            return False
+        read = self.read_state.read_count(thread.board_url,
+                                          thread.dat_name)
+        selected = self._selected_table_threads()
+        current_row = table.currentRow()
+        current = self._table_thread(current_row) \
+            if current_row >= 0 else None
+        column = table.currentColumn()
+        # セル更新で並べ替えが割り込まないよう止める。再有効化で
+        # 勝手に再ソートされないようインジケータも退避する
+        # （_apply_unread_first と同じ扱い）
+        header = table.horizontalHeader()
+        section = header.sortIndicatorSection()
+        sort_order = header.sortIndicatorOrder()
+        sorting = table.isSortingEnabled()
+        with QSignalBlocker(header):
+            table.setSortingEnabled(False)
+            header.setSortIndicator(-1, sort_order)
+            try:
+                for row, cand in rows:
+                    # レス数が分からない経路（未読として閉じる等）では
+                    # 一覧に出ているレス数をそのまま使う
+                    res_item = table.item(row, 2)
+                    known = res_item.data(
+                        Qt.ItemDataRole.UserRole + 1) \
+                        if res_item is not None else None
+                    res_count = thread.res_count or known or 0
+                    if res_count:
+                        cand.res_count = res_count
+                    unread = max(0, res_count - read) if read else 0
+                    fetched_unread = has_fetched_unread(read, res_count)
+                    values = {2: (str(res_count or ""), res_count or 0),
+                              3: (str(read or ""), read or 0),
+                              4: (str(unread or ""), unread or 0)}
+                    if res_count and thread.dat_name.isdigit():
+                        # 勢いもレス数に連動するので一緒に当て直す
+                        import time as time_mod
+                        created = int(thread.dat_name)
+                        try:
+                            time_mod.localtime(created)
+                        except (OverflowError, OSError, ValueError):
+                            created = 0
+                        if created:
+                            days = max(
+                                (time_mod.time() - created) / 86400, 0.01)
+                            ikioi = res_count / days
+                            values[6] = (f"{ikioi:.1f}", ikioi)
+                    for col in range(table.columnCount()):
+                        item = table.item(row, col)
+                        if item is None:
+                            continue
+                        item.setData(Qt.ItemDataRole.UserRole + 3,
+                                     fetched_unread)
+                        if col in values:
+                            text, sort_value = values[col]
+                            item.setText(text)
+                            item.setData(
+                                Qt.ItemDataRole.UserRole + 1, sort_value)
+            finally:
+                table.setSortingEnabled(sorting)
+                header.setSortIndicator(section, sort_order)
+        if not getattr(self.settings, "unread_first", False):
+            return True
+        # 読み終わった行が上位グループに残らないよう、現在の
+        # ソートだけの並びに戻してから分割し直す（分割だけだと
+        # 下位グループ内での位置がソート順に戻らない）
+        if section >= 0:
+            table.sortItems(section, sort_order)
+        self._apply_unread_first()
+        search = getattr(self, "list_search", None)
+        if search is not None:
+            self._filter_thread_list(search.currentText())
+        else:
+            self._refresh_thread_row_colors()
+        if (selected or current is not None) and not \
+                self._restore_thread_selections(
+                    selected, current, column, scroll=False):
+            table.clearSelection()
+            table.setCurrentCell(-1, -1)
+        return True
 
     def _fill_thread_table(self, threads: list[Thread]) -> None:
         import time as time_mod
