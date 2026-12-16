@@ -348,20 +348,33 @@ class BoardOpsMixin:
             # キャッシュ表示→取得完了で同じ subject を二度詰め
             # 直さない（600行×8列のセル生成がリロードのたびに
             # 2回走っていた）。材料（生データ・NGThread・既読・
-            # 板名）が前回と同じときだけ詰め直しを省く
+            # 板名・新着上位表示・勢いの時間バケット）が前回と
+            # 同じときだけ詰め直しを省く。板名は一覧の「板」列が
+            # 引くレジストリ側の名前で見る（板一覧更新で名前が
+            # 変わっても古い列が残らないように）。勢いは時刻で
+            # 減るので、1時間ごとに詰め直して追随させる
             import hashlib
+            import time as time_mod
+            registry_board = getattr(
+                self, "board_registry", {}).get(board.url)
             fingerprint = (
-                hashlib.sha1(raw).digest(), board.name,
+                hashlib.sha1(raw).digest(),
+                registry_board.name if registry_board is not None
+                else board.name,
                 tuple(r.pattern for r in self.ng_filter.rules
                       if r.kind == "thread"),
                 getattr(self.read_state, "version", None),
+                bool(getattr(self.settings, "unread_first", False)),
+                int(time_mod.time()) // 3600,
             )
             shown = getattr(self, "_shown_subject_fingerprint", None)
             if same_board and shown == (board.url, fingerprint):
                 return len(entries)
-            self._shown_subject_fingerprint = (board.url, fingerprint)
             self._fill_thread_table(
                 threads, preserve_scroll=same_board, source=board.url)
+            # 指紋は詰め直しが成功してから保存する。先に保存
+            # すると例外時に半端な一覧のまま省略され続ける
+            self._shown_subject_fingerprint = (board.url, fingerprint)
         return len(entries)
 
     def _thread_list_scroll(self) -> tuple[int, int]:
@@ -738,70 +751,73 @@ class BoardOpsMixin:
         selected_col = self.thread_table.currentColumn()
         # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
         self.thread_table.setSortingEnabled(False)
-        self.thread_table.setRowCount(len(threads))
-        for row, t in enumerate(threads):
-            read = self.read_state.read_count(t.board_url, t.dat_name)
-            unread = max(0, t.res_count - read) if read else 0
-            # since: スレキー（作成時刻）から、勢い: レス/日
-            since_text = ""
-            ikioi_text = ""
-            created = 0
-            ikioi = 0.0
-            if t.dat_name.isdigit():
-                created = int(t.dat_name)
-                try:
-                    since_text = time_mod.strftime(
-                        "%y/%m/%d %H:%M", time_mod.localtime(created))
-                except (OverflowError, OSError, ValueError):
-                    # 外部板などキー体系の違う板では桁数の大きい数字が
-                    # 来ることがあり、localtime が例外を投げて一覧表示
-                    # ごと落ちる。日時として扱えないキーは空欄にする
-                    # （検索側 _res_date と同じ扱い）
-                    created = 0
-                    since_text = ""
-                if created:
-                    days = max((time_mod.time() - created) / 86400, 0.01)
-                    # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
-                    # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
-                    ikioi = t.res_count / days
-                    ikioi_text = f"{ikioi:.1f}"
-            # 板名は現在の板だけでなく板レジストリから引く。
-            # お気に入り一覧のように複数板が混ざる表示で
-            # 「板」列が空になり、並べ替えも効かなかった
-            board = getattr(self, "board_registry", {}).get(t.board_url)
-            if board is not None:
-                board_name = board.name
-            elif self.current_board and \
-                    t.board_url == self.current_board.url:
-                board_name = self.current_board.name
-            else:
-                board_name = ""
-            values = [str(row + 1), t.title, str(t.res_count or ""),
-                      str(read or ""), str(unread or ""), since_text,
-                      ikioi_text, board_name]
-            sort_values = [row + 1, None, t.res_count or 0, read or 0,
-                           unread or 0, created, ikioi, None]
-            fetched_unread = has_fetched_unread(read, t.res_count or 0)
-            for col, value in enumerate(values):
-                item = _SortItem(value)
-                # 同値時のタイブレーク用に元の行順を持たせる
-                item.setData(Qt.ItemDataRole.UserRole + 2, row)
-                # 取得済み新着ありか（上位表示の判定。番号表示は
-                # 元の番号のまま、並び替えで振り直さない）
-                item.setData(Qt.ItemDataRole.UserRole + 3, fetched_unread)
-                if sort_values[col] is not None:
-                    # 数値列は数値で並ぶよう比較値を保持する
-                    # （文字列だと 9 > 10 になる）
-                    item.setData(Qt.ItemDataRole.UserRole + 1,
-                                 sort_values[col])
-                if col == 1:
-                    item.setData(0x0100, t)
-                if col in (0, 2, 3, 4, 6):
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignRight
-                        | Qt.AlignmentFlag.AlignVCenter)
-                self.thread_table.setItem(row, col, item)
-        self.thread_table.setSortingEnabled(True)
+        try:
+            self.thread_table.setRowCount(len(threads))
+            for row, t in enumerate(threads):
+                read = self.read_state.read_count(t.board_url, t.dat_name)
+                unread = max(0, t.res_count - read) if read else 0
+                # since: スレキー（作成時刻）から、勢い: レス/日
+                since_text = ""
+                ikioi_text = ""
+                created = 0
+                ikioi = 0.0
+                if t.dat_name.isdigit():
+                    created = int(t.dat_name)
+                    try:
+                        since_text = time_mod.strftime(
+                            "%y/%m/%d %H:%M", time_mod.localtime(created))
+                    except (OverflowError, OSError, ValueError):
+                        # 外部板などキー体系の違う板では桁数の大きい数字が
+                        # 来ることがあり、localtime が例外を投げて一覧表示
+                        # ごと落ちる。日時として扱えないキーは空欄にする
+                        # （検索側 _res_date と同じ扱い）
+                        created = 0
+                        since_text = ""
+                    if created:
+                        days = max((time_mod.time() - created) / 86400, 0.01)
+                        # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
+                        # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
+                        ikioi = t.res_count / days
+                        ikioi_text = f"{ikioi:.1f}"
+                # 板名は現在の板だけでなく板レジストリから引く。
+                # お気に入り一覧のように複数板が混ざる表示で
+                # 「板」列が空になり、並べ替えも効かなかった
+                board = getattr(self, "board_registry", {}).get(t.board_url)
+                if board is not None:
+                    board_name = board.name
+                elif self.current_board and \
+                        t.board_url == self.current_board.url:
+                    board_name = self.current_board.name
+                else:
+                    board_name = ""
+                values = [str(row + 1), t.title, str(t.res_count or ""),
+                          str(read or ""), str(unread or ""), since_text,
+                          ikioi_text, board_name]
+                sort_values = [row + 1, None, t.res_count or 0, read or 0,
+                               unread or 0, created, ikioi, None]
+                fetched_unread = has_fetched_unread(read, t.res_count or 0)
+                for col, value in enumerate(values):
+                    item = _SortItem(value)
+                    # 同値時のタイブレーク用に元の行順を持たせる
+                    item.setData(Qt.ItemDataRole.UserRole + 2, row)
+                    # 取得済み新着ありか（上位表示の判定。番号表示は
+                    # 元の番号のまま、並び替えで振り直さない）
+                    item.setData(Qt.ItemDataRole.UserRole + 3, fetched_unread)
+                    if sort_values[col] is not None:
+                        # 数値列は数値で並ぶよう比較値を保持する
+                        # （文字列だと 9 > 10 になる）
+                        item.setData(Qt.ItemDataRole.UserRole + 1,
+                                     sort_values[col])
+                    if col == 1:
+                        item.setData(0x0100, t)
+                    if col in (0, 2, 3, 4, 6):
+                        item.setTextAlignment(
+                            Qt.AlignmentFlag.AlignRight
+                            | Qt.AlignmentFlag.AlignVCenter)
+                    self.thread_table.setItem(row, col, item)
+        finally:
+            # 例外でも並べ替え無効のまま残さない
+            self.thread_table.setSortingEnabled(True)
         # 現在のソート（起動時は番号昇順）で並んだ後、新着ありを上へ
         self._apply_unread_first()
         # 列幅は初期化時の固定値＋タイトル列Stretchに任せる。
