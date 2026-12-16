@@ -144,7 +144,7 @@ class MenuMixin:
             "検索語で抽出",
             lambda: self.toggle_find_extract_from_menu("extract"))
         search_menu.addAction(
-            "検索語で抽出＋ツリー",
+            "検索語で抽出＋返信ツリー",
             lambda: self.toggle_find_extract_from_menu(
                 "extract_tree"))
         search_menu.addAction(a["jump_url"])
@@ -195,8 +195,8 @@ class MenuMixin:
         res_mode_menu = view_menu.addMenu("レス表示")
         self.res_mode_actions = {}
         for mode, label in (("normal", "通常表示"),
-                            ("outline", "アウトライン表示"),
-                            ("tree", "ツリー表示")):
+                            ("outline", "アウトライン表示（返信インデント）"),
+                            ("tree", "ツリー表示（返信関係・折りたたみ）")):
             act = QAction(label, self)
             act.setCheckable(True)
             act.setChecked(self.settings.res_view_mode == mode)
