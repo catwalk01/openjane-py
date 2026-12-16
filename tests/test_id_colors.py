@@ -75,11 +75,12 @@ def test_settings_sanitizes_broken_id_colors(tmp_path):
 
 
 def test_app_wires_full_counts_and_popup():
-    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    app = (ROOT / "src/openjane/threadops.py").read_text(encoding="utf-8")
     assert "id_counts=count_ids(thread.res_list)" in app
+    popupops = (ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8")
     # ポップアップは固定HTMLではなく PopupRes テンプレートで描く
-    assert "skin.render_popup(" in app
-    assert "popup_date = colorize_date(" not in app
+    assert "skin.render_popup(" in popupops
+    assert "popup_date = colorize_date(" not in popupops
     viewops = (ROOT / "src/openjane/viewops.py").read_text(encoding="utf-8")
     assert "thread_tabs_b" in viewops
     assert "開いている全タブへ反映" in viewops
