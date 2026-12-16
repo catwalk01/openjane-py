@@ -110,6 +110,19 @@ class SearchDialog(QDialog):
         self._timer.setSingleShot(True)
         self._timer.setInterval(120)
         self._timer.timeout.connect(self._run_search)
+        # 色・フォント設定（抽出）。メイン側の絞込み欄・検索結果と
+        # 同じ領域で、ログ検索ダイアログだけ効かない状態にしない
+        settings = getattr(window, "settings", None)
+        if settings is not None:
+            from .colors import apply_style_to_widget, area_style
+            extract = area_style(settings.area_styles, "extract")
+            apply_style_to_widget(self.query_edit, extract,
+                                  "QComboBox")
+            apply_style_to_widget(self.results, extract,
+                                  "QListWidget",
+                                  ("QListWidget::item",))
+            apply_style_to_widget(self.count_label, extract,
+                                  "QLabel")
         self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
         # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
         self.query_edit.lineEdit().returnPressed.connect(
@@ -175,6 +188,9 @@ class SearchDialog(QDialog):
             item.setData(0x0100, hit)
             self.results.addItem(item)
             label = QLabel(_html.escape(text), self.results)
+            # 項目ウィジェットは一覧の QSS ::item が効かないので
+            # フォントを直接当てる（抽出領域の指定に追随）
+            label.setFont(self.results.font())
             label.setWordWrap(True)
             for term in terms:
                 label.setText(_re.sub(
@@ -225,6 +241,8 @@ class ThreadView(QTextBrowser):
         # render_thread_tab が描画のたびに設定する
         self.skin = None
         self.skin_dirs: list = []
+        # Ctrl+ホイール時に非表示で、表示時に再描画が要るか
+        self._font_rerender_pending = False
         self.anchorClicked.connect(self._on_anchor)
         # スクロール位置保持まわり。_pending は再描画後の当て直し待ち、
         # _snapshot はリサイズ（幅変更で折り返しが変わる）前の位置
@@ -321,8 +339,12 @@ class ThreadView(QTextBrowser):
             else QFont(self.font())
         if family:
             font.setFamily(family)
+        try:
+            size = int(size or 0)
+        except (TypeError, ValueError):
+            size = 0
         if size:
-            font.setPixelSize(max(6, min(72, int(size))))
+            font.setPixelSize(max(6, min(72, size)))
         self.setFont(font)
         try:
             self.document().setDefaultFont(font)
