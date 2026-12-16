@@ -619,10 +619,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         bar = view.verticalScrollBar()
         bar.setValue(bar.value() + step * 400)
 
-    def jump_to_res(self, number: int) -> None:
-        view = self.active_group.currentWidget()
-        if view is None or self.current_thread is None:
-            return
+    def jump_to_res(self, number: int, view=None) -> None:
+        # クリック元ビューが分かればそちらで飛ぶ（分離ウィンドウ・
+        # 分割ビューの非アクティブ側でメイン側が動かないように）
+        if view is None:
+            view = self.active_group.currentWidget()
+            if view is None or self.current_thread is None:
+                return
         view.scrollToAnchor(f"res{number}")
 
     def open_favorites_board(self) -> None:
