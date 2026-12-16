@@ -11,7 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from types import SimpleNamespace  # noqa: E402
+
 from openjane.config import Settings  # noqa: E402
+from openjane.model import Board, Res, Thread  # noqa: E402
+from openjane.tabcolorops import TabColorOpsMixin  # noqa: E402
 from openjane.tabcolors import (  # noqa: E402
     TAB_STATE_KEYS, board_tab_state, default_tab_colors,
     default_text_color, resolve_tab_color, sanitize_tab_colors,
@@ -75,7 +79,11 @@ def test_thread_state_priority():
         "unfetched"
     assert thread_tab_state(important=True, unfetched=True) == \
         "important"
-    assert thread_tab_state(unread=3, important=True) == "new"
+    # 重要レスは新着（未読）の部分集合でより具体的なので優先する
+    # （逆だと、未読があるときだけ重要レスを計算する実経路では
+    # 重要レスありに到達できない）
+    assert thread_tab_state(unread=3, important=True) == "important"
+    assert thread_tab_state(unread=3) == "new"
     assert thread_tab_state(write_ng=True, unread=3) == "write_ng"
     assert thread_tab_state(log_broken=True, write_ng=True) == \
         "log_broken"
@@ -203,3 +211,166 @@ def test_multi_row_appearance_and_lock_coexist():
     assert "board_multi_bar.tab_appearance" in viewops
     assert "thread_multi_bar.tab_appearance" in viewops
     assert "bar_b.tab_appearance" in viewops
+
+
+class _FakeWindow(TabColorOpsMixin):
+    """GUIなしでタブ色の状態判定だけを回すための最小の窓。"""
+
+    def __init__(self):
+        self.settings = SimpleNamespace(
+            auto_reload=False, popular_threshold=3,
+            tab_colors={}, theme="light")
+        self._read: dict[tuple[str, str], int] = {}
+        self.read_state = SimpleNamespace(
+            read_count=lambda url, dat: self._read.get((url, dat), 0))
+        self.tabs: dict = {}
+        self.current_board = None
+        self.current_thread = None
+        self.board_threads: list = []
+        self._board_unread: dict[str, bool] = {}
+        self._board_thread_counts: dict[str, list] = {}
+        self._refreshing_threads: set = set()
+        self._loading_boards: set = set()
+
+
+def _res(number: int, body: str = "") -> Res:
+    return Res(number=number, name="名無し", mail="",
+               date_id="", body=body)
+
+
+def test_important_reachable_via_real_path():
+    # 実経路: 未読あり（unread>0）で、未読レスの中に人気レス
+    # （被アンカー数が閾値以上）があるとき重要レスありになる。
+    # 旧優先順位では必ず「新着あり」になって到達不能だった
+    window = _FakeWindow()
+    url = "https://example.test/board/"
+    thread = Thread(board_url=url, dat_name="1700000000",
+                    title="t", res_count=6,
+                    res_list=[_res(1), _res(2), _res(3),
+                              _res(4, "&gt;&gt;3"), _res(5, "&gt;&gt;3"),
+                              _res(6, "&gt;&gt;3")])
+    window._read[(url, thread.dat_name)] = 2
+    assert window._thread_tab_state(thread, False) == "important"
+    # 人気レスが無ければ新着あり
+    plain = Thread(board_url=url, dat_name="1700000001",
+                   title="t", res_count=6,
+                   res_list=[_res(i) for i in range(1, 7)])
+    window._read[(url, plain.dat_name)] = 2
+    assert window._thread_tab_state(plain, False) == "new"
+    # 読み終われば重要レス・新着とも消える
+    window._read[(url, thread.dat_name)] = 6
+    assert window._thread_tab_state(thread, False) == "default"
+
+
+def test_board_unread_recomputed_from_snapshot():
+    # subject スナップショットがある板は、現在板でなくても
+    # 既読の現在値で再計算する（読み終われば板タブが消える）
+    window = _FakeWindow()
+    url = "https://example.test/board/"
+    window._board_thread_counts[url] = [("1700000000", 10),
+                                        ("1700000001", 5)]
+    window._read[(url, "1700000000")] = 8
+    window._sync_board_unread()
+    assert window._board_unread[url] is True
+    window._read[(url, "1700000000")] = 10
+    window._sync_board_unread()
+    assert window._board_unread[url] is False
+    # 未取得（既読なし）は新着に数えない
+    window._board_unread[url] = True
+    window._sync_board_unread()
+    assert window._board_unread[url] is False
+
+
+def test_board_unread_from_open_thread_tab():
+    # スナップショットが無くても、開いているスレタブの未読で
+    # 板タブが点く。材料が無い板の点灯は消さない（限界）
+    window = _FakeWindow()
+    url = "https://example.test/board/"
+    thread = Thread(board_url=url, dat_name="1700000000",
+                    title="t", res_count=9,
+                    res_list=[_res(i) for i in range(1, 10)])
+    window.tabs[(url, thread.dat_name)] = (thread, object())
+    window._read[(url, thread.dat_name)] = 4
+    window._sync_board_unread()
+    assert window._board_unread[url] is True
+    window._read[(url, thread.dat_name)] = 9
+    window._sync_board_unread()
+    # 一覧の材料が無いので、他のスレの新着有無は分からず残す
+    assert window._board_unread[url] is True
+
+
+def test_board_unread_current_board_threads_fallback():
+    # 現在板はスナップショットが無くても board_threads
+    # （その板のもの）で再計算でき、読み終われば消える
+    window = _FakeWindow()
+    url = "https://example.test/board/"
+    window.current_board = Board(name="板", url=url)
+    window.board_threads = [
+        Thread(board_url=url, dat_name="1700000000", res_count=10)]
+    window._read[(url, "1700000000")] = 3
+    window._sync_board_unread()
+    assert window._board_unread[url] is True
+    window._read[(url, "1700000000")] = 10
+    window._sync_board_unread()
+    assert window._board_unread[url] is False
+    # 別板の一覧が残っている間はそれで現在板を消さない
+    window.board_threads = [
+        Thread(board_url="https://example.test/other/",
+               dat_name="1700000000", res_count=10)]
+    window._board_unread[url] = True
+    window._sync_board_unread()
+    assert window._board_unread[url] is True
+
+
+def test_board_unread_sync_wiring():
+    ops = _src("tabcolorops.py")
+    refresh = ops[ops.index("def refresh_tab_colors"):]
+    assert "self._sync_board_unread()" in refresh
+    boardops = _src("boardops.py")
+    # subject スナップショットを保持し、板タブを閉じたら捨てる
+    assert "_board_thread_counts[board.url]" in boardops
+    close = boardops[boardops.index("def close_board_tab"):]
+    close = close[:close.index("def on_board_tab_changed")]
+    assert '_board_unread", {}).pop(closed_url' in close
+    assert '_board_thread_counts", {}).pop(' in close
+    assert "_board_thread_counts" in _src("app.py")
+
+
+def test_moved_and_reattached_tabs_recolored():
+    # 分割解除・反対側へ移動・分離から戻すは addTab し直しで
+    # 文字色・●マークが落ちるので、その場で当て直す
+    windowops = _src("windowops.py")
+    for name in ("def unsplit_view", "def move_tab_other",
+                 "def reattach_view"):
+        body = windowops[windowops.index(name):]
+        body = body[:body.index("\n    def ", 10)]
+        assert "self.refresh_tab_colors()" in body, name
+    # 左タブ（板一覧/お気に入り）も切替で即当て直す
+    assert "left_tabs.currentChanged.connect" in _src("app.py")
+
+
+def test_mark_icon_cleared_when_back_to_default():
+    # マーク型で状態がデフォルトに戻ったら●を消す
+    # （ネイティブタブ・多段ボタンとも空アイコンを当てる）
+    ops = _src("tabcolorops.py")
+    assert 'mark = state_color if state != "default" else None' in ops
+    assert "if mark_color else QIcon()" in ops
+    tabbar = _src("tabbar.py")
+    assert tabbar.count("button.setIcon(QIcon())") >= 2
+
+
+def test_settings_cancel_does_not_touch_stored_colors():
+    # 設定画面は複製（sanitize 結果）を編集し、OK のときだけ
+    # 本体へ入れる。キャンセルで色が変わらない
+    raw = {"mode": "custom", "display": "mark",
+           "active": {"new": "#123456"}, "inactive": {}}
+    edited = sanitize_tab_colors(raw)
+    edited["active"]["new"] = "#000000"
+    edited["mode"] = "auto"
+    assert raw["active"]["new"] == "#123456"
+    assert raw["mode"] == "custom"
+    dialog = _src("settings_dialog.py")
+    assert "self._tab_colors = sanitize_tab_colors(settings.tab_colors)" \
+        in dialog
+    app = _src("app.py")
+    assert "if dialog.exec() == QDialog.DialogCode.Accepted:" in app
