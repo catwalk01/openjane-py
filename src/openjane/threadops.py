@@ -915,6 +915,8 @@ class ThreadOpsMixin:
             # 理由表示を挟んでも見ていた位置を失わない
             # （取得し直してレスが戻ったときに引き継ぐ）
             scroll_anchor = view.capture_scroll_anchor()
+            # 理由表示へ差し替えたら旧ハイライトは残さない
+            view.setExtraSelections([])
             view.setHtml(inject_style_block(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"
@@ -1092,14 +1094,14 @@ class ThreadOpsMixin:
             # 当てず保留し、全表示に戻したときに引き継ぐ
             view.restore_scroll_anchor(
                 scroll_anchor, defer_if_no_anchor=not visible)
-        # 再描画で検索ハイライトが消えないよう当て直す
-        find_edit = getattr(self, "find_edit", None)
-        find_bar = getattr(self, "find_bar", None)
-        if find_edit is not None and find_bar is not None \
-                and find_bar.isVisible() \
-                and find_edit.currentText().strip():
-            self._highlight_thread_matches(
-                view, find_edit.currentText().strip(), announce=False)
+        # 実行済み検索だけを当て直す。検索バーに残っているだけの
+        # 語を読み込み時に勝手に検索したり、setHtml 後も残る旧
+        # ハイライトが無関係な文字列を光らせたりしない
+        refresh = getattr(self, "_refresh_find_highlight", None)
+        if refresh is not None:
+            refresh(view, thread)
+        else:
+            view.setExtraSelections([])
         if extract_note and was_current:
             self.statusBar().showMessage(extract_note)
         if self.settings.embed_images:
