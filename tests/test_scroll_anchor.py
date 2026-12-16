@@ -255,3 +255,35 @@ def test_bottom_capture_and_repin_wiring():
     # follow_latest の再描画は新着の有無によらず最新へ
     threadops = _src("threadops.py")
     assert "scroll_to_latest=bool(follow_latest))" in threadops
+
+
+def test_all_check_new_entry_points_follow_latest():
+    # 右クリックの新着チェック・再読み込み・全タブの新着チェックも
+    # メニュー/Ctrl+R と同じく follow_latest 設定に従う
+    # （ここだけ load_thread 既定の False で上端レス基準に戻らない）
+    contextmenus = _src("contextmenus.py")
+    assert contextmenus.count(
+        "follow_latest=self.settings") >= 3
+    assert "follow_latest_on_update" in contextmenus
+    check_all = contextmenus[
+        contextmenus.index("def check_all_tabs_new"):]
+    assert "follow_latest" in check_all
+    # 過去ログ再取得も on_dat と同じく件数によらず最新へ
+    threadops = _src("threadops.py")
+    kako = threadops[threadops.index("def on_kako"):]
+    kako = kako[:kako.index("def _rerender_same_thread_tabs")]
+    assert "scroll_to_latest=bool(follow_latest)" in kako
+    assert "res_count > prev_count" not in kako
+
+
+def test_manual_scroll_to_bottom_repins():
+    # ホイール・スクロールバー・キーで自分で末尾まで行ったら
+    # 末尾固定に戻る（画像読み込みで最新からずれない）
+    dialogs = _src("dialogs.py")
+    view = dialogs[dialogs.index("class ThreadView"):]
+    snapshot = view[view.index("def _update_scroll_snapshot"):]
+    snapshot = snapshot[:snapshot.index("def resizeEvent")]
+    assert "_pinned_latest = bool(anchor.bottom)" in snapshot
+    note = view[view.index("def note_scroll_position"):]
+    note = note[:note.index("def keyPressEvent")]
+    assert "_pinned_latest = bool(anchor.bottom)" in note
