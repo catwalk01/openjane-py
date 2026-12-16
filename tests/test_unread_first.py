@@ -1,0 +1,107 @@
+"""取得済み新着スレの上位表示の回帰テスト。
+
+純粋ロジックは直接、GUI配線は既存テストと同じくソース検査で確認する
+（このVMはlibEGLなしでGUI起動不可）。
+"""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from openjane.config import Settings
+from openjane.list_order import has_fetched_unread, unread_first_order
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "openjane"
+
+
+def _src(name):
+    return (SRC / name).read_text(encoding="utf-8")
+
+
+def test_has_fetched_unread():
+    assert has_fetched_unread(10, 15) is True   # 取得済み・新着あり
+    assert has_fetched_unread(15, 15) is False  # 取得済み・新着なし
+    assert has_fetched_unread(0, 15) is False   # 未取得は数えない
+    assert has_fetched_unread(0, 0) is False
+    assert has_fetched_unread(10, 0) is False   # レス数不明
+
+
+def test_unread_first_order_is_stable_partition():
+    # 現在のソート順を各グループ内で保つ（副キーとして効く）
+    assert unread_first_order(
+        [False, True, False, True, False]) == [1, 3, 0, 2, 4]
+    assert unread_first_order([True, True]) == [0, 1]
+    assert unread_first_order([False, False]) == [0, 1]
+    assert unread_first_order([]) == []
+
+
+def test_setting_default_off_and_roundtrip(tmp_path):
+    assert Settings().unread_first is False
+    path = tmp_path / "config.json"
+    Settings(unread_first=True).save(path)
+    assert Settings.load(path).unread_first is True
+    # 手編集で壊れた値は既定（オフ）へ寄せる
+    path.write_text(json.dumps({"unread_first": "yes"}),
+                    encoding="utf-8")
+    assert Settings.load(path).unread_first is False
+
+
+def test_menu_toggle_wiring():
+    menus = _src("menus.py")
+    assert '"取得済み新着スレを上位に並べる"' in menus
+    assert "self.unread_first_action.setCheckable(True)" in menus
+    assert "self.unread_first_action.setChecked(" \
+        "self.settings.unread_first)" in menus
+    assert "lambda on: self.set_unread_first(on)" in menus
+
+
+def test_apply_after_sort_and_fill():
+    boardops = _src("boardops.py")
+    after = boardops[boardops.index("def _after_thread_sort"):]
+    after = after[:after.index("def _apply_unread_first")]
+    # 見出しクリック/Sキーのソート後に分割し、絞り込み・選択復元へ続く
+    assert "self._apply_unread_first()" in after
+    assert after.index("self._apply_unread_first()") < \
+        after.index("self._filter_thread_list")
+    fill = boardops[boardops.index("def _fill_thread_table"):]
+    fill = fill[:fill.index("def _note_server_date")]
+    # 再読み込み・板切替でも、ソート有効化の後に分割する
+    assert fill.index("self.thread_table.setSortingEnabled(True)") < \
+        fill.index("self._apply_unread_first()")
+    # 新着判定は既存の read/unread 計算と同じ材料を使う
+    assert "has_fetched_unread(read, t.res_count or 0)" in fill
+    assert "UserRole + 3" in fill
+
+
+def test_apply_does_not_resort_away_partition():
+    boardops = _src("boardops.py")
+    body = boardops[boardops.index("def _apply_unread_first"):]
+    body = body[:body.index("def set_unread_first")]
+    # 設定オフ時は現行の並びを変えない
+    assert 'getattr(self.settings, "unread_first", False)' in body
+    # 既に分割済みなら何もしない（選択を壊さない）
+    assert "if order == list(range(len(flags))):" in body
+    # setSortingEnabled(True) の即時再ソートで分割が打ち消されないよう
+    # インジケータを -1 に退避し、信号も止める
+    assert "QSignalBlocker(header)" in body
+    assert "header.setSortIndicator(-1, sort_order)" in body
+    assert "header.setSortIndicator(section, sort_order)" in body
+    # 隠れた行の状態も行と一緒に運ぶ（絞り込みと食い違わない）
+    assert "table.isRowHidden(row)" in body
+    assert "table.setRowHidden(new_row, hidden)" in body
+
+
+def test_toggle_saves_and_restores_selection_and_colors():
+    boardops = _src("boardops.py")
+    body = boardops[boardops.index("def set_unread_first"):]
+    body = body[:body.index("def _fill_thread_table")]
+    assert "self.settings.unread_first = bool(on)" in body
+    assert 'self.settings.save(self.log_dir / "config.json")' in body
+    # オフに戻したら現在のソートだけの並びへ戻す
+    assert "self.thread_table.sortItems(" in body
+    # 絞り込み・行色偶奇・選択保持を当て直す
+    assert "self._filter_thread_list(search.currentText())" in body
+    assert "self._refresh_thread_row_colors()" in body
+    assert "self._restore_thread_selections(" in body
