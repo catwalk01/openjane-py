@@ -93,6 +93,8 @@ class Settings:
     find_width_insensitive: bool = False  # 全角半角一致
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
+    # タブ色（Xeno式。状態別の色・おまかせ/カスタム・文字色/マーク）
+    tab_colors: dict = field(default_factory=dict)
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
@@ -148,6 +150,8 @@ class Settings:
         obj.find_width_insensitive = _find.width_insensitive
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
+        from .tabcolors import sanitize_tab_colors
+        obj.tab_colors = sanitize_tab_colors(obj.tab_colors)
         return obj
 
     def _sanitize_res_colors(self, anchor_present: bool = True) -> None:
