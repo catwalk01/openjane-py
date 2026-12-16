@@ -49,6 +49,7 @@ from .popupops import PopupOpsMixin
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
+from .tabcolorops import TabColorOpsMixin
 from .commands import CommandSet
 from .config import Settings
 from .dat import parse_dat
@@ -154,7 +155,7 @@ def install_crash_log(log_dir: Path) -> None:
 class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
-                 FindOpsMixin,
+                 FindOpsMixin, TabColorOpsMixin,
                  QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
@@ -213,6 +214,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # オートリロードで二重取得しないためのガード
         self._refreshing_threads: set[tuple[str, str]] = set()
         self._loading_boards: set[str] = set()
+        # 板タブ色用: 板URL -> 取得済み新着ありスレがあるか
+        self._board_unread: dict[str, bool] = {}
         # ネイティブタブバーのダブルクリックが×ボタン上/左以外
         # だったら更新を抑止する（eventFilterで判定）
         self._tab_dblclick_suppress = False
@@ -551,6 +554,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.apply_area_styles()
         self.apply_multi_row_tabs()
         self.apply_tab_size()
+        self.refresh_tab_colors()
+        # タブ色の状態材料（取得中・既読・新着等）は変わる場所が多い
+        # ので定期的に再判定する（多段タブのポーリングと同じ間隔感）
+        self._tab_color_timer = QTimer(self)
+        self._tab_color_timer.timeout.connect(self.refresh_tab_colors)
+        self._tab_color_timer.start(1000)
         self._restore_session()
         self._open_startup_favorites()
 
@@ -705,6 +714,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.apply_theme(self.settings.theme)
             self.apply_font_sizes()
             self.apply_area_styles()
+            self.refresh_tab_colors()
             self.apply_column_visibility()
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page
@@ -823,6 +833,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if hasattr(self, "auto_reload_action"):
             self.auto_reload_action.setChecked(self.settings.auto_reload)
         self.settings.save(self.log_dir / "config.json")
+        self.refresh_tab_colors()
         if self.settings.auto_reload:
             self.auto_reload_timer.start(
                 max(5, self.settings.auto_reload_interval) * 1000)
