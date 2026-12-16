@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.config import Settings
 from openjane.findquery import (FindOptions, compile_find,
                                 extract_numbers, sanitize_find_options,
-                                split_terms)
+                                split_terms, to_utf16_spans)
 from openjane.model import Res
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,3 +144,123 @@ def test_gui_wiring():
     assert "_find_matcher" in filt and "matcher.error" in filt
     # 閉じたら抽出解除（隠れたままにしない）
     assert 'set_find_extract("none", rerender=True)' in findops
+
+
+def test_highlight_spans_utf16_emoji_offset():
+    # QTextCursor の位置はUTF-16単位。絵文字（BMP外）が前にあると
+    # Python基準の位置のままでは無関係な文字列が光る
+    # （「はじめ」検索で「の子供」が光った報告の再現）
+    text = "🍆🍆の子供はじめ"
+    spans = _m("はじめ", "regex").spans(text)
+    assert spans == [(5, 8)]  # Python基準
+    assert to_utf16_spans(text, spans) == [(7, 10)]  # UTF-16基準
+    # 一致自体に絵文字を含む場合も幅が2単位になる
+    text2 = "a🍆b🍆"
+    assert to_utf16_spans(text2, _m("🍆").spans(text2)) == [
+        (1, 3), (4, 6)]
+    assert to_utf16_spans("abc", []) == []
+
+
+def test_regex_width_spans_map_back_to_original():
+    # 正規化で文字数が変わっても元の位置へ戻す（ß→ss、ﬁ→fi）
+    assert _m("はじめ", "regex",
+              width_insensitive=True).spans("ßはじめ") == [(1, 4)]
+    assert _m("はじめ", "regex",
+              width_insensitive=True).spans("ﬁはじめ") == [(1, 4)]
+    assert _m("ss", "regex",
+              width_insensitive=True).spans("aßb") == [(1, 2)]
+
+
+class _FakeView:
+    def __init__(self):
+        self.selections = ["stale"]
+
+    def setExtraSelections(self, selections):
+        self.selections = selections
+
+
+class _FakeThread:
+    def __init__(self, dat_name):
+        self.board_url = "https://example.test/board/"
+        self.dat_name = dat_name
+
+
+def _fake_find_ops():
+    # このVMはlibEGLなしでQtWidgetsをimportできないので差し替える
+    import types
+    saved = {k: sys.modules.get(k) for k in
+             ("PySide6", "PySide6.QtCore", "PySide6.QtWidgets",
+              "openjane.findops")}
+    qtcore = types.ModuleType("PySide6.QtCore")
+    qtcore.QTimer = object
+    qtwidgets = types.ModuleType("PySide6.QtWidgets")
+    qtwidgets.QCheckBox = qtwidgets.QComboBox = object
+    sys.modules["PySide6"] = types.ModuleType("PySide6")
+    sys.modules["PySide6.QtCore"] = qtcore
+    sys.modules["PySide6.QtWidgets"] = qtwidgets
+    sys.modules.pop("openjane.findops", None)
+    try:
+        from openjane.findops import FindOpsMixin
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+    ops = object.__new__(FindOpsMixin)
+    ops.tabs = {}
+    ops.find_extract_mode = "none"
+    ops.highlighted = []
+    ops._highlight_thread_matches = (
+        lambda view, query, announce=True:
+        ops.highlighted.append((view, query)))
+    return ops
+
+
+def test_refresh_highlight_only_executed_same_thread():
+    ops = _fake_find_ops()
+    thread_a, thread_b = _FakeThread("1.dat"), _FakeThread("2.dat")
+    view_a, view_b = _FakeView(), _FakeView()
+    ops.tabs = {("b", "1.dat"): (thread_a, view_a),
+                ("b", "2.dat"): (thread_b, view_b)}
+    # 未実行（バーに語が残っているだけ）では読み込みで検索せず、
+    # 旧ハイライトも消える
+    ops._refresh_find_highlight(view_b, thread_b)
+    assert view_b.selections == [] and ops.highlighted == []
+    # スレAで実行した検索はAの再描画でのみ当て直し、Bへは
+    # 引き継がずBの旧ハイライトを消す
+    ops._set_active_find("はじめ", thread=thread_a)
+    assert view_b.selections == []
+    view_b.selections = ["stale"]
+    ops._refresh_find_highlight(view_a, thread_a)
+    assert ops.highlighted == [(view_a, "はじめ")]
+    ops._refresh_find_highlight(view_b, thread_b)
+    assert view_b.selections == []
+    assert ops.highlighted == [(view_a, "はじめ")]
+    # 抽出中（全タブ共通）は別スレでも当て直す
+    ops._set_active_find("はじめ", global_scope=True)
+    ops._refresh_find_highlight(view_b, thread_b)
+    assert ops.highlighted[-1] == (view_b, "はじめ")
+    # 解除で全タブ消える
+    view_a.selections = view_b.selections = ["stale"]
+    ops._clear_active_find()
+    assert view_a.selections == [] and view_b.selections == []
+
+
+def test_find_wiring_no_auto_search_on_load():
+    findops = _src("findops.py")
+    threadops = _src("threadops.py")
+    # 再描画は実行済み検索の当て直しだけ（バー残留語で検索しない）
+    body = threadops[threadops.index("def render_thread_tab"):]
+    assert "_refresh_find_highlight" in body
+    assert "find_edit.currentText" not in body
+    # オプション変更だけでは未実行の語を検索しない
+    opts = findops[findops.index("def _on_find_options_changed"):]
+    opts = opts[:opts.index("def toggle_find_bar")]
+    assert "_active_find" in opts
+    # バーを閉じたら全タブのハイライトを消す
+    toggle = findops[findops.index("def toggle_find_bar"):]
+    toggle = toggle[:toggle.index("def set_find_extract")]
+    assert "_clear_active_find" in toggle
+    # ハイライト/ジャンプ位置はUTF-16基準へ変換する
+    assert findops.count("to_utf16_spans") >= 2
