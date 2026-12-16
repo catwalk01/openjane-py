@@ -31,8 +31,7 @@ class MenuMixin:
             "pane_columns3": lambda: self.set_pane_layout("columns3"),
             "pane_review_only": lambda: self.set_pane_layout(
                 "review_only"),
-            "back": self.jump_back,
-            "forward": self.jump_forward,
+            "restore_closed_tab": self.restore_closed_tab,
             "favorites_board": self.open_favorites_board,
             "log_list": self.open_log_list,
             "open_one_new": self.open_one_new,
@@ -128,12 +127,11 @@ class MenuMixin:
         thread_menu.addAction(a["write"])
         thread_menu.addAction(a["check_new"])
         thread_menu.addAction(a["close_tab"])
+        thread_menu.addAction(a["restore_closed_tab"])
         thread_menu.addAction(a["detach_tab"])
         thread_menu.addSeparator()
         thread_menu.addAction(a["next_res"])
         thread_menu.addAction(a["prev_res"])
-        thread_menu.addAction(a["back"])
-        thread_menu.addAction(a["forward"])
 
         fav_menu = menu_bar.addMenu("お気に入り(&F)")
         fav_menu.addAction(a["favorite"])
