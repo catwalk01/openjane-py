@@ -25,8 +25,15 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "close_tab": ("Ctrl+W", "スレッドのタブを閉じる"),
     "check_new": ("Ctrl+R", "スレッドの新着チェック"),
     "jump_url": ("Ctrl+Return", "URLにジャンプ"),
-    "next_pane": ("F4", "次のペイン"),
-    "prev_pane": ("Shift+F4", "前のペイン"),
+    # 前のペイン/次のペインは廃止し、Jane式のペイン配置切替に置き換えた。
+    # 旧 keyconf.ini / mouse.dat に next_pane 等が残っていても、
+    # 読み込み時に未知のアクションとして無視される
+    "pane_toggle_2_3": ("F4", "2⇔3ペイン切替"),
+    "pane_right_switch": ("Shift+F4", "右側切替（スレ一覧⇔スレビュー）"),
+    "pane_normal": ("", "ペイン配置: 3ペイン（通常）"),
+    "pane_two": ("", "ペイン配置: 2ペイン（右側切替）"),
+    "pane_columns3": ("", "ペイン配置: 縦3列"),
+    "pane_review_only": ("", "ペイン配置: スレビューのみ"),
     "back": ("Alt+Left", "戻る"),
     "forward": ("Alt+Right", "進む"),
     "favorites_board": ("Shift+Ctrl+X", "お気に入りを板として開く"),
