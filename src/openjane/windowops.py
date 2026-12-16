@@ -7,6 +7,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
 
 from .dialogs import DetachedThreadWindow
+from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES, other_right_side,
+                          pane_visibility, sanitize_pane_layout,
+                          sanitize_right_side, toggle_two_three)
 
 
 
@@ -14,6 +17,108 @@ class WindowOpsMixin:
 
     def toggle_viewer(self) -> None:
         self.viewer_dock.setVisible(not self.viewer_dock.isVisible())
+
+    # --- ペイン配置プリセット（Jane式 2⇔3ペイン切替・右側切替） ---
+    def set_pane_layout(self, layout: str) -> None:
+        """表示メニュー等から配置を切り替えて設定へ保存する。"""
+        layout = sanitize_pane_layout(layout)
+        self.settings.pane_layout = layout
+        self.settings.pane_right_side = sanitize_right_side(
+            self.settings.pane_right_side)
+        note = self._apply_pane_layout()
+        self._sync_pane_layout_menu()
+        self.settings.save(self.log_dir / "config.json")
+        label = PANE_LAYOUTS[layout]
+        if layout == "two_pane":
+            label += f"（右側: {PANE_RIGHT_SIDES[self.settings.pane_right_side]}）"
+        self.statusBar().showMessage(f"ペイン配置: {label}{note}")
+
+    def toggle_pane_2_3(self) -> None:
+        """Jane の「2⇔3ペイン切替」。"""
+        self.set_pane_layout(toggle_two_three(self.settings.pane_layout))
+
+    def switch_pane_right_side(self) -> None:
+        """Jane の「右側切替」。2ペイン以外では2ペインへ移って切り替える。"""
+        self.settings.pane_right_side = other_right_side(
+            self.settings.pane_right_side)
+        self.set_pane_layout("two_pane")
+
+    def show_pane_right_side(self, side: str) -> None:
+        """2ペイン時に右側を寄せる（板を選んだら一覧、スレを開いたら
+        スレビュー）。他の配置では何もしない。"""
+        if sanitize_pane_layout(self.settings.pane_layout) != "two_pane":
+            return
+        side = sanitize_right_side(side)
+        if self.settings.pane_right_side == side:
+            return
+        self.settings.pane_right_side = side
+        self._apply_pane_layout()
+        self.settings.save(self.log_dir / "config.json")
+
+    def _apply_pane_layout(self) -> str:
+        """現在の設定の配置をドックへ反映する。注意書きを返す。
+
+        開いているタブ・選択には触らない（ドックの移動と表示切替だけ）。
+        分離中（別ウィンドウ）のドックは勝手に引き戻さない。
+        ビューアドックも対象外。
+        """
+        layout = sanitize_pane_layout(self.settings.pane_layout)
+        visible = pane_visibility(layout, self.settings.pane_right_side)
+        board, listing = self.board_dock, self.list_dock
+        skipped = []
+        # 並び: 縦3列だけ板一覧の右にスレ一覧を割り込ませ、
+        # それ以外は板一覧=左、スレ一覧=上（右上）の通常の並びに戻す
+        if not board.isFloating() and not listing.isFloating():
+            self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, board)
+            if layout == "columns3":
+                self.splitDockWidget(board, listing,
+                                     Qt.Orientation.Horizontal)
+            else:
+                self.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea,
+                                   listing)
+            self.setCorner(Qt.Corner.TopLeftCorner,
+                           Qt.DockWidgetArea.LeftDockWidgetArea)
+        else:
+            skipped = [d.windowTitle() for d in (board, listing)
+                       if d.isFloating()]
+        for dock, key in ((board, "board"), (listing, "list")):
+            if dock.isFloating():
+                continue  # 分離中は表示もそのまま
+            dock.setVisible(visible[key])
+            if visible[key]:
+                dock.raise_()
+        # スレビューは中央ウィジェット。隠すときは高さも潰して
+        # スレ一覧が右側いっぱいに広がるようにする
+        review = getattr(self, "review_pane", None)
+        if review is not None:
+            if visible["review"]:
+                review.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
+                review.show()
+            else:
+                review.hide()
+                review.setMaximumHeight(0)
+        # 潰れていたら最低限の大きさへ戻す（ユーザーの調整は尊重）
+        if visible["board"] and not board.isFloating() \
+                and board.width() < 180:
+            self.resizeDocks([board], [260], Qt.Orientation.Horizontal)
+        if visible["list"] and not listing.isFloating():
+            if layout == "columns3" and listing.width() < 240:
+                self.resizeDocks([listing], [420],
+                                 Qt.Orientation.Horizontal)
+            elif layout != "columns3" and listing.height() < 200:
+                self.resizeDocks([listing], [420],
+                                 Qt.Orientation.Vertical)
+        if skipped:
+            return (f"（分離中の{'・'.join(skipped)}はそのまま）")
+        return ""
+
+    def _sync_pane_layout_menu(self) -> None:
+        actions = getattr(self, "pane_layout_actions", None)
+        if not actions:
+            return
+        layout = sanitize_pane_layout(self.settings.pane_layout)
+        for name, action in actions.items():
+            action.setChecked(name == layout)
 
     # --- 分割ビュー・ウィンドウ分離（マルチモニタ対応） ---
     def _activate_group(self, group: QTabWidget) -> None:
@@ -103,6 +208,9 @@ class WindowOpsMixin:
         for dock in (self.board_dock, self.list_dock, self.viewer_dock):
             dock.setFloating(False)
             dock.show()
+        # 戻した板一覧・スレ一覧は現在のペイン配置の並び・表示へ寄せる
+        # （スレビューのみ等の配置で勝手に全部出てこないように）
+        self._apply_pane_layout()
         for window in list(self.detached_windows):
             window.close()  # closeEvent でタブに戻る
 
