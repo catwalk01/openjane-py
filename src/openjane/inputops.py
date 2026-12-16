@@ -240,6 +240,8 @@ class InputOpsMixin:
                                      int(payload[5:]), announce=True)
         elif payload.startswith("reftree:"):
             self.toggle_ref_tree(int(payload[8:]))
+        elif payload.startswith("treetoggle:"):
+            self.toggle_tree_collapse(int(payload[11:]))
 
     def edit_gestures(self) -> None:
         dialog = GestureDialog(self, self.gestures)
