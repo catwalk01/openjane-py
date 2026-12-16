@@ -108,7 +108,11 @@ class SettingsDialog(QDialog):
                 "固定ハンドルは書き込み画面でも板ごと／全体で"
                 "設定できます。メールに sage と入れると"
                 "sage投稿になります。名前・メールの履歴は"
-                "書き込み画面のドロップダウンから選べます。", self))]))
+                "書き込み画面のドロップダウンから選べます。"
+                "ここで名前・メールを両方空にして保存すると"
+                "全体固定は解除されます（空のまま固定したい"
+                "場合は書き込み画面の固定チェックを使って"
+                "ください）。", self))]))
 
         # [基本] User
         self.account_id = QLineEdit(settings.account_id, self)
@@ -264,6 +268,11 @@ class SettingsDialog(QDialog):
             ("", self.image_rtl_check),
             ("", self.image_fit_check)]))
 
+        # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
+        # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
+        # 旧テーマの既定色で選んで保存後に見え方が変わるのを防ぐ
+        self.theme_combo.currentIndexChanged.connect(
+            lambda _i: self._refresh_theme_previews())
         self.tree.itemClicked.connect(self._on_tree_clicked)
         first = self.tree.topLevelItem(0).child(0)
         self.tree.setCurrentItem(first)
@@ -280,6 +289,19 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(body)
         layout.addWidget(buttons)
+
+    def _selected_theme(self) -> str:
+        """この画面で選択中のテーマ（保存前でもプレビューに使う）。"""
+        combo = getattr(self, "theme_combo", None)
+        return "dark" if combo is not None \
+            and combo.currentIndex() else "light"
+
+    def _refresh_theme_previews(self) -> None:
+        for name in ("_refresh_list_row_preview",
+                     "_refresh_tab_color_preview"):
+            refresh = getattr(self, name, None)
+            if refresh is not None:
+                refresh()
 
     def _on_tree_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         index = item.data(0, 0x0100)
@@ -390,16 +412,19 @@ class SettingsDialog(QDialog):
                 # 未指定の初期値はテーマ既定（選択・絞り込み一致・
                 # 縦線はダークでも読める既定から選べるように）
                 from .colors import table_theme_defaults
-                defaults = table_theme_defaults(settings.theme)
+                defaults = table_theme_defaults(self._selected_theme())
                 initial = QColor({
-                    "font_color": "#000000",
+                    "font_color": defaults["foreground"],
+                    "background": defaults["row_odd"],
+                    "row_odd_background": defaults["row_odd"],
+                    "row_even_background": defaults["row_even"],
                     "gridline_color": defaults["gridline"],
                     "selected_background": defaults["selected_bg"],
                     "selected_color": defaults["selected_fg"],
                     "filter_match_background":
                         defaults["filter_match_bg"],
                     "filter_match_color": defaults["filter_match_fg"],
-                }.get(field, "#ffffff"))
+                }.get(field, defaults["row_odd"]))
             color = QColorDialog.getColor(initial, self, title)
             if not color.isValid():
                 return None
@@ -483,6 +508,10 @@ class SettingsDialog(QDialog):
         preview_table.setAlternatingRowColors(True)
         preview_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows)
+        # プレビューなので編集不可（ラベルを書き換えられないように）
+        from PySide6.QtWidgets import QAbstractItemView as _AIV
+        preview_table.setEditTriggers(
+            _AIV.EditTrigger.NoEditTriggers)
         preview_table.verticalHeader().setVisible(False)
         preview_table.setMaximumHeight(140)
         # 選択行のプレビュー（フォーカスが無くても色が見える）
@@ -497,9 +526,9 @@ class SettingsDialog(QDialog):
             # 本体と同じ適用（選択色は QSS＋パレット、非フォーカス
             # でも見える）。選択行は4行目に固定して見せる
             apply_thread_table_style(
-                preview_table, style, settings.theme)
+                preview_table, style, self._selected_theme())
             filter_bg, filter_fg = list_filter_match_colors(
-                style, settings.theme)
+                style, self._selected_theme())
             for r in range(preview_table.rowCount()):
                 color = row_background(style, r)
                 brush = QBrush(QColor(color)) if color else QBrush()
@@ -817,7 +846,7 @@ class SettingsDialog(QDialog):
             for (side, key), button in \
                     self._tab_color_buttons.items():
                 color = resolve_tab_color(
-                    self._tab_colors, settings.theme,
+                    self._tab_colors, self._selected_theme(),
                     side == "active", key)
                 label = dict(TAB_STATES)[key]
                 button.setText(f"{label} {color}")
@@ -828,7 +857,7 @@ class SettingsDialog(QDialog):
                 for side, active in (("active", True),
                                      ("inactive", False)):
                     color = resolve_tab_color(
-                        self._tab_colors, settings.theme, active, key)
+                        self._tab_colors, self._selected_theme(), active, key)
                     if self._tab_colors["display"] == "mark" \
                             and key != "default":
                         parts.append(
@@ -839,6 +868,8 @@ class SettingsDialog(QDialog):
                             f'<span style="color:{color}">'
                             "スレタイトル</span>")
                 preview.setText(" / ".join(parts))
+
+        self._refresh_tab_color_preview = refresh
 
         def pick(side: str, key: str, label: str) -> None:
             from PySide6.QtGui import QColor
@@ -921,8 +952,14 @@ class SettingsDialog(QDialog):
         settings.sound_on_update = self.sound_check.isChecked()
         settings.embed_images = self.embed_check.isChecked()
         settings.theme = "dark" if self.theme_combo.currentIndex() else "light"
-        settings.default_name = self.default_name.text()
-        settings.default_mail = self.default_mail.text()
+        from .write_identity import normalize_mail, normalize_name
+        settings.default_name = normalize_name(self.default_name.text())
+        settings.default_mail = normalize_mail(self.default_mail.text())
+        # 設定画面で両方空にして保存したら全体固定の解除。
+        # 片方だけの指定は従来通り、空の項目は前回値等から補う
+        # （空のまま両方固定は書き込み画面のチェックで設定する）
+        settings.global_fixed_set = bool(
+            settings.default_name and settings.default_mail)
         settings.record_kakikomi = self.kakikomi_check.isChecked()
         settings.write_wait_adjust = self.wait_adjust.value()
         settings.account_id = self.account_id.text()
