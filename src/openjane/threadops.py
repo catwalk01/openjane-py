@@ -52,12 +52,16 @@ class ThreadOpsMixin:
                 existing.res_list = thread.res_list
                 existing.res_count = thread.res_count
                 existing.notice = thread.notice
+                existing.dat_dropped = thread.dat_dropped
+                existing.log_broken = thread.log_broken
                 if thread.title:
                     existing.title = thread.title
             else:
                 thread.res_list = existing.res_list
                 thread.res_count = existing.res_count
                 thread.notice = existing.notice
+                thread.dat_dropped = existing.dat_dropped
+                thread.log_broken = existing.log_broken
                 if not thread.title:
                     thread.title = existing.title
             if thread.last_modified:
@@ -84,6 +88,7 @@ class ThreadOpsMixin:
             view, thread.title[:24] or "スレッド")
         self.active_group.setTabToolTip(index, thread.title)
         self.active_group.setCurrentIndex(index)
+        self.refresh_tab_colors()
         return view
 
     def close_tab(self, index: int,
@@ -102,6 +107,7 @@ class ThreadOpsMixin:
                 self._refresh_history_menu()
                 del self.tabs[key]
         group.removeTab(index)
+        self.refresh_tab_colors()
         return True
 
     def restore_closed_tab(self) -> None:
@@ -279,6 +285,7 @@ class ThreadOpsMixin:
                 f"{thread.title} は更新中です")
             return
         self._refreshing_threads.add(key)
+        self.refresh_tab_colors()
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
         self.statusBar().showMessage(f"{thread.title} を取得中…")
@@ -351,6 +358,7 @@ class ThreadOpsMixin:
     def _finish_thread_refresh(self, thread: Thread) -> None:
         self._refreshing_threads.discard(
             (thread.board_url, thread.dat_name))
+        self.refresh_tab_colors()
 
     def _thread_refresh_failed(self, thread: Thread,
                                message: str) -> None:
@@ -390,6 +398,7 @@ class ThreadOpsMixin:
                     f"{thread.title} は更新中です")
             return
         self._refreshing_threads.add(key)
+        self.refresh_tab_colors()
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
         prev_count = len(thread.res_list)
@@ -434,6 +443,7 @@ class ThreadOpsMixin:
         elif result.status in (200, 206):
             raw = merge_diff(old, result.body) if old else result.body
             if raw is None:  # あぼーん等で dat が作り直された → 全取得し直す
+                thread.log_broken = True  # タブ色「ログ破損」
                 thread.last_modified = None
                 run_async(self, lambda: fetch(thread.dat_url),
                           lambda r: self.on_dat(thread, (b"", r)),
@@ -443,6 +453,7 @@ class ThreadOpsMixin:
                 thread.last_modified = result.last_modified
         elif result.status == 416:
             # あぼーんでローカルDAT＞リモートDAT（仕様メモ）→ 全取得し直す
+            thread.log_broken = True  # タブ色「ログ破損」
             thread.last_modified = None
             run_async(self, lambda: fetch(thread.dat_url),
                       lambda r: self.on_dat(thread, (b"", r)),
@@ -459,11 +470,13 @@ class ThreadOpsMixin:
         elif result.status in (302, 403, 404, 410):
             # DAT落ちだがローカルログがある → それを表示し、状態を明示する
             fail_note = "DAT落ち（ローカルログを表示中）"
+            thread.dat_dropped = True
             raw = old
         elif not old:
             # 取得失敗で表示できるものが無い → 真っ白にせず理由をスレ欄に出す
             thread.res_list = []
             thread.res_count = 0
+            thread.log_broken = True
             thread.notice = \
                 f"スレッドを取得できませんでした（{_fail_reason(result)}）"
             self._finish_thread_refresh(thread)
@@ -478,12 +491,16 @@ class ThreadOpsMixin:
         if not thread.res_list:
             # 空／datでない応答を保存してログを汚さない
             thread.res_count = 0
+            thread.log_broken = True
             thread.notice = "レスが見つかりませんでした"
             self._finish_thread_refresh(thread)
             self.render_thread_tab(thread)
             self.statusBar().showMessage(thread.notice)
             return
         thread.notice = ""
+        if not fail_note:
+            thread.dat_dropped = False
+            thread.log_broken = False
         if raw:
             title = (thread.res_list[0].title
                      if thread.res_list and thread.res_list[0].title
@@ -533,6 +550,7 @@ class ThreadOpsMixin:
     def on_kako(self, thread: Thread, raw: bytes | None) -> None:
         self._finish_thread_refresh(thread)
         thread.res_list = parse_dat(raw) if raw else []
+        thread.dat_dropped = True  # 過去ログは書き込み不可
         if not thread.res_list:
             # 真っ白のままだと描画不良と誤解するので、理由を保持して出す
             # （datでない応答を保存してログを汚すことも避ける）
@@ -544,6 +562,7 @@ class ThreadOpsMixin:
                 "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
             return
         thread.notice = ""
+        thread.log_broken = False
         title = (thread.res_list[0].title
                  if thread.res_list and thread.res_list[0].title
                  else thread.title)
@@ -559,6 +578,7 @@ class ThreadOpsMixin:
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
         self._sync_thread_list_row(thread)
+        self.refresh_tab_colors()
         self.statusBar().showMessage(
             f"過去ログから取得: {thread.res_count} レス")
 
