@@ -76,7 +76,7 @@ def test_restore_closed_tab_wiring_and_reasons():
 def test_jump_back_forward_ui_is_gone():
     # レスジャンプ自体は残るが、戻る/進むUIと履歴は消えている
     app = _source("app.py")
-    assert "def jump_to_res(self, number: int)" in app
+    assert "def jump_to_res(self, number: int, view=None)" in app
     for name in ("app.py", "inputops.py", "dialogs.py", "menus.py"):
         source = _source(name)
         assert "jump_back" not in source, name
