@@ -54,31 +54,74 @@ class FindOpsMixin:
     def _set_active_find(self, query: str, thread=None,
                          global_scope: bool = False) -> None:
         query = query.strip()
-        if not query:
+        if not query or (not global_scope and thread is None):
+            # スレが無い状態で打った語を実行済みにしない。
+            # ("", "") のような仮キーに紐付けると、後で開いた
+            # キーの空なスレで勝手に検索されてしまう
             self._clear_active_find()
             return
-        # thread=None は全タブ共通（key=None）と混同しない
-        key = None if global_scope else \
-            (self._thread_key(thread) or ("", ""))
+        key = None if global_scope else self._thread_key(thread)
         self._active_find = (query, key)
-        # 別スレに残った旧ハイライトは消す（重複タブは同じキー）
-        self._clear_find_highlights(except_key=key,
-                                    keep_all=global_scope)
+        # 旧ハイライトは全タブ消す。同じスレの重複タブも例外に
+        # しない（実行したタブだけ新しい語で光り、重複側に
+        # 前の語のハイライトが残ってしまう。重複側はタブ切替・
+        # 再描画の当て直しで新しい語になる）。抽出中
+        # （global_scope）は直後の全タブ再描画で当て直すので
+        # ここでは消さない（入力デバウンス中のちらつき防止）
+        self._clear_find_highlights(keep_all=global_scope)
+
+    def _cancel_find_debounce(self) -> None:
+        timer = getattr(self, "_find_debounce", None)
+        if timer is not None:
+            timer.stop()
 
     def _clear_active_find(self) -> None:
         self._active_find = None
+        # 保留中の抽出再描画が、バーを閉じた後などに遅れて
+        # 全タブを描き直さないようにする
+        self._cancel_find_debounce()
         self._clear_find_highlights()
 
-    def _clear_find_highlights(self, except_key=None,
+    def _clear_find_highlights(self,
                                keep_all: bool = False) -> None:
         if keep_all:
             return
-        for thread, view in list(
+        for _thread, view in list(
                 getattr(self, "tabs", {}).values()):
-            if except_key is not None \
-                    and self._thread_key(thread) == except_key:
-                continue
             view.setExtraSelections([])
+
+    def _extract_query(self) -> str:
+        """抽出表示に使う実行済みの検索語（無ければ空）。
+
+        抽出の描画が検索バーの現在値を直接読むと、インクリ
+        メンタルOFFで語を書き換えただけ（未実行）の状態で
+        新着・スキン変更等の再描画が走ったときに、未実行の語で
+        勝手に抽出し直してしまう。抽出は全タブ共通の実行済み
+        検索（key=None）だけを材料にする。
+        """
+        active = getattr(self, "_active_find", None)
+        if active is not None and active[1] is None:
+            return active[0]
+        return ""
+
+    def _on_thread_tab_closed(self, thread) -> None:
+        """タブを閉じたら、そのスレに紐付いた実行済み検索を捨てる。
+
+        残すと、同じスレを開き直したときに実行していないのに
+        ハイライトが復活する。同じスレの重複タブが残っている
+        場合と、抽出中（全タブ共通）は捨てない。
+        """
+        active = getattr(self, "_active_find", None)
+        if active is None or active[1] is None:
+            return
+        key = self._thread_key(thread)
+        if active[1] != key:
+            return
+        if any(self._thread_key(tab_thread) == key
+               for tab_thread, _view in
+               getattr(self, "tabs", {}).values()):
+            return
+        self._clear_active_find()
 
     def _refresh_find_highlight(self, view, thread) -> None:
         """再描画後のビューへ、実行済み検索だけを当て直す。
@@ -93,6 +136,18 @@ class FindOpsMixin:
                                                announce=False)
                 return
         view.setExtraSelections([])
+
+    def _refresh_all_find_highlights(self) -> None:
+        """全タブ（分割・分離・重複含む）へ実行済み検索を当て直す。
+
+        オプション変更を現在タブにだけ当てると、実行したスレが
+        別タブ／分離ウィンドウ側にあるときにそちらのハイライトが
+        旧オプションのまま残る。当て直しで一致計算が走るのは
+        実行済み検索に紐付いたタブだけで、他は消去のみ。
+        """
+        for thread, view in list(
+                getattr(self, "tabs", {}).values()):
+            self._refresh_find_highlight(view, thread)
 
     def build_find_option_widgets(self, parent) -> dict:
         """検索オプションワジェット一式を作る（両バーで共有設定）。"""
@@ -173,12 +228,14 @@ class FindOpsMixin:
             self._filter_thread_list(search.currentText(),
                                      announce=True)
         if getattr(self, "find_extract_mode", "none") != "none":
-            query = self.find_edit.currentText().strip()
-            if query:
-                self._set_active_find(query, global_scope=True)
+            # 抽出中は実行済みの語を新しい条件で抽出し直す。
+            # バーの語が書き換え済みでも未実行ならそちらは使わない
+            # （オプションを触っただけで未実行の語が実行されない）
             self._apply_find_to_thread()
         elif getattr(self, "_active_find", None) is not None:
-            self._apply_find_to_thread()
+            # 実行したスレが現在タブとは限らない（別タブ・分離
+            # ウィンドウ側）ので全タブへ当て直す
+            self._refresh_all_find_highlights()
 
     # --- 検索バー開閉・抽出 ---
     def toggle_find_bar(self) -> None:
@@ -202,6 +259,9 @@ class FindOpsMixin:
 
     def set_find_extract(self, mode: str, rerender: bool = True) -> None:
         """抽出 / 抽出＋ツリー / 解除（mode: none/extract/extract_tree）。"""
+        # 入力デバウンス中の抽出再描画が、切替後に遅れて
+        # もう一度全タブを描き直さないようにする
+        self._cancel_find_debounce()
         if mode not in ("none", "extract", "extract_tree"):
             mode = "none"
         if mode != "none":
@@ -247,7 +307,9 @@ class FindOpsMixin:
             # 他タブが旧表示のまま残り、そちらで▼▶を押した
             # ときに抽出文脈の折りたたみへ突然切り替わる
             self._rerender_all_tabs()
-        if mode == "none" and rerender:
+        if mode == "none" and prev_mode != "none" and rerender:
+            # 空・不正な語で抽出できなかったときの理由表示を
+            # 「解除しました」で上書きしない
             self.statusBar().showMessage("抽出を解除しました（全レス表示）")
 
     def toggle_find_extract_from_menu(self, mode: str) -> None:
@@ -338,10 +400,27 @@ class FindOpsMixin:
         # 保留印が付かない（表示中＋現在だけ即時、他は表示時）
         self._rerender_all_tabs()
 
+    def _fail_find_in_thread(self, message: str) -> None:
+        """空・不正な語での実行失敗。旧検索を復活させない。
+
+        現在タブのハイライトだけ消して実行済み検索を残すと、
+        次の再描画（新着・設定反映）で前の語のハイライトが
+        戻ってくる。抽出中は抽出表示もその場で理由表示へ
+        寄せ、再描画のタイミングで突然全表示に戻らないように
+        する。理由は最後に表示する（抽出注記で上書きしない）。
+        """
+        self._clear_active_find()
+        if getattr(self, "find_extract_mode", "none") != "none":
+            self._rerender_for_extract()
+        self.statusBar().showMessage(message)
+
     def find_in_thread(self, forward: bool) -> None:
         """F3/Shift+F3・Enter: 検索条件で次/前の一致へ移動する。"""
+        # isVisible だと2ペインでスレビューが隠れている間に
+        # バーが開いていても閉じている扱いになり、過去ログ
+        # 検索欄の語で検索してしまう。バー自体の開閉で見る
         query = (self.find_edit.currentText().strip()
-                 if self.find_bar.isVisible()
+                 if not self.find_bar.isHidden()
                  else self.search_edit.currentText().strip())
         view = self.active_group.currentWidget()
         if view is None:
@@ -349,13 +428,12 @@ class FindOpsMixin:
                 "開いているスレッドタブはありません")
             return
         if not query:
-            self.statusBar().showMessage(
+            self._fail_find_in_thread(
                 "検索語がありません（Ctrl+Fでスレ内検索を開いてください）")
             return
         matcher = self._find_matcher(query)
         if matcher.error:
-            view.setExtraSelections([])
-            self.statusBar().showMessage(matcher.error)
+            self._fail_find_in_thread(matcher.error)
             return
         self.show_pane_right_side("review")
         self._record_search_history(query)
@@ -375,8 +453,11 @@ class FindOpsMixin:
                 return
         text = view.document().toPlainText()
         # カーソル位置はUTF-16単位。Python文字列基準のままだと
-        # 絵文字の数だけジャンプ先がずれる
-        spans = to_utf16_spans(text, matcher.spans(text, cap=100000))
+        # 絵文字の数だけジャンプ先がずれる。上限を超えたら
+        # 件数を「以上」と表示する（先頭100000件だけが対象）
+        raw_spans = matcher.spans(text, cap=100001)
+        capped = len(raw_spans) > 100000
+        spans = to_utf16_spans(text, raw_spans[:100000])
         self._highlight_thread_matches(view, query, announce=False)
         if not spans:
             self.statusBar().showMessage(
@@ -386,14 +467,18 @@ class FindOpsMixin:
         pos = cursor.selectionEnd() if forward \
             else cursor.selectionStart()
         if forward:
-            target = next((s for s in spans if s[0] >= pos), None)
-            wrapped = target is None
-            if wrapped:
-                target = spans[0]
+            found = next(((i, s) for i, s in enumerate(spans)
+                          if s[0] >= pos), None)
+            wrapped = found is None
+            index, target = found if found is not None \
+                else (0, spans[0])
         else:
-            before = [s for s in spans if s[1] <= pos]
-            wrapped = not before
-            target = before[-1] if before else spans[-1]
+            found = next(((i, s) for i, s in
+                          reversed(list(enumerate(spans)))
+                          if s[1] <= pos), None)
+            wrapped = found is None
+            index, target = found if found is not None \
+                else (len(spans) - 1, spans[-1])
         from PySide6.QtGui import QTextCursor
         new_cursor = QTextCursor(view.document())
         new_cursor.setPosition(target[0])
@@ -407,11 +492,11 @@ class FindOpsMixin:
         view.ensureCursorVisible()
         if hasattr(view, "note_scroll_position"):
             view.note_scroll_position()
-        index = spans.index(target) + 1
         note = "（先頭へ戻りました）" if wrapped and forward else \
             "（末尾へ戻りました）" if wrapped else ""
+        total = f"{len(spans)}件以上" if capped else f"{len(spans)}"
         self.statusBar().showMessage(
-            f"「{query}」{index}/{len(spans)} 件目{note}")
+            f"「{query}」{index + 1}/{total} 件目{note}")
 
     def _highlight_thread_matches(self, view, query: str,
                                   announce: bool = True) -> int:
@@ -425,11 +510,11 @@ class FindOpsMixin:
                 self.statusBar().showMessage(matcher.error)
             return 0
         text = view.document().toPlainText()
-        spans = matcher.spans(text, cap=501)
-        capped = len(spans) > 500
+        raw_spans = matcher.spans(text, cap=501)
+        capped = len(raw_spans) > 500
         # QTextCursor の位置はUTF-16単位。絵文字などBMP外の文字が
         # 前にあると、その数だけずれて無関係な文字列が光る
-        spans = to_utf16_spans(text, spans[:500])
+        spans = to_utf16_spans(text, raw_spans[:500])
         fmt = QTextCharFormat()
         fmt.setBackground(QColor("#ffe58a"))
         fmt.setForeground(QColor("#1c1e21"))
@@ -445,10 +530,11 @@ class FindOpsMixin:
         view.setExtraSelections(selections)
         if announce:
             if spans:
-                suffix = "件以上（先頭500件をハイライト）" \
-                    if capped else "件"
+                count = f"{len(raw_spans)}件以上" if capped \
+                    else f"{len(spans)}件"
+                suffix = "（先頭500件をハイライト）" if capped else ""
                 self.statusBar().showMessage(
-                    f"「{query}」{len(spans)} {suffix}")
+                    f"「{query}」{count}{suffix}")
             elif query.strip():
                 self.statusBar().showMessage(
                     f"「{query}」に一致する箇所はありません（0件）")
