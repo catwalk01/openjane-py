@@ -268,69 +268,6 @@ class ViewOpsMixin:
             return
         self.toggle_find_bar()
 
-    def toggle_find_bar(self) -> None:
-        if self.find_bar.isVisible():
-            self.find_bar.hide()
-            view = self.active_group.currentWidget()
-            if view is not None:
-                view.setExtraSelections([])
-                view.setFocus()
-        else:
-            # 検索バーはスレビュー側。2ペインで一覧側のときは寄せる
-            self.show_pane_right_side("review")
-            self.find_bar.show()
-            self.find_edit.setFocus()
-            self.find_edit.lineEdit().selectAll()
-
-    def find_in_thread(self, forward: bool) -> None:
-        """F3/Shift+F3: 検索欄の語でスレッド内を次/前検索（Jane FAQ）。"""
-        query = (self.find_edit.currentText().strip()
-                 if self.find_bar.isVisible()
-                 else self.search_edit.currentText().strip())
-        view = self.active_group.currentWidget()
-        if view is None:
-            self.statusBar().showMessage(
-                "開いているスレッドタブはありません")
-            return
-        if not query:
-            self.statusBar().showMessage(
-                "検索語がありません（Ctrl+Fでスレ内検索を開いてください）")
-            return
-        self.show_pane_right_side("review")
-        self._record_search_history(query)
-        from PySide6.QtGui import QTextDocument
-        flags = (QTextDocument.FindFlag(0) if forward
-                 else QTextDocument.FindFlag.FindBackward)
-        view.find(query, flags)
-        self._highlight_thread_matches(view, query)
-
-    def _highlight_thread_matches(self, view, query: str) -> None:
-        """スレッド欄の検索ワードを全件ハイライトする。"""
-        from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
-        from PySide6.QtWidgets import QTextEdit
-        selections = []
-        fmt = QTextCharFormat()
-        fmt.setBackground(QColor("#ffe58a"))
-        doc = view.document()
-        cursor = QTextCursor(doc)
-        capped = False
-        while True:
-            cursor = doc.find(query, cursor)
-            if cursor.isNull():
-                break
-            if len(selections) >= 500:
-                capped = True
-                break
-            selection = QTextEdit.ExtraSelection()
-            selection.cursor = cursor
-            selection.format = fmt
-            selections.append(selection)
-        view.setExtraSelections(selections)
-        if selections:
-            suffix = "件以上（先頭500件をハイライト）" if capped else "件"
-            self.statusBar().showMessage(
-                f"「{query}」{len(selections)} {suffix}")
-
     def focus_search(self) -> None:
         self.search_edit.setFocus()
         self.search_edit.lineEdit().selectAll()
