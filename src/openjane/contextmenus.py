@@ -337,6 +337,7 @@ class ContextMenuMixin:
                      dat_dropped=thread.dat_dropped,
                      log_broken=thread.log_broken)
         view = ThreadView(self)
+        view._thread_ref = dup
         view.on_image = self.open_image_viewer
         view.on_font_size = lambda delta, t=dup: \
             self.change_thread_font(delta, thread=t)
