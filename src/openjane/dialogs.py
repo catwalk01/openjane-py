@@ -305,6 +305,30 @@ class ThreadView(QTextBrowser):
         except Exception:  # noqa: BLE001 - 色が付かなくても表示は続ける
             pass
 
+    def set_thread_font(self, family: str = "",
+                        size: int = 15) -> None:
+        """スレビューのフォント（種類・サイズ）を当てる。
+
+        文書の既定フォントとウィジェット自体の両方へ当てる。
+        スキンの <font face=...> 等の個別指定は残るが、本文の
+        基準サイズ・種類は設定が優先される（描画時の注入CSSと
+        同じ値を渡すこと）。種類未指定はアプリフォントへ戻す。
+        """
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        font = QFont(app.font()) if app is not None \
+            else QFont(self.font())
+        if family:
+            font.setFamily(family)
+        if size:
+            font.setPixelSize(max(6, min(72, int(size))))
+        self.setFont(font)
+        try:
+            self.document().setDefaultFont(font)
+        except Exception:  # noqa: BLE001 - 描画は続ける
+            pass
+
     # --- スクロール位置の保持（レス番号アンカー基準） ---
     def _res_anchor_positions(self, target=None, upto_y=None):
         """表示中のレス番号アンカー (name="resN") のY座標一覧。
