@@ -77,7 +77,12 @@ class ThreadOpsMixin:
         view.on_image = self.open_image_viewer
         view.on_font_size = self.change_thread_font
         view.on_url_exec = self.commands.run_url_exec
-        view.on_res_key = self.on_res_key
+        # クリック元ビュー／スレを束縛する。current_thread 経由だと
+        # 分離ウィンドウや分割ビューの非アクティブ側で▼▶・レス番号
+        # 右クリックを押したとき、メイン側で表示中の別スレに効いて
+        # しまう（分離中は current_thread にそのスレが居ない）
+        view.on_res_key = lambda payload, t=thread, v=view: \
+            self.on_res_key(payload, thread=t, view=v)
         view.on_hover = lambda url: self.on_link_hovered(thread, url)
         view.on_context_menu = lambda pos: self.thread_view_menu(
             view, thread, pos)
@@ -582,39 +587,184 @@ class ThreadOpsMixin:
         self.statusBar().showMessage(
             f"過去ログから取得: {thread.res_count} レス")
 
-    def toggle_ref_tree(self, number: int) -> None:
+    def _rerender_same_thread_tabs(self, thread: Thread) -> None:
+        """同じスレ（板URL+キー）のタブを全部描き直す。
+
+        折りたたみ・返信ツリーの状態はスレ単位で共有されるのに
+        クリック元タブだけ描き直すと、重複タブ側が古い▼▶の
+        まま残り、そちらを押すと表示と逆向きに切り替わる。
+        render はタブを前面化するので、表示中タブとアクティブ
+        グループは戻す（_rerender_all_tabs と同じ作法）。
+        """
+        groups = [g for g in (getattr(self, "thread_tabs", None),
+                              getattr(self, "thread_tabs_b", None))
+                  if g is not None]
+        current = [(g, g.currentWidget()) for g in groups]
+        active = getattr(self, "active_group", None)
+        seen: set[int] = set()
+        targets = []
+        for tab_thread, _view in list(
+                getattr(self, "tabs", {}).values()):
+            if (tab_thread.board_url, tab_thread.dat_name) != \
+                    (thread.board_url, thread.dat_name):
+                continue
+            if id(tab_thread) in seen or not tab_thread.res_list:
+                continue
+            seen.add(id(tab_thread))
+            targets.append(tab_thread)
+        for tab_thread in targets:
+            if tab_thread is not thread:
+                self.render_thread_tab(tab_thread)
+        for group, widget in current:
+            if widget is not None:
+                group.setCurrentWidget(widget)
+        if active is not None:
+            self.active_group = active
+        # クリック元は最後に（表示中タブなら抽出注記等の
+        # ステータス表示がそのタブのものになるように）
+        self.render_thread_tab(thread)
+
+    def toggle_ref_tree(self, number: int, thread=None) -> None:
         """レス番号右クリック: そのレス起点の返信ツリー表示を切替。
 
         同じレスをもう一度右クリックすると全表示に戻る。
+        thread は右クリック元ビューのスレ（分離・分割・重複タブ
+        対策。無指定なら表示中スレ）。
         """
-        thread = self.current_thread
+        if thread is None:
+            thread = self.current_thread
         if thread is None:
             return
         key = (thread.board_url, thread.dat_name, number)
         if getattr(self, "_ref_tree", None) == key:
             self._ref_tree = None
-            self.render_thread_tab(thread)
+            self._rerender_same_thread_tabs(thread)
             self.statusBar().showMessage("返信ツリー表示を解除しました")
             return
         self._ref_tree = key
-        self.render_thread_tab(thread)
+        self._rerender_same_thread_tabs(thread)
 
-    def toggle_tree_collapse(self, number: int) -> None:
-        """ツリー表示の折りたたみ（▼/▶）を切り替える。"""
-        thread = self.current_thread
+    def _tree_collapse_context(self, thread: Thread):
+        """このスレの現在の表示文脈と実効表示モードを返す。
+
+        戻り値 (context, view_mode)。context は折りたたみ状態の
+        キーで、ツリー表示でないときは None。絞り込みの優先順位は
+        render_thread_tab と同じ（返信ツリー＞抽出＞人気レス）で、
+        効いていない絞り込みは文脈に入れない。文脈が変われば
+        折りたたみは別扱いになるので、通常表示で畳んだ枝が抽出・
+        返信ツリーの一致レスを隠すことはない。
+        """
+        from .tree import PLAIN_CONTEXT
+        ref_tree = getattr(self, "_ref_tree", None)
+        if ref_tree is not None and ref_tree[:2] == \
+                (thread.board_url, thread.dat_name):
+            return ("ref", ref_tree[2]), "tree"
+        extract_mode = getattr(self, "find_extract_mode", "none")
+        popular = self.settings.popular_threshold \
+            if getattr(self, "popular_only", False) else None
+        if extract_mode in ("extract", "extract_tree"):
+            edit = getattr(self, "find_edit", None)
+            query = edit.currentText().strip() \
+                if edit is not None else ""
+            # 検索方法を変えると同じ検索語でも一致集合が変わる。
+            # 文脈に入れないと、前の一致集合で畳んだ枝が新しい
+            # 一致レスを隠したままになる
+            from .tree import extract_collapse_context
+            options = self.find_options() \
+                if callable(getattr(self, "find_options", None)) \
+                else None
+            context = extract_collapse_context(
+                extract_mode, query, popular,
+                options.mode if options is not None else "normal",
+                options.multiword if options is not None else "and",
+                options.width_insensitive
+                if options is not None else False)
+            view_mode = "tree" if extract_mode == "extract_tree" \
+                else self.settings.res_view_mode
+        elif popular is not None:
+            context = ("popular", popular)
+            view_mode = self.settings.res_view_mode
+        else:
+            context = PLAIN_CONTEXT
+            view_mode = self.settings.res_view_mode
+        if view_mode != "tree":
+            return None, view_mode
+        return context, view_mode
+
+    def _collapsed_numbers(self, thread: Thread):
+        """描画に渡す折りたたみ集合と実効表示モード。
+
+        古い文脈（前回の抽出クエリ・返信ツリー起点等）はここで
+        捨てる。通常表示の状態はスレごとに残るので、タブ切替・
+        再読込・新着取得を挟んでも消えない。
+        """
+        from .tree import collapsed_for, prune_collapsed
+        store = getattr(self, "_tree_collapsed", None)
+        if not isinstance(store, dict):
+            store = {}
+            self._tree_collapsed = store
+        context, view_mode = self._tree_collapse_context(thread)
+        prune_collapsed(store, thread.board_url, thread.dat_name,
+                        context)
+        if context is None:
+            return None, view_mode
+        return collapsed_for(store, thread.board_url,
+                             thread.dat_name, context), view_mode
+
+    def toggle_tree_collapse(self, number: int, thread=None) -> None:
+        """ツリー表示の折りたたみ（▼/▶）を切り替える。
+
+        thread はクリック元ビューのスレ。状態はスレ×文脈ごとに
+        保持する（別スレで畳んでも前のスレの状態は消えない）。
+        """
+        if thread is None:
+            thread = self.current_thread
         if thread is None:
             return
-        key = (thread.board_url, thread.dat_name)
-        collapsed = getattr(self, "_tree_collapsed", None)
-        if collapsed is None or collapsed[0] != key:
-            collapsed = (key, set())
-            self._tree_collapsed = collapsed
-        numbers = collapsed[1]
-        if number in numbers:
-            numbers.discard(number)
-        else:
-            numbers.add(number)
-        self.render_thread_tab(thread)
+        context, _view_mode = self._tree_collapse_context(thread)
+        if context is None:
+            return
+        from .tree import toggle_collapsed
+        store = getattr(self, "_tree_collapsed", None)
+        if not isinstance(store, dict):
+            store = {}
+            self._tree_collapsed = store
+        toggle_collapsed(store, thread.board_url, thread.dat_name,
+                         context, number)
+        self._rerender_same_thread_tabs(thread)
+
+    def reveal_collapsed_res(self, thread: Thread,
+                             number: int) -> None:
+        """ジャンプ先が折りたたみに隠れていたら祖先だけ展開する。
+
+        >>N アンカーや数字キーで飛んでも、隠れたレスには
+        scrollToAnchor が効かず無反応に見えるため。抽出・NGで
+        表示対象外のレスはここでは復活させない。
+        """
+        context, _view_mode = self._tree_collapse_context(thread)
+        if context is None:
+            return
+        from .tree import ancestors_of, collapsed_for
+        store = getattr(self, "_tree_collapsed", None)
+        if not isinstance(store, dict):
+            return
+        numbers = collapsed_for(store, thread.board_url,
+                                thread.dat_name, context)
+        # 描画と同じくNG適用後の親関係で辿る（NGで親が欠けると
+        # 返信先が次のアンカーへ繰り上がるため）
+        visible = self.ng_filter.apply(thread.res_list) \
+            if getattr(self, "ng_filter", None) is not None \
+            else thread.res_list
+        hidden_by = [n for n in ancestors_of(visible, number)
+                     if n in numbers]
+        if not hidden_by:
+            return
+        for n in hidden_by:
+            numbers.discard(n)
+        if not numbers:
+            store.pop((thread.board_url, thread.dat_name, context),
+                      None)
+        self._rerender_same_thread_tabs(thread)
 
     def render_current_thread(self) -> None:
         if self.current_thread is not None:
@@ -631,6 +781,11 @@ class ThreadOpsMixin:
     def render_thread_tab(self, thread: Thread,
                           new_from: int | None = None) -> None:
         self._step_log(f"render start res={len(thread.res_list)}")
+        # open_tab がこのタブを前面化するので、描画前から表示中
+        # だったかを先に取る（全タブ再描画で別タブの抽出注記が
+        # ステータスバーに残らないように）
+        was_current = getattr(self, "active_group", None) is not None \
+            and thread is self.current_thread
         view = self.open_tab(thread)
         if not thread.res_list and thread.notice:
             view.skin = self.skin
@@ -667,10 +822,22 @@ class ThreadOpsMixin:
         # 検索抽出（抽出／抽出＋ツリー）。NG・人気レス抽出と併用でき、
         # NGで隠れたレスは抽出でも復活しない
         extract_mode = getattr(self, "find_extract_mode", "none")
+        # 折りたたみはスレ×文脈ごと（通常表示の状態が抽出・返信
+        # ツリーの一致レスを隠さない）。実効モードもここで決める
+        collapsed_numbers, view_mode = self._collapsed_numbers(thread)
+
+        def displayed_count() -> int:
+            # 折りたたみで隠れた分を「表示」に数えない
+            if view_mode == "tree" and collapsed_numbers:
+                from .tree import tree_rows
+                return len(tree_rows(visible, collapsed_numbers))
+            return len(visible)
+
         extract_note = ""
         if ref_root is not None:
             extract_note = (
-                f">>{ref_root} の返信ツリー: 表示{len(visible)}レス"
+                f">>{ref_root} の返信ツリー: "
+                f"表示{displayed_count()}レス"
                 "（レス番号を右クリックでもう一度押すと全表示）")
         elif extract_mode in ("extract", "extract_tree"):
             from .findquery import extract_numbers
@@ -693,7 +860,7 @@ class ThreadOpsMixin:
                     if extract_mode == "extract_tree" else "抽出"
                 extract_note = (
                     f"{label}「{matcher.query}」: 一致{len(matched)}レス"
-                    f"／表示{len(visible)}レス"
+                    f"／表示{displayed_count()}レス"
                     + ("（一致なし。抽出ボタンをもう一度押すと"
                        "全表示に戻ります）" if not matched else ""))
         body_html = {}
@@ -743,9 +910,7 @@ class ThreadOpsMixin:
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
             else None,
-            view_mode=("tree" if ref_root is not None
-                       or extract_mode == "extract_tree"
-                       else self.settings.res_view_mode),
+            view_mode=view_mode,
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=self._id_color_rules(),
             id_counts=count_ids(thread.res_list),
@@ -755,18 +920,17 @@ class ThreadOpsMixin:
             link_color=self.settings.link_color,
             id_base_color=self.settings.id_base_color,
             background_override=view_bg or "",
-            collapsed_numbers=(
-                self._tree_collapsed[1]
-                if getattr(self, "_tree_collapsed", None)
-                and self._tree_collapsed[0]
-                == (thread.board_url, thread.dat_name) else None))
+            collapsed_numbers=collapsed_numbers)
         if extract_note and not visible:
             html = html.replace(
                 "</body></html>",
                 f'<div class="res-body">'
                 f'{_html.escape(extract_note)}</div>'
                 "</body></html>", 1)
-        if getattr(self, "popular_only", False) and not visible:
+        # 人気レスの理由表示は、それが空の原因のときだけ
+        # （返信ツリー・抽出で空なのに人気レスのせいにしない）
+        if getattr(self, "popular_only", False) and not visible \
+                and ref_root is None and not extract_note:
             html = html.replace(
                 "</body></html>",
                 f'<div class="res-body">人気レス抽出: '
@@ -799,7 +963,7 @@ class ThreadOpsMixin:
                 and find_edit.currentText().strip():
             self._highlight_thread_matches(
                 view, find_edit.currentText().strip(), announce=False)
-        if extract_note and thread is self.current_thread:
+        if extract_note and was_current:
             self.statusBar().showMessage(extract_note)
         if self.settings.embed_images:
             self._load_inline_thumbnails(view, thread)
