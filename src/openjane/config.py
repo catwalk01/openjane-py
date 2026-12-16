@@ -160,6 +160,21 @@ class Settings:
         obj.find_multiword = _find.multiword
         obj.find_incremental = _find.incremental
         obj.find_width_insensitive = _find.width_insensitive
+        # 文字サイズは手編集等で 0・巨大値・文字列になっていても
+        # 起動時 apply_font_sizes で落ちたり真っ白になったり
+        # しないよう、設定画面のスピン範囲へ寄せる
+        for field_name, default, low, high in (
+                ("font_size", 15, 8, 40),
+                ("font_size_board", 13, 8, 32),
+                ("font_size_list", 13, 8, 32),
+                ("font_size_board_tab", 13, 8, 32),
+                ("font_size_thread_tab", 13, 8, 32)):
+            value = getattr(obj, field_name)
+            if isinstance(value, bool) \
+                    or not isinstance(value, (int, float)):
+                value = default
+            setattr(obj, field_name,
+                    max(low, min(high, int(value))))
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         from .tabcolors import sanitize_tab_colors
