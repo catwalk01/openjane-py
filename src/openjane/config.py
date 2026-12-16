@@ -70,6 +70,8 @@ class Settings:
     font_size_board_tab: int = 13        # 板タブ
     font_size_thread_tab: int = 13       # スレタブ
     theme: str = "light"  # light / dark
+    pane_layout: str = "normal"  # normal/two_pane/columns3/review_only
+    pane_right_side: str = "list"  # 2ペイン時の右側 list/review
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
@@ -106,6 +108,10 @@ class Settings:
         known = {f for f in cls.__dataclass_fields__}
         obj = cls(**{k: v for k, v in data.items() if k in known})
         obj._sanitize_id_colors()
+        from .pane_layout import (sanitize_pane_layout,
+                                  sanitize_right_side)
+        obj.pane_layout = sanitize_pane_layout(obj.pane_layout)
+        obj.pane_right_side = sanitize_right_side(obj.pane_right_side)
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         return obj
