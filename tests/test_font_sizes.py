@@ -179,3 +179,40 @@ def test_settings_spin_syncs_mirrored_area_size():
     text = (ROOT / "settings_dialog.py").read_text(encoding="utf-8")
     assert "_initial_font_sizes" in text
     assert 'entry.get("font_size") == initial' in text
+
+
+def test_board_tab_height_follows_effective_font():
+    # 起動時は apply_font_sizes の後に apply_tab_size が走る。
+    # 固定40pxへ戻すと板タブ文字32pxが見切れる。色・フォント
+    # 設定「その他」で大きくした場合も実効サイズに追随する
+    from openjane.colors import board_tab_container_height
+    assert board_tab_container_height(0, 32, 0) == 52
+    assert board_tab_container_height(0, 13, 32) == 52
+    assert board_tab_container_height(0, 13, 0) == 40
+    # タブ高さの明示指定が正（文字サイズで上書きしない）
+    assert board_tab_container_height(24, 32, 32) == 32
+    assert board_tab_container_height("big", "big", None) == 40
+    viewops = (ROOT / "viewops.py").read_text(encoding="utf-8")
+    # apply_tab_size と apply_font_sizes の両方が共通計算を使う
+    assert viewops.count("self._board_tabs_height()") >= 2
+    assert "height + 8 if height else 40" not in viewops
+    # since列幅は領域フォント適用後にも当て直す
+    area = viewops[viewops.index("def apply_area_styles"):]
+    assert "_widen_since_column()" in area
+
+
+def test_font_pending_rendered_on_detach_and_pane_show():
+    # 非表示タブを右クリックから分離、2ペインでスレビュー
+    # 再表示、のどちらもタブ切替が起きず旧サイズが残っていた
+    viewops = (ROOT / "viewops.py").read_text(encoding="utf-8")
+    assert "def _render_font_pending" in viewops
+    helper = viewops[viewops.index("def _render_font_pending"):]
+    helper = helper[:helper.index("def apply_theme")]
+    assert "_font_rerender_pending" in helper
+    assert "view.isVisible()" in helper
+    for file in ("contextmenus.py", "windowops.py"):
+        text = (ROOT / file).read_text(encoding="utf-8")
+        assert "_render_font_pending(thread, view)" in text, file
+    windowops = (ROOT / "windowops.py").read_text(encoding="utf-8")
+    # 分離とペイン再表示の2経路
+    assert windowops.count("_render_font_pending(thread, view)") >= 2
