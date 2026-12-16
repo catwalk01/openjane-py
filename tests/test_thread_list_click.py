@@ -19,9 +19,10 @@ def _body(src, start, end):
 
 
 def test_single_click_opens_without_modifiers_or_right_button():
-    app = _src("app.py")
+    app = _src("inputops.py")
     # ダブルクリック配線は外し、viewport の左クリック判定で開く
     assert "thread_table.itemDoubleClicked" not in app
+    assert "thread_table.itemDoubleClicked" not in _src("app.py")
     body = _body(app, "# スレ一覧のシングルクリックで開く",
                  "# 右ボタンドラッグのジェスチャ")
     # 左ボタン・Shift/Ctrl/Meta なしのときだけ
@@ -38,7 +39,7 @@ def test_single_click_opens_without_modifiers_or_right_button():
 
 
 def test_open_from_list_reuses_existing_tab():
-    app = _src("app.py")
+    app = _src("threadops.py")
     body = _body(app, "def _existing_tab_thread",
                  "def on_thread_chosen")
     # 重複タブのキー形式でも値側を探して既存タブへ移動する
@@ -51,7 +52,7 @@ def test_open_from_list_reuses_existing_tab():
 
 
 def test_open_selected_threads_dedupes_and_reports():
-    app = _src("app.py")
+    app = _src("threadops.py")
     body = _body(app, "def open_selected_threads",
                  "def on_thread_chosen")
     assert "key not in seen" in body
