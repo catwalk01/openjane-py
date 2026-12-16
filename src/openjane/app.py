@@ -804,8 +804,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         dialog = NGManagerDialog(self, self.ng_filter, self.log_dir)
         dialog.exec()
         self.ng_filter.save(self.log_dir / "ng.json")
-        if self.current_thread is not None:
-            self.render_current_thread()
+        # NGは全タブ共通。現在タブだけ描くと他タブに
+        # あぼーん前の表示が残る（非表示は表示時に描く）
+        self._rerender_all_tabs()
 
 
     def log_path(self, thread: Thread) -> Path:
