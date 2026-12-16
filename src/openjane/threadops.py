@@ -35,6 +35,13 @@ class ThreadOpsMixin:
     @property
     def current_thread(self) -> Thread | None:
         view = self.active_group.currentWidget()
+        if view is None:
+            return None
+        # 束縛済みなら辞書引きで済ませる（タブ切替・再描画の
+        # たびに全タブを線形走査しない）
+        finder = getattr(self, "_thread_for_view", None)
+        if finder is not None:
+            return finder(view)
         for thread, tab_view in self.tabs.values():
             if tab_view is view:
                 return thread
@@ -80,6 +87,7 @@ class ThreadOpsMixin:
                 self.active_group = group
             return view
         view = ThreadView(self)
+        view._thread_ref = thread
         view.on_image = self.open_image_viewer
         view.on_font_size = lambda delta, t=thread: \
             self.change_thread_font(delta, thread=t)
@@ -644,17 +652,22 @@ class ThreadOpsMixin:
                   if g is not None]
         current = [(g, g.currentWidget()) for g in groups]
         active = getattr(self, "active_group", None)
-        seen: set[int] = set()
-        targets = []
-        for tab_thread, _view in list(
+        from .perfcache import split_render_targets
+        pairs = []
+        for tab_thread, view in list(
                 getattr(self, "tabs", {}).values()):
             if (tab_thread.board_url, tab_thread.dat_name) != \
                     (thread.board_url, thread.dat_name):
                 continue
-            if id(tab_thread) in seen or not tab_thread.res_list:
+            if not tab_thread.res_list:
                 continue
-            seen.add(id(tab_thread))
-            targets.append(tab_thread)
+            pairs.append((tab_thread, view, view.isVisible()))
+        # 非表示の重複タブは表示時に描く（折りたたみ状態は
+        # スレ単位で共有されるので、表示時の描画で追随する）
+        now, later = split_render_targets(pairs, thread)
+        for _tab_thread, view in later:
+            view._font_rerender_pending = True
+        targets = [tab_thread for tab_thread, _view in now]
         for tab_thread in targets:
             if tab_thread is not thread:
                 self.render_thread_tab(tab_thread)
@@ -821,6 +834,35 @@ class ThreadOpsMixin:
         if self.current_thread is not None:
             self.render_thread_tab(self.current_thread)
 
+    def _body_html_cached(self, body: str) -> str:
+        """本文HTML（ReplaceStr適用後）をキャッシュして返す。
+
+        リロード・表示モード切替・設定反映のたびに1000レス分を
+        作り直していた。本文と表示設定が同じなら結果も同じ
+        なので、本文文字列をキーに使い回す（上限付き）。
+        """
+        cache = getattr(self, "_body_html_cache", None)
+        if cache is None:
+            from .perfcache import BoundedCache
+            cache = self._body_html_cache = BoundedCache(4000)
+        key = (body, self.settings.embed_images,
+               self.settings.link_color,
+               self.settings.anchor_link_color,
+               tuple((rule.before, rule.after, rule.regex)
+                     for rule in getattr(
+                         getattr(self, "replacer", None),
+                         "rules", []) or []))
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+        replaced = self.replacer.apply(body)  # ReplaceStr.txt
+        html = body_to_html(
+            replaced, embed_images=self.settings.embed_images,
+            link_color=self.settings.link_color,
+            anchor_link_color=self.settings.anchor_link_color)
+        cache.put(key, html)
+        return html
+
     def render_thread_tab(self, thread: Thread,
                           new_from: int | None = None,
                           scroll_to_latest: bool = False) -> None:
@@ -921,11 +963,7 @@ class ThreadOpsMixin:
                        "全表示に戻ります）" if not matched else ""))
         body_html = {}
         for r in visible:
-            body = self.replacer.apply(r.body)  # ReplaceStr.txt
-            body_html[r.number] = body_to_html(
-                body, embed_images=self.settings.embed_images,
-                link_color=self.settings.link_color,
-                anchor_link_color=self.settings.anchor_link_color)
+            body_html[r.number] = self._body_html_cached(r.body)
         view_thread = Thread(board_url=thread.board_url,
                              dat_name=thread.dat_name, title=thread.title,
                              res_list=visible)
