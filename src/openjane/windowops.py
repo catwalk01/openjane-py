@@ -345,6 +345,9 @@ class WindowOpsMixin:
         self.thread_tabs_b = None
         self.thread_multi_bar_b = None
         self.active_group = self.thread_tabs
+        # addTab し直したタブは文字色・●マークを引き継がないので
+        # 即当て直す（定期タイマー任せだと最大1秒無色になる）
+        self.refresh_tab_colors()
 
     def move_tab_other(self) -> None:
         if self.thread_tabs_b is None:
@@ -363,6 +366,10 @@ class WindowOpsMixin:
         dst_group.setTabToolTip(idx, title)
         dst_group.setCurrentWidget(view)
         self.active_group = dst_group
+        # active_group 確定後に当て直す（オートリロード中の判定は
+        # current_thread 経由で active_group を見るため。addTab
+        # し直したタブの文字色・●マークもここで付く）
+        self.refresh_tab_colors()
 
     def reattach_all(self) -> None:
         """分離したドックとスレッドウィンドウをすべて戻す。"""
@@ -397,6 +404,8 @@ class WindowOpsMixin:
         idx = self.active_group.addTab(view, title)
         self.active_group.setTabToolTip(idx, title)
         self.active_group.setCurrentWidget(view)
+        # addTab し直したタブへ文字色・●マークを即当てる
+        self.refresh_tab_colors()
 
     def arrange_windows(self, mode: str) -> None:
         """別ウィンドウのスレッドを重ねて/並べて/最大化表示。"""
