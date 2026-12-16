@@ -16,6 +16,9 @@ from pathlib import Path
 class ReadState:
     # key: "board_url|dat_name" → {"read": 既読数, "opened": 最終閲覧時刻}
     entries: dict[str, dict] = field(default_factory=dict)
+    # 既読が変わるたびに増える版数。タブ色の板新着判定のように
+    # 「材料が変わっていなければ再計算しない」側が使う
+    version: int = field(default=0, repr=False, compare=False)
 
     @staticmethod
     def _key(board_url: str, dat_name: str) -> str:
@@ -33,6 +36,7 @@ class ReadState:
         prev = self.entries.get(key, {"read": 0})
         self.entries[key] = {"read": max(prev["read"], count),
                              "opened": int(time.time())}
+        self.version += 1
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(
