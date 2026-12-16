@@ -81,6 +81,10 @@ class Settings:
     theme: str = "light"  # light / dark
     pane_layout: str = "normal"  # normal/two_pane/columns3/review_only
     pane_right_side: str = "list"  # 2ペイン時の右側 list/review
+    # 縦3列の [板一覧幅, スレ一覧幅] と通常配置の [板一覧幅, スレ一覧高さ]
+    # （境界ドラッグで変えた大きさを再起動・配置切替後も保つ）
+    pane_columns3_widths: list = field(default_factory=lambda: [260, 420])
+    pane_normal_sizes: list = field(default_factory=lambda: [260, 420])
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
     # スレビュー内検索・スレ一覧絞り込みで共有する検索オプション
     find_mode: str = "normal"       # normal/regex/migemo
@@ -125,10 +129,13 @@ class Settings:
         obj._sanitize_id_colors()
         obj._sanitize_res_colors(
             anchor_present="anchor_color_thresholds" in data)
-        from .pane_layout import (sanitize_pane_layout,
+        from .pane_layout import (sanitize_pane_layout, sanitize_pane_sizes,
                                   sanitize_right_side)
         obj.pane_layout = sanitize_pane_layout(obj.pane_layout)
         obj.pane_right_side = sanitize_right_side(obj.pane_right_side)
+        obj.pane_columns3_widths = sanitize_pane_sizes(
+            obj.pane_columns3_widths)
+        obj.pane_normal_sizes = sanitize_pane_sizes(obj.pane_normal_sizes)
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
         from .findquery import sanitize_find_options
