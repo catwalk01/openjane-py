@@ -887,7 +887,7 @@ class BoardOpsMixin:
         from PySide6.QtGui import QBrush, QColor, QFont
 
         from .colors import (area_style, list_filter_match_colors,
-                             row_background)
+                             resolved_row_background)
         style = area_style(
             getattr(self.settings, "area_styles", {}), "list")
         filter_bg, filter_fg = list_filter_match_colors(
@@ -906,9 +906,13 @@ class BoardOpsMixin:
         for row in range(self.thread_table.rowCount()):
             if self.thread_table.isRowHidden(row):
                 continue
-            color = row_background(style, visible_index)
+            # 未指定パリティもテーマ既定で確定色を塗る
+            # （空ブラシだと物理行基準の alternate とずれる）
+            color = resolved_row_background(
+                style, visible_index,
+                getattr(self.settings, "theme", "light"))
             visible_index += 1
-            brush = QBrush(QColor(color)) if color else QBrush()
+            brush = QBrush(QColor(color))
             title_item = self.thread_table.item(row, 1)
             fetched_unread = bool(title_item is not None
                                   and title_item.data(
