@@ -1,0 +1,440 @@
+"""レス/ID/画像ポップアップと画像ビューア・サムネイル（MainWindowミックスイン）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QCursor, QPixmap
+
+from .asyncutil import _fail_reason, run_async
+from .dialogs import ImageViewerDialog, ImageViewerWidget, ThreadView
+from .image_viewer import clamp_geometry, image_cache_path
+from .model import Thread
+from .net import FetchResult, fetch
+from .render import be_icon_urls, body_to_html, image_urls
+from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
+                   id_popup_html)
+
+
+class PopupOpsMixin:
+    def show_res_popup(self, number: int) -> None:
+        """数字キー（Ctrl+数字）のレスポップアップ。
+
+        PopupRes.html テンプレートで描く。NGは伏せる。
+        """
+        thread = self.current_thread
+        if thread is None:
+            return
+        skin = self._skin_for_thread(thread)
+        for res in thread.res_list:
+            if res.number == number:
+                if self.ng_filter.matches(res):
+                    text = skin.popup_wrap(
+                        f"<b>{res.number}</b> あぼーん")
+                else:
+                    text = skin.render_popup(
+                        res, body_to_html(res.body),
+                        id_color_rules=self._id_color_rules(),
+                        id_counts=count_ids(thread.res_list),
+                        id_ordinals=id_ordinals(thread.res_list))
+                self._popup_hover_key = None
+                self._show_popup(text, 560, skin=skin)
+                QTimer.singleShot(4000, self.popup.hide)
+                return
+
+    @staticmethod
+    def _id_ordinals(thread: Thread) -> dict[int, int]:
+        """レス番号 → そのIDの何回目の書き込みか。"""
+        return id_ordinals(thread.res_list)
+
+    def _popup_avail(self):
+        """カーソルのある画面の表示可能領域（取れなければ None）。"""
+        from PySide6.QtGui import QGuiApplication
+        screen = QGuiApplication.screenAt(QCursor.pos()) \
+            or QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen else None
+
+    def _show_popup(self, text: str, max_width: int,
+                    skin: Skin | None = None) -> None:
+        """ポップアップを画面内に収めて表示する。
+
+        最大幅は表示のたびに設定し直す（IDポップアップの720が
+        アンカーポップアップに残らないように）。スキンに背景色・
+        基本文字色（attrib.ini）があればラベル自体にも付け、
+        暗い背景スキンで白地に白文字等にならないようにする
+        （本文側の popup_wrap と二重に効いても問題ない）。
+        色が無いスキンではスタイルシートを外して既定に戻す。
+        """
+        from .colors import area_style, qss_rules
+        hint = area_style(self.settings.area_styles, "hint")
+        if hint["background"] or hint["font_color"]:
+            rules = qss_rules({**hint, "font_family": "",
+                               "font_size": 0})
+            rules.append("border:1px solid #888888")
+            rules.append("padding:6px")
+            self.popup.setStyleSheet(";".join(rules) + ";")
+        else:
+            self.popup.setStyleSheet(
+                skin.popup_stylesheet() if skin else "")
+        self.popup.setMaximumWidth(max_width)
+        avail = self._popup_avail()
+        if avail is not None:
+            self.popup.setMaximumHeight(avail.height())
+        self.popup.setText(text)
+        self.popup.adjustSize()
+        cursor = QCursor.pos()
+        if avail is not None:
+            x, y = clamp_popup_pos(
+                cursor.x(), cursor.y(),
+                self.popup.width(), self.popup.height(),
+                avail.x(), avail.y(), avail.width(), avail.height())
+            self.popup.move(x, y)
+        else:
+            self.popup.move(cursor.x() + 12, cursor.y() + 16)
+        self.popup.show()
+
+    def show_id_popup(self, thread: Thread, ident: str) -> None:
+        """IDホバーでそのIDのレス一覧をポップアップする。
+
+        各レスはそのスレのスキン（板別含む）の PopupRes.html で
+        描く。NGは伏せ、件数は画面に収まるまで減らす。
+        """
+        skin = self._skin_for_thread(thread)
+        avail = self._popup_avail()
+        # 画面に収まる件数まで減らす（収まらないと末尾の
+        # 「…他 n 件」ごと画面外へ消えてしまう）
+        for limit in (20, 10, 5, 2, 1):
+            text = id_popup_html(thread.res_list, ident,
+                                 self._id_color_rules(),
+                                 is_ng=self.ng_filter.matches,
+                                 limit=limit, skin=skin)
+            if text is None:
+                self.popup.hide()
+                return
+            self._show_popup(text, 720, skin=skin)
+            if avail is None or self.popup.height() <= avail.height() \
+                    or limit == 1:
+                break
+
+    def on_link_hovered(self, thread: Thread, url) -> None:
+        """アンカー >>N はレス、IDはそのIDのレス一覧、
+        画像リンクは画像をポップアップ表示。"""
+        url_text = url.toString() if hasattr(url, "toString") else str(url)
+        if url_text.lower().split("?")[0].endswith(
+                ThreadView.IMAGE_EXTS):
+            self.popup.hide()
+            self._popup_hover_key = None
+            self.show_image_popup(url_text)
+            return
+        self.image_popup.hide()
+        self._popup_image_url = ""
+        # mouseMove のたびに呼ばれるので、同じリンク上では
+        # 作り直さない（IDポップアップは最大20レス分の再生成になる）
+        key = (id(thread), url_text, len(thread.res_list))
+        if key == self._popup_hover_key and self.popup.isVisible():
+            return
+        if url_text.startswith("id:"):
+            self._popup_hover_key = key
+            self.show_id_popup(thread, url_text[3:])
+            return
+        fragment = url.fragment() if hasattr(url, "fragment") else ""
+        if not fragment.startswith("res"):
+            self.popup.hide()
+            self._popup_hover_key = None
+            return
+        try:
+            number = int(fragment[3:])
+        except ValueError:
+            self.popup.hide()
+            self._popup_hover_key = None
+            return
+        res = next((r for r in thread.res_list if r.number == number), None)
+        if res is None:
+            self.popup.hide()
+            self._popup_hover_key = None
+            return
+        self._popup_hover_key = key
+        # そのスレのスキン（板別含む）の PopupRes.html で描く。
+        # 名前のエスケープ・ID色分け・[何回目/総数] は
+        # テンプレート描画側で行う（数はスレ全体で数える）
+        skin = self._skin_for_thread(thread)
+        if self.ng_filter.matches(res):
+            self._show_popup(
+                skin.popup_wrap(f"<b>{number}</b> あぼーん"),
+                560, skin=skin)
+            return
+        self._show_popup(
+            skin.render_popup(
+                res, body_to_html(res.body),
+                id_color_rules=self._id_color_rules(),
+                id_counts=count_ids(thread.res_list),
+                id_ordinals=id_ordinals(thread.res_list)),
+            560, skin=skin)
+
+    def show_image_popup(self, url: str) -> None:
+        """画像リンクのホバーでポップアップビューアを表示する。"""
+        if url == self._popup_image_url and self.image_popup.isVisible():
+            return
+        self._popup_image_url = url
+        self.image_popup.setText("読み込み中…")
+        self.image_popup.adjustSize()
+        self.image_popup.move(QCursor.pos() + self._popup_offset())
+        self.image_popup.show()
+        cache_dir = self._image_cache_dir()
+        proxy = self.settings.proxy_url
+        run_async(
+            self,
+            lambda: self._fetch_image_cached(url, cache_dir, proxy),
+            lambda r: self._on_popup_image(url, r, cache_dir))
+
+    @staticmethod
+    def _popup_offset():
+        from PySide6.QtCore import QPoint
+        return QPoint(16, 16)
+
+    def _on_popup_image(self, url: str, packed,
+                        cache_dir=None) -> None:
+        if url != self._popup_image_url:
+            return  # 既に別のリンクへ移動済み
+        result, from_cache = packed
+        pixmap = self.decode_image(url, result.body) \
+            if result.status == 200 else None
+        if pixmap is None:
+            if from_cache and result.status == 200:
+                # 壊れたキャッシュは捨てて取り直す（1回だけ）
+                self._discard_image_cache(url, cache_dir)
+                proxy = self.settings.proxy_url
+                run_async(
+                    self,
+                    lambda: self._fetch_image_cached(
+                        url, None, proxy),
+                    lambda r: self._on_popup_image(url, r, cache_dir))
+                return
+            reason = _fail_reason(result) \
+                if result.status != 200 else "画像として読めません"
+            self.image_popup.setText(f"取得に失敗（{reason}）")
+        else:
+            if not from_cache:
+                self._save_image_cache(url, result.body, cache_dir)
+            scaled = pixmap.scaled(
+                480, 360, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            self.image_popup.setPixmap(scaled)
+        self.image_popup.adjustSize()
+        self.image_popup.move(QCursor.pos() + self._popup_offset())
+        self.image_popup.show()
+
+    def decode_image(self, url: str, body: bytes) -> QPixmap | None:
+        """Qtで読めなければSusieプラグインでデコードする。"""
+        pixmap = QPixmap()
+        if pixmap.loadFromData(body):
+            return pixmap
+        filename = url.split("?")[0].rsplit("/", 1)[-1]
+        bmp = self.susie.decode(filename, body)
+        if bmp and pixmap.loadFromData(bmp):
+            return pixmap
+        return None
+
+    def _ensure_image_viewer(self) -> ImageViewerWidget:
+        """タブ式ビューアを1つだけ保持する（設定は config に保存）。"""
+        if self._image_viewer is None:
+            self._image_viewer = ImageViewerWidget(
+                self,
+                cache_dir=self._image_cache_dir(),
+                proxy=self.settings.proxy_url,
+                decode=lambda u, body: self.decode_image(u, body),
+                open_external=self.open_external,
+                two_page=self.settings.image_two_page,
+                right_to_left=self.settings.image_right_to_left,
+                fit=self.settings.image_fit,
+                on_settings_changed=self._save_image_viewer_settings)
+        return self._image_viewer
+
+    def _save_image_viewer_settings(self, two_page: bool,
+                                    right_to_left: bool,
+                                    fit: bool) -> None:
+        self.settings.image_two_page = two_page
+        self.settings.image_right_to_left = right_to_left
+        self.settings.image_fit = fit
+        self.settings.save(self.log_dir / "config.json")
+
+    def open_image_viewer(self, url: str) -> None:
+        """画像をタブで開く。ビューアドック表示中はドックに、
+        そうでなければビューア窓にタブ追加する。"""
+        viewer = self._ensure_image_viewer()
+        if self.viewer_dock.isVisible():
+            # 窓へ移した後も dock.widget() が古い参照を返すことが
+            # あるので、実際の親で判定して付け直す
+            if viewer.parent() is not self.viewer_dock:
+                self.viewer_dock.setWidget(viewer)
+            viewer.open_image(url)
+            viewer.setFocus()
+            return
+        if self._image_dialog is None:
+            self._image_dialog = ImageViewerDialog(
+                self, viewer=viewer)
+            dialog = self._image_dialog
+            from PySide6.QtGui import QGuiApplication
+            screens = [(scr.availableGeometry().x(),
+                        scr.availableGeometry().y(),
+                        scr.availableGeometry().width(),
+                        scr.availableGeometry().height())
+                       for scr in QGuiApplication.screens()]
+            geometry = clamp_geometry(
+                self.settings.image_viewer_geometry, screens)
+            if geometry is not None:
+                dialog.setGeometry(*geometry)
+            if self.settings.image_viewer_always_on_top:
+                dialog.set_always_on_top(True)
+
+            def save_geometry(values):
+                self.settings.image_viewer_geometry = values
+                self.settings.save(self.log_dir / "config.json")
+
+            def save_top(on):
+                self.settings.image_viewer_always_on_top = on
+                self.settings.save(self.log_dir / "config.json")
+
+            dialog._on_geometry_changed = save_geometry
+            dialog._on_always_on_top_changed = save_top
+        elif viewer.parent() is not self._image_dialog:
+            # ドックへ移した後でも窓へ付け直す（同じオブジェクト
+            # なので identity 判定では移し替えを検出できない）
+            self._image_dialog.viewer = viewer
+            self._image_dialog.layout().addWidget(viewer)
+        self._image_dialog.open_image(url)
+
+    def _image_cache_dir(self) -> Path | None:
+        """VwCache フォルダ（設定で無効なら None）。"""
+        if not self.settings.image_cache:
+            return None
+        if self.settings.image_cache_path:
+            return Path(self.settings.image_cache_path)
+        return self.log_dir / "VwCache"
+
+    @staticmethod
+    def _fetch_image_cached(url: str, cache_dir: Path | None,
+                            proxy: str):
+        """VwCache にあればそれを、無ければ取得する（ワーカースレッド用）。
+
+        ファイルとネットワークだけ触り、GUI には触らない。
+        戻り値は (FetchResult, キャッシュから読んだか)。
+        """
+        if cache_dir is not None:
+            try:
+                body = image_cache_path(cache_dir, url).read_bytes()
+            except OSError:
+                body = b""
+            if body:
+                return FetchResult(status=200, body=body), True
+        return fetch(url, proxy=proxy), False
+
+    def _save_image_cache(self, url: str, body: bytes,
+                          cache_dir: Path | None) -> None:
+        if cache_dir is None or not body:
+            return
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            image_cache_path(cache_dir, url).write_bytes(body)
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"画像キャッシュを保存できません: {e}")
+
+    @staticmethod
+    def _discard_image_cache(url: str,
+                             cache_dir: Path | None) -> None:
+        if cache_dir is None:
+            return
+        try:
+            image_cache_path(cache_dir, url).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _load_inline_thumbnails(self, view, thread: Thread) -> None:
+        """画像サムネイルと BE アイコンを非同期取得して表示する。
+
+        BE アイコン（sssp:// → https 読み替え済み）は小さいので
+        通常画像より優先し、上限も別枠にする（アイコンが多い
+        スレで通常画像の枠を食わない／その逆も防ぐ）。
+        取得は VwCache 経由で、同じアイコンは再取得しない。
+        """
+        icons: list[str] = []
+        urls: list[str] = []
+        for res in thread.res_list:
+            for url in be_icon_urls(res.body):
+                if url not in icons:
+                    icons.append(url)
+            for url in image_urls(res.body):
+                if url not in urls and url not in icons:
+                    urls.append(url)
+        cache_dir = self._image_cache_dir()
+        proxy = self.settings.proxy_url
+        for url in icons[:60] + urls[:30]:
+            run_async(
+                self,
+                lambda u=url: self._fetch_image_cached(
+                    u, cache_dir, proxy),
+                lambda r, u=url: self._on_thumbnail(
+                    view, u, r, cache_dir))
+
+    @staticmethod
+    def _thumbnail_failure_pixmap(reason: str) -> QPixmap:
+        """取得失敗を理由付きで見せるプレースホルダ画像。"""
+        from PySide6.QtGui import QColor, QPainter
+        text = f"画像取得失敗（{reason}）"
+        if len(text) > 28:
+            text = text[:27] + "…"
+        pixmap = QPixmap(240, 28)
+        pixmap.fill(QColor("#eeeeee"))
+        painter = QPainter(pixmap)
+        painter.setPen(QColor("#888888"))
+        painter.drawRect(0, 0, pixmap.width() - 1,
+                         pixmap.height() - 1)
+        painter.setPen(QColor("#333333"))
+        painter.drawText(6, 19, text)
+        painter.end()
+        return pixmap
+
+    def _on_thumbnail(self, view, url: str, packed,
+                      cache_dir: Path | None = None) -> None:
+        result, from_cache = packed
+        from PySide6.QtGui import QTextDocument
+
+        def show(pixmap) -> None:
+            view.document().addResource(
+                QTextDocument.ResourceType.ImageResource,
+                QUrl(url), pixmap)
+            view.document().markContentsDirty(
+                0, view.document().characterCount())
+
+        if result.status != 200:
+            reason = _fail_reason(result)
+            show(self._thumbnail_failure_pixmap(reason))
+            self.statusBar().showMessage(
+                f"画像を取得できません（{reason}）: {url}")
+            return
+        pixmap = self.decode_image(url, result.body)
+        if pixmap is None:
+            if from_cache:
+                # 壊れたキャッシュは捨てて取り直す（1回だけ。
+                # 取り直し側は from_cache=False なのでループしない）
+                self._discard_image_cache(url, cache_dir)
+                proxy = self.settings.proxy_url
+                run_async(
+                    self,
+                    lambda: self._fetch_image_cached(url, None, proxy),
+                    lambda r: self._on_thumbnail(
+                        view, url, r, cache_dir))
+                return
+            show(self._thumbnail_failure_pixmap(
+                "画像として読めません"))
+            self.statusBar().showMessage(
+                f"画像として読めませんでした: {url}")
+            return
+        if not from_cache:
+            self._save_image_cache(url, result.body, cache_dir)
+        if pixmap.width() > 320:
+            pixmap = pixmap.scaledToWidth(
+                320, Qt.TransformationMode.SmoothTransformation)
+        show(pixmap)
