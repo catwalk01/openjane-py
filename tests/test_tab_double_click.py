@@ -35,7 +35,7 @@ def test_native_tabs_connect_double_click():
 
 
 def test_double_click_suppressed_on_close_and_non_left():
-    app = _src("app.py")
+    app = _src("inputops.py")
     body = _body(app, "# タブのダブルクリック更新",
                  "# スレ一覧のシングルクリックで開く")
     # 左ボタン以外（中・右）では更新しない
@@ -49,7 +49,7 @@ def test_double_click_suppressed_on_close_and_non_left():
 
 
 def test_thread_tab_double_click_checks_that_thread():
-    app = _src("app.py")
+    app = _src("threadops.py")
     body = _body(app, "def _on_thread_tab_double_clicked",
                  "def _on_board_tab_double_clicked")
     # 対象なしは理由を出す（無言で終わらない）
@@ -63,7 +63,7 @@ def test_thread_tab_double_click_checks_that_thread():
 
 
 def test_board_tab_double_click_reloads_list_once():
-    app = _src("app.py")
+    app = _src("threadops.py")
     body = _body(app, "def _on_board_tab_double_clicked",
                  "def _finish_thread_refresh")
     assert "更新する板タブがありません" in body
@@ -92,14 +92,14 @@ def test_multi_row_buttons_double_click():
 
 
 def test_refresh_guards_and_reasons():
-    app = _src("app.py")
-    body = _body(app, "def check_new_only", "def open_external")
+    app = _src("threadops.py")
+    body = _body(app, "def check_new_only", "def on_dat")
     # 対象なし・キーなし・更新中は理由を出す
     assert "開いているスレッドはありません" in body
     assert "更新できません（板URL/キーがありません）" in body
     assert "は更新中です" in body
     # オートリロードは更新中でも静かにする
-    assert "notify_busy=False" in app
+    assert "notify_busy=False" in _src("app.py")
     # 失敗時もガードを解除して理由を出す
     assert "_thread_refresh_failed" in body
     # on_dat/on_kako の終了経路でガードを解除する
