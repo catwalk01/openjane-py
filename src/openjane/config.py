@@ -140,6 +140,11 @@ class Settings:
         obj.pane_normal_sizes = sanitize_pane_sizes(obj.pane_normal_sizes)
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
+        # レス表示モードは互換のため normal/outline/tree のまま。
+        # 未知の値は通常表示へ寄せる（メニューでどれも選択されて
+        # いない状態にしない）
+        if obj.res_view_mode not in ("normal", "outline", "tree"):
+            obj.res_view_mode = "normal"
         from .findquery import sanitize_find_options
         _find = sanitize_find_options(
             obj.find_mode, obj.find_multiword, obj.find_incremental,
