@@ -37,6 +37,15 @@ from .net import fetch
 
 # --- 純粋ロジック（テスト対象） -------------------------------------
 
+def image_cache_path(cache_dir: Path, url: str) -> Path:
+    """VwCache 内のキャッシュファイル（ビューアとサムネイルで共通）。
+
+    同じURLは同じファイルになるので、スレビューの BE アイコンや
+    サムネイルで取得した画像をビューアでも再利用できる。
+    """
+    digest = hashlib.sha256(url.encode()).hexdigest()
+    return cache_dir / f"{digest}.vch"
+
 def spread_indices(current: int, count: int, two_page: bool,
                    right_to_left: bool) -> tuple[int, int | None]:
     """見開きで左右に置くタブ番号 (左, 右) を返す。
@@ -195,8 +204,7 @@ class ImageViewerWidget(QWidget):
         self.tabs.setCurrentIndex(index)
         if self.cache_dir is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256(url.encode()).hexdigest()
-            page.cache_path = self.cache_dir / f"{digest}.vch"
+            page.cache_path = image_cache_path(self.cache_dir, url)
             if page.cache_path.exists():
                 self._set_body(page, page.cache_path.read_bytes())
                 return index
