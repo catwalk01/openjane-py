@@ -142,6 +142,13 @@ class MenuMixin:
         search_menu = menu_bar.addMenu("検索(&S)")
         search_menu.addAction(a["search_dialog"])
         search_menu.addAction(a["search_focus"])
+        search_menu.addAction(
+            "検索語で抽出",
+            lambda: self.toggle_find_extract_from_menu("extract"))
+        search_menu.addAction(
+            "検索語で抽出＋ツリー",
+            lambda: self.toggle_find_extract_from_menu(
+                "extract_tree"))
         search_menu.addAction(a["jump_url"])
 
         update_menu = menu_bar.addMenu("更新(&U)")
