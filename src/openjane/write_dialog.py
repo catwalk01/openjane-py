@@ -62,24 +62,47 @@ class WriteDialog(QDialog):
             self.subject_edit.hide()
         # 名前・メール: 履歴リスト（name.dat/mail.dat）から選べ、
         # 板別固定＞全体固定＞前回使った値の順で自動入力する
-        from .write_identity import history_items, is_sage, resolve_identity
+        from .write_identity import (history_items, is_sage,
+                                     normalize_mail, normalize_name,
+                                     resolve_identity)
         self._is_sage = is_sage
-        board_name = custom.name if custom else ""
-        board_mail = custom.mail if custom else ""
+        self._normalize_name = normalize_name
+        self._normalize_mail = normalize_mail
+        self._posting = False
+        self._posted_snapshot: dict | None = None
+        board_name = normalize_name(custom.name) if custom else ""
+        board_mail = normalize_mail(custom.mail) if custom else ""
+        board_set = bool(custom.identity_set) if custom else False
+        global_name = normalize_name(settings.default_name)
+        global_mail = normalize_mail(settings.default_mail)
+        global_set = bool(getattr(settings, "global_fixed_set", False))
         name_history = window.name_history.items if window else []
         mail_history = window.mail_history.items if window else []
+        # 下書きの指定（空の指定含む）を最優先で解決する。
+        # 後から下書きで上書きすると固定チェックの初期状態と
+        # 表示値が食い違い、投稿で固定を上書きしてしまうため、
+        # 最初から下書き込みで初期値を決める
         initial_name, initial_mail = resolve_identity(
+            draft_name=draft.name if draft is not None else "",
+            draft_mail=draft.mail if draft is not None else "",
+            draft_name_set=bool(getattr(draft, "name_set", False))
+            if draft is not None else False,
+            draft_mail_set=bool(getattr(draft, "mail_set", False))
+            if draft is not None else False,
             board_name=board_name, board_mail=board_mail,
-            global_name=settings.default_name,
-            global_mail=settings.default_mail,
+            board_set=board_set,
+            global_name=global_name, global_mail=global_mail,
+            global_set=global_set,
             last_name=settings.last_name, last_mail=settings.last_mail,
+            last_set=bool(getattr(settings, "last_identity_set",
+                                  False)),
             name_history=name_history, mail_history=mail_history)
         self.name_edit = QComboBox(self)
         self.name_edit.setEditable(True)
         self.name_edit.setInsertPolicy(
             QComboBox.InsertPolicy.NoInsert)
         self.name_edit.addItems(history_items(
-            name_history, board_name, settings.default_name,
+            name_history, initial_name, board_name, global_name,
             settings.last_name))
         self.name_edit.setCurrentText(initial_name)
         form.addRow("名前", self.name_edit)
@@ -89,12 +112,14 @@ class WriteDialog(QDialog):
             QComboBox.InsertPolicy.NoInsert)
         # sage は常時リストに入れて選べるようにする
         self.mail_edit.addItems(history_items(
-            mail_history, "sage", board_mail, settings.default_mail,
-            settings.last_mail))
+            mail_history, "sage", initial_mail, board_mail,
+            global_mail, settings.last_mail, sage_canonical=True))
         self.mail_edit.setCurrentText(initial_mail)
         self.sage_check = QCheckBox("sage", self)
         # sageチェックとメール欄を双方向に同期する。
         # チェックを外したら sage 前のメール欄へ戻す
+        # 下書きで sage が指定されていたら、解除時は下書き画面と
+        # 同じく空へ戻す（固定・前回値のメールへ勝手に戻さない）
         self._mail_before_sage = "" if is_sage(initial_mail) \
             else initial_mail
         self._syncing_sage = False
@@ -111,16 +136,19 @@ class WriteDialog(QDialog):
         # 固定ハンドル: 書き込み成功時に保存する
         self.board_fixed_check = QCheckBox(
             "この名前・メールをこの板で固定", self)
-        # 板別固定が名前だけ等で初期表示と一致しない場合は
-        # チェック済みにしない（投稿で固定を上書き・消去しないため）
-        self._board_fixed_initial = bool(board_name or board_mail) and \
+        # 板別固定が名前だけ等で初期表示（下書き込み）と一致しない
+        # 場合はチェック済みにしない（下書きの名前・メールで
+        # 投稿しても固定を上書き・消去しないため）。空のまま
+        # 固定されている場合も、表示が空ならチェック済みにする
+        self._board_fixed_initial = bool(
+            board_set or board_name or board_mail) and \
             (board_name, board_mail) == (initial_name, initial_mail)
         self.board_fixed_check.setChecked(self._board_fixed_initial)
         self.global_fixed_check = QCheckBox(
             "この名前・メールを全体で固定", self)
         self._global_fixed_initial = bool(
-            settings.default_name or settings.default_mail) and \
-            (settings.default_name, settings.default_mail) == \
+            global_set or global_name or global_mail) and \
+            (global_name, global_mail) == \
             (initial_name, initial_mail)
         self.global_fixed_check.setChecked(self._global_fixed_initial)
         fixed_row = QWidget(self)
@@ -169,13 +197,9 @@ class WriteDialog(QDialog):
         form.addRow("BE", be_row)
         self.message_edit = QPlainTextEdit(self)
         if draft is not None:
+            # 名前・メール（sageチェック含む）は初期値の解決で
+            # 反映済み。ここで上書きすると固定チェックとずれる
             self.subject_edit.setText(draft.subject)
-            if draft.name:
-                self.name_edit.setCurrentText(draft.name)
-            if draft.mail:
-                self.mail_edit.setCurrentText(draft.mail)
-                # 下書きの sage もチェックへ反映する
-                self._on_mail_text_changed(draft.mail)
             self.message_edit.setPlainText(draft.message)
         form.addRow("本文", self.message_edit)
         # 既定フォーカスは名前欄でなく本文欄（すぐ書き始められる）
@@ -244,50 +268,71 @@ class WriteDialog(QDialog):
         finally:
             self._syncing_sage = False
 
-    def _save_fixed_identity(self) -> None:
+    def _save_fixed_identity(self, snapshot: dict | None = None) -> None:
         """書き込み成功時に固定ハンドル指定を保存する。
 
         チェックを外した場合は固定を解除する（板別スキンは残す）。
+        保存するのは送信時に確定した値（snapshot）。送信中に
+        画面を編集しても、実際に書いた名前・メールとずれない。
         """
         if self.window is None:
             return
-        name = self.name_edit.currentText()
-        mail = self.mail_edit.currentText()
+        snapshot = snapshot or {}
+        name = self._normalize_name(snapshot.get(
+            "name", self.name_edit.currentText()))
+        mail = self._normalize_mail(snapshot.get(
+            "mail", self.mail_edit.currentText()))
+        board_checked = snapshot.get(
+            "board_fixed", self.board_fixed_check.isChecked())
+        global_checked = snapshot.get(
+            "global_fixed", self.global_fixed_check.isChecked())
         settings = self.window.settings
         changed = False
-        if self.global_fixed_check.isChecked():
-            if (settings.default_name, settings.default_mail) != \
-                    (name, mail):
+        if global_checked:
+            if (settings.default_name, settings.default_mail,
+                    bool(getattr(settings, "global_fixed_set",
+                                 False))) != (name, mail, True):
                 settings.default_name = name
                 settings.default_mail = mail
+                settings.global_fixed_set = True
                 changed = True
         elif self._global_fixed_initial and (
-                settings.default_name or settings.default_mail):
+                settings.default_name or settings.default_mail
+                or getattr(settings, "global_fixed_set", False)):
             settings.default_name = ""
             settings.default_mail = ""
+            settings.global_fixed_set = False
             changed = True
-        # 前回使った値は常時記憶して次回自動入力する
-        if (settings.last_name, settings.last_mail) != (name, mail):
+        # 前回使った値は常時記憶して次回自動入力する。
+        # 空（名無し）で書いた場合も指定済みにして履歴へ落とさない
+        if (settings.last_name, settings.last_mail,
+                bool(getattr(settings, "last_identity_set",
+                             False))) != (name, mail, True):
             settings.last_name = name
             settings.last_mail = mail
+            settings.last_identity_set = True
             changed = True
         if changed:
             settings.save(self.window.log_dir / "config.json")
         custom = self.window.board_customize.for_board(self.board.url)
-        if self.board_fixed_check.isChecked():
-            if (custom.name, custom.mail) != (name, mail):
+        if board_checked:
+            if (custom.name, custom.mail,
+                    bool(custom.identity_set)) != (name, mail, True):
                 self.window.board_customize.set_identity(
-                    self.board.url, name, mail)
+                    self.board.url, name, mail, identity_set=True)
                 self.window.board_customize.save(
                     self.window.log_dir / "brdcustomize.ini")
-        elif self._board_fixed_initial and (custom.name or custom.mail):
+        elif self._board_fixed_initial and (
+                custom.name or custom.mail or custom.identity_set):
             self.window.board_customize.set_identity(
                 self.board.url, "", "")
             self.window.board_customize.save(
                 self.window.log_dir / "brdcustomize.ini")
 
     def _tick_countdown(self) -> None:
-        if self.window is None or self.confirm_fields is not None:
+        if self.window is None or self.confirm_fields is not None \
+                or getattr(self, "_posting", False):
+            # 送信中にカウントダウンでボタンを戻すと二重投稿できる
             return
         remaining = self.window.write_wait.remaining(
             self.board.url, self.window.settings.write_wait_adjust)
@@ -343,9 +388,17 @@ class WriteDialog(QDialog):
                 self.window.log_dir / "config.json")
 
     def do_post(self) -> None:
-        name = self.name_edit.currentText()
-        mail = self.mail_edit.currentText()
+        if getattr(self, "_posting", False):
+            return
+        # 「 Sage 」等は投稿・保存の前に sage へ揃える
+        name = self._normalize_name(self.name_edit.currentText())
+        mail = self._normalize_mail(self.mail_edit.currentText())
+        if self.name_edit.currentText() != name:
+            self.name_edit.setCurrentText(name)
+        if self.mail_edit.currentText() != mail:
+            self.mail_edit.setCurrentText(mail)
         message = self.message_edit.toPlainText()
+        subject = self.subject_edit.text()
         if not message.strip():
             self.status_label.setText("本文が空です")
             return
@@ -381,16 +434,23 @@ class WriteDialog(QDialog):
                     return
                 self._be_confirmed_label = be_account.label
         self._posted_with_be = be_account is not None
+        # 成功時の固定・前回値・履歴保存は、送信中に画面を
+        # 編集しても実際に書いた内容と一致させる
+        self._posted_snapshot = {
+            "name": name, "mail": mail, "message": message,
+            "subject": subject if self.thread is None else "",
+            "board_fixed": self.board_fixed_check.isChecked(),
+            "global_fixed": self.global_fixed_check.isChecked()}
+        self._posting = True
         if self.confirm_fields is not None:
             job = lambda: self.poster.confirm(
                 self.board.url, self.confirm_fields, name=name, mail=mail,
                 message=message,
                 dat_name=self.thread.dat_name if self.thread else None,
-                subject=self.subject_edit.text() if self.thread is None
-                else None)
+                subject=subject if self.thread is None else None)
         elif self.thread is None:
             job = lambda: self.poster.post_new_thread(
-                self.board.url, subject=self.subject_edit.text(), name=name,
+                self.board.url, subject=subject, name=name,
                 mail=mail, message=message, time_value=self.time_value)
         else:
             job = lambda: self.poster.post_reply(
@@ -417,23 +477,34 @@ class WriteDialog(QDialog):
                 clear_be_cookies(self.poster.jar)
                 self.poster.save_cookies()
                 return inner_job()
-        run_async(self, job, self.on_posted)
+        def on_error(message: str) -> None:
+            # 例外で終わっても送信中状態を残さず再試行できるように
+            self._posting = False
+            self.post_button.setEnabled(True)
+            self.status_label.setText(f"エラー: {message}")
+            self._tick_countdown()
+
+        run_async(self, job, self.on_posted, on_error=on_error)
 
     def on_posted(self, result: PostResult) -> None:
+        self._posting = False
         self.post_button.setEnabled(True)
         if self._posted_with_be and result.status in (
                 PostStatus.SUCCESS, PostStatus.CONFIRM):
             self._note_be_used()
         if result.status is PostStatus.SUCCESS:
-            self._save_fixed_identity()
+            snapshot = self._posted_snapshot or {}
+            self._save_fixed_identity(snapshot)
             if self.window is not None:
                 self.window.on_post_success(
                     self.board, self.thread,
-                    self.name_edit.currentText(),
-                    self.mail_edit.currentText(),
-                    self.message_edit.toPlainText(),
-                    subject=self.subject_edit.text()
-                    if self.thread is None else "")
+                    snapshot.get("name",
+                                 self.name_edit.currentText()),
+                    snapshot.get("mail",
+                                 self.mail_edit.currentText()),
+                    snapshot.get("message",
+                                 self.message_edit.toPlainText()),
+                    subject=snapshot.get("subject", ""))
             self.accept()
         elif result.status is PostStatus.CONFIRM:
             self.confirm_fields = result.confirm_fields
