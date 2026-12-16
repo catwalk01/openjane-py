@@ -68,8 +68,10 @@ class Settings:
     image_viewer_always_on_top: bool = False  # 画像ビューア最前面
     image_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
     # 書き込み
-    default_name: str = ""
-    default_mail: str = ""
+    default_name: str = ""   # 全体固定ハンドル（名前）
+    default_mail: str = ""   # 全体固定ハンドル（メール。sage可）
+    last_name: str = ""      # 前回書き込みで使った名前（自動記憶）
+    last_mail: str = ""      # 前回書き込みで使ったメール（自動記憶）
     record_kakikomi: bool = True        # kakikomi.txt に履歴保存
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
