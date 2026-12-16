@@ -23,6 +23,7 @@ from pathlib import Path
 # Jane Style のデフォルトショートカットに合わせる
 DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "close_tab": ("Ctrl+W", "スレッドのタブを閉じる"),
+    "restore_closed_tab": ("Ctrl+Shift+T", "直前に閉じたスレを戻す"),
     "check_new": ("Ctrl+R", "スレッドの新着チェック"),
     "jump_url": ("Ctrl+Return", "URLにジャンプ"),
     # 前のペイン/次のペインは廃止し、Jane式のペイン配置切替に置き換えた。
@@ -34,8 +35,9 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "pane_two": ("", "ペイン配置: 2ペイン（右側切替）"),
     "pane_columns3": ("", "ペイン配置: 縦3列"),
     "pane_review_only": ("", "ペイン配置: スレビューのみ"),
-    "back": ("Alt+Left", "戻る"),
-    "forward": ("Alt+Right", "進む"),
+    # 戻る/進む（back/forward）は専ブラでは使わないので廃止し、
+    # スレを閉じる／直前に閉じたスレを戻すに置き換えた。
+    # 旧 keyconf.ini に残っていても未知のアクションとして無視される
     "favorites_board": ("Shift+Ctrl+X", "お気に入りを板として開く"),
     "log_list": ("Shift+Ctrl+Y", "ログ一覧を開く"),
     "open_one_new": ("Shift+Ctrl+N", "新着のあるスレッドを一件開く"),
@@ -88,15 +90,18 @@ DEFAULT_GESTURES: dict[str, str] = {
     "↑": "prev_res",
     "↓": "next_res",
     "↓→": "close_tab",
+    "↓←": "restore_closed_tab",
     "↑↓": "check_new",
     "↓↑": "list_reload",
     "→↓": "next_res",
     "→↑": "prev_res",
 }
 
-# 2026-12-16に変える前の既定。mouse.dat がこれと完全一致する場合は
-# 未カスタマイズとみなして新しい既定へ移行する（カスタム済みは触らない）。
-_OLD_DEFAULT_GESTURES: dict[str, str] = {
+# 旧既定。mouse.dat がどれかと完全一致する場合は未カスタマイズと
+# みなして新しい既定へ移行する。V1 の back/forward は廃止済みで、
+# V2 との差は ↓←（直前に閉じたスレを戻す）の追加だけなので、
+# 編集画面で保存されたファイルでも移行してよい。
+_OLD_DEFAULT_GESTURES_V1: dict[str, str] = {
     "←": "back",
     "→": "forward",
     "↑": "prev_tab",
@@ -105,6 +110,23 @@ _OLD_DEFAULT_GESTURES: dict[str, str] = {
     "↑↓": "check_new",
     "→↓": "next_res",
     "→↑": "prev_res",
+}
+_OLD_DEFAULT_GESTURES_V2: dict[str, str] = {
+    "←": "prev_tab",
+    "→": "next_tab",
+    "↑": "prev_res",
+    "↓": "next_res",
+    "↓→": "close_tab",
+    "↑↓": "check_new",
+    "↓↑": "list_reload",
+    "→↓": "next_res",
+    "→↑": "prev_res",
+}
+# カスタム済み mouse.dat に残る廃止アクションの移行先。
+# 割り当てた方向列はそのまま、意味の近い現行アクションへ読み替える
+_RETIRED_GESTURE_ACTIONS: dict[str, str] = {
+    "back": "restore_closed_tab",
+    "forward": "close_tab",
 }
 
 
@@ -149,7 +171,7 @@ class KeyConf:
 _GESTURE_HEADER = "// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）"
 # 編集画面で保存したファイルの目印。これがあれば旧既定と完全一致しても
 # 意図的な割り当てとして移行しない。
-_GESTURE_VERSION_LINE = "// gesture-defaults: 2"
+_GESTURE_VERSION_LINE = "// gesture-defaults: 3"
 
 
 def load_gestures(path: str | Path) -> dict[str, str]:
@@ -158,25 +180,22 @@ def load_gestures(path: str | Path) -> dict[str, str]:
         return dict(DEFAULT_GESTURES)
     gestures: dict[str, str] = {}
     saved_by_editor = False
-    has_version_line = False
     for line in p.read_text(encoding="utf-8",
                             errors="replace").splitlines():
         line = line.strip()
         if line == _GESTURE_HEADER:
             saved_by_editor = True
             continue
-        if line == _GESTURE_VERSION_LINE:
-            has_version_line = True
-            continue
         if not line or line.startswith("//") or "=" not in line:
             continue
         seq, _, action = line.partition("=")
         seq, action = seq.strip(), action.strip()
-        if seq and action in DEFAULT_ACTIONS:
+        if seq and (action in DEFAULT_ACTIONS
+                    or action in _RETIRED_GESTURE_ACTIONS):
             gestures[seq] = action
     # 編集画面で全部削除して保存した場合は空のまま（既定を復活させない）。
     # ヘッダーのない壊れた/旧形式ファイルだけ既定にフォールバックする。
-    if gestures == _OLD_DEFAULT_GESTURES and not has_version_line:
+    if gestures in (_OLD_DEFAULT_GESTURES_V1, _OLD_DEFAULT_GESTURES_V2):
         # 旧既定のまま保存されていただけなら新既定へ移行して書き戻す。
         # 書き戻しに失敗しても今回の起動では新既定を使う。
         migrated = dict(DEFAULT_GESTURES)
@@ -186,7 +205,9 @@ def load_gestures(path: str | Path) -> dict[str, str]:
             pass
         return migrated
     if gestures or saved_by_editor:
-        return gestures
+        # カスタム済みは方向列を尊重し、廃止アクションだけ読み替える
+        return {seq: _RETIRED_GESTURE_ACTIONS.get(action, action)
+                for seq, action in gestures.items()}
     return dict(DEFAULT_GESTURES)
 
 
