@@ -87,3 +87,18 @@ def anchor_counts(res_list: list[Res]) -> dict[int, int]:
             if target in numbers and target < res.number:
                 counts[target] = counts.get(target, 0) + 1
     return counts
+
+
+def anchor_sources(res_list: list[Res]) -> dict[int, list[int]]:
+    """レス番号 → そのレスへアンカーしたレス番号の一覧（昇順）。
+
+    anchor_counts と同じ数え方（同じレスの重複アンカーは1回、
+    存在しない番号・自分自身・未来へのアンカーは除く）。
+    """
+    numbers = {r.number for r in res_list}
+    sources: dict[int, list[int]] = {}
+    for res in res_list:
+        for target in set(anchor_targets(res.body)):
+            if target in numbers and target < res.number:
+                sources.setdefault(target, []).append(res.number)
+    return sources
