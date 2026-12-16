@@ -74,6 +74,12 @@ class ViewOpsMixin:
     def _rerender_all_tabs(self) -> None:
         """開いている全タブへ反映する（色等の設定を即反映）。
 
+        表示中（分割の両側・分離ウィンドウ含む）と現在のタブ
+        だけ今描き、非表示タブは表示されたときに描くよう
+        印を付けて後回しにする（1000レス×タブ数ぶんを
+        一度に描くと一瞬固まるため。Ctrl+ホイールの
+        フォント再描画と同じ作法で、印はタブ切替・分離・
+        ペイン再表示の経路で消費される）。
         renderはタブを切り替えるので、各グループの表示中タブと
         アクティブグループを戻す。
         """
@@ -84,16 +90,18 @@ class ViewOpsMixin:
         active = getattr(self, "active_group", None)
         current_thread = self.current_thread \
             if active is not None else None
-        seen = set()
-        targets = []
-        for thread, _view in list(getattr(self, "tabs", {}).values()):
+        from .perfcache import split_render_targets
+        pairs = []
+        for thread, view in list(getattr(self, "tabs", {}).values()):
             # DAT落ち等の理由表示（res_list 無し・notice あり）も
             # 対象にする。外すと設定変更後も旧フォントのまま残る
-            if id(thread) in seen or not (
-                    thread.res_list or thread.notice):
+            if not (thread.res_list or thread.notice):
                 continue
-            seen.add(id(thread))
-            targets.append(thread)
+            pairs.append((thread, view, view.isVisible()))
+        now, later = split_render_targets(pairs, current_thread)
+        for _thread, view in later:
+            view._font_rerender_pending = True
+        targets = [thread for thread, _view in now]
         for thread in targets:
             if thread is not current_thread:
                 self.render_thread_tab(thread)
