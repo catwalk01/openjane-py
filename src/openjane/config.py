@@ -33,6 +33,15 @@ class Settings:
     embed_images: bool = True           # 画像サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス抽出の閾値
+    # 被アンカー色分け（レス番号の色）。2段階目の閾値は
+    # 人気レス抽出の閾値（popular_threshold）と共通で同期する
+    anchor_color_thresholds: list = field(
+        default_factory=lambda: [1, 3, 10])
+    anchor_colors: list = field(default_factory=lambda: [
+        "#e91e63", "#c62828", "#ffffff"])  # ピンク/赤/白
+    link_color: str = ""          # URLリンク色（空=スキン/既定）
+    anchor_link_color: str = ""   # >>N リンク色（空=link_color/既定）
+    id_base_color: str = ""       # 通常IDの基本色（空=スキン/既定）
     id_color_thresholds: list = field(
         default_factory=lambda: [2, 3, 10, 20])  # ID色分けの閾値
     id_colors: list = field(default_factory=lambda: [
@@ -114,6 +123,8 @@ class Settings:
         known = {f for f in cls.__dataclass_fields__}
         obj = cls(**{k: v for k, v in data.items() if k in known})
         obj._sanitize_id_colors()
+        obj._sanitize_res_colors(
+            anchor_present="anchor_color_thresholds" in data)
         from .pane_layout import (sanitize_pane_layout,
                                   sanitize_right_side)
         obj.pane_layout = sanitize_pane_layout(obj.pane_layout)
@@ -131,6 +142,58 @@ class Settings:
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         return obj
+
+    def _sanitize_res_colors(self, anchor_present: bool = True) -> None:
+        """被アンカー色・リンク色・ID基本色を安全な形へ寄せる。
+
+        被アンカー色の2段階目閾値は人気レス閾値と共通。
+        旧設定（被アンカー色なし）では人気レス閾値を2段階目へ
+        引き継ぎ、両方ある手編集で食い違う場合は被アンカー色側を
+        正として人気レス閾値を合わせる。
+        """
+        import re as _re
+        defaults_t = [1, 3, 10]
+        defaults_c = ["#e91e63", "#c62828", "#ffffff"]
+        thresholds = self.anchor_color_thresholds \
+            if isinstance(self.anchor_color_thresholds, list) else []
+        colors = self.anchor_colors \
+            if isinstance(self.anchor_colors, list) else []
+        self.anchor_color_thresholds = [
+            thresholds[i] if i < len(thresholds)
+            and isinstance(thresholds[i], int)
+            and not isinstance(thresholds[i], bool)
+            and thresholds[i] >= 1 else defaults_t[i]
+            for i in range(3)]
+        # 段階順が逆転していたら閾値順に並べ直す（色は段階に付随）
+        pairs = sorted(zip(self.anchor_color_thresholds,
+                           [colors[i] if i < len(colors)
+                            and isinstance(colors[i], str)
+                            and _re.match(
+                                r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$",
+                                colors[i]) else defaults_c[i]
+                            for i in range(3)]))
+        self.anchor_color_thresholds = [t for t, _c in pairs]
+        self.anchor_colors = [c for _t, c in pairs]
+        popular = self.popular_threshold
+        popular_ok = isinstance(popular, int) \
+            and not isinstance(popular, bool) and popular >= 1
+        if anchor_present:
+            self.popular_threshold = self.anchor_color_thresholds[1]
+        elif popular_ok:
+            # 旧設定の人気レス閾値を2段階目へ引き継ぐ
+            # （前後の段階が逆転しないよう挟み込む）
+            self.anchor_color_thresholds = [
+                min(self.anchor_color_thresholds[0], popular), popular,
+                max(self.anchor_color_thresholds[2], popular)]
+        else:
+            self.popular_threshold = self.anchor_color_thresholds[1]
+        for field_name in ("link_color", "anchor_link_color",
+                           "id_base_color"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or (
+                    value and not _re.match(
+                        r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$", value)):
+                setattr(self, field_name, "")
 
     def _sanitize_id_colors(self) -> None:
         """手編集等で壊れたID色分け設定を既定値へ寄せる。
