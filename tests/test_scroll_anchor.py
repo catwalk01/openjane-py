@@ -77,11 +77,12 @@ def test_render_preserves_position_by_res_anchor():
 
 def test_thumbnail_insert_preserves_position():
     popupops = _src("popupops.py")
-    show = popupops[popupops.index("def show(pixmap)"):]
-    show = show[:show.index("if result.status != 200:")]
-    capture = show.index("view.capture_scroll_anchor()")
-    add = show.index("addResource(")
-    restore = show.index("view.restore_scroll_anchor(")
+    # 1枚ごとでなく、溜めてまとめて当てる側で位置を保持する
+    flush = popupops[popupops.index("def _flush_thumbnails"):]
+    flush = flush[:flush.index("def _thumbnail_failure_pixmap")]
+    capture = flush.index("view.capture_scroll_anchor()")
+    add = flush.index("addResource(")
+    restore = flush.index("view.restore_scroll_anchor(")
     assert capture < add < restore
 
 
