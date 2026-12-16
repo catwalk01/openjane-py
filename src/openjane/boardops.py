@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
+from PySide6.QtCore import (
+    QItemSelectionModel,
+    QSignalBlocker,
+    Qt,
+    QTimer,
+)
 from PySide6.QtWidgets import (
     QDialog,
     QMessageBox,
@@ -23,6 +28,7 @@ from .dat import (
     parse_subject,
 )
 from .favorites import Favorite
+from .list_order import has_fetched_unread, unread_first_order
 from .loglayout import BoardLog, board_folder
 from .model import Board, Thread
 from .net import fetch
@@ -389,6 +395,8 @@ class BoardOpsMixin:
         QTimer.singleShot(0, self._after_thread_sort)
 
     def _after_thread_sort(self) -> None:
+        # 現在のソート結果を副キーとして保ったまま、新着ありを上へ
+        self._apply_unread_first()
         search = getattr(self, "list_search", None)
         if search is not None:
             self._filter_thread_list(search.currentText())
@@ -402,6 +410,88 @@ class BoardOpsMixin:
                 # 絞り込みで隠れたスレを選択したままにしない
                 self.thread_table.clearSelection()
                 self.thread_table.setCurrentCell(-1, -1)
+
+    def _apply_unread_first(self) -> bool:
+        """取得済み新着ありスレを上位へ安定分割する（設定オン時のみ）。
+
+        現在の並びを各グループ内で保つので、番号/勢い等のソートは
+        副キーとして効き、降順でも新着ありが上に来る。行の移動は
+        セルごと行うので番号表示・タイトル等の対応は崩れない。
+        既に分割済みなら何もしない（選択を無駄に壊さない）。
+        呼び出し側で絞り込み・選択復元・行色の当て直しを行うこと。
+        """
+        if not getattr(self.settings, "unread_first", False):
+            return False
+        table = self.thread_table
+        flags = []
+        for row in range(table.rowCount()):
+            item = table.item(row, 1)
+            flags.append(bool(item is not None and item.data(
+                Qt.ItemDataRole.UserRole + 3)))
+        order = unread_first_order(flags)
+        if order == list(range(len(flags))):
+            return False
+        rows = []
+        for row in range(table.rowCount()):
+            rows.append((table.isRowHidden(row),
+                         [table.takeItem(row, col)
+                          for col in range(table.columnCount())]))
+        # 移動中に並べ替えが割り込むと行が壊れるので止める。
+        # ただし setSortingEnabled(True) は現在のソート列で即座に
+        # 並べ直して分割を打ち消すため、再有効化の間だけソート
+        # インジケータを -1（並べ替えなし）に退避して戻す。
+        # インジケータ変更で後始末が二重に走らないよう信号も止める
+        header = table.horizontalHeader()
+        section = header.sortIndicatorSection()
+        sort_order = header.sortIndicatorOrder()
+        sorting = table.isSortingEnabled()
+        with QSignalBlocker(header):
+            table.setSortingEnabled(False)
+            try:
+                for new_row, old_row in enumerate(order):
+                    hidden, items = rows[old_row]
+                    for col, item in enumerate(items):
+                        if item is not None:
+                            table.setItem(new_row, col, item)
+                    table.setRowHidden(new_row, hidden)
+                header.setSortIndicator(-1, sort_order)
+            finally:
+                table.setSortingEnabled(sorting)
+                header.setSortIndicator(section, sort_order)
+        return True
+
+    def set_unread_first(self, on: bool) -> None:
+        """表示→取得済み新着スレを上位に並べる（即反映・保存）。"""
+        self.settings.unread_first = bool(on)
+        action = getattr(self, "unread_first_action", None)
+        if action is not None:
+            action.setChecked(self.settings.unread_first)
+        self.settings.save(self.log_dir / "config.json")
+        selected = self._selected_table_threads()
+        row = self.thread_table.currentRow()
+        current = self._table_thread(row) if row >= 0 else None
+        column = self.thread_table.currentColumn()
+        if self.settings.unread_first:
+            self._apply_unread_first()
+        else:
+            # オフに戻したら現在のソートだけの並びへ戻す
+            header = self.thread_table.horizontalHeader()
+            self.thread_table.sortItems(
+                header.sortIndicatorSection(),
+                header.sortIndicatorOrder())
+        search = getattr(self, "list_search", None)
+        if search is not None:
+            self._filter_thread_list(search.currentText())
+        else:
+            self._refresh_thread_row_colors()
+        if (selected or current is not None) and not \
+                self._restore_thread_selections(selected, current, column):
+            self.thread_table.clearSelection()
+            self.thread_table.setCurrentCell(-1, -1)
+        self.statusBar().showMessage(
+            "取得済み新着スレを上位に並べます"
+            if self.settings.unread_first else
+            "取得済み新着スレの上位表示を解除しました")
 
     def _fill_thread_table(self, threads: list[Thread]) -> None:
         import time as time_mod
@@ -456,10 +546,14 @@ class BoardOpsMixin:
                       ikioi_text, board_name]
             sort_values = [row + 1, None, t.res_count or 0, read or 0,
                            unread or 0, created, ikioi, None]
+            fetched_unread = has_fetched_unread(read, t.res_count or 0)
             for col, value in enumerate(values):
                 item = _SortItem(value)
                 # 同値時のタイブレーク用に元の行順を持たせる
                 item.setData(Qt.ItemDataRole.UserRole + 2, row)
+                # 取得済み新着ありか（上位表示の判定。番号表示は
+                # 元の番号のまま、並び替えで振り直さない）
+                item.setData(Qt.ItemDataRole.UserRole + 3, fetched_unread)
                 if sort_values[col] is not None:
                     # 数値列は数値で並ぶよう比較値を保持する
                     # （文字列だと 9 > 10 になる）
@@ -473,6 +567,8 @@ class BoardOpsMixin:
                         | Qt.AlignmentFlag.AlignVCenter)
                 self.thread_table.setItem(row, col, item)
         self.thread_table.setSortingEnabled(True)
+        # 現在のソート（起動時は番号昇順）で並んだ後、新着ありを上へ
+        self._apply_unread_first()
         # 列幅は初期化時の固定値＋タイトル列Stretchに任せる。
         # 詰めるたび resizeColumnsToContents() すると全セル走査で
         # 重い上に、ユーザーが調整した列幅も毎回上書きされてしまう
