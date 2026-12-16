@@ -472,11 +472,17 @@ class PopupOpsMixin:
         from PySide6.QtGui import QTextDocument
 
         def show(pixmap) -> None:
+            # 画像が入ると上側の高さが増えて見ていたレスが
+            # 下へずれるので、レス番号基準で位置を保持する
+            anchor = view.capture_scroll_anchor() \
+                if hasattr(view, "capture_scroll_anchor") else None
             view.document().addResource(
                 QTextDocument.ResourceType.ImageResource,
                 QUrl(url), pixmap)
             view.document().markContentsDirty(
                 0, view.document().characterCount())
+            if anchor is not None:
+                view.restore_scroll_anchor(anchor)
 
         if result.status != 200:
             reason = _fail_reason(result)
