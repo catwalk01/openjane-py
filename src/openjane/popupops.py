@@ -461,22 +461,81 @@ class PopupOpsMixin:
         """
         icons: list[str] = []
         urls: list[str] = []
+        seen: set[str] = set()
         for res in thread.res_list:
             for url in be_icon_urls(res.body):
-                if url not in icons:
+                if url not in seen:
+                    seen.add(url)
                     icons.append(url)
             for url in image_urls(res.body):
-                if url not in urls and url not in icons:
+                if url not in seen:
+                    seen.add(url)
                     urls.append(url)
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         for url in icons[:60] + urls[:30]:
+            # デコード済みがあれば取得もデコードもやり直さない
+            # （リロード・再描画のたびに最大90枚を読み直していた）
+            pixmap = self._thumbnail_pixmap_cache().get(url)
+            if pixmap is not None:
+                self._queue_thumbnail(view, url, pixmap)
+                continue
             run_async(
                 self,
                 lambda u=url: self._fetch_image_cached(
                     u, cache_dir, proxy),
                 lambda r, u=url: self._on_thumbnail(
                     view, u, r, cache_dir))
+
+    def _thumbnail_pixmap_cache(self):
+        cache = getattr(self, "_thumb_pixmap_cache", None)
+        if cache is None:
+            from .perfcache import BoundedCache
+            cache = self._thumb_pixmap_cache = BoundedCache(180)
+        return cache
+
+    def _queue_thumbnail(self, view, url: str, pixmap) -> None:
+        """サムネイル表示を少し溜めてまとめて当てる。
+
+        1枚ごとに文書全体を markContentsDirty して位置を
+        戻すと、最大90枚で全再レイアウトが90回走り固まる。
+        60ms 溜めて、位置保持も再レイアウトも1回で済ませる。
+        """
+        pending = getattr(self, "_pending_thumbnails", None)
+        if pending is None:
+            pending = self._pending_thumbnails = {}
+        entry = pending.get(id(view))
+        if entry is None:
+            entry = pending[id(view)] = [view, {}]
+            QTimer.singleShot(
+                60, lambda vid=id(view): self._flush_thumbnails(vid))
+        entry[1][url] = pixmap
+
+    def _flush_thumbnails(self, view_id: int) -> None:
+        pending = getattr(self, "_pending_thumbnails", None) or {}
+        entry = pending.pop(view_id, None)
+        if entry is None:
+            return
+        view, pixmaps = entry
+        from PySide6.QtGui import QTextDocument
+        try:
+            # 画像が入ると上側の高さが増えて見ていたレスが
+            # 下へずれるので、レス番号基準で位置を保持する
+            anchor = view.capture_scroll_anchor() \
+                if hasattr(view, "capture_scroll_anchor") else None
+            document = view.document()
+            for url, pixmap in pixmaps.items():
+                document.addResource(
+                    QTextDocument.ResourceType.ImageResource,
+                    QUrl(url), pixmap)
+            document.markContentsDirty(0, document.characterCount())
+            if anchor is not None:
+                # 理由表示・抽出0件の文書に古いサムネイルが
+                # 届いても、保留中の位置を消さない
+                view.restore_scroll_anchor(
+                    anchor, defer_if_no_anchor=True)
+        except RuntimeError:
+            pass  # ビューが既に閉じられている
 
     @staticmethod
     def _thumbnail_failure_pixmap(reason: str) -> QPixmap:
@@ -499,23 +558,9 @@ class PopupOpsMixin:
     def _on_thumbnail(self, view, url: str, packed,
                       cache_dir: Path | None = None) -> None:
         result, from_cache = packed
-        from PySide6.QtGui import QTextDocument
 
         def show(pixmap) -> None:
-            # 画像が入ると上側の高さが増えて見ていたレスが
-            # 下へずれるので、レス番号基準で位置を保持する
-            anchor = view.capture_scroll_anchor() \
-                if hasattr(view, "capture_scroll_anchor") else None
-            view.document().addResource(
-                QTextDocument.ResourceType.ImageResource,
-                QUrl(url), pixmap)
-            view.document().markContentsDirty(
-                0, view.document().characterCount())
-            if anchor is not None:
-                # 理由表示・抽出0件の文書に古いサムネイルが
-                # 届いても、保留中の位置を消さない
-                view.restore_scroll_anchor(
-                    anchor, defer_if_no_anchor=True)
+            self._queue_thumbnail(view, url, pixmap)
 
         if result.status != 200:
             reason = _fail_reason(result)
@@ -546,4 +591,5 @@ class PopupOpsMixin:
         if pixmap.width() > 320:
             pixmap = pixmap.scaledToWidth(
                 320, Qt.TransformationMode.SmoothTransformation)
+        self._thumbnail_pixmap_cache().put(url, pixmap)
         show(pixmap)
