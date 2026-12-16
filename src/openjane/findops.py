@@ -268,7 +268,13 @@ class FindOpsMixin:
         new_cursor.setPosition(target[1],
                                QTextCursor.MoveMode.KeepAnchor)
         view.setTextCursor(new_cursor)
+        # 抽出中の再描画で保留中の当て直しが残っていても
+        # 検索ジャンプ先から引き戻さない
+        if hasattr(view, "cancel_pending_scroll_anchor"):
+            view.cancel_pending_scroll_anchor()
         view.ensureCursorVisible()
+        if hasattr(view, "note_scroll_position"):
+            view.note_scroll_position()
         index = spans.index(target) + 1
         note = "（先頭へ戻りました）" if wrapped and forward else \
             "（末尾へ戻りました）" if wrapped else ""
