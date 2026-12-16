@@ -44,9 +44,8 @@ QHeaderView::section { background: #f0f2f5; border: none;
     font-weight: 600; color: #5a6068; }
 QTabWidget::pane { border: none; background: #ffffff; }
 QTabBar::tab { background: transparent; padding: 7px 14px; margin: 4px 2px 0 2px;
-    border-top-left-radius: 8px; border-top-right-radius: 8px;
-    color: #5a6068; }
-QTabBar::tab:selected { background: #ffffff; color: #1c1e21;
+    border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: #ffffff;
     font-weight: 600; border: 1px solid #e2e4e9; border-bottom: none; }
 QTabBar::tab:hover:!selected { background: #eef1f6; }
 QMainWindow::separator { background: #e2e4e9; width: 6px; height: 6px; }
@@ -109,9 +108,8 @@ QHeaderView::section { background: #23262c; border: none;
     font-weight: 600; color: #9aa1ab; }
 QTabWidget::pane { border: none; background: #1f2126; }
 QTabBar::tab { background: transparent; padding: 7px 14px; margin: 4px 2px 0 2px;
-    border-top-left-radius: 8px; border-top-right-radius: 8px;
-    color: #9aa1ab; }
-QTabBar::tab:selected { background: #1f2126; color: #ffffff;
+    border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: #1f2126;
     font-weight: 600; border: 1px solid #33373f; border-bottom: none; }
 QTabBar::tab:hover:!selected { background: #2e323a; }
 QMainWindow::separator { background: #33373f; width: 6px; height: 6px; }
