@@ -280,6 +280,8 @@ class WindowOpsMixin:
     def _activate_group(self, group: QTabWidget) -> None:
         self.active_group = group
         self.on_thread_tab_changed(group.currentIndex())
+        # アクティブ/非アクティブでタブ色が変わる
+        self.refresh_tab_colors()
 
     def _group_of(self, view) -> QTabWidget | None:
         for group in (self.thread_tabs, self.thread_tabs_b):
