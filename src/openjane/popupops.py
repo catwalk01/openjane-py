@@ -517,6 +517,12 @@ class PopupOpsMixin:
         if entry is None:
             return
         view, pixmaps = entry
+        # 溜め込み中にタブを閉じていたら、孤児ビューへ
+        # サムネイルとスクロール復元を当てない
+        tabs = getattr(self, "tabs", None)
+        if tabs is not None and not any(
+                v is view for _t, v in list(tabs.values())):
+            return
         from PySide6.QtGui import QTextDocument
         try:
             # 画像が入ると上側の高さが増えて見ていたレスが
@@ -588,8 +594,12 @@ class PopupOpsMixin:
             return
         if not from_cache:
             self._save_image_cache(url, result.body, cache_dir)
-        if pixmap.width() > 320:
-            pixmap = pixmap.scaledToWidth(
-                320, Qt.TransformationMode.SmoothTransformation)
+        if pixmap.width() > 320 or pixmap.height() > 720:
+            # 縦長画像を幅320のまま保持するとキャッシュ180枚で
+            # メモリが膨らむので、高さも720で頭打ちにする
+            # （縦横比は保つ）
+            pixmap = pixmap.scaled(
+                320, 720, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
         self._thumbnail_pixmap_cache().put(url, pixmap)
         show(pixmap)
