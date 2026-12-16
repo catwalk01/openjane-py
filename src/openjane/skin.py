@@ -944,9 +944,13 @@ class Skin:
             from .tree import tree_rows
             mark_shown = False
             # アウトライン=返信インデントのみ、ツリー=罫線ガイド＋
-            # 折りたたみ（Jane式）。どちらも親→子の深さ優先順
-            for row in tree_rows(thread.res_list,
-                                 set(collapsed_numbers or ())):
+            # 折りたたみ（Jane式）。どちらも親→子の深さ優先順。
+            # 折りたたみはツリーだけの状態。アウトラインに渡すと
+            # ▼▶も注記も無いまま子孫が消えて戻せなくなる
+            for row in tree_rows(
+                    thread.res_list,
+                    set(collapsed_numbers or ())
+                    if view_mode == "tree" else set()):
                 res, depth = row["res"], row["depth"]
                 if (not mark_shown and new_from is not None
                         and res.number >= new_from):
@@ -964,9 +968,19 @@ class Skin:
                         toggle = (
                             f'<a href="treetoggle:{res.number}" '
                             f'style="text-decoration:none">{mark}</a> ')
+                    # 折りたたみの中に新着・既読境界が隠れていたら
+                    # 分かるようにする（新着／既読マークもその分は
+                    # 出ないため）
+                    has_new = (new_from is not None
+                               and row["max_descendant"] >= new_from)
+                    has_bookmark = (
+                        bookmark_at is not None
+                        and bookmark_at in row["descendant_numbers"])
+                    extra = ("・新着あり" if has_new else "") + \
+                        ("・既読ここまで含む" if has_bookmark else "")
                     note = (f' <span style="color:#888">'
                             f'（返信{row["descendants"]}件を'
-                            f'折りたたみ中）</span>'
+                            f'折りたたみ中{extra}）</span>'
                             if row["collapsed"] else "")
                     guide = row["guide"]
                     rendered = (
