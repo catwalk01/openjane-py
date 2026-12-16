@@ -132,7 +132,10 @@ def thread_tab_state(*, loading: bool = False, log_broken: bool = False,
     """スレタブの状態を1つに決める（優先順位順）。
 
     読み込み中が最優先。次に異常系（ログ破損・書き込み不可）、
-    新着、重要レス、未取得、オートリロード中。
+    重要レス、新着、未取得、オートリロード中。
+    重要レスは新着（未読）の部分集合でより具体的なので、
+    新着より優先する（逆だと実経路では重要レスに到達できない。
+    判定側は未読があるときだけ重要レスを計算するため）。
     オートリロード中は常時点灯しうるので最も弱くする。
     """
     if loading:
@@ -141,10 +144,10 @@ def thread_tab_state(*, loading: bool = False, log_broken: bool = False,
         return "log_broken"
     if write_ng:
         return "write_ng"
-    if unread > 0:
-        return "new"
     if important:
         return "important"
+    if unread > 0:
+        return "new"
     if unfetched:
         return "unfetched"
     if auto_reload:
