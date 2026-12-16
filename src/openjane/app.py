@@ -48,6 +48,7 @@ from .inputops import InputOpsMixin
 from .popupops import PopupOpsMixin
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
+from .findops import FindOpsMixin
 from .commands import CommandSet
 from .config import Settings
 from .dat import parse_dat
@@ -153,6 +154,7 @@ def install_crash_log(log_dir: Path) -> None:
 class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
+                 FindOpsMixin,
                  QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
@@ -216,6 +218,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # ネイティブタブバーのダブルクリックが×ボタン上/左以外
         # だったら更新を抑止する（eventFilterで判定）
         self._tab_dblclick_suppress = False
+        # スレビュー検索の抽出状態（none/extract/extract_tree）
+        self.find_extract_mode = "none"
 
         self.list_search_bar = QToolBar("スレ一覧検索バー", self)
         self.list_search_bar.setObjectName("list_search_toolbar")
@@ -363,14 +367,17 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.list_search.addItems(self.search_history.items)
         self.list_search.setCurrentText("")
         self.list_search.lineEdit().setPlaceholderText(
-            "スレ一覧を検索（タイトル絞り込み・履歴あり）")
+            "スレ一覧を検索（タイトル絞り込み・オプションはスレビュー検索と共有）")
         self.list_search.editTextChanged.connect(
-            self._filter_thread_list)
+            self._on_list_search_text_changed)
         # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
         self.list_search.lineEdit().returnPressed.connect(
-            lambda: self._record_search_history(
-                self.list_search.currentText()))
+            self._on_list_search_committed)
         self.list_search_bar.addWidget(self.list_search)
+        # 検索オプションはスレビュー内検索と共有（設定も共通）
+        _list_opts = self.build_find_option_widgets(self)
+        for _key in ("mode", "multi", "incremental", "width"):
+            self.list_search_bar.addWidget(_list_opts[_key])
         upper_layout.addWidget(self.thread_table, 1)
         upper.setCentralWidget(upper_central)
         upper.addToolBar(Qt.ToolBarArea.TopToolBarArea,
@@ -388,8 +395,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         lower_layout.addWidget(self.search_results)
         # スレ内検索バー（Ctrl+Fで開閉）
         self.find_bar = QWidget(self)
-        find_layout = QHBoxLayout(self.find_bar)
-        find_layout.setContentsMargins(6, 4, 6, 4)
+        find_outer = QVBoxLayout(self.find_bar)
+        find_outer.setContentsMargins(6, 4, 6, 4)
+        find_outer.setSpacing(2)
+        find_layout = QHBoxLayout()
+        find_outer.addLayout(find_layout)
         self.find_edit = QComboBox(self.find_bar)
         self.find_edit.setEditable(True)
         self.find_edit.addItems(self.search_history.items)
@@ -407,12 +417,34 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         find_prev_button.clicked.connect(lambda: self.find_in_thread(False))
         find_close_button = QPushButton("閉じる", self.find_bar)
         find_close_button.clicked.connect(self.toggle_find_bar)
+        self.find_extract_button = QPushButton("抽出", self.find_bar)
+        self.find_extract_button.setCheckable(True)
+        self.find_extract_button.setToolTip(
+            "一致したレスだけを抽出表示（もう一度押すと解除）")
+        self.find_extract_button.toggled.connect(
+            lambda on: self._on_find_extract_toggled("extract", on))
+        self.find_extract_tree_button = QPushButton(
+            "抽出＋ツリー", self.find_bar)
+        self.find_extract_tree_button.setCheckable(True)
+        self.find_extract_tree_button.setToolTip(
+            "一致レスと返信関係（祖先・子孫）をツリーで抽出表示")
+        self.find_extract_tree_button.toggled.connect(
+            lambda on: self._on_find_extract_toggled(
+                "extract_tree", on))
         find_layout.addWidget(self.find_edit, 1)
         find_layout.addWidget(find_prev_button)
         find_layout.addWidget(find_next_button)
+        find_layout.addWidget(self.find_extract_button)
+        find_layout.addWidget(self.find_extract_tree_button)
         find_layout.addWidget(find_close_button)
+        find_opts_layout = QHBoxLayout()
+        find_opts_layout.setContentsMargins(0, 0, 0, 0)
+        _find_opts = self.build_find_option_widgets(self.find_bar)
+        for _key in ("mode", "multi", "incremental", "width"):
+            find_opts_layout.addWidget(_find_opts[_key])
+        find_opts_layout.addStretch(1)
+        find_outer.addLayout(find_opts_layout)
         self.find_bar.hide()
-        self.find_bar.setMaximumHeight(40)
         from .tabbar import MultiRowTabBar as _MRTB
         self.thread_multi_bar = _MRTB(self.thread_tabs, self)
         lower_layout.addWidget(self.thread_multi_bar)
@@ -541,15 +573,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             combo.addItems(self.search_history.items)
             combo.setCurrentText(current)
             combo.blockSignals(False)
-
-    def _on_find_text_changed(self, text: str) -> None:
-        view = self.active_group.currentWidget()
-        if view is None:
-            return
-        if text.strip():
-            self._highlight_thread_matches(view, text.strip())
-        else:
-            view.setExtraSelections([])
 
     def jump_url_dialog(self) -> None:
         url, ok = QInputDialog.getText(self, "URLにジャンプ", "アドレス")
