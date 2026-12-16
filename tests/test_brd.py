@@ -5,8 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from openjane.brd import BrdStore, boards_to_brd, brd_to_boards
-from openjane.model import Board
+from openjane.brd import BrdStore, brd_to_boards
 
 SAMPLE = ("0,3\r\n"
           "外部板\t0C\r\n"
