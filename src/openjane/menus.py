@@ -52,10 +52,10 @@ class MenuMixin:
             "split_v": lambda: self.split_view(Qt.Orientation.Vertical),
             "unsplit": self.unsplit_view,
             "move_tab_other": self.move_tab_other,
-            "detach_board_pane": lambda: self.board_dock.setFloating(
-                not self.board_dock.isFloating()),
-            "detach_list_pane": lambda: self.list_dock.setFloating(
-                not self.list_dock.isFloating()),
+            "detach_board_pane": lambda: self.toggle_detach_pane(
+                self.board_dock),
+            "detach_list_pane": lambda: self.toggle_detach_pane(
+                self.list_dock),
             "reattach_all": self.reattach_all,
             "toggle_menubar": lambda: self.menubar_toolbar.setVisible(
                 not self.menubar_toolbar.isVisible()),
@@ -279,7 +279,8 @@ class MenuMixin:
             for entry in recent.entries[:20]:
                 action = QAction(entry.title or entry.dat_name, self)
                 action.triggered.connect(
-                    lambda _=False, e=entry: self.load_thread(Thread(
+                    lambda _=False, e=entry:
+                    self._open_thread_from_list(Thread(
                         board_url=e.board_url, dat_name=e.dat_name,
                         title=e.title)))
                 sub.addAction(action)
