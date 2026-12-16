@@ -131,6 +131,8 @@ class WriteDialog(QDialog):
                 self.mail_edit.setCurrentText(draft.mail)
             self.message_edit.setPlainText(draft.message)
         form.addRow("本文", self.message_edit)
+        # 既定フォーカスは名前欄でなく本文欄（すぐ書き始められる）
+        self.message_edit.setFocus()
         # 色・フォント設定（書き込み欄）
         from .colors import apply_style_to_widget, area_style
         apply_style_to_widget(
