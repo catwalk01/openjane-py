@@ -797,7 +797,7 @@ class BoardOpsMixin:
         if query is None:
             search = getattr(self, "list_search", None)
             query = search.currentText() if search is not None else ""
-        query = query.strip().lower()
+        matcher = self._find_matcher(query) if query.strip() else None
         visible_index = 0
         for row in range(self.thread_table.rowCount()):
             if self.thread_table.isRowHidden(row):
@@ -809,7 +809,8 @@ class BoardOpsMixin:
                 item = self.thread_table.item(row, col)
                 if item is None:
                     continue
-                if col == 1 and query:
+                if col == 1 and matcher is not None \
+                        and matcher.matches(item.text()):
                     item.setBackground(QBrush(QColor("#ffe58a")))
                     # ダークテーマの白文字が淡い黄色地で読めなく
                     # ならないよう、ハイライト中は文字色も固定する
@@ -819,14 +820,29 @@ class BoardOpsMixin:
                     item.setForeground(QBrush())
 
     # --- 過去ログ検索 ---
-    def _filter_thread_list(self, text: str) -> None:
-        """スレ一覧をタイトルで絞り込み、一致行をハイライトする。"""
-        query = text.strip().lower()
+    def _filter_thread_list(self, text: str,
+                            announce: bool = False) -> None:
+        """スレ一覧をタイトルで絞り込み、一致行をハイライトする。
+
+        検索オプション（通常/正規表現/migemo・マルチワード・
+        全半角一致）はスレビュー内検索と共有する。不正な正規表現
+        のときは理由を表示して絞り込みを掛けない（全件表示）。
+        """
+        matcher = self._find_matcher(text)
+        if matcher.error and announce:
+            self.statusBar().showMessage(matcher.error)
+        visible = 0
         for row in range(self.thread_table.rowCount()):
             item = self.thread_table.item(row, 1)
-            title = item.text().lower() if item else ""
-            match = not query or query in title
+            title = item.text() if item else ""
+            match = not text.strip() or matcher.error \
+                or matcher.matches(title)
             self.thread_table.setRowHidden(row, not match)
+            visible += 1 if match else 0
+        if announce and text.strip() and not matcher.error:
+            self.statusBar().showMessage(
+                f"スレ一覧絞り込み「{text.strip()}」: {visible} 件"
+                + ("（一致なし）" if visible == 0 else ""))
         # 絞り込みで隠れた行の選択だけ外す（見えている複数選択は
         # 残す）。隠れたまま残ると Enter 等が見えないスレを開いて
         # しまう（ソート後・再読み込み後の後始末と同じ扱い）
@@ -850,4 +866,4 @@ class BoardOpsMixin:
                 self.thread_table.clearSelection()
                 self.thread_table.setCurrentCell(-1, -1)
         # 隠れた行を除いた表示順で偶奇色（と一致ハイライト）を当てる
-        self._refresh_thread_row_colors(query)
+        self._refresh_thread_row_colors(text)
