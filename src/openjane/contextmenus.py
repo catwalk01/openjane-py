@@ -327,7 +327,10 @@ class ContextMenuMixin:
         view.on_image = self.open_image_viewer
         view.on_font_size = self.change_thread_font
         view.on_url_exec = self.commands.run_url_exec
-        view.on_res_key = self.on_res_key
+        # 重複タブでもクリック元スレ／ビューで処理する（threadops
+        # の open_tab と同じ理由）
+        view.on_res_key = lambda payload, t=dup, v=view: \
+            self.on_res_key(payload, thread=t, view=v)
         view.on_hover = lambda url: self.on_link_hovered(dup, url)
         view.on_context_menu = lambda pos: self.thread_view_menu(
             view, dup, pos)
