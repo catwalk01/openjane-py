@@ -238,3 +238,17 @@ def test_thread_table_row_color_wiring():
     theme = _source("theme.py")
     assert "gridline-color: transparent" not in theme
     assert theme.count("gridline-color:") == 2
+
+
+def test_row_color_refresh_keeps_filter_highlight():
+    boardops = _source("boardops.py")
+    body = boardops[boardops.index("def _refresh_thread_row_colors"):]
+    body = body[:body.index("def _filter_thread_list")]
+    # query省略時は絞り込み欄の現在値を使う。テーマ切替・設定保存・
+    # Sキーから呼んでも一致ハイライトだけ消えない
+    assert "query: str | None = None" in body
+    assert "search.currentText()" in body
+    # ハイライト中は文字色も固定（ダークの白文字が黄色地で読めない）
+    # し、解除時は前景ブラシを外してテーマ／設定色へ戻す
+    assert 'item.setForeground(QBrush(QColor("#1c1e21")))' in body
+    assert "item.setForeground(QBrush())" in body
