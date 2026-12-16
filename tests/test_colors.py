@@ -347,7 +347,8 @@ def test_thread_table_qss_selected_custom():
     assert "selection-background-color:#123456" in qss
     assert "selection-color:#ffffff" in qss
     assert "QTableWidget::item:selected," in qss
-    assert "QTableWidget::item:selected:!active{" in qss
+    assert "QTableWidget::item:selected:!active," in qss
+    assert "QTableWidget::item:selected:disabled{" in qss
     assert "background:#123456;color:#ffffff" in qss
     # 絞り込み一致色だけの指定では選択 QSS は出さない
     # （一致色はセル背景側で当てる。テーマ既定の選択色のまま）
@@ -358,7 +359,7 @@ def test_thread_table_qss_selected_custom():
     row_style = area_style(
         {"list": {"row_even_background": "#e8f0fe"}}, "list")
     qss = thread_table_qss(row_style, "dark")
-    assert "QTableWidget::item:selected:!active{" in qss
+    assert "QTableWidget::item:selected:!active," in qss
     assert "background:#2c3a57;color:#ffffff" in qss
 
 
@@ -386,3 +387,57 @@ def test_selected_filter_colors_roundtrip_and_wiring(tmp_path):
     assert "QPalette.ColorGroup.Inactive" in colors
     assert "QPalette.ColorRole.Highlight" in colors
     assert "HighlightedText" in colors
+
+
+def test_item_view_qss_keeps_selection_visible():
+    # 板一覧・お気に入り・検索結果・下書き一覧で領域背景を
+    # ::item へ当てても、選択ハイライトが潰れないよう
+    # テーマ既定の選択色を後ろへ足す
+    style = area_style({"tree": {"background": "#002020",
+                                 "font_color": "#00ff00"}}, "tree")
+    qss = widget_qss("QTreeWidget", style, ("QTreeWidget::item",),
+                     theme="dark")
+    assert "QTreeWidget::item:selected" in qss
+    assert "background:#2c3a57;color:#ffffff" in qss
+    assert qss.index("::item:selected") > qss.index("background-color:#002020")
+    qss = widget_qss("QListWidget", style, ("QListWidget::item",),
+                     theme="light")
+    assert "background:#e3ebfd;color:#1c1e21" in qss
+    # ::item を使わない領域・フォントだけの指定では足さない
+    assert "::item:selected" not in widget_qss(
+        "QPlainTextEdit", style)
+    font_only = area_style({"tree": {"font_size": 14}}, "tree")
+    assert "::item:selected" not in widget_qss(
+        "QTreeWidget", font_only, ("QTreeWidget::item",))
+    # 適用側は現在のテーマを渡す（テーマ切替で選択色も追随）
+    viewops = _source("viewops.py")
+    assert "theme=self.settings.theme" in viewops
+    dialogs = _source("dialogs.py")
+    assert dialogs.count('theme=getattr(settings, "theme", "light")') >= 2
+
+
+def test_settings_preview_follows_selected_theme():
+    dialog = _source("settings_dialog.py")
+    # テーマを画面で変えたら選択・絞り込み一致・タブ色の
+    # プレビューも新しいテーマ既定で見せる（保存後に変わらない）
+    assert "def _selected_theme" in dialog
+    assert "theme_combo.currentIndexChanged.connect" in dialog
+    assert "table_theme_defaults(self._selected_theme())" in dialog
+    assert "preview_table, style, self._selected_theme())" in dialog
+    assert "_refresh_tab_color_preview" in dialog
+    # プレビュー表は編集不可
+    assert "preview_table.setEditTriggers" in dialog
+    assert "NoEditTriggers" in dialog
+    # 無効状態でも選択色が残るようパレットは Disabled も当てる
+    assert "QPalette.ColorGroup.Disabled" in _source("colors.py")
+
+
+def test_unread_sync_refreshes_row_colors_without_unread_first():
+    # 新着上位オフでも、既読が進んだ行の太字・アクセント色・
+    # 絞り込み一致色は当て直す（読み終わった行が太字で残らない）
+    boardops = _source("boardops.py")
+    body = boardops[boardops.index("def _sync_thread_list_row"):]
+    body = body[:body.index("def _fill_thread_table")]
+    off_branch = body[body.index(
+        'if not getattr(self.settings, "unread_first", False):'):]
+    assert "_refresh_thread_row_colors()" in off_branch[:400]
