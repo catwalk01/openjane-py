@@ -48,6 +48,30 @@ def normalize_width(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def to_utf16_spans(text: str,
+                   spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Python文字列基準の範囲をQt文書（UTF-16単位）基準へ直す。
+
+    QTextDocument/QTextCursor の位置は UTF-16 コード単位で数える
+    ので、絵文字など BMP 外の文字（Pythonでは1文字、UTF-16では
+    2単位）が一致箇所より前にあると、その数だけハイライトが
+    前へずれて無関係な文字列（例:「はじめ」検索で「の子供」）が
+    光ってしまう。境界位置だけを1回走査で変換する。
+    """
+    if not spans:
+        return []
+    points = sorted({pos for span in spans for pos in span})
+    converted: dict[int, int] = {}
+    utf16 = 0
+    index = 0
+    for pos in points:
+        while index < pos:
+            utf16 += 2 if ord(text[index]) > 0xFFFF else 1
+            index += 1
+        converted[pos] = utf16
+    return [(converted[start], converted[end]) for start, end in spans]
+
+
 # --- 文字バリアント（全半角一致用パターン生成） ---------------------
 
 _HALFWIDTH_KANA = {}
@@ -324,10 +348,34 @@ class FindMatcher:
         """ハイライト用の一致範囲（元の文字列基準、重複除去済み）。"""
         if not self.usable:
             return []
-        target = self._target(text)
-        found: set[tuple[int, int]] = set()
+        if self.options.mode == "regex" \
+                and self.options.width_insensitive:
+            # 正規化で文字数が変わる（ß→ss、ﬁ→fi等）と、正規化後の
+            # 位置をそのまま元の文字列へ当てるとハイライトがずれる。
+            # 1文字ずつ正規化して対応表を作り、元の位置へ戻す。
+            # （ｶﾞ→ガ のような複数文字の合成は1文字単位では
+            # 拾えないが、ずれた場所を光らせるよりは光らせない）
+            pieces: list[str] = []
+            starts: list[int] = []   # 正規化後位置→元の開始位置
+            ends: list[int] = []     # 正規化後位置→元の終了位置
+            for i, ch in enumerate(text):
+                piece = normalize_width(ch)
+                pieces.append(piece)
+                starts.extend([i] * len(piece))
+                ends.extend([i + 1] * len(piece))
+            target = "".join(pieces)
+            found = set()
+            for pattern in self.patterns:
+                for m in pattern.finditer(target):
+                    if m.end() > m.start():
+                        found.add((starts[m.start()],
+                                   ends[m.end() - 1]))
+                    if len(found) >= cap:
+                        return sorted(found)
+            return sorted(found)
+        found = set()
         for pattern in self.patterns:
-            for m in pattern.finditer(target):
+            for m in pattern.finditer(text):
                 if m.end() > m.start():
                     found.add((m.start(), m.end()))
                 if len(found) >= cap:
