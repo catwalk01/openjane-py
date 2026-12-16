@@ -60,30 +60,75 @@ class WriteDialog(QDialog):
             form.addRow("タイトル", self.subject_edit)
         else:
             self.subject_edit.hide()
+        # 名前・メール: 履歴リスト（name.dat/mail.dat）から選べ、
+        # 板別固定＞全体固定＞前回使った値の順で自動入力する
+        from .write_identity import history_items, is_sage, resolve_identity
+        self._is_sage = is_sage
+        board_name = custom.name if custom else ""
+        board_mail = custom.mail if custom else ""
+        name_history = window.name_history.items if window else []
+        mail_history = window.mail_history.items if window else []
+        initial_name, initial_mail = resolve_identity(
+            board_name=board_name, board_mail=board_mail,
+            global_name=settings.default_name,
+            global_mail=settings.default_mail,
+            last_name=settings.last_name, last_mail=settings.last_mail,
+            name_history=name_history, mail_history=mail_history)
         self.name_edit = QComboBox(self)
         self.name_edit.setEditable(True)
-        if window:
-            self.name_edit.addItems(window.name_history.items)
-        self.name_edit.setCurrentText(
-            (custom.name if custom and custom.name else "")
-            or settings.default_name)
+        self.name_edit.setInsertPolicy(
+            QComboBox.InsertPolicy.NoInsert)
+        self.name_edit.addItems(history_items(
+            name_history, board_name, settings.default_name,
+            settings.last_name))
+        self.name_edit.setCurrentText(initial_name)
         form.addRow("名前", self.name_edit)
         self.mail_edit = QComboBox(self)
         self.mail_edit.setEditable(True)
-        if window:
-            self.mail_edit.addItems(window.mail_history.items)
-        self.mail_edit.setCurrentText(
-            (custom.mail if custom and custom.mail else "")
-            or settings.default_mail)
+        self.mail_edit.setInsertPolicy(
+            QComboBox.InsertPolicy.NoInsert)
+        # sage は常時リストに入れて選べるようにする
+        self.mail_edit.addItems(history_items(
+            mail_history, "sage", board_mail, settings.default_mail,
+            settings.last_mail))
+        self.mail_edit.setCurrentText(initial_mail)
         self.sage_check = QCheckBox("sage", self)
-        self.sage_check.toggled.connect(
-            lambda on: self.mail_edit.setCurrentText("sage" if on else ""))
+        # sageチェックとメール欄を双方向に同期する。
+        # チェックを外したら sage 前のメール欄へ戻す
+        self._mail_before_sage = "" if is_sage(initial_mail) \
+            else initial_mail
+        self._syncing_sage = False
+        self.sage_check.setChecked(is_sage(initial_mail))
+        self.sage_check.toggled.connect(self._on_sage_toggled)
+        self.mail_edit.currentTextChanged.connect(
+            self._on_mail_text_changed)
         mail_row = QWidget(self)
         mail_layout = QHBoxLayout(mail_row)
         mail_layout.setContentsMargins(0, 0, 0, 0)
         mail_layout.addWidget(self.mail_edit)
         mail_layout.addWidget(self.sage_check)
         form.addRow("メール", mail_row)
+        # 固定ハンドル: 書き込み成功時に保存する
+        self.board_fixed_check = QCheckBox(
+            "この名前・メールをこの板で固定", self)
+        # 板別固定が名前だけ等で初期表示と一致しない場合は
+        # チェック済みにしない（投稿で固定を上書き・消去しないため）
+        self._board_fixed_initial = bool(board_name or board_mail) and \
+            (board_name, board_mail) == (initial_name, initial_mail)
+        self.board_fixed_check.setChecked(self._board_fixed_initial)
+        self.global_fixed_check = QCheckBox(
+            "この名前・メールを全体で固定", self)
+        self._global_fixed_initial = bool(
+            settings.default_name or settings.default_mail) and \
+            (settings.default_name, settings.default_mail) == \
+            (initial_name, initial_mail)
+        self.global_fixed_check.setChecked(self._global_fixed_initial)
+        fixed_row = QWidget(self)
+        fixed_layout = QHBoxLayout(fixed_row)
+        fixed_layout.setContentsMargins(0, 0, 0, 0)
+        fixed_layout.addWidget(self.board_fixed_check)
+        fixed_layout.addWidget(self.global_fixed_check)
+        form.addRow("固定", fixed_row)
         # BE（チェックで有効/無効、実行ファイルと同じフォルダのBEIDList.txtで複数アカウント切替）
         from .be import BEAccount, find_be_list, load_be_list
         self.be_accounts = []
@@ -129,6 +174,8 @@ class WriteDialog(QDialog):
                 self.name_edit.setCurrentText(draft.name)
             if draft.mail:
                 self.mail_edit.setCurrentText(draft.mail)
+                # 下書きの sage もチェックへ反映する
+                self._on_mail_text_changed(draft.mail)
             self.message_edit.setPlainText(draft.message)
         form.addRow("本文", self.message_edit)
         # 既定フォーカスは名前欄でなく本文欄（すぐ書き始められる）
@@ -170,6 +217,74 @@ class WriteDialog(QDialog):
         if window is not None:
             aa_key = window.keyconf.keys.get("aa_list") or aa_key
         QShortcut(QKeySequence(aa_key), self, activated=self.pick_aa)
+
+    def _on_sage_toggled(self, on: bool) -> None:
+        if self._syncing_sage:
+            return
+        self._syncing_sage = True
+        try:
+            if on:
+                if not self._is_sage(self.mail_edit.currentText()):
+                    self._mail_before_sage = \
+                        self.mail_edit.currentText()
+                self.mail_edit.setCurrentText("sage")
+            else:
+                self.mail_edit.setCurrentText(self._mail_before_sage)
+        finally:
+            self._syncing_sage = False
+
+    def _on_mail_text_changed(self, text: str) -> None:
+        if self._syncing_sage:
+            return
+        if not self._is_sage(text):
+            self._mail_before_sage = text
+        self._syncing_sage = True
+        try:
+            self.sage_check.setChecked(self._is_sage(text))
+        finally:
+            self._syncing_sage = False
+
+    def _save_fixed_identity(self) -> None:
+        """書き込み成功時に固定ハンドル指定を保存する。
+
+        チェックを外した場合は固定を解除する（板別スキンは残す）。
+        """
+        if self.window is None:
+            return
+        name = self.name_edit.currentText()
+        mail = self.mail_edit.currentText()
+        settings = self.window.settings
+        changed = False
+        if self.global_fixed_check.isChecked():
+            if (settings.default_name, settings.default_mail) != \
+                    (name, mail):
+                settings.default_name = name
+                settings.default_mail = mail
+                changed = True
+        elif self._global_fixed_initial and (
+                settings.default_name or settings.default_mail):
+            settings.default_name = ""
+            settings.default_mail = ""
+            changed = True
+        # 前回使った値は常時記憶して次回自動入力する
+        if (settings.last_name, settings.last_mail) != (name, mail):
+            settings.last_name = name
+            settings.last_mail = mail
+            changed = True
+        if changed:
+            settings.save(self.window.log_dir / "config.json")
+        custom = self.window.board_customize.for_board(self.board.url)
+        if self.board_fixed_check.isChecked():
+            if (custom.name, custom.mail) != (name, mail):
+                self.window.board_customize.set_identity(
+                    self.board.url, name, mail)
+                self.window.board_customize.save(
+                    self.window.log_dir / "brdcustomize.ini")
+        elif self._board_fixed_initial and (custom.name or custom.mail):
+            self.window.board_customize.set_identity(
+                self.board.url, "", "")
+            self.window.board_customize.save(
+                self.window.log_dir / "brdcustomize.ini")
 
     def _tick_countdown(self) -> None:
         if self.window is None or self.confirm_fields is not None:
@@ -310,6 +425,7 @@ class WriteDialog(QDialog):
                 PostStatus.SUCCESS, PostStatus.CONFIRM):
             self._note_be_used()
         if result.status is PostStatus.SUCCESS:
+            self._save_fixed_identity()
             if self.window is not None:
                 self.window.on_post_success(
                     self.board, self.thread,
