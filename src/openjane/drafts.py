@@ -18,6 +18,12 @@ class Draft:
     # 書き込み画面の固定・前回値へ委ねるかを区別する
     name_set: bool = False
     mail_set: bool = False
+    # 書き込み画面を閉じて下書き化したときのBE・固定チェックの
+    # 意図（None=未指定で開くときの既定に委ねる）。保存しないと
+    # BEを外した下書きが開き直しでBEオンに戻ってしまう
+    be_on: bool | None = None
+    board_fixed: bool | None = None
+    global_fixed: bool | None = None
     message: str = ""
     board_url: str = ""
     board_name: str = ""
@@ -27,7 +33,8 @@ class Draft:
 
     def __post_init__(self) -> None:
         # 壊れた drafts.json（数値・null 等）で画面が落ちないよう寄せる
-        from .write_identity import normalize_mail, normalize_name
+        from .write_identity import (normalize_mail, normalize_name,
+                                     truthy_flag)
         for field_name in ("kind", "subject", "message", "board_url",
                            "board_name", "dat_name", "thread_title"):
             value = getattr(self, field_name)
@@ -38,8 +45,12 @@ class Draft:
         self.name = normalize_name(self.name)
         self.mail = normalize_mail(self.mail)
         # 旧形式（フラグなし）で値があれば指定済みとみなす
-        self.name_set = self.name_set is True or bool(self.name)
-        self.mail_set = self.mail_set is True or bool(self.mail)
+        self.name_set = truthy_flag(self.name_set) or bool(self.name)
+        self.mail_set = truthy_flag(self.mail_set) or bool(self.mail)
+        for field_name in ("be_on", "board_fixed", "global_fixed"):
+            value = getattr(self, field_name)
+            setattr(self, field_name,
+                    None if value is None else truthy_flag(value))
         if not isinstance(self.updated, (int, float)) \
                 or isinstance(self.updated, bool):
             self.updated = time.time()
