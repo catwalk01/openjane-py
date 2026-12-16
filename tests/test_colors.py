@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.colors import (  # noqa: E402
-    AREAS, area_style, list_row_colors, qss_rules, row_background,
+    AREAS, area_style, list_filter_match_colors, list_row_colors,
+    list_selected_colors, qss_rules, row_background,
     sanitize_area_styles, thread_font_style_block, thread_table_qss,
     thread_view_background, thread_view_font, widget_qss)
 from openjane.config import Settings  # noqa: E402
@@ -228,7 +229,8 @@ def test_thread_table_qss():
     assert "background" not in item_rule
     assert "color:#111111" in item_rule
     # 選択行はテーマ色で明示（ライト/ダークで切り替わる）
-    assert "QTableWidget::item:selected{background:#e3ebfd" in qss
+    assert "QTableWidget::item:selected," in qss
+    assert "background:#e3ebfd" in qss
     assert "background:#2c3a57" in thread_table_qss(style, "dark")
 
 
@@ -250,7 +252,7 @@ def test_thread_table_row_color_wiring():
     assert "奇数行の背景色" in settings
     assert "偶数行の背景色" in settings
     assert "縦線（グリッド線）の色" in settings
-    assert "行色・縦線を既定に戻す" in settings
+    assert "行色・縦線・選択・絞り込みを既定に戻す" in settings
     boardops = _source("boardops.py")
     assert "def _refresh_thread_row_colors" in boardops
     # 絞り込み・再読み込みの後に表示順で当て直す
@@ -278,9 +280,109 @@ def test_row_color_refresh_keeps_filter_highlight():
     # Sキーから呼んでも一致ハイライトだけ消えない
     assert "query: str | None = None" in body
     assert "search.currentText()" in body
-    # ハイライト中は文字色も固定（ダークの白文字が黄色地で読めない）
-    # し、解除時は前景ブラシを外してテーマ／設定色へ戻す
-    assert 'item.setForeground(QBrush(QColor("#1c1e21")))' in body
+    # ハイライトは設定色（未指定はテーマ既定）で、解除時は
+    # 前景ブラシを外してテーマ／設定色へ戻す
+    assert "list_filter_match_colors" in body
+    assert "QBrush(QColor(filter_bg))" in body
+    assert "QBrush(QColor(filter_fg))" in body
     # 新着列のアクセント色以外は前景ブラシを外してテーマ／設定色へ
     assert "unread_fg if fetched_unread and col == 4" in body
     assert "else QBrush())" in body
+
+
+def test_list_selected_and_filter_colors_sanitize():
+    out = sanitize_area_styles({
+        "list": {"selected_background": "#112233",
+                 "selected_color": "#FFFFFF",
+                 "filter_match_background": "#FFE58A",
+                 "filter_match_color": "evil"},
+        "tree": {"selected_background": "#000000",
+                 "filter_match_color": "#000000",
+                 "background": "#002020"},
+    })
+    assert out["list"]["selected_background"] == "#112233"
+    assert out["list"]["selected_color"] == "#ffffff"
+    assert out["list"]["filter_match_background"] == "#ffe58a"
+    # 壊れた色は未指定（テーマ既定）へ
+    assert out["list"]["filter_match_color"] == ""
+    # スレ一覧以外へは持ち込まない
+    assert out["tree"]["selected_background"] == ""
+    assert out["tree"]["filter_match_color"] == ""
+
+
+def test_list_selected_and_filter_color_resolution():
+    empty = area_style({}, "list")
+    # 未指定はテーマ既定（ダークでも読める組）
+    assert list_selected_colors(empty, "light") == ("#e3ebfd", "#1c1e21")
+    assert list_selected_colors(empty, "dark") == ("#2c3a57", "#ffffff")
+    assert list_filter_match_colors(empty, "light") == \
+        ("#ffe58a", "#1c1e21")
+    assert list_filter_match_colors(empty, "dark") == \
+        ("#ffe58a", "#1c1e21")
+    # 背景だけ指定したら読める文字色を自動で選ぶ
+    dark_bg = area_style({"list": {"selected_background": "#123456",
+                                   "filter_match_background": "#123456"}},
+                         "list")
+    assert list_selected_colors(dark_bg, "light") == ("#123456", "#ffffff")
+    assert list_filter_match_colors(dark_bg, "light") == \
+        ("#123456", "#ffffff")
+    light_bg = area_style(
+        {"list": {"selected_background": "#eeeeee"}}, "list")
+    assert list_selected_colors(light_bg, "dark") == \
+        ("#eeeeee", "#1c1e21")
+    # 文字だけ指定したら背景はテーマ既定
+    fg_only = area_style({"list": {"selected_color": "#ff0000",
+                                   "filter_match_color": "#00aa00"}},
+                         "list")
+    assert list_selected_colors(fg_only, "dark") == ("#2c3a57", "#ff0000")
+    assert list_filter_match_colors(fg_only, "dark") == \
+        ("#ffe58a", "#00aa00")
+
+
+def test_thread_table_qss_selected_custom():
+    # 選択色だけ指定しても QSS が出て、非フォーカスでも同じ色
+    style = area_style({"list": {"selected_background": "#123456",
+                                 "selected_color": "#ffffff"}}, "list")
+    qss = thread_table_qss(style, "light")
+    assert "selection-background-color:#123456" in qss
+    assert "selection-color:#ffffff" in qss
+    assert "QTableWidget::item:selected," in qss
+    assert "QTableWidget::item:selected:!active{" in qss
+    assert "background:#123456;color:#ffffff" in qss
+    # 絞り込み一致色だけの指定では選択 QSS は出さない
+    # （一致色はセル背景側で当てる。テーマ既定の選択色のまま）
+    filter_only = area_style(
+        {"list": {"filter_match_background": "#00ff00"}}, "list")
+    assert thread_table_qss(filter_only, "light") == ""
+    # 行色指定時は選択色（テーマ既定）も明示される
+    row_style = area_style(
+        {"list": {"row_even_background": "#e8f0fe"}}, "list")
+    qss = thread_table_qss(row_style, "dark")
+    assert "QTableWidget::item:selected:!active{" in qss
+    assert "background:#2c3a57;color:#ffffff" in qss
+
+
+def test_selected_filter_colors_roundtrip_and_wiring(tmp_path):
+    settings = Settings()
+    settings.area_styles = {"list": {
+        "selected_background": "#123456", "selected_color": "#ffffff",
+        "filter_match_background": "#00ff00",
+        "filter_match_color": "#111111"}}
+    path = tmp_path / "config.json"
+    settings.save(path)
+    loaded = Settings.load(path)
+    assert loaded.area_styles["list"]["selected_background"] == "#123456"
+    assert loaded.area_styles["list"]["filter_match_color"] == "#111111"
+    # 設定画面に4項目とプレビュー・既定に戻すがある
+    dialog = _source("settings_dialog.py")
+    for label in ("選択行の背景色", "選択行の文字色",
+                  "絞り込み一致の背景色", "絞り込み一致の文字色"):
+        assert label in dialog
+    assert "preview_table.selectRow(3)" in dialog
+    assert "apply_thread_table_style(" in dialog
+    # 選択色はパレット（Active/Inactive）でも当てて非フォーカス
+    # でも見えるようにし、未指定へ戻したらテーマ既定を当て直す
+    colors = _source("colors.py")
+    assert "QPalette.ColorGroup.Inactive" in colors
+    assert "QPalette.ColorRole.Highlight" in colors
+    assert "HighlightedText" in colors
