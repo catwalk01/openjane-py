@@ -102,7 +102,7 @@ def test_render_number_colors_and_plainnumber_attr(tmp_path):
     assert "color:#ffffff;background-color:#333333" in html  # 白チップ
     assert 'title="被アンカー12件"' in html
     # 被アンカー無しの番号リンクはリンク色
-    assert 'href="#res4" style="color:#123456"' in html
+    assert 'href="resnum:4" style="color:#123456"' in html
     # id属性内の PLAINNUMBER は素の数字のまま
     assert 'id="res1"' in html and 'id="res<span' not in html
     # ID基本色（書き込み数色分けルール無し）
