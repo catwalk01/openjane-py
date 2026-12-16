@@ -201,7 +201,9 @@ class ContextMenuMixin:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
             return
         if thread is not None:
-            self.read_state.mark_read(thread.board_url, thread.dat_name, 0)
+            # mark_read(0) は巻き戻らないので専用の消去を使う
+            self.read_state.clear_read(thread.board_url,
+                                       thread.dat_name)
             self.read_state.save(self.log_dir / "readstate.json")
             # 未取得に戻ったので一覧の取得・新着と上位表示も戻す
             self._sync_thread_list_row(thread)
