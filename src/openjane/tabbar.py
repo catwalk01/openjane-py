@@ -68,24 +68,26 @@ class MultiRowTabBar(QWidget):
             self._appearances.append(None)
         if self._appearances[index] == appearance:
             return
-        self._appearances[index] = appearance
         if appearance is None:
             button.setStyleSheet("")
             from PySide6.QtGui import QIcon
             button.setIcon(QIcon())
-            return
-        text_color, mark_color, _label = appearance
-        # 文字色だけを当てる（背景・枠はテーマ／色・フォント設定の
-        # まま。ボタンのスタイルシートは親バーの指定より優先される
-        # ので、色・フォントで多段ボタンに背景等を指定している場合は
-        # その分が状態色に置き換わる）
-        button.setStyleSheet(f"color:{text_color}")
-        if mark_color:
-            from .tabcolorops import TabColorOpsMixin
-            button.setIcon(TabColorOpsMixin._mark_icon(mark_color))
         else:
-            from PySide6.QtGui import QIcon
-            button.setIcon(QIcon())
+            text_color, mark_color, _label = appearance
+            # 文字色だけを当てる（背景・枠はテーマ／色・フォント設定の
+            # まま。ボタンのスタイルシートは親バーの指定より優先される
+            # ので、色・フォントで多段ボタンに背景等を指定している場合は
+            # その分が状態色に置き換わる）
+            button.setStyleSheet(f"color:{text_color}")
+            if mark_color:
+                from .tabcolorops import TabColorOpsMixin
+                button.setIcon(TabColorOpsMixin._mark_icon(mark_color))
+            else:
+                from PySide6.QtGui import QIcon
+                button.setIcon(QIcon())
+        # 適用済みは当て終わってから記録する（途中の例外で
+        # 「適用済み」と誤判定して古い色が固定されないように）
+        self._appearances[index] = appearance
 
     def _on_current_changed(self) -> None:
         # 切替だけなら署名（全タブテキスト）を作らず、
@@ -117,12 +119,19 @@ class MultiRowTabBar(QWidget):
         signature = (self.tabs.count(), self.tabs.currentIndex(),
                      tuple((self.tabs.tabText(i),
                             self.tabs.tabToolTip(i),
-                            self._appearance(i))
+                            self._appearance(i),
+                            # 🔒表示もボタンの見た目の一部。
+                            # 署名に入れないと、非表示中にロック
+                            # して表示し直したときに取りこぼす
+                            bool(self.is_locked(i))
+                            if self.is_locked is not None else False)
                            for i in range(self.tabs.count())))
         if signature != self._signature:
-            self._signature = signature
             self._dirty = True
             self.refresh()
+            # 署名は組み直しが成功してから保存する（例外時に
+            # 次回ポーリングで省略されて古いまま固定されない）
+            self._signature = signature
 
     def _ensure_polling(self) -> None:
         # 表示中なのにポーリングが止まっていたら戻す。showEventは
