@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
 
 from .dialogs import DetachedThreadWindow
 from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
                           layout_for_visibility, other_right_side,
                           pane_visibility, sanitize_pane_layout,
-                          sanitize_right_side, toggle_two_three)
+                          sanitize_pane_sizes, sanitize_right_side,
+                          toggle_two_three)
 
 
 
@@ -23,6 +24,8 @@ class WindowOpsMixin:
     def set_pane_layout(self, layout: str) -> None:
         """表示メニュー等から配置を切り替えて設定へ保存する。"""
         layout = sanitize_pane_layout(layout)
+        # 切替前に現在の配置でドラッグした幅を取り込む
+        self._capture_pane_sizes()
         self.settings.pane_layout = layout
         self.settings.pane_right_side = sanitize_right_side(
             self.settings.pane_right_side)
@@ -56,6 +59,67 @@ class WindowOpsMixin:
         self._apply_pane_layout()
         self.settings.save(self.log_dir / "config.json")
 
+    def _capture_pane_sizes(self) -> None:
+        """現在の配置でドラッグ調整されたペイン幅/高さを設定へ取り込む。
+
+        適用済み配置（_applied_pane_layout）が基準。切替直後でまだ
+        旧配置の並びのままの幅を新配置の幅として誤って拾わない。
+        分離中・非表示のドックは対象外。
+        """
+        applied = getattr(self, "_applied_pane_layout", None)
+        board = getattr(self, "board_dock", None)
+        listing = getattr(self, "list_dock", None)
+        if applied is None or board is None or listing is None:
+            return
+        if applied == "columns3":
+            if not board.isFloating() and board.isVisible() \
+                    and board.width() > 50:
+                widths = sanitize_pane_sizes(
+                    self.settings.pane_columns3_widths)
+                widths[0] = board.width()
+                self.settings.pane_columns3_widths = widths
+            if not listing.isFloating() and listing.isVisible() \
+                    and listing.width() > 50:
+                widths = sanitize_pane_sizes(
+                    self.settings.pane_columns3_widths)
+                widths[1] = listing.width()
+                self.settings.pane_columns3_widths = widths
+        elif applied in ("normal", "two_pane"):
+            if not board.isFloating() and board.isVisible() \
+                    and board.width() > 50:
+                sizes = sanitize_pane_sizes(self.settings.pane_normal_sizes)
+                sizes[0] = board.width()
+                self.settings.pane_normal_sizes = sizes
+            if not listing.isFloating() and listing.isVisible() \
+                    and listing.height() > 50:
+                sizes = sanitize_pane_sizes(self.settings.pane_normal_sizes)
+                sizes[1] = listing.height()
+                self.settings.pane_normal_sizes = sizes
+
+    def _restore_pane_sizes(self, layout: str) -> None:
+        """保存されたペイン幅/高さを当てる（配置が変わっていたら何もしない）。"""
+        if sanitize_pane_layout(self.settings.pane_layout) != layout:
+            return
+        board, listing = self.board_dock, self.list_dock
+        if layout == "columns3":
+            widths = sanitize_pane_sizes(
+                self.settings.pane_columns3_widths)
+            docks, sizes = [], []
+            for dock, width in zip((board, listing), widths):
+                if not dock.isFloating() and dock.isVisible():
+                    docks.append(dock)
+                    sizes.append(width)
+            if docks:
+                self.resizeDocks(docks, sizes, Qt.Orientation.Horizontal)
+        elif layout in ("normal", "two_pane"):
+            sizes = sanitize_pane_sizes(self.settings.pane_normal_sizes)
+            if not board.isFloating() and board.isVisible():
+                self.resizeDocks([board], [sizes[0]],
+                                 Qt.Orientation.Horizontal)
+            if not listing.isFloating() and listing.isVisible():
+                self.resizeDocks([listing], [sizes[1]],
+                                 Qt.Orientation.Vertical)
+
     def _apply_pane_layout(self) -> str:
         """現在の設定の配置をドックへ反映する。注意書きを返す。
 
@@ -63,6 +127,8 @@ class WindowOpsMixin:
         分離中（別ウィンドウ）のドックは勝手に引き戻さない。
         ビューアドックも対象外。
         """
+        # 再適用（分離から戻す等）でもドラッグした幅を失わない
+        self._capture_pane_sizes()
         layout = sanitize_pane_layout(self.settings.pane_layout)
         visible = pane_visibility(layout, self.settings.pane_right_side)
         board, listing = self.board_dock, self.list_dock
@@ -112,17 +178,12 @@ class WindowOpsMixin:
         finally:
             self._applying_pane_layout = False
         self._rescue_pane_focus(visible)
-        # 潰れていたら最低限の大きさへ戻す（ユーザーの調整は尊重）
-        if visible["board"] and not board.isFloating() \
-                and board.width() < 180:
-            self.resizeDocks([board], [260], Qt.Orientation.Horizontal)
-        if visible["list"] and not listing.isFloating():
-            if layout == "columns3" and listing.width() < 240:
-                self.resizeDocks([listing], [420],
-                                 Qt.Orientation.Horizontal)
-            elif layout != "columns3" and listing.height() < 200:
-                self.resizeDocks([listing], [420],
-                                 Qt.Orientation.Vertical)
+        self._applied_pane_layout = layout
+        # ドックの再配置で幅が既定へ戻るため、保存した幅を当て直す。
+        # 起動直後などレイアウト確定前は resizeDocks が効かないことが
+        # あるので、イベントループへ回してからも当てる
+        self._restore_pane_sizes(layout)
+        QTimer.singleShot(0, lambda: self._restore_pane_sizes(layout))
         if skipped:
             return (f"（分離中の{'・'.join(skipped)}はそのまま）")
         return ""
@@ -203,6 +264,7 @@ class WindowOpsMixin:
         配置で隠れているペインを分離したら見えるようにし、結合したら
         配置プリセットの表示へ戻す（勝手に全部出てこない）。
         """
+        self._capture_pane_sizes()
         self._applying_pane_layout = True
         try:
             dock.setFloating(not dock.isFloating())
