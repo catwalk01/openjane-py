@@ -73,6 +73,11 @@ class Settings:
     pane_layout: str = "normal"  # normal/two_pane/columns3/review_only
     pane_right_side: str = "list"  # 2ペイン時の右側 list/review
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
+    # スレビュー内検索・スレ一覧絞り込みで共有する検索オプション
+    find_mode: str = "normal"       # normal/regex/migemo
+    find_multiword: str = "and"     # and/or
+    find_incremental: bool = True   # 入力しながら即時検索
+    find_width_insensitive: bool = False  # 全角半角一致
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
@@ -115,6 +120,14 @@ class Settings:
         obj.pane_right_side = sanitize_right_side(obj.pane_right_side)
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
+        from .findquery import sanitize_find_options
+        _find = sanitize_find_options(
+            obj.find_mode, obj.find_multiword, obj.find_incremental,
+            obj.find_width_insensitive)
+        obj.find_mode = _find.mode
+        obj.find_multiword = _find.multiword
+        obj.find_incremental = _find.incremental
+        obj.find_width_insensitive = _find.width_insensitive
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         return obj
