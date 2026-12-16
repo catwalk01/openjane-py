@@ -206,8 +206,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # サーバ時刻とのずれ（書き込み time の未来判定回避用）
         self.server_offset = 0
         self.board_threads: list[Thread] = []
-        self.jump_history: list[tuple[str, str, int]] = []
-        self.jump_index = -1
         self.detached_windows: list[QMainWindow] = []
         self.locked_views: set = set()
         self.locked_boards: set[str] = set()
@@ -590,34 +588,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         bar = view.verticalScrollBar()
         bar.setValue(bar.value() + step * 400)
 
-    def jump_to_res(self, number: int, record: bool = True) -> None:
+    def jump_to_res(self, number: int) -> None:
         view = self.active_group.currentWidget()
-        thread = self.current_thread
-        if view is None or thread is None:
+        if view is None or self.current_thread is None:
             return
-        if record:
-            self.jump_history.append(
-                (thread.board_url, thread.dat_name, number))
-            self.jump_index = len(self.jump_history) - 1
         view.scrollToAnchor(f"res{number}")
-
-    def jump_back(self) -> None:
-        if self.jump_index > 0:
-            self.jump_index -= 1
-            _b, _d, number = self.jump_history[self.jump_index]
-            self.show_pane_right_side("review")
-            self.jump_to_res(number, record=False)
-        else:
-            self.statusBar().showMessage("戻る履歴がありません")
-
-    def jump_forward(self) -> None:
-        if self.jump_index < len(self.jump_history) - 1:
-            self.jump_index += 1
-            _b, _d, number = self.jump_history[self.jump_index]
-            self.show_pane_right_side("review")
-            self.jump_to_res(number, record=False)
-        else:
-            self.statusBar().showMessage("進む履歴がありません")
 
     def open_favorites_board(self) -> None:
         """お気に入りを板として開く（スレッド一覧に表示）。"""
