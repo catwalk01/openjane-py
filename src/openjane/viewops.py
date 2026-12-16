@@ -37,6 +37,7 @@ class ViewOpsMixin:
             # 変えた場合と揃え、現在のタブだけでなく開いている
             # 全タブへ反映する（他タブに古い色・抽出結果を残さない）
             self._rerender_all_tabs()
+            self.refresh_tab_colors()
 
     def set_id_colors(self) -> None:
         from PySide6.QtWidgets import QColorDialog, QInputDialog
@@ -194,6 +195,8 @@ class ViewOpsMixin:
             self.open_boards[index].url in self.locked_boards
         self.board_multi_bar.on_double_click = lambda index: \
             self._on_board_tab_double_clicked(index, from_multi=True)
+        self.board_multi_bar.tab_appearance = \
+            self._board_tab_appearance
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)
@@ -202,6 +205,8 @@ class ViewOpsMixin:
         self.thread_multi_bar.on_double_click = lambda index: \
             self._on_thread_tab_double_clicked(
                 self.thread_tabs, index, from_multi=True)
+        self.thread_multi_bar.tab_appearance = lambda index: \
+            self._thread_tab_appearance(self.thread_tabs, index)
         # 旧設定（両方共通）からの移行
         if self.settings.multi_row_tabs and not (
                 self.settings.multi_row_board_tabs
@@ -229,6 +234,8 @@ class ViewOpsMixin:
             bar_b.on_double_click = lambda index: \
                 self._on_thread_tab_double_clicked(
                     group_b, index, from_multi=True)
+            bar_b.tab_appearance = lambda index: \
+                self._thread_tab_appearance(group_b, index)
             bar_b.setVisible(on)
             group_b.tabBar().setVisible(not on)
         if on_board:
@@ -414,6 +421,9 @@ class ViewOpsMixin:
         # （起動直後はまだウィジェットが無いのでその場合は何もしない）
         if getattr(self, "thread_table", None) is not None:
             self.apply_area_styles()
+        # おまかせのタブ色はテーマ既定なので切替に追随させる
+        if getattr(self, "thread_tabs", None) is not None:
+            self.refresh_tab_colors()
 
     def apply_area_styles(self) -> None:
         """色・フォント設定を各領域へ当てる（保存で即反映）。
@@ -479,13 +489,22 @@ class ViewOpsMixin:
         apply(getattr(self, "list_search", None), "extract", "QComboBox")
         apply(getattr(self, "search_results", None), "extract",
               "QListWidget", ("QListWidget::item",))
-        # スレタイトル（スレタブバー＋多段タブボタン）
+        # スレタイトル（スレタブバー＋多段タブボタン）。
+        # タブ文字色はタブ色設定（状態色）が正なので、領域の
+        # 文字色はタブバーへは当てない（QSS color が
+        # setTabTextColor を上書きして状態色が消えるため。
+        # 背景色・フォントは従来通り効く）
+        def apply_tab_bar(widget, key):
+            if widget is not None:
+                style = dict(area_style(styles, key))
+                style["font_color"] = ""
+                apply_style_to_widget(widget, style, "QTabBar::tab")
+
         thread_tabs = getattr(self, "thread_tabs", None)
         if thread_tabs is not None:
-            apply(thread_tabs.tabBar(), "thread_title", "QTabBar::tab")
+            apply_tab_bar(thread_tabs.tabBar(), "thread_title")
         if getattr(self, "thread_tabs_b", None) is not None:
-            apply(self.thread_tabs_b.tabBar(), "thread_title",
-                  "QTabBar::tab")
+            apply_tab_bar(self.thread_tabs_b.tabBar(), "thread_title")
         for bar in (getattr(self, "thread_multi_bar", None),
                     getattr(self, "thread_multi_bar_b", None)):
             apply(bar, "thread_title", "QPushButton")
@@ -507,7 +526,7 @@ class ViewOpsMixin:
         apply(getattr(self, "find_edit", None), "other", "QComboBox")
         board_tabs = getattr(self, "board_tabs", None)
         if board_tabs is not None:
-            apply(board_tabs.tabBar(), "other", "QTabBar::tab")
+            apply_tab_bar(board_tabs.tabBar(), "other")
         if getattr(self, "left_tabs", None) is not None:
             apply(self.left_tabs.tabBar(), "other", "QTabBar::tab")
         apply(getattr(self, "board_multi_bar", None), "other",
