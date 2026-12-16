@@ -285,6 +285,14 @@ class ThreadView(QTextBrowser):
         if getattr(self, "_gesture_done", False):
             self._gesture_done = False
             return
+        # レス番号上の右クリックは返信ツリー表示（それ以外は通常メニュー）
+        anchor = self.anchorAt(event.pos())
+        if anchor.startswith("resnum:"):
+            try:
+                self.on_res_key(f"reftree:{int(anchor[7:])}")
+                return
+            except ValueError:
+                pass
         self.on_context_menu(event.pos())
 
     def loadResource(self, resource_type, url):  # noqa: N802
@@ -313,6 +321,13 @@ class ThreadView(QTextBrowser):
 
     def _on_anchor(self, url: QUrl) -> None:
         text = url.toString()
+        if text.startswith("resnum:"):
+            # レス番号左クリック: アンカー元のレス表示
+            try:
+                self.on_res_key(f"refs:{int(text[7:])}")
+            except ValueError:
+                pass
+            return
         if url.fragment().startswith("res"):
             try:
                 self.on_res_key(f"jump:{int(url.fragment()[3:])}")
