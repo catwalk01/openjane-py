@@ -113,8 +113,8 @@ def test_sort_keeps_filter_and_selection():
     after = after[:after.index("def _fill_thread_table")]
     # 隠れた行は行番号に付くので、並べ替え後に絞り込みを掛け直す
     assert "self._filter_thread_list(search.currentText())" in after
-    assert "self._restore_thread_selection(thread, column)" in after
-    restore = boardops[boardops.index("def _restore_thread_selection"):]
+    assert "self._restore_thread_selections(" in after
+    restore = boardops[boardops.index("def _find_thread_row"):]
     restore = restore[:restore.index("def _on_thread_sort_changed")]
     # 同じスレを板URL+キーで探し、隠れた行は選択しない
     assert "cand.board_url == thread.board_url" in restore
@@ -125,8 +125,37 @@ def test_sort_keeps_filter_and_selection():
 def test_refill_keeps_selection_and_clears_stale_hidden_rows():
     body = _fill_body()
     # 再読み込みで選択が消えない
-    assert "selected = self._table_thread(selected_row)" in body
-    assert "self._restore_thread_selection(selected, selected_col)" in body
+    assert "selected = self._selected_table_threads()" in body
+    assert "self._restore_thread_selections(" in body
     # 絞り込みが空でも前回の隠れた行を残さない
     assert "if search is not None:\n" \
         "            self._filter_thread_list(search.currentText())" in body
+
+
+def test_refill_clears_selection_when_thread_gone_or_hidden():
+    body = _fill_body()
+    # 選択スレが消えた／隠れた再読み込み・板切替で、行番号に残った
+    # 選択が別のスレを指さないよう外す
+    assert "(selected or selected_current is not None) and not" in body
+    assert "self.thread_table.clearSelection()" in body
+    assert "self.thread_table.setCurrentCell(-1, -1)" in body
+
+
+def test_filter_clears_hidden_current_row():
+    boardops = _src("boardops.py")
+    body = boardops[boardops.index("def _filter_thread_list"):]
+    # 絞り込みで選択行が隠れたら選択を外す（Enterで見えない
+    # スレを開かない）
+    assert "isRowHidden(current)" in body
+    assert "self.thread_table.clearSelection()" in body
+    assert "self.thread_table.setCurrentCell(-1, -1)" in body
+
+
+def test_thread_table_extended_selection():
+    app = _src("app.py")
+    # Shift/Ctrlで複数選択でき、選択保持はスレ基準（板URL+キー）で
+    # ソート後に選択が別のスレへずれない
+    assert "QTableWidget.SelectionMode.ExtendedSelection" in app
+    boardops = _src("boardops.py")
+    assert "def _selected_table_threads" in boardops
+    assert "def _restore_thread_selections" in boardops
