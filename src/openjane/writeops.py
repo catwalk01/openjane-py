@@ -55,10 +55,15 @@ class WriteOpsMixin:
                 self.load_board(board)
         elif dialog.message_edit.toPlainText().strip() or \
                 dialog.subject_edit.text().strip():
-            # 投稿せず閉じても編集が消えないよう下書きへ書き戻す
+            # 投稿せず閉じても編集が消えないよう下書きへ書き戻す。
+            # 画面で見えていた名前・メール（空含む）を指定済みに
+            # して、開き直したときに固定・前回値へ戻らないようにする
+            from .write_identity import normalize_mail, normalize_name
             draft.subject = dialog.subject_edit.text()
-            draft.name = dialog.name_edit.currentText()
-            draft.mail = dialog.mail_edit.currentText()
+            draft.name = normalize_name(dialog.name_edit.currentText())
+            draft.mail = normalize_mail(dialog.mail_edit.currentText())
+            draft.name_set = True
+            draft.mail_set = True
             draft.message = dialog.message_edit.toPlainText()
             self.draft_store.update(draft)
             self.statusBar().showMessage("下書きに保存しました")
@@ -90,12 +95,14 @@ class WriteOpsMixin:
                 dialog.subject_edit.text().strip():
             # 閉じても消えないよう下書きへ自動保存
             from .drafts import Draft
+            from .write_identity import normalize_mail, normalize_name
             thread = None if new_thread else self.current_thread
             self.draft_store.add(Draft(
                 kind="thread" if new_thread else "reply",
                 subject=dialog.subject_edit.text(),
-                name=dialog.name_edit.currentText(),
-                mail=dialog.mail_edit.currentText(),
+                name=normalize_name(dialog.name_edit.currentText()),
+                mail=normalize_mail(dialog.mail_edit.currentText()),
+                name_set=True, mail_set=True,
                 message=dialog.message_edit.toPlainText(),
                 board_url=board.url, board_name=board.name,
                 dat_name=thread.dat_name if thread else "",
@@ -106,8 +113,16 @@ class WriteOpsMixin:
                         name: str, mail: str, message: str,
                         subject: str = "") -> None:
         """書き込み成功時の履歴記録（kakikomi.txt / RecentlyWrote 等）。"""
+        from .write_identity import normalize_mail, normalize_name
+        name = normalize_name(name)
+        mail = normalize_mail(mail)
         self.name_history.add(name)
         self.name_history.save(self.log_dir / "name.dat")
+        # 旧履歴の「Sage」等の表記ゆれは sage へ寄せて重複させない
+        if mail == "sage":
+            self.mail_history.items = [
+                item for item in self.mail_history.items
+                if normalize_mail(item) != "sage"]
         self.mail_history.add(mail)
         self.mail_history.save(self.log_dir / "mail.dat")
         title = subject or (thread.title if thread else "")
