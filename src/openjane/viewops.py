@@ -268,6 +268,8 @@ class ViewOpsMixin:
                 view.setExtraSelections([])
                 view.setFocus()
         else:
+            # 検索バーはスレビュー側。2ペインで一覧側のときは寄せる
+            self.show_pane_right_side("review")
             self.find_bar.show()
             self.find_edit.setFocus()
             self.find_edit.lineEdit().selectAll()
