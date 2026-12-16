@@ -333,7 +333,8 @@ class ContextMenuMixin:
                      log_broken=thread.log_broken)
         view = ThreadView(self)
         view.on_image = self.open_image_viewer
-        view.on_font_size = self.change_thread_font
+        view.on_font_size = lambda delta, t=dup: \
+            self.change_thread_font(delta, thread=t)
         view.on_url_exec = self.commands.run_url_exec
         # 重複タブでもクリック元スレ／ビューで処理する（threadops
         # の open_tab と同じ理由）
