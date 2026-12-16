@@ -24,8 +24,13 @@ class MenuMixin:
                 self.active_group.currentIndex(), self.active_group),
             "check_new": self.reload_thread,
             "jump_url": self.jump_url_dialog,
-            "next_pane": lambda: self.cycle_pane(1),
-            "prev_pane": lambda: self.cycle_pane(-1),
+            "pane_toggle_2_3": self.toggle_pane_2_3,
+            "pane_right_switch": self.switch_pane_right_side,
+            "pane_normal": lambda: self.set_pane_layout("normal"),
+            "pane_two": lambda: self.set_pane_layout("two_pane"),
+            "pane_columns3": lambda: self.set_pane_layout("columns3"),
+            "pane_review_only": lambda: self.set_pane_layout(
+                "review_only"),
             "back": self.jump_back,
             "forward": self.jump_forward,
             "favorites_board": self.open_favorites_board,
@@ -156,8 +161,23 @@ class MenuMixin:
         view_menu = menu_bar.addMenu("表示(&V)")
         self.view_menu = view_menu
         view_menu.addAction(a["toggle_viewer"])
-        view_menu.addAction(a["next_pane"])
-        view_menu.addAction(a["prev_pane"])
+        # ペイン配置（Jane式）: プリセット選択＋2⇔3切替・右側切替
+        from .pane_layout import PANE_LAYOUTS
+        pane_menu = view_menu.addMenu("ペイン配置")
+        self.pane_layout_actions = {}
+        for layout, action_name in (
+                ("normal", "pane_normal"), ("two_pane", "pane_two"),
+                ("columns3", "pane_columns3"),
+                ("review_only", "pane_review_only")):
+            act = a[action_name]
+            act.setText(PANE_LAYOUTS[layout])
+            act.setCheckable(True)
+            act.setChecked(self.settings.pane_layout == layout)
+            pane_menu.addAction(act)
+            self.pane_layout_actions[layout] = act
+        pane_menu.addSeparator()
+        pane_menu.addAction(a["pane_toggle_2_3"])
+        pane_menu.addAction(a["pane_right_switch"])
         view_menu.addSeparator()
         for name in ("split_h", "split_v", "unsplit", "move_tab_other",
                      "detach_board_pane", "detach_list_pane",
