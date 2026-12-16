@@ -14,12 +14,35 @@ class Draft:
     subject: str = ""
     name: str = ""
     mail: str = ""
+    # 空のまま下書きで指定（名無し・メールなし）か、未指定で
+    # 書き込み画面の固定・前回値へ委ねるかを区別する
+    name_set: bool = False
+    mail_set: bool = False
     message: str = ""
     board_url: str = ""
     board_name: str = ""
     dat_name: str = ""
     thread_title: str = ""
     updated: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        # 壊れた drafts.json（数値・null 等）で画面が落ちないよう寄せる
+        from .write_identity import normalize_mail, normalize_name
+        for field_name in ("kind", "subject", "message", "board_url",
+                           "board_name", "dat_name", "thread_title"):
+            value = getattr(self, field_name)
+            setattr(self, field_name,
+                    value if isinstance(value, str) else "")
+        if self.kind not in ("thread", "reply"):
+            self.kind = "reply"
+        self.name = normalize_name(self.name)
+        self.mail = normalize_mail(self.mail)
+        # 旧形式（フラグなし）で値があれば指定済みとみなす
+        self.name_set = self.name_set is True or bool(self.name)
+        self.mail_set = self.mail_set is True or bool(self.mail)
+        if not isinstance(self.updated, (int, float)) \
+                or isinstance(self.updated, bool):
+            self.updated = time.time()
 
     @property
     def label(self) -> str:
