@@ -488,6 +488,11 @@ class ImageViewerDialog(QDialog):
                  fit: bool = True, on_settings_changed=None,
                  viewer: ImageViewerWidget | None = None):
         super().__init__(parent)
+        # 最大化・最小化ボタンを付ける（QDialog既定では出ない）
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint)
         self.setWindowTitle("画像ビューア")
         self.resize(900, 700)
         # decode は旧来 (body) 形式も受ける
