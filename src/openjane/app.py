@@ -755,7 +755,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                     skin_message += (
                         f"（この板は板別スキン「{board_skin}」"
                         "が上書き中）")
-                self.render_current_thread()
+                # 現在タブは reload_skin の再描画で描き直し済み
+                # （ここでも描くと設定保存のたびに二重描画になる）
             self.statusBar().showMessage(
                 skin_message or "設定を保存しました")
 
@@ -783,27 +784,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         changed = folder != self.skin_dir
         self.skin_dir = folder
         self.skin = skin
-        # 開いているタブ全部に新しいスキンを当てる。
-        # render_thread_tab はタブを前面化するので、表示中タブを戻す
-        groups = [g for g in (getattr(self, "thread_tabs", None),
-                              getattr(self, "thread_tabs_b", None))
-                  if g is not None]
-        current_views = [(g, g.currentWidget()) for g in groups]
-        active_group = self.active_group
-        current = self.current_thread
-        seen: set[int] = set()
-        for thread, _view in list(self.tabs.values()):
-            # 理由表示（notice のみ）のタブも対象（旧フォント残り防止）
-            if id(thread) in seen or not (
-                    thread.res_list or thread.notice):
-                continue
-            seen.add(id(thread))
-            if thread is not current:
-                self.render_thread_tab(thread)
-        for group, view in current_views:
-            if view is not None:
-                group.setCurrentWidget(view)
-        self.active_group = active_group
+        # 開いているタブ全部に新しいスキンを当てる
+        # （表示中だけ今描き、非表示タブは表示時に描く。
+        # 理由表示タブも対象なのは _rerender_all_tabs 側）
+        self._rerender_all_tabs()
         if resolved.reason:
             # スキン名が見つからずフォールバックした等の理由表示
             return resolved.reason
