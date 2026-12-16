@@ -152,6 +152,12 @@ class MenuMixin:
         update_menu = menu_bar.addMenu("更新(&U)")
         update_menu.addAction(a["check_new"])
         update_menu.addAction("更新だけチェック", self.check_new_only)
+        self.follow_latest_action = update_menu.addAction(
+            "新着があったら最新レスへ移動",
+            self.toggle_follow_latest)
+        self.follow_latest_action.setCheckable(True)
+        self.follow_latest_action.setChecked(
+            self.settings.follow_latest_on_update)
         self.auto_reload_action = update_menu.addAction(
             "オートリロード", self.toggle_auto_reload)
         self.auto_reload_action.setCheckable(True)
