@@ -113,8 +113,55 @@ def _valid_rules(rules) -> list[tuple[int, str]]:
     return sorted(out)
 
 
+_NAMED_LUMINANCE = {"white": 1.0, "black": 0.0, "pink": 0.75,
+                    "red": 0.3, "yellow": 0.9}
+
+
+def color_luminance(color: str) -> float | None:
+    """色の相対輝度（0〜1）。読めない表記は None。"""
+    color = (color or "").strip().lower()
+    if color in _NAMED_LUMINANCE:
+        return _NAMED_LUMINANCE[color]
+    m = re.match(r"^#([0-9a-f]{3}|[0-9a-f]{6})$", color)
+    if not m:
+        return None
+    hexpart = m.group(1)
+    if len(hexpart) == 3:
+        hexpart = "".join(c * 2 for c in hexpart)
+    r, g, b = (int(hexpart[i:i + 2], 16) for i in (0, 2, 4))
+    return (r * 299 + g * 587 + b * 114) / 255000
+
+
+def anchor_color_for(count: int, rules) -> str:
+    """被アンカー数に対する色（閾値を満たす最高段階）。無ければ空。
+
+    数え方は人気レス抽出と同じ anchor_counts（同じレスからの
+    複数アンカーは1回）を使う前提。
+    """
+    color = ""
+    for threshold, rule_color in _valid_rules(rules):
+        if count >= threshold:
+            color = rule_color
+    return color
+
+
+def number_style(color: str, background: str = "") -> str:
+    """レス番号の style。白等の明るい色は明るい背景で見えないので
+    暗い地のチップにする（暗い背景スキンではそのまま白太字）。"""
+    if not color or not _COLOR_RE.match(color):
+        return ""
+    lum = color_luminance(color)
+    bg_lum = color_luminance(background)
+    if lum is not None and lum > 0.85 \
+            and (bg_lum is None or bg_lum > 0.5):
+        return (f"color:{color};background-color:#333333;"
+                "font-weight:bold;padding:0 4px;border-radius:3px")
+    return f"color:{color};font-weight:bold"
+
+
 def colorize_date(date_id: str, counts: dict[str, int], rules,
-                  ordinal: int | None = None) -> str:
+                  ordinal: int | None = None,
+                  base_color: str = "") -> str:
     """DATE表示用にエスケープし、IDをリンク化して色付けする。
 
     IDの横に [何回目/総数] を表示し、ホバーでそのIDのレス一覧を
@@ -129,7 +176,13 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     for threshold, rule_color in _valid_rules(rules):
         if count >= threshold:
             color = rule_color
-    style = f' style="color:{color};font-weight:bold"' if color else ""
+    if color:
+        style = f' style="color:{color};font-weight:bold"'
+    elif base_color and _COLOR_RE.match(base_color):
+        # 書き込み数色分けに当たらない通常IDの基本色
+        style = f' style="color:{base_color}"'
+    else:
+        style = ""
     label = f"ID:{html.escape(ident)}"
     if count:
         label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
@@ -139,7 +192,11 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
 
 
 def id_popup_html(res_list, ident: str, rules, is_ng=None,
-                  limit: int = 20, skin=None) -> str | None:
+                  limit: int = 20, skin=None,
+                  anchor_counts: dict | None = None,
+                  anchor_color_rules: list | None = None,
+                  link_color: str = "", anchor_link_color: str = "",
+                  id_base_color: str = "") -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
@@ -161,14 +218,26 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             continue
         if skin is not None:
             parts.append(skin.render_popup_res(
-                res, body_to_html(res.body), id_color_rules=rules,
-                id_counts=counts, id_ordinals=ordinals))
+                res, body_to_html(res.body, link_color=link_color,
+                                  anchor_link_color=anchor_link_color),
+                id_color_rules=rules,
+                id_counts=counts, id_ordinals=ordinals,
+                anchor_counts=anchor_counts,
+                anchor_color_rules=anchor_color_rules,
+                link_color=link_color, id_base_color=id_base_color))
             continue
         name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         date = colorize_date(res.date_id, counts, rules,
-                             ordinal=ordinals.get(res.number))
-        parts.append(f"<b>{res.number}</b> 名前:{name} {date}<br>"
-                     f"{body_to_html(res.body)}")
+                             ordinal=ordinals.get(res.number),
+                             base_color=id_base_color)
+        num_color = anchor_color_for(
+            (anchor_counts or {}).get(res.number, 0),
+            anchor_color_rules)
+        num_style = number_style(num_color)
+        num_html = (f'<span style="{num_style}">{res.number}</span>'
+                    if num_style else str(res.number))
+        parts.append(f"<b>{num_html}</b> 名前:{name} {date}<br>"
+                     f"{body_to_html(res.body, link_color=link_color, anchor_link_color=anchor_link_color)}")
     if len(posts) > limit:
         parts.append(f"…他 {len(posts) - limit} 件")
     text = "<br>".join(parts)
@@ -818,7 +887,12 @@ class Skin:
                       id_counts: dict | None = None,
                       id_ordinals: dict | None = None,
                       my_post_numbers=None, reply_numbers=None,
-                      marked_numbers=None) -> str:
+                      marked_numbers=None,
+                      anchor_counts: dict | None = None,
+                      anchor_color_rules: list | None = None,
+                      link_color: str = "",
+                      id_base_color: str = "",
+                      background_override: str = "") -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -838,6 +912,16 @@ class Skin:
         self._id_counts = dict(id_counts) if id_counts is not None \
             else count_ids(thread.res_list)
         self._id_ordinals = id_ordinals or {}
+        # 被アンカー色分け。数は人気レス抽出と同じ anchor_counts
+        # （表示絞り込み前の全レスで数えたもの）を渡すこと。
+        # background_override は色・フォント設定のスレビュー背景
+        # 上書きで、白番号チップ判定の実背景に使う
+        self._anchor_counts = dict(anchor_counts) \
+            if anchor_counts is not None else {}
+        self._anchor_color_rules = anchor_color_rules or []
+        self._link_color = link_color or ""
+        self._id_base_color = id_base_color or ""
+        self._background_override = background_override or ""
         # MYPOST/REPLY/MARK マーカー判定用（将来の自分/返信判定）。
         # 未指定なら通常レス扱いで NOMARK の中身だけ出す
         self._my_posts = set(my_post_numbers or ())
@@ -897,7 +981,11 @@ class Skin:
     def render_popup_res(self, res: Res, body_html: str, *,
                          id_color_rules: list | None = None,
                          id_counts: dict | None = None,
-                         id_ordinals: dict | None = None) -> str:
+                         id_ordinals: dict | None = None,
+                         anchor_counts: dict | None = None,
+                         anchor_color_rules: list | None = None,
+                         link_color: str = "",
+                         id_base_color: str = "") -> str:
         """1レスを PopupRes.html テンプレートで描く（包み無し）。
 
         ID色分けと [何回目/総数] は呼び出し側がスレ全体で数えた
@@ -906,12 +994,18 @@ class Skin:
         return self._render_res(
             self.popup_res, res, body_html,
             id_color_rules=id_color_rules, id_counts=id_counts,
-            id_ordinals=id_ordinals)
+            id_ordinals=id_ordinals, anchor_counts=anchor_counts,
+            anchor_color_rules=anchor_color_rules,
+            link_color=link_color, id_base_color=id_base_color)
 
     def render_popup(self, res: Res, body_html: str, *,
                      id_color_rules: list | None = None,
                      id_counts: dict | None = None,
-                     id_ordinals: dict | None = None) -> str:
+                     id_ordinals: dict | None = None,
+                     anchor_counts: dict | None = None,
+                     anchor_color_rules: list | None = None,
+                     link_color: str = "",
+                     id_base_color: str = "") -> str:
         """アンカー/数字キー用ポップアップHTML。
 
         PopupRes.html で描き、スキンの背景色・基本文字色を付ける。
@@ -919,16 +1013,28 @@ class Skin:
         """
         return self.popup_wrap(self.render_popup_res(
             res, body_html, id_color_rules=id_color_rules,
-            id_counts=id_counts, id_ordinals=id_ordinals))
+            id_counts=id_counts, id_ordinals=id_ordinals,
+            anchor_counts=anchor_counts,
+            anchor_color_rules=anchor_color_rules,
+            link_color=link_color, id_base_color=id_base_color))
 
     def _render_res(self, tmpl: str, res: Res, body_html: str, *,
                     id_color_rules: list | None = None,
                     id_counts: dict | None = None,
-                    id_ordinals: dict | None = None) -> str:
+                    id_ordinals: dict | None = None,
+                    anchor_counts: dict | None = None,
+                    anchor_color_rules: list | None = None,
+                    link_color: str | None = None,
+                    id_base_color: str | None = None) -> str:
         name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         mail = html.escape(res.mail)
+        link = link_color if link_color is not None \
+            else getattr(self, "_link_color", "")
+        link_style = f' style="color:{link}"' \
+            if link and _COLOR_RE.match(link) else ""
         if res.mail and not res.is_sage:
-            mailname = f'<a href="mailto:{mail}"><b>{name}</b></a>'
+            mailname = (f'<a href="mailto:{mail}"{link_style}>'
+                        f"<b>{name}</b></a>")
         else:
             mailname = f"<b>{name}</b>"
         sage_mark = "sage" if res.is_sage else ""
@@ -937,11 +1043,38 @@ class Skin:
             my_post=res.number in getattr(self, "_my_posts", ()),
             reply=res.number in getattr(self, "_replies", ()),
             marked=res.number in getattr(self, "_marked", ()))
-        out = out.replace("<PLAINNUMBER/>", str(res.number))
-        out = out.replace(
-            "<NUMBER/>",
-            f'<a name="res{res.number}" href="#res{res.number}">'
-            f"{res.number}</a>")
+        # 被アンカー色分けでレス番号を色付けする（人気レス抽出と
+        # 同じ数え方の anchor_counts を使う）。被アンカーが無い
+        # 番号リンクはリンク色設定があればそちら。
+        a_counts = anchor_counts if anchor_counts is not None \
+            else getattr(self, "_anchor_counts", {})
+        a_rules = anchor_color_rules \
+            if anchor_color_rules is not None \
+            else getattr(self, "_anchor_color_rules", [])
+        a_count = a_counts.get(res.number, 0)
+        num_color = anchor_color_for(a_count, a_rules)
+        background = getattr(self, "_background_override", "") \
+            or self.base_colors()[0]
+        num_style = number_style(num_color, background)
+        title_attr = f' title="被アンカー{a_count}件"' if a_count else ""
+        if num_style:
+            plain = (f'<span style="{num_style}"{title_attr}>'
+                     f"{res.number}</span>")
+            number_html = (
+                f'<a name="res{res.number}" href="#res{res.number}"'
+                f' style="{num_style}"{title_attr}>{res.number}</a>')
+        else:
+            plain = str(res.number)
+            number_html = (
+                f'<a name="res{res.number}" href="#res{res.number}"'
+                f"{link_style}{title_attr}>{res.number}</a>")
+        # id="res<PLAINNUMBER/>" のような属性内の置換は素の数字の
+        # ままにする（span を入れると属性が壊れる）
+        out = re.sub(
+            r'(id\s*=\s*["\']res)?<PLAINNUMBER/>',
+            lambda m: (m.group(1) + str(res.number)) if m.group(1)
+            else plain, out)
+        out = out.replace("<NUMBER/>", number_html)
         out = out.replace("<MAILNAME/>", mailname)
         out = out.replace("<NAME/>", f"<b>{name}</b>")
         out = out.replace("<SAGEONLY/>", mail if res.is_sage else "")
@@ -953,9 +1086,11 @@ class Skin:
             else getattr(self, "_id_color_rules", [])
         ordinals = id_ordinals if id_ordinals is not None \
             else getattr(self, "_id_ordinals", {})
+        base = id_base_color if id_base_color is not None \
+            else getattr(self, "_id_base_color", "")
         date_text = colorize_date(
             res.date_id, counts, rules,
-            ordinal=ordinals.get(res.number))
+            ordinal=ordinals.get(res.number), base_color=base or "")
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", self.skinpath_uri)
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
