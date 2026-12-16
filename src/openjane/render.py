@@ -18,15 +18,42 @@ _NCR_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);?")
 _ENTITY_RE = re.compile(
     r"&(?:#(x[0-9a-fA-F]+|\d+);?|([a-zA-Z][a-zA-Z0-9]+);)")
 _ANCHOR_RE = re.compile(r"&gt;&gt;(\d+(?:-\d+)?)")
-_URL_RE = re.compile(r"https?://[^\s<>\"]+")
+# sssp:// は BE アイコン用スキーム（例 sssp://img.5ch.io/ico/4ou.gif）。
+# 実体は https で取れるので、リンク先・取得先は https に読み替える。
+_URL_RE = re.compile(r"(?:https?|sssp)://[^\s<>\"]+", re.IGNORECASE)
 _IMAGE_URL_RE = re.compile(
-    r"https?://[^\s<>\"]+\.(?:jpe?g|png|gif|webp)(?:\?[^\s<>\"]*)?",
+    r"(?:https?|sssp)://[^\s<>\"]+\.(?:jpe?g|png|gif|webp)"
+    r"(?:\?[^\s<>\"]*)?",
     re.IGNORECASE)
 
 
+def https_url(url: str) -> str:
+    """sssp:// を https:// に読み替える（それ以外はそのまま）。"""
+    if url.lower().startswith("sssp://"):
+        return "https://" + url[len("sssp://"):]
+    return url
+
+
+def is_be_icon_url(url: str) -> bool:
+    """BE アイコン（sssp:// の画像URL）かどうか。"""
+    return url.lower().startswith("sssp://") and \
+        _IMAGE_URL_RE.fullmatch(url) is not None
+
+
 def image_urls(body: str) -> list[str]:
-    """本文中の画像URLを抜き出す（画像ビューア用）。"""
-    return _IMAGE_URL_RE.findall(decode_entities(body))
+    """本文中の画像URLを抜き出す（サムネイル取得用）。
+
+    BE アイコンの sssp:// は取得できる https:// に読み替えて返す。
+    """
+    return [https_url(u)
+            for u in _IMAGE_URL_RE.findall(decode_entities(body))]
+
+
+def be_icon_urls(body: str) -> list[str]:
+    """本文中の BE アイコンURL（https 読み替え済み）を抜き出す。"""
+    return [https_url(u)
+            for u in _IMAGE_URL_RE.findall(decode_entities(body))
+            if is_be_icon_url(u)]
 
 
 def _chr_or_replacement(cp: int) -> str:
@@ -82,14 +109,24 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
     text = _ANCHOR_RE.sub(
         lambda m: f'<a class="anchor" href="#res{m.group(1).split("-")[0]}">'
                   f"&gt;&gt;{m.group(1)}</a>", text)
-    # URL をリンク化（画像URLはサムネイル埋め込みも）
+    # URL をリンク化（画像URLはサムネイル埋め込みも）。
+    # BE アイコン（sssp://）は表示テキストを元のまま残しつつ
+    # リンク先・取得先だけ https に読み替える。埋め込み時は
+    # 長いURL文字列の代わりにアイコン画像そのものを出す
+    # （alt に元の sssp:// を残すのでコピー・失敗時も辿れる）。
     def url_repl(m: re.Match) -> str:
         url = m.group(0)
+        href = https_url(url)
+        if embed_images and is_be_icon_url(url):
+            return (f'<a class="image-link be-icon-link" href="{href}">'
+                    f'<img class="be-icon" src="{href}" alt="{url}" '
+                    f'title="{url}"></a>')
         if embed_images and _IMAGE_URL_RE.fullmatch(url):
-            return (f'<a class="image-link" href="{url}">{url}</a><br>'
-                    f'<a class="image-link" href="{url}">'
-                    f'<img class="thumb" src="{url}" loading="lazy"></a>')
-        return f'<a class="url" href="{url}">{url}</a>'
+            return (f'<a class="image-link" href="{href}">{url}</a><br>'
+                    f'<a class="image-link" href="{href}">'
+                    f'<img class="thumb" src="{href}" loading="lazy"></a>')
+        cls = "image-link" if _IMAGE_URL_RE.fullmatch(url) else "url"
+        return f'<a class="{cls}" href="{href}">{url}</a>'
     text = _URL_RE.sub(url_repl, text)
     return text
 
