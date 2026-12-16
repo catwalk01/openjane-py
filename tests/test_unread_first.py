@@ -108,7 +108,7 @@ def test_indicator_shelved_before_moving_rows():
 def test_read_change_syncs_list_row():
     # 既読が変わる全経路で一覧行を同期する（読み終わったスレが
     # 上位グループに残らない・未読に戻したら外れる）
-    app = _src("app.py")
+    app = _src("threadops.py")
     on_dat = app[app.index("def on_dat"):]
     on_dat = on_dat[:on_dat.index("def _fetch_kako")]
     assert on_dat.index("self.read_state.mark_read(") < \
