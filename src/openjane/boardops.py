@@ -295,8 +295,33 @@ class BoardOpsMixin:
                    for e in entries]
         if self.current_board and self.current_board.url == board.url:
             self.board_threads = threads
-            self._fill_thread_table(threads)
+            # 同じ板の再読み込みでは見ている位置を保ち、板切替では
+            # 先頭から見せる（ChMate式に新着ありが上位にまとまる）
+            same_board = getattr(
+                self, "_thread_list_source", None) == board.url
+            self._fill_thread_table(
+                threads, preserve_scroll=same_board, source=board.url)
         return len(entries)
+
+    def _thread_list_scroll(self) -> tuple[int, int]:
+        """スレ一覧のスクロール位置（縦, 横）。"""
+        table = self.thread_table
+        return (table.verticalScrollBar().value(),
+                table.horizontalScrollBar().value())
+
+    def _restore_thread_list_scroll(
+            self, pos: tuple[int, int] | None) -> None:
+        """覚えたスクロール位置へ戻す（選択行へ飛ばないため）。
+
+        並べ替え・再読み込み・既読反映で選択を復元すると Qt が
+        現在行を見える位置へ寄せ、水色の選択行へ表示が飛んで
+        しまう。選択自体は保持しつつ、見ている位置は保つ。
+        """
+        if pos is None:
+            return
+        table = self.thread_table
+        table.verticalScrollBar().setValue(pos[0])
+        table.horizontalScrollBar().setValue(pos[1])
 
     def _selected_table_threads(self) -> list[Thread]:
         """選択中のスレを表示順に返す（隠れた行・重複は除く）。"""
@@ -323,7 +348,8 @@ class BoardOpsMixin:
         current = self._table_thread(row) if row >= 0 else None
         self._sort_selection = (
             self._selected_table_threads(), current,
-            self.thread_table.currentColumn())
+            self.thread_table.currentColumn(),
+            self._thread_list_scroll())
 
     def _find_thread_row(self, thread) -> int:
         """同じスレ（板URL+キー）の表示中の行。無ければ -1。"""
@@ -347,13 +373,14 @@ class BoardOpsMixin:
 
     def _restore_thread_selections(self, threads, current=None,
                                    column: int = 1,
-                                   scroll: bool = True) -> bool:
+                                   scroll: bool = False) -> bool:
         """選択全部と現在行をスレ基準で戻す。隠れた行は選ばない。
 
         1件でも戻せたら True。現在行のスレが居なければ、
-        戻せた選択の先頭を現在行にする。scroll=False は既読反映など
-        ユーザーが一覧を操作していない並べ替え用（一覧が勝手に
-        スクロールして読んでいる場所を見失わないように）。
+        戻せた選択の先頭を現在行にする。既定では選択行へ
+        スクロールしない（再読み込み・ソート・新着上位の適用で
+        水色の選択行へ表示が飛ぶのを防ぐ）。scroll=True は
+        意図的にその行を見せたい場面だけ使う。
         """
         col = column if 0 <= column < self.thread_table.columnCount() \
             else 1
@@ -367,6 +394,7 @@ class BoardOpsMixin:
         current_row = self._find_thread_row(current)
         if not rows and current_row < 0:
             return False
+        pos = None if scroll else self._thread_list_scroll()
         self.thread_table.clearSelection()
         model = self.thread_table.selectionModel()
         flags = (QItemSelectionModel.SelectionFlag.Select
@@ -384,12 +412,16 @@ class BoardOpsMixin:
         item = self.thread_table.item(current_row, 1)
         if item is not None and scroll:
             self.thread_table.scrollToItem(item)
+        else:
+            # setCurrentCell が現在行へ寄せた分を戻す
+            self._restore_thread_list_scroll(pos)
         return True
 
     def _restore_thread_selection(self, thread, column: int = 1) -> bool:
         """同じスレ（板URL+キー）の行へ選択を戻す。隠れた行は選ばない。"""
         return self._restore_thread_selections(
-            [thread] if thread is not None else [], thread, column)
+            [thread] if thread is not None else [], thread, column,
+            scroll=False)
 
     def _on_thread_sort_changed(self, *_args) -> None:
         # 見出しクリックの並べ替えが終わってから後始末する。
@@ -406,13 +438,15 @@ class BoardOpsMixin:
         remembered = getattr(self, "_sort_selection", None)
         self._sort_selection = None
         if remembered is not None:
-            threads, current, column = remembered
+            threads, current, column, pos = remembered
             if (threads or current is not None) and not \
                     self._restore_thread_selections(
-                        threads, current, column):
+                        threads, current, column, scroll=False):
                 # 絞り込みで隠れたスレを選択したままにしない
                 self.thread_table.clearSelection()
                 self.thread_table.setCurrentCell(-1, -1)
+            # ソートで選択行へ飛んだ分も含め、見ていた位置へ戻す
+            self._restore_thread_list_scroll(pos)
 
     def _apply_unread_first(self) -> bool:
         """取得済み新着ありスレを上位へ安定分割する（設定オン時のみ）。
@@ -476,6 +510,7 @@ class BoardOpsMixin:
         row = self.thread_table.currentRow()
         current = self._table_thread(row) if row >= 0 else None
         column = self.thread_table.currentColumn()
+        pos = self._thread_list_scroll()
         if self.settings.unread_first:
             self._apply_unread_first()
         else:
@@ -490,9 +525,11 @@ class BoardOpsMixin:
         else:
             self._refresh_thread_row_colors()
         if (selected or current is not None) and not \
-                self._restore_thread_selections(selected, current, column):
+                self._restore_thread_selections(
+                    selected, current, column, scroll=False):
             self.thread_table.clearSelection()
             self.thread_table.setCurrentCell(-1, -1)
+        self._restore_thread_list_scroll(pos)
         self.statusBar().showMessage(
             "取得済み新着スレを上位に並べます"
             if self.settings.unread_first else
@@ -532,6 +569,7 @@ class BoardOpsMixin:
         current = self._table_thread(current_row) \
             if current_row >= 0 else None
         column = table.currentColumn()
+        pos = self._thread_list_scroll()
         # セル更新で並べ替えが割り込まないよう止める。再有効化で
         # 勝手に再ソートされないようインジケータも退避する
         # （_apply_unread_first と同じ扱い）
@@ -603,11 +641,18 @@ class BoardOpsMixin:
                     selected, current, column, scroll=False):
             table.clearSelection()
             table.setCurrentCell(-1, -1)
+        self._restore_thread_list_scroll(pos)
         return True
 
-    def _fill_thread_table(self, threads: list[Thread]) -> None:
+    def _fill_thread_table(self, threads: list[Thread],
+                           preserve_scroll: bool = True,
+                           source: str | None = None) -> None:
         import time as time_mod
-        # 再読み込みで選択が消えないよう、詰め直す前に全部覚えておく
+        if source is not None:
+            self._thread_list_source = source
+        # 再読み込みで選択と見ている位置が消えないよう先に覚える。
+        # 板切替・お気に入り/ログ一覧など別のリストでは先頭から
+        pos = self._thread_list_scroll() if preserve_scroll else None
         selected = self._selected_table_threads()
         selected_row = self.thread_table.currentRow()
         selected_current = self._table_thread(selected_row) \
@@ -694,12 +739,18 @@ class BoardOpsMixin:
             self._refresh_thread_row_colors()
         if (selected or selected_current is not None) and not \
                 self._restore_thread_selections(
-                    selected, selected_current, selected_col):
+                    selected, selected_current, selected_col,
+                    scroll=False):
             # 選択していたスレが再読み込みで消えた／板切替で居ない／
             # 絞り込みで隠れた場合、行番号に残った選択が別のスレを
             # 指してしまうので外す（ソート後の後始末と同じ扱い）
             self.thread_table.clearSelection()
             self.thread_table.setCurrentCell(-1, -1)
+        if pos is not None:
+            self._restore_thread_list_scroll(pos)
+        else:
+            self.thread_table.verticalScrollBar().setValue(0)
+            self.thread_table.horizontalScrollBar().setValue(0)
 
     def _note_server_date(self, date_header: str | None) -> None:
         """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
@@ -789,7 +840,7 @@ class BoardOpsMixin:
         設定保存（apply_area_styles）・Sキーソートから呼ぶときに
         ハイライトだけ消えて絞り込みと食い違わないようにするため。
         """
-        from PySide6.QtGui import QBrush, QColor
+        from PySide6.QtGui import QBrush, QColor, QFont
 
         from .colors import area_style, row_background
         style = area_style(
@@ -798,6 +849,12 @@ class BoardOpsMixin:
             search = getattr(self, "list_search", None)
             query = search.currentText() if search is not None else ""
         matcher = self._find_matcher(query) if query.strip() else None
+        # 取得済み新着ありは ChMate 式にタイトル太字＋新着列を
+        # アクセント色にして、上位グループでなくても一目で分かる
+        # ようにする。行背景・絞り込みハイライト・選択色は従来通り
+        dark = getattr(self.settings, "theme", "light") == "dark"
+        unread_fg = QBrush(QColor("#ff8a80" if dark else "#c62828"))
+        base_font = self.thread_table.font()
         visible_index = 0
         for row in range(self.thread_table.rowCount()):
             if self.thread_table.isRowHidden(row):
@@ -805,6 +862,10 @@ class BoardOpsMixin:
             color = row_background(style, visible_index)
             visible_index += 1
             brush = QBrush(QColor(color)) if color else QBrush()
+            title_item = self.thread_table.item(row, 1)
+            fetched_unread = bool(title_item is not None
+                                  and title_item.data(
+                                      Qt.ItemDataRole.UserRole + 3))
             for col in range(self.thread_table.columnCount()):
                 item = self.thread_table.item(row, col)
                 if item is None:
@@ -817,7 +878,15 @@ class BoardOpsMixin:
                     item.setForeground(QBrush(QColor("#1c1e21")))
                 else:
                     item.setBackground(brush)
-                    item.setForeground(QBrush())
+                    item.setForeground(
+                        unread_fg if fetched_unread and col == 4
+                        else QBrush())
+                if col in (1, 4):
+                    # 現在の表フォント基準で太字だけ切り替える
+                    # （文字サイズ・種類の設定を凍らせない）
+                    font = QFont(base_font)
+                    font.setBold(fetched_unread)
+                    item.setFont(font)
 
     # --- 過去ログ検索 ---
     def _filter_thread_list(self, text: str,
@@ -828,6 +897,7 @@ class BoardOpsMixin:
         全半角一致）はスレビュー内検索と共有する。不正な正規表現
         のときは理由を表示して絞り込みを掛けない（全件表示）。
         """
+        pos = self._thread_list_scroll()
         matcher = self._find_matcher(text)
         if matcher.error and announce:
             self.statusBar().showMessage(matcher.error)
@@ -867,3 +937,5 @@ class BoardOpsMixin:
                 self.thread_table.setCurrentCell(-1, -1)
         # 隠れた行を除いた表示順で偶奇色（と一致ハイライト）を当てる
         self._refresh_thread_row_colors(text)
+        # 絞り込み・現在行整理で選択行へ飛ばないよう位置を保つ
+        self._restore_thread_list_scroll(pos)
