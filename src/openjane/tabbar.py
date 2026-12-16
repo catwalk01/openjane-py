@@ -28,6 +28,10 @@ class MultiRowTabBar(QWidget):
         self.on_context_menu = None  # (index, global_pos) -> None
         self.on_double_click = None  # (index) -> None。ダブルクリック更新用
         self.is_locked = None  # (index) -> bool。ロック中は🔒を付ける
+        # (index) -> (文字色, マーク色 or None, 状態ラベル) or None。
+        # タブ色設定（状態別の文字色／●マーク）用
+        self.tab_appearance = None
+        self._appearances: list = []  # ボタン位置ごとの適用済み見た目
         self._button_width = 0
         self._button_height = 0
         self._dirty = True
@@ -49,6 +53,40 @@ class MultiRowTabBar(QWidget):
         self._timer.timeout.connect(self._poll)
         # 表示中だけポーリングする（showEvent/hideEventで開始/停止）
 
+    def _appearance(self, index: int):
+        if self.tab_appearance is None:
+            return None
+        try:
+            return self.tab_appearance(index)
+        except Exception:  # noqa: BLE001 — 色判定でタブ表示を落とさない
+            return None
+
+    def _apply_appearance(self, index: int, button) -> None:
+        """ボタンへ状態色を当てる（変わったときだけ触る）。"""
+        appearance = self._appearance(index)
+        while len(self._appearances) <= index:
+            self._appearances.append(None)
+        if self._appearances[index] == appearance:
+            return
+        self._appearances[index] = appearance
+        if appearance is None:
+            button.setStyleSheet("")
+            from PySide6.QtGui import QIcon
+            button.setIcon(QIcon())
+            return
+        text_color, mark_color, _label = appearance
+        # 文字色だけを当てる（背景・枠はテーマ／色・フォント設定の
+        # まま。ボタンのスタイルシートは親バーの指定より優先される
+        # ので、色・フォントで多段ボタンに背景等を指定している場合は
+        # その分が状態色に置き換わる）
+        button.setStyleSheet(f"color:{text_color}")
+        if mark_color:
+            from .tabcolorops import TabColorOpsMixin
+            button.setIcon(TabColorOpsMixin._mark_icon(mark_color))
+        else:
+            from PySide6.QtGui import QIcon
+            button.setIcon(QIcon())
+
     def _on_current_changed(self) -> None:
         # 切替だけなら署名（全タブテキスト）を作らず、
         # チェック状態の付け替えで済ませる
@@ -63,6 +101,8 @@ class MultiRowTabBar(QWidget):
                 checked = index == current
                 if button.isChecked() != checked:
                     button.setChecked(checked)
+                # アクティブ/非アクティブでタブ色が変わる
+                self._apply_appearance(index, button)
             # 署名の現在位置だけ追随させる（次のポーリングで
             # 無駄な再描画をしないため）
             if self._signature is not None:
@@ -76,7 +116,8 @@ class MultiRowTabBar(QWidget):
             return
         signature = (self.tabs.count(), self.tabs.currentIndex(),
                      tuple((self.tabs.tabText(i),
-                            self.tabs.tabToolTip(i))
+                            self.tabs.tabToolTip(i),
+                            self._appearance(i))
                            for i in range(self.tabs.count())))
         if signature != self._signature:
             self._signature = signature
@@ -225,6 +266,8 @@ class MultiRowTabBar(QWidget):
             checked = index == current
             if button.isChecked() != checked:
                 button.setChecked(checked)
+            self._apply_appearance(index, button)
+        del self._appearances[count:]
         for button in self.buttons:
             self._apply_button_size(button)
         self._relayout()
