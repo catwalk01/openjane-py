@@ -1,6 +1,5 @@
 """書き込み（post.py）のテスト — 実サーバへは投稿しない。"""
 
-import io
 import sys
 import urllib.parse
 from pathlib import Path
@@ -107,7 +106,7 @@ def test_poster_confirm_flow():
                         message="テスト", dat_name="1700000000")
     assert r2.status is PostStatus.SUCCESS
     assert opener.requests[1].full_url == \
-        "https://hayabusa9.5ch.io/test/subbbs.cgi"
+        "https://hayabusa9.5ch.io/test/bbs.cgi"
     body = opener.requests[1].data.decode("ascii")
     params = dict(kv.split("=", 1) for kv in body.split("&"))
     assert params["code"] == "xyz"
