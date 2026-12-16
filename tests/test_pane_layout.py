@@ -150,8 +150,12 @@ def test_pane_adjacent_wiring_static():
     assert "visibilityChanged.connect" in app
     # 2ペイン時の自動寄せが開く経路に漏れていない
     # （お気に入り板/ログ一覧/新着1件/キー/ドロップ/タブ移動/レス移動）
-    assert app.count('show_pane_right_side("list")') >= 3
-    assert app.count('show_pane_right_side("review")') >= 6
+    # 自動寄せは app.py と入力/スレのミックスインに分散している
+    combined = app + (ROOT / "src/openjane/inputops.py").read_text(
+        encoding="utf-8") + (ROOT / "src/openjane/threadops.py").read_text(
+        encoding="utf-8")
+    assert combined.count('show_pane_right_side("list")') >= 3
+    assert combined.count('show_pane_right_side("review")') >= 6
     boardops = (ROOT / "src/openjane/boardops.py").read_text(
         encoding="utf-8")
     # アドレスバー・スレ一覧更新でも一覧側へ寄る
