@@ -118,9 +118,10 @@ class SearchDialog(QDialog):
             extract = area_style(settings.area_styles, "extract")
             apply_style_to_widget(self.query_edit, extract,
                                   "QComboBox")
-            apply_style_to_widget(self.results, extract,
-                                  "QListWidget",
-                                  ("QListWidget::item",))
+            apply_style_to_widget(
+                self.results, extract, "QListWidget",
+                ("QListWidget::item",),
+                theme=getattr(settings, "theme", "light"))
             apply_style_to_widget(self.count_label, extract,
                                   "QLabel")
         self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
@@ -1036,7 +1037,7 @@ class DraftDialog(QDialog):
         self.mail_edit.addItems(history_items(
             getattr(getattr(window, "mail_history", None), "items", []),
             "sage", getattr(settings, "default_mail", ""),
-            getattr(settings, "last_mail", "")))
+            getattr(settings, "last_mail", ""), sage_canonical=True))
         self.mail_edit.setCurrentText("")
         self.sage_check = QCheckBox("sage", self)
         self._mail_before_sage = ""
@@ -1046,9 +1047,15 @@ class DraftDialog(QDialog):
             self._on_mail_text_changed)
         self.message_edit = QPlainTextEdit(self)
         self.message_edit.setPlaceholderText("本文（自動保存）")
-        self.subject_edit.textChanged.connect(self._autosave)
-        self.name_edit.currentTextChanged.connect(self._autosave)
-        self.mail_edit.currentTextChanged.connect(self._autosave)
+        self.subject_edit.textChanged.connect(
+            lambda _t: self._autosave())
+        # 名前・メールを触ったら「指定済み」にする（空にしたら
+        # 名無し・メールなしの下書きとして投稿画面へ渡す。
+        # 本文だけの下書きは固定・前回値へ委ねる）
+        self.name_edit.currentTextChanged.connect(
+            lambda _t: self._autosave(identity="name"))
+        self.mail_edit.currentTextChanged.connect(
+            lambda _t: self._autosave(identity="mail"))
         self.message_edit.textChanged.connect(self._autosave)
         new_button = QPushButton("新規下書き", self)
         new_button.clicked.connect(self._new)
@@ -1084,9 +1091,10 @@ class DraftDialog(QDialog):
             memo = area_style(settings.area_styles, "memo")
             apply_style_to_widget(self.message_edit, memo,
                                   "QPlainTextEdit")
-            apply_style_to_widget(self.list_widget, memo,
-                                  "QListWidget",
-                                  ("QListWidget::item",))
+            apply_style_to_widget(
+                self.list_widget, memo, "QListWidget",
+                ("QListWidget::item",),
+                theme=getattr(settings, "theme", "light"))
         self._current = None
         self._refresh(select=0)
 
@@ -1104,7 +1112,7 @@ class DraftDialog(QDialog):
                 self.mail_edit.setCurrentText(self._mail_before_sage)
         finally:
             self._syncing_sage = False
-        self._autosave()
+        self._autosave(identity="mail")
 
     def _on_mail_text_changed(self, text: str) -> None:
         if self._syncing_sage:
@@ -1143,6 +1151,8 @@ class DraftDialog(QDialog):
             self.sage_check.blockSignals(True)
             self.sage_check.setChecked(False)
             self.sage_check.blockSignals(False)
+            # 前の下書きのメールが sage 解除で戻ってこないように
+            self._mail_before_sage = ""
 
     def _load(self, draft) -> None:
         self._current = draft
@@ -1168,11 +1178,14 @@ class DraftDialog(QDialog):
         if 0 <= row < len(drafts):
             self._load(drafts[row])
 
-    def _autosave(self) -> None:
+    def _autosave(self, identity: str | None = None) -> None:
         if self._current is None:
             # 下書き0件の画面で直接打ち始めても消えないよう新規作成する
+            # （名前・メール・sageだけ先に入れた場合も消さない）
             if not (self.subject_edit.text().strip()
-                    or self.message_edit.toPlainText().strip()):
+                    or self.message_edit.toPlainText().strip()
+                    or self.name_edit.currentText().strip()
+                    or self.mail_edit.currentText().strip()):
                 return
             from .drafts import Draft
             board = self.window.current_board
@@ -1193,9 +1206,16 @@ class DraftDialog(QDialog):
             self.list_widget.setCurrentRow(
                 self._drafts().index(self._current))
             self.list_widget.blockSignals(False)
+        from .write_identity import normalize_mail, normalize_name
         self._current.subject = self.subject_edit.text()
-        self._current.name = self.name_edit.currentText()
-        self._current.mail = self.mail_edit.currentText()
+        self._current.name = normalize_name(
+            self.name_edit.currentText())
+        self._current.mail = normalize_mail(
+            self.mail_edit.currentText())
+        if identity == "name":
+            self._current.name_set = True
+        elif identity == "mail":
+            self._current.mail_set = True
         self._current.message = self.message_edit.toPlainText()
         self.store.update(self._current)
         row = self.list_widget.currentRow()
