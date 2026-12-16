@@ -55,6 +55,28 @@ def pane_visibility(layout: str, right_side: str = "list") -> dict[str, bool]:
     return {"board": True, "list": True, "review": True}
 
 
+def layout_for_visibility(board: bool, listing: bool, review: bool,
+                          current: str = "normal",
+                          right_side: str = "list"):
+    """手動でペインを表示/非表示した結果が配置プリセットに一致すれば
+    (配置, 右側) を返す。一致しなければ None（プリセット外の表示）。
+
+    全部表示は通常配置。ただし縦3列のまま全部表示なら縦3列を保つ
+    （並びは表示可否だけでは分からないため）。
+    """
+    visible = {"board": bool(board), "list": bool(listing),
+               "review": bool(review)}
+    if all(visible.values()):
+        layout = "columns3" if sanitize_pane_layout(current) == \
+            "columns3" else "normal"
+        return layout, sanitize_right_side(right_side)
+    for layout in ("two_pane", "review_only"):
+        for side in ("list", "review"):
+            if pane_visibility(layout, side) == visible:
+                return layout, side
+    return None
+
+
 def toggle_two_three(layout: str) -> str:
     """Jane の「2⇔3ペイン切替」: 2ペインと通常（3ペイン）を往復する。
 
