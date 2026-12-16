@@ -241,22 +241,53 @@ def row_background(style: dict, visible_index: int) -> str:
     return odd if visible_index % 2 == 0 else even
 
 
+def resolved_row_background(style: dict, visible_index: int,
+                            theme: str = "light") -> str:
+    """表示順の行背景色（未指定パリティはテーマ既定で確定）。
+
+    片方だけ指定／両方未指定で空ブラシに任せると、Qt の
+    alternate 背景（物理行番号基準）が表示順パリティと
+    ずれて縞が潰れる。常に確定色を塗ることで防ぐ。
+    """
+    color = row_background(style, visible_index)
+    if color:
+        return color
+    defaults = table_theme_defaults(theme)
+    return defaults["row_odd"] if visible_index % 2 == 0 \
+        else defaults["row_even"]
+
+
 def table_theme_defaults(theme: str = "light") -> dict:
     """スレ一覧のテーマ既定色（グリッド線・選択・絞り込み一致）。"""
     return dict(_THEME_TABLE_DEFAULTS.get(
         theme, _THEME_TABLE_DEFAULTS["light"]))
 
 
+def _relative_luminance(color: str) -> float:
+    def channel(value: int) -> float:
+        srgb = value / 255
+        return srgb / 12.92 if srgb <= 0.04045 \
+            else ((srgb + 0.055) / 1.055) ** 2.4
+    r = channel(int(color[1:3], 16))
+    g = channel(int(color[3:5], 16))
+    b = channel(int(color[5:7], 16))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
 def _readable_foreground(background: str) -> str:
-    """背景色に対して読める文字色（明るい地は暗く、暗い地は白）。"""
+    """背景色に対して読める文字色（コントラスト比が高い方）。
+
+    単純な輝度しきい値だと中間色（#999999 等）で白文字が
+    選ばれて読みにくくなるため、白と暗色の両方と比べる。
+    """
     try:
-        r = int(background[1:3], 16)
-        g = int(background[3:5], 16)
-        b = int(background[5:7], 16)
+        bg = _relative_luminance(background)
+        dark = _relative_luminance("#1c1e21")
     except (TypeError, ValueError, IndexError):
         return "#1c1e21"
-    luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-    return "#1c1e21" if luminance > 0.6 else "#ffffff"
+    contrast_white = 1.05 / (bg + 0.05)
+    contrast_dark = (bg + 0.05) / (dark + 0.05)
+    return "#ffffff" if contrast_white > contrast_dark else "#1c1e21"
 
 
 def _resolve_pair(style: dict, bg_field: str, fg_field: str,
@@ -350,7 +381,9 @@ def apply_thread_table_style(widget, style: dict,
     呼び出し側で _refresh_thread_row_colors を呼ぶこと。
     """
     widget.setShowGrid(True)
-    widget.setAlternatingRowColors(True)
+    # 偶奇は表示順基準でセル背景に確定色を塗るので、物理行
+    # 基準の alternate 色分けは切る（二重管理で縞が潰れる）
+    widget.setAlternatingRowColors(False)
     widget.setStyleSheet(thread_table_qss(style, theme))
     # 選択色はパレット（Highlight）でも当てる。QSS の
     # ::item:selected だけだと、フォーカスが無いときや描画経路に
