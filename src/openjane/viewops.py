@@ -646,8 +646,9 @@ class ViewOpsMixin:
 
         def apply(widget, key, selector, extra=()):
             if widget is not None:
-                apply_style_to_widget(widget, area_style(styles, key),
-                                      selector, extra)
+                apply_style_to_widget(
+                    widget, area_style(styles, key), selector, extra,
+                    theme=self.settings.theme)
 
         # 板ツリー（板一覧/お気に入り）
         for tree in (getattr(self, "board_tree", None),
