@@ -1,10 +1,11 @@
 // マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）
-// gesture-defaults: 2
+// gesture-defaults: 3
 ←=prev_tab
 →=next_tab
 ↑=prev_res
 ↓=next_res
 ↓→=close_tab
+↓←=restore_closed_tab
 ↑↓=check_new
 ↓↑=list_reload
 →↓=next_res
