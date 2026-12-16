@@ -85,9 +85,11 @@ def test_write_dialog_wiring():
     assert "self.sage_check.setChecked(is_sage(initial_mail))" in src
     assert "currentTextChanged.connect" in src
     assert "_mail_before_sage" in src
-    assert "self._on_mail_text_changed(draft.mail)" in src
+    # 下書きは初期値解決に含める（後から上書きして固定チェックと
+    # ずらさない）。下書きの sage も初期メールからチェックへ入る
+    assert "draft_name_set=" in src and "draft_mail_set=" in src
     # 固定保存は書き込み成功時のみ、前回値は常時記憶
-    assert "self._save_fixed_identity()" in src
+    assert "self._save_fixed_identity(snapshot)" in src
     assert "settings.last_name = name" in src
     # 下書き画面も履歴リスト＋sage同期
     dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
@@ -96,3 +98,133 @@ def test_write_dialog_wiring():
     # 設定画面は固定ハンドル表記
     settings = (SRC / "settings_dialog.py").read_text(encoding="utf-8")
     assert "固定ハンドル（全体）名前" in settings
+
+
+def test_resolve_empty_identity_set_beats_lower_stages():
+    # 空のまま指定（名無し・メールなし）は下位へ落ちない
+    assert resolve_identity(
+        draft_name="", draft_mail="", draft_name_set=True,
+        draft_mail_set=True, board_name="板", board_mail="sage",
+        board_set=True) == ("", "")
+    assert resolve_identity(
+        board_name="", board_mail="", board_set=True,
+        global_name="全体", global_mail="sage", global_set=True,
+        last_name="前回") == ("", "")
+    assert resolve_identity(
+        global_name="", global_mail="", global_set=True,
+        last_name="前回", last_mail="sage", last_set=True,
+        name_history=["履歴"]) == ("", "")
+    # 前回が空（名無しで書いた）でも履歴の名前が復活しない
+    assert resolve_identity(
+        last_name="", last_mail="sage", last_set=True,
+        name_history=["履歴名"], mail_history=["a@b"]) == ("", "sage")
+    # 旧形式（板別で名前だけ固定）は空のメールを全体から補う
+    assert resolve_identity(
+        board_name="板", global_mail="sage") == ("板", "sage")
+
+
+def test_identity_normalization():
+    from openjane.write_identity import normalize_mail, normalize_name
+    assert normalize_name("  コテ  ") == "コテ"
+    assert normalize_name(None) == "" and normalize_name(123) == ""
+    assert normalize_mail(" Sage ") == "sage"
+    assert normalize_mail("SAGE") == "sage"
+    assert resolve_identity(
+        board_name=" コテ ", board_mail=" Sage ") == ("コテ", "sage")
+    # メール履歴は sage の表記ゆれを寄せて重複させない。
+    # 名前履歴の「Sage」は名前としてそのまま残す
+    assert history_items(["Sage", " sage ", "a@b"], "sage",
+                         sage_canonical=True) == ["sage", "a@b"]
+    assert history_items(["Sage"], "sage") == ["sage", "Sage"]
+
+
+def test_board_empty_fixed_roundtrip_keeps_skin(tmp_path):
+    path = tmp_path / "brdcustomize.ini"
+    customs = BoardCustomize()
+    customs.set_skin("https://example.5ch.io/news4vip/", "dark")
+    # 空のまま板別固定（名無し・メールなし）
+    customs.set_identity("https://example.5ch.io/news4vip/", "", "",
+                         identity_set=True)
+    customs.save(path)
+    custom = BoardCustomize.load(path).for_board(
+        "https://example.5ch.io/news4vip/")
+    assert (custom.name, custom.mail, custom.skin,
+            custom.identity_set) == ("", "", "dark", True)
+    # 解除してもスキンは残る。sage の表記も揃う
+    customs.set_identity("https://example.5ch.io/news4vip/",
+                         " コテ ", " Sage ", identity_set=True)
+    customs.save(path)
+    custom = BoardCustomize.load(path).for_board(
+        "https://example.5ch.io/news4vip/")
+    assert (custom.name, custom.mail) == ("コテ", "sage")
+
+
+def test_config_broken_identity_and_empty_flags(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        '{"default_name": 123, "default_mail": null,'
+        ' "last_name": " 前回 ", "last_mail": " Sage ",'
+        ' "theme": "evil"}', encoding="utf-8")
+    loaded = Settings.load(path)
+    assert (loaded.default_name, loaded.default_mail) == ("", "")
+    assert (loaded.last_name, loaded.last_mail) == ("前回", "sage")
+    # 旧設定で前回値があれば指定済みとみなす
+    assert loaded.last_identity_set is True
+    assert loaded.theme == "light"
+    # 空の全体固定・空の前回値も保存・復元できる
+    settings = Settings(global_fixed_set=True,
+                        last_identity_set=True)
+    settings.save(path)
+    loaded = Settings.load(path)
+    assert loaded.global_fixed_set is True
+    assert loaded.last_identity_set is True
+    assert resolve_identity(
+        global_name=loaded.default_name,
+        global_mail=loaded.default_mail,
+        global_set=loaded.global_fixed_set,
+        last_name="前回", name_history=["履歴"]) == ("", "")
+
+
+def test_draft_empty_identity_and_broken_values(tmp_path):
+    from openjane.drafts import Draft, DraftStore
+    path = tmp_path / "drafts.json"
+    store = DraftStore(path)
+    store.add(Draft(kind="reply", name="", mail="",
+                    name_set=True, mail_set=True, message="本文",
+                    board_url="https://example.5ch.io/news4vip/"))
+    loaded = DraftStore(path).drafts[0]
+    assert (loaded.name, loaded.mail, loaded.name_set,
+            loaded.mail_set) == ("", "", True, True)
+    # 旧形式で値があれば指定済み、壊れた型は空へ寄せる
+    path.write_text(
+        '[{"kind": "reply", "name": "コテ", "mail": 123,'
+        ' "message": null, "updated": "x"}]', encoding="utf-8")
+    loaded = DraftStore(path).drafts[0]
+    assert loaded.name == "コテ" and loaded.name_set is True
+    assert loaded.mail == "" and loaded.message == ""
+
+
+def test_write_dialog_snapshot_and_draft_fixed_wiring():
+    src = (SRC / "write_dialog.py").read_text(encoding="utf-8")
+    # 下書き込みで初期値を決め、固定チェックは表示値と一致する
+    # ときだけ済みにする（下書き投稿で固定を上書きしない）
+    assert "board_set=board_set" in src
+    assert "global_set=global_set" in src
+    assert "last_set=" in src
+    # 送信中に編集しても固定・前回値・履歴は実際に書いた値で保存。
+    # カウントダウンで送信中ボタンが戻って二重投稿にならない
+    assert "_posted_snapshot" in src
+    assert "self._save_fixed_identity(snapshot)" in src
+    assert 'getattr(self, "_posting", False)' in src
+    assert "subject=subject" in src
+    assert "subject=self.subject_edit.text()" not in src
+    # 下書き画面: 名前・メール編集で指定済み、0件画面で
+    # 前の下書きのメールが sage 解除で戻らない
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    assert 'self._autosave(identity="name")' in dialogs
+    assert 'self._autosave(identity="mail")' in dialogs
+    assert "self._mail_before_sage = \"\"" in dialogs
+    # 閉じたときの下書き保存は空の名前・メールも指定済みにする
+    writeops = (SRC / "writeops.py").read_text(encoding="utf-8")
+    assert writeops.count("name_set") >= 2
+    assert "normalize_mail(mail)" in writeops
