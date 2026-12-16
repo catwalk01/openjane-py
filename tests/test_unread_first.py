@@ -149,7 +149,7 @@ def test_sync_row_repartitions_without_scrolling():
     assert "scroll=False" in body
     restore = boardops[boardops.index("def _restore_thread_selections"):]
     restore = restore[:restore.index("def _restore_thread_selection(")]
-    assert "scroll: bool = True" in restore
+    assert "scroll: bool = False" in restore
     assert "if item is not None and scroll:" in restore
 
 
@@ -165,3 +165,61 @@ def test_toggle_saves_and_restores_selection_and_colors():
     assert "self._filter_thread_list(search.currentText())" in body
     assert "self._refresh_thread_row_colors()" in body
     assert "self._restore_thread_selections(" in body
+
+
+def test_no_scroll_jump_to_selection():
+    # 再読み込み・ソート・新着上位適用・絞り込みで、水色の
+    # 選択行へ表示が飛ばず、見ていた位置が保たれる
+    boardops = _src("boardops.py")
+    assert "def _thread_list_scroll" in boardops
+    assert "def _restore_thread_list_scroll" in boardops
+    restore = boardops[boardops.index("def _restore_thread_selections"):]
+    restore = restore[:restore.index("def _restore_thread_selection(")]
+    # 既定は選択行へスクロールしない。現在行へ寄せた分も戻す
+    assert "scroll: bool = False" in restore
+    assert "self._restore_thread_list_scroll(pos)" in restore
+    # 全経路が scroll=False で選択を戻し、位置も復元する
+    assert boardops.count("scroll=False") >= 5
+    after = boardops[boardops.index("def _after_thread_sort"):]
+    after = after[:after.index("def _apply_unread_first")]
+    assert "self._restore_thread_list_scroll(pos)" in after
+    # ソート前に位置を覚える（見出しクリック・Sキー共通）
+    remember = boardops[boardops.index(
+        "def _remember_thread_selection"):]
+    remember = remember[:remember.index("def _find_thread_row")]
+    assert "self._thread_list_scroll()" in remember
+    fill = boardops[boardops.index("def _fill_thread_table"):]
+    fill = fill[:fill.index("def _note_server_date")]
+    assert "preserve_scroll: bool = True" in fill
+    assert "self._restore_thread_list_scroll(pos)" in fill
+    # 板切替では先頭、同じ板の再読み込みでは位置保持
+    show = boardops[boardops.index("def _show_subject"):]
+    show = show[:show.index("def _thread_list_scroll")]
+    assert "preserve_scroll=same_board" in show
+    app = _src("app.py")
+    assert app.count("preserve_scroll=False") >= 2  # お気に入り/ログ
+    filt = boardops[boardops.index("def _filter_thread_list"):]
+    assert "self._restore_thread_list_scroll(pos)" in filt
+
+
+def test_fetched_unread_emphasis():
+    # ChMate式: 取得済み新着ありはタイトル太字＋新着列アクセント色。
+    # 行背景・絞り込みハイライトは従来通り優先される
+    boardops = _src("boardops.py")
+    body = boardops[boardops.index(
+        "def _refresh_thread_row_colors"):]
+    body = body[:body.index("def _filter_thread_list")]
+    assert "Qt.ItemDataRole.UserRole + 3" in body
+    assert "font.setBold(fetched_unread)" in body
+    assert "unread_fg if fetched_unread and col == 4" in body
+    # ダーク/ライトで読める色に切り替える
+    assert "#ff8a80" in body and "#c62828" in body
+    # 絞り込みハイライトが新着色より優先（if 側にある）
+    assert body.index('QColor("#ffe58a")') < \
+        body.index("unread_fg if fetched_unread")
+    # 文字サイズ変更でも太字が表フォントに追随する
+    viewops = _src("viewops.py")
+    apply_fonts = viewops[viewops.index("def apply_font_sizes"):]
+    apply_fonts = apply_fonts[:apply_fonts.index(
+        "def change_thread_font")]
+    assert "_refresh_thread_row_colors" in apply_fonts
