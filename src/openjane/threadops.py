@@ -271,7 +271,8 @@ class ThreadOpsMixin:
         return Thread(board_url=self.current_board.url,
                       dat_name="", title=item.text())
 
-    def load_thread(self, thread: Thread) -> None:
+    def load_thread(self, thread: Thread,
+                    follow_latest: bool = False) -> None:
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
         try:
             self.open_tab(thread)
@@ -302,7 +303,11 @@ class ThreadOpsMixin:
                            range_from=len(old) if old else None)
             return old, result
 
-        run_async(self, job, lambda r: self.on_dat(thread, r),
+        prev_count = len(thread.res_list)
+        run_async(self, job,
+                  lambda r: self.on_dat(
+                      thread, r, follow_latest=follow_latest,
+                      prev_count=prev_count),
                   on_error=lambda m: self._thread_refresh_failed(
                       thread, m))
         self._step_log("dat fetch started")
@@ -373,15 +378,19 @@ class ThreadOpsMixin:
 
     def reload_thread(self) -> None:
         if self.current_thread is not None:
-            self.load_thread(self.current_thread)
+            self.load_thread(
+                self.current_thread,
+                follow_latest=self.settings.follow_latest_on_update)
         else:
             self.statusBar().showMessage(
                 "開いているスレッドはありません")
 
     def check_new_only(self, thread: Thread | None = None,
                        notify_busy: bool = True) -> None:
-        """更新だけチェック: 差分取得し、新着がなければ再描画しない。
-        新着があってもスクロール位置は保持する。
+        """更新だけチェック: 差分取得し、新着がなければ再描画しない
+        （位置も動かさない）。新着があれば設定
+        follow_latest_on_update（既定オン）に従い最新レスへ
+        移動して保持する。オフなら見ていた位置を保持する。
 
         thread 指定時はそのスレ（タブのダブルクリック更新）、
         無指定時は表示中のスレ。対象なし・更新中は理由を出す
@@ -423,7 +432,10 @@ class ThreadOpsMixin:
                 return
             # 304でもローカルが無い場合は on_dat が取り直すので、
             # 終了判定（ガード解除）は on_dat 側に任せる
-            self.on_dat(thread, payload)
+            self.on_dat(
+                thread, payload,
+                follow_latest=self.settings.follow_latest_on_update,
+                prev_count=prev_count)
             new_count = len(thread.res_list) - prev_count
             if new_count > 0:
                 self.statusBar().showMessage(f"新着 {new_count} 件")
@@ -432,7 +444,9 @@ class ThreadOpsMixin:
                   on_error=lambda m: self._thread_refresh_failed(
                       thread, m))
 
-    def on_dat(self, thread: Thread, payload) -> None:
+    def on_dat(self, thread: Thread, payload,
+               follow_latest: bool = False,
+               prev_count: int | None = None) -> None:
         old, result = payload
         self._note_server_date(result.date)
         fail_note = ""
@@ -440,7 +454,10 @@ class ThreadOpsMixin:
             # ローカルに何も無いのに304（ログ削除後など）→ 条件なしで取り直す
             thread.last_modified = None
             run_async(self, lambda: fetch(thread.dat_url),
-                      lambda r: self.on_dat(thread, (b"", r)),
+                      lambda r: self.on_dat(
+                          thread, (b"", r),
+                          follow_latest=follow_latest,
+                          prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(thread, m))
             return
         if result.status == 304:
@@ -451,7 +468,10 @@ class ThreadOpsMixin:
                 thread.log_broken = True  # タブ色「ログ破損」
                 thread.last_modified = None
                 run_async(self, lambda: fetch(thread.dat_url),
-                          lambda r: self.on_dat(thread, (b"", r)),
+                          lambda r: self.on_dat(
+                          thread, (b"", r),
+                          follow_latest=follow_latest,
+                          prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(thread, m))
                 return
             if result.last_modified:
@@ -461,14 +481,19 @@ class ThreadOpsMixin:
             thread.log_broken = True  # タブ色「ログ破損」
             thread.last_modified = None
             run_async(self, lambda: fetch(thread.dat_url),
-                      lambda r: self.on_dat(thread, (b"", r)),
+                      lambda r: self.on_dat(
+                          thread, (b"", r),
+                          follow_latest=follow_latest,
+                          prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(thread, m))
             return
         elif result.status in (302, 403, 404, 410) and not old:
             # DAT落ち → 過去ログ倉庫（kako）を探す（仕様メモ）
             self.statusBar().showMessage("DAT落ちのため過去ログを探しています…")
             run_async(self, lambda: self._fetch_kako(thread),
-                      lambda r: self.on_kako(thread, r),
+                      lambda r: self.on_kako(
+                          thread, r, follow_latest=follow_latest,
+                          prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(
                           thread, m))
             return
@@ -520,7 +545,13 @@ class ThreadOpsMixin:
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
         new_from = prev_read + 1 if 0 < prev_read < thread.res_count else None
-        self.render_thread_tab(thread, new_from=new_from)
+        # 新着があったときだけ最新レスへ。無ければ位置は動かさない
+        # （304はここへ来ず、取得失敗で旧ログ再描画でも件数は増えない）
+        has_new = prev_count is not None and \
+            len(thread.res_list) > prev_count
+        self.render_thread_tab(
+            thread, new_from=new_from,
+            scroll_to_latest=bool(follow_latest and has_new))
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
@@ -552,7 +583,9 @@ class ThreadOpsMixin:
                 return body
         return None
 
-    def on_kako(self, thread: Thread, raw: bytes | None) -> None:
+    def on_kako(self, thread: Thread, raw: bytes | None,
+                follow_latest: bool = False,
+                prev_count: int | None = None) -> None:
         self._finish_thread_refresh(thread)
         thread.res_list = parse_dat(raw) if raw else []
         thread.dat_dropped = True  # 過去ログは書き込み不可
@@ -576,7 +609,11 @@ class ThreadOpsMixin:
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
-        self.render_thread_tab(thread)
+        self.render_thread_tab(
+            thread,
+            scroll_to_latest=bool(
+                follow_latest and prev_count is not None
+                and thread.res_count > prev_count))
         # 過去ログで読んだ分も既読に数える（通常取得と同じ扱い。
         # でないと次回一覧で未取得／新着ありの判定が古いままになる）
         self.read_state.mark_read(thread.board_url, thread.dat_name,
@@ -779,7 +816,8 @@ class ThreadOpsMixin:
             self.render_thread_tab(self.current_thread)
 
     def render_thread_tab(self, thread: Thread,
-                          new_from: int | None = None) -> None:
+                          new_from: int | None = None,
+                          scroll_to_latest: bool = False) -> None:
         self._step_log(f"render start res={len(thread.res_list)}")
         # open_tab がこのタブを前面化するので、描画前から表示中
         # だったかを先に取る（全タブ再描画で別タブの抽出注記が
@@ -795,11 +833,16 @@ class ThreadOpsMixin:
             view.set_skin_colors(
                 thread_view_background(self.settings.area_styles)
                 or _bg, _fg)
+            # 理由表示を挟んでも見ていた位置を失わない
+            # （取得し直してレスが戻ったときに引き継ぐ）
+            scroll_anchor = view.capture_scroll_anchor()
             view.setHtml(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"
                 f"<p>{_html.escape(thread.title)}</p>"
                 "</div></body></html>")
+            view.restore_scroll_anchor(
+                scroll_anchor, defer_if_no_anchor=True)
             return
         visible = self.ng_filter.apply(thread.res_list)
         # 被アンカー数は人気レス抽出と色分けで同じ数え方を共有する
@@ -955,7 +998,15 @@ class ThreadOpsMixin:
         # 新着が無い再描画でも位置は動かない
         scroll_anchor = view.capture_scroll_anchor()
         view.setHtml(html)
-        view.restore_scroll_anchor(scroll_anchor)
+        if scroll_to_latest:
+            # 最新レスへ移動して固定する（画像読み込み完了や
+            # レイアウト確定で文書が伸びても末尾に張り付く）
+            view.scroll_to_latest(defer_if_no_anchor=not visible)
+        else:
+            # 抽出0件・人気レス0件など表示レスが無いときは位置を
+            # 当てず保留し、全表示に戻したときに引き継ぐ
+            view.restore_scroll_anchor(
+                scroll_anchor, defer_if_no_anchor=not visible)
         # 再描画で検索ハイライトが消えないよう当て直す
         find_edit = getattr(self, "find_edit", None)
         find_bar = getattr(self, "find_bar", None)
