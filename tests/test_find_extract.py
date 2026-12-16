@@ -129,7 +129,7 @@ def test_gui_wiring():
     threadops = _src("threadops.py")
     # 両バーに共有オプション、抽出ボタン
     assert app.count("build_find_option_widgets") == 2
-    assert '"抽出"' in app and '"抽出＋ツリー"' in app
+    assert '"抽出"' in app and '"抽出＋返信ツリー"' in app
     assert "FindOpsMixin" in app
     # インクリメンタル設定を両方で尊重
     assert "_on_list_search_text_changed" in app
