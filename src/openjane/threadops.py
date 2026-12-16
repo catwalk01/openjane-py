@@ -36,6 +36,17 @@ class ThreadOpsMixin:
                     # ときに描き直せるようにする
                     view._font_rerender_pending = True
                     raise
+            elif view is not None and not getattr(
+                    self, "_suppress_find_refresh", False):
+                # 重複タブの片方で実行した検索や、オプション変更
+                # 時に非表示だったタブのハイライトを、表示された
+                # 時点で実行済み検索に合わせる（前の語・旧
+                # オプションのまま光らせない／消えたままにしない）。
+                # 再描画中のタブ切替では描画後の当て直しに任せる
+                refresh = getattr(
+                    self, "_refresh_find_highlight", None)
+                if refresh is not None:
+                    refresh(view, thread)
 
     # --- スレッドタブ ---
     @property
@@ -132,6 +143,13 @@ class ThreadOpsMixin:
                     self.log_dir / "RecentlyClosed.dat")
                 self._refresh_history_menu()
                 del self.tabs[key]
+                # そのスレに紐付いた実行済み検索はタブと一緒に
+                # 捨てる（開き直したときに復活させない。重複
+                # タブが残っていれば findops 側で保持する）
+                on_closed = getattr(
+                    self, "_on_thread_tab_closed", None)
+                if on_closed is not None:
+                    on_closed(thread)
         group.removeTab(index)
         self.refresh_tab_colors()
         return True
@@ -743,9 +761,12 @@ class ThreadOpsMixin:
         popular = self.settings.popular_threshold \
             if getattr(self, "popular_only", False) else None
         if extract_mode in ("extract", "extract_tree"):
-            edit = getattr(self, "find_edit", None)
-            query = edit.currentText().strip() \
-                if edit is not None else ""
+            # 抽出の材料は実行済みの語だけ。バーの未実行の語を
+            # 文脈に入れると、再描画のたびに折りたたみ文脈が
+            # 変わって畳んだ枝が勝手に開く／一致レスが隠れる
+            extract_query = getattr(self, "_extract_query", None)
+            query = extract_query() \
+                if callable(extract_query) else ""
             # 検索方法を変えると同じ検索語でも一致集合が変わる。
             # 文脈に入れないと、前の一致集合で畳んだ枝が新しい
             # 一致レスを隠したままになる
@@ -897,7 +918,13 @@ class ThreadOpsMixin:
         # ステータスバーに残らないように）
         was_current = getattr(self, "active_group", None) is not None \
             and thread is self.current_thread
-        view = self.open_tab(thread)
+        # open_tab の前面化でタブ切替が走っても、旧文書へ
+        # ハイライトを当て直さない（描画後に当て直す）
+        self._suppress_find_refresh = True
+        try:
+            view = self.open_tab(thread)
+        finally:
+            self._suppress_find_refresh = False
         view._font_rerender_pending = False
         if not thread.res_list and thread.notice:
             view.skin = self.skin
@@ -966,7 +993,13 @@ class ThreadOpsMixin:
                 "（レス番号を右クリックでもう一度押すと全表示）")
         elif extract_mode in ("extract", "extract_tree"):
             from .findquery import extract_numbers
-            matcher = self._find_matcher()
+            # 検索バーの現在値ではなく実行済みの語で抽出する。
+            # インクリメンタルOFFで語を書き換えただけの状態で
+            # 新着・設定反映の再描画が走っても、未実行の語で
+            # 勝手に抽出し直さない（Enter/抽出ボタンで実行）
+            extract_query = getattr(self, "_extract_query", None)
+            matcher = self._find_matcher(
+                extract_query() if callable(extract_query) else "")
             if matcher.error:
                 extract_note = matcher.error
             elif not matcher.usable:
