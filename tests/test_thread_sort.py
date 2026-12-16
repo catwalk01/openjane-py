@@ -76,7 +76,7 @@ def test_since_column_widens_with_list_font():
 
 
 def test_s_key_toggles_title_sort_order():
-    app = _src("app.py")
+    app = _src("inputops.py")
     body = app[app.index('if text == "S":'):]
     body = body[:body.index("return False")]
     assert "sortIndicatorSection() == 1" in body
@@ -92,7 +92,7 @@ def test_startup_sort_is_number_ascending():
 
 
 def test_s_key_works_without_selection():
-    app = _src("app.py")
+    app = _src("inputops.py")
     body = app[app.index("def _thread_table_key"):]
     body = body[:body.index("def on_gesture")]
     # Sは一覧全体の操作。未選択で return False する前に処理する
