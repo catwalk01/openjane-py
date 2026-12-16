@@ -144,6 +144,8 @@ def test_no_connect_to_nonexistent_qt_signals():
         "returnPressed", "sectionPressed", "sortIndicatorChanged",
         "started", "tabBarDoubleClicked", "tabCloseRequested",
         "tabMoved",
+        # QTableWidget.itemSelectionChanged（スタブで確認）
+        "itemSelectionChanged",
         "textChanged", "valueChanged", "visibilityChanged",
         "timeout", "toggled", "triggered",
         # QAbstractSlider.actionTriggered(int)（スタブで確認）
