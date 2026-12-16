@@ -228,3 +228,95 @@ def test_write_dialog_snapshot_and_draft_fixed_wiring():
     writeops = (SRC / "writeops.py").read_text(encoding="utf-8")
     assert writeops.count("name_set") >= 2
     assert "normalize_mail(mail)" in writeops
+
+
+def test_global_fixed_survives_settings_ok_and_sage_typing():
+    from openjane.write_identity import (
+        global_fixed_set_after_settings, is_sage_typing_prefix)
+    # 片側だけ空／両方空の全体固定は、設定画面で未変更のまま
+    # OKしても解除されない（名前・sageが復活しない）
+    assert global_fixed_set_after_settings(
+        "コテ", "", True, "コテ", "") is True
+    assert global_fixed_set_after_settings(
+        "", "sage", True, "", " Sage ") is True
+    assert global_fixed_set_after_settings(
+        "", "", True, "", "") is True
+    # 変更して両方空にしたら解除、片側だけでもその組で固定
+    assert global_fixed_set_after_settings(
+        "コテ", "", True, "", "") is False
+    assert global_fixed_set_after_settings(
+        "", "", False, "コテ", "") is True
+    # sage 手入力の途中経過だけを途中として扱う
+    assert is_sage_typing_prefix("s")
+    assert is_sage_typing_prefix(" Sag ")
+    assert not is_sage_typing_prefix("sage")
+    assert not is_sage_typing_prefix("")
+    assert not is_sage_typing_prefix("a@b")
+    # 両画面とも途中経過で sage 前のメールを上書きしない
+    for name in ("write_dialog.py", "dialogs.py"):
+        src = (SRC / name).read_text(encoding="utf-8")
+        assert "_is_sage_typing_prefix(text)" in src, name
+
+
+def test_draft_be_fixed_intent_and_broken_config(tmp_path):
+    from openjane.drafts import Draft, DraftStore
+    path = tmp_path / "drafts.json"
+    store = DraftStore(path)
+    store.add(Draft(kind="reply", message="本文", be_on=False,
+                    board_fixed=False, global_fixed=True))
+    loaded = DraftStore(path).drafts[0]
+    assert (loaded.be_on, loaded.board_fixed,
+            loaded.global_fixed) == (False, False, True)
+    # 未指定は None のまま（開くときの既定に委ねる）
+    store.add(Draft(kind="reply", message="x"))
+    assert DraftStore(path).drafts[0].be_on is None
+    # 書き戻しは本文の有無にかかわらず行い、意図も保存する
+    writeops = (SRC / "writeops.py").read_text(encoding="utf-8")
+    assert "draft.be_on = dialog.be_check.isChecked()" in writeops
+    assert "draft_store.remove(draft)" in writeops
+    dialog = (SRC / "write_dialog.py").read_text(encoding="utf-8")
+    assert 'getattr(draft, "be_on", None)' in dialog
+    assert "self.be_check.setEnabled(False)" in dialog
+    # 非dict JSON・真偽値の表記ゆれで落ちない／空固定が落ちない
+    config = tmp_path / "config.json"
+    config.write_text("[]", encoding="utf-8")
+    assert Settings.load(config).theme == "light"
+    config.write_text(
+        '{"global_fixed_set": 1, "last_identity_set": "true"}',
+        encoding="utf-8")
+    loaded_settings = Settings.load(config)
+    assert loaded_settings.global_fixed_set is True
+    assert loaded_settings.last_identity_set is True
+
+
+def test_boardcfg_broken_file_backup_and_default(tmp_path):
+    path = tmp_path / "brdcustomize.ini"
+    # [DEFAULT] が全板へ継承されない
+    path.write_text(
+        "[DEFAULT]\nname=継承\nmail=sage\nidentity_set=1\n"
+        "[news4vip]\nskin=dark\n", encoding="utf-8")
+    custom = BoardCustomize.load(path).for_board(
+        "https://example.5ch.io/news4vip/")
+    assert (custom.name, custom.mail, custom.skin) == \
+        ("", "", "dark")
+    # 壊れたファイルは空で読めても、保存前にバックアップが残る
+    broken = "[news4vip\nname=x\n"
+    path.write_text(broken, encoding="utf-8")
+    customs = BoardCustomize.load(path)
+    assert customs.load_failed is True
+    customs.set_identity(
+        "https://example.5ch.io/news4vip/", "コテ", "sage")
+    customs.save(path)
+    backup = tmp_path / "brdcustomize.ini.bak"
+    assert backup.read_text(encoding="utf-8") == broken
+    assert BoardCustomize.load(path).for_board(
+        "https://example.5ch.io/news4vip/").name == "コテ"
+
+
+def test_post_success_save_failure_still_closes():
+    src = (SRC / "write_dialog.py").read_text(encoding="utf-8")
+    body = src[src.index("def on_posted"):]
+    # 保存例外でも警告して accept（再投稿可能状態に戻さない）
+    assert "書き込みは成功しましたが" in body
+    assert body.index("QMessageBox.warning") < \
+        body.index("self.accept()")
