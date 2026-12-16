@@ -1016,14 +1016,39 @@ class DraftDialog(QDialog):
         self.subject_edit = QLineEdit(self)
         self.subject_edit.setPlaceholderText("スレッドタイトル")
         self.subject_edit.setVisible(kind == "thread")
-        self.name_edit = QLineEdit(self)
-        self.name_edit.setPlaceholderText("名前")
-        self.mail_edit = QLineEdit(self)
-        self.mail_edit.setPlaceholderText("メール")
+        # 名前・メールは履歴リストから選べる（書き込み画面と同じ）
+        from .write_identity import history_items, is_sage
+        self._is_sage = is_sage
+        settings = getattr(window, "settings", None)
+        self.name_edit = QComboBox(self)
+        self.name_edit.setEditable(True)
+        self.name_edit.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.name_edit.lineEdit().setPlaceholderText("名前")
+        self.name_edit.addItems(history_items(
+            getattr(getattr(window, "name_history", None), "items", []),
+            getattr(settings, "default_name", ""),
+            getattr(settings, "last_name", "")))
+        self.name_edit.setCurrentText("")
+        self.mail_edit = QComboBox(self)
+        self.mail_edit.setEditable(True)
+        self.mail_edit.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.mail_edit.lineEdit().setPlaceholderText("メール")
+        self.mail_edit.addItems(history_items(
+            getattr(getattr(window, "mail_history", None), "items", []),
+            "sage", getattr(settings, "default_mail", ""),
+            getattr(settings, "last_mail", "")))
+        self.mail_edit.setCurrentText("")
+        self.sage_check = QCheckBox("sage", self)
+        self._mail_before_sage = ""
+        self._syncing_sage = False
+        self.sage_check.toggled.connect(self._on_sage_toggled)
+        self.mail_edit.currentTextChanged.connect(
+            self._on_mail_text_changed)
         self.message_edit = QPlainTextEdit(self)
         self.message_edit.setPlaceholderText("本文（自動保存）")
-        for edit in (self.subject_edit, self.name_edit, self.mail_edit):
-            edit.textChanged.connect(self._autosave)
+        self.subject_edit.textChanged.connect(self._autosave)
+        self.name_edit.currentTextChanged.connect(self._autosave)
+        self.mail_edit.currentTextChanged.connect(self._autosave)
         self.message_edit.textChanged.connect(self._autosave)
         new_button = QPushButton("新規下書き", self)
         new_button.clicked.connect(self._new)
@@ -1042,7 +1067,10 @@ class DraftDialog(QDialog):
         right = QVBoxLayout()
         right.addWidget(self.subject_edit)
         right.addWidget(self.name_edit)
-        right.addWidget(self.mail_edit)
+        mail_row = QHBoxLayout()
+        mail_row.addWidget(self.mail_edit, 1)
+        mail_row.addWidget(self.sage_check)
+        right.addLayout(mail_row)
         right.addWidget(self.message_edit, 1)
         right.addWidget(post_button)
         right.addWidget(close_button)
@@ -1062,6 +1090,33 @@ class DraftDialog(QDialog):
         self._current = None
         self._refresh(select=0)
 
+    def _on_sage_toggled(self, on: bool) -> None:
+        if self._syncing_sage:
+            return
+        self._syncing_sage = True
+        try:
+            if on:
+                if not self._is_sage(self.mail_edit.currentText()):
+                    self._mail_before_sage = \
+                        self.mail_edit.currentText()
+                self.mail_edit.setCurrentText("sage")
+            else:
+                self.mail_edit.setCurrentText(self._mail_before_sage)
+        finally:
+            self._syncing_sage = False
+        self._autosave()
+
+    def _on_mail_text_changed(self, text: str) -> None:
+        if self._syncing_sage:
+            return
+        if not self._is_sage(text):
+            self._mail_before_sage = text
+        self._syncing_sage = True
+        try:
+            self.sage_check.setChecked(self._is_sage(text))
+        finally:
+            self._syncing_sage = False
+
     def _drafts(self):
         return self.store.of_kind(self.kind)
 
@@ -1077,20 +1132,33 @@ class DraftDialog(QDialog):
             self._load(self._drafts()[row])
         else:
             self._current = None
-            for edit in (self.subject_edit, self.name_edit,
-                         self.mail_edit, self.message_edit):
+            for edit in (self.subject_edit, self.message_edit):
                 edit.blockSignals(True)
                 edit.clear()
                 edit.blockSignals(False)
+            for edit in (self.name_edit, self.mail_edit):
+                edit.blockSignals(True)
+                edit.setCurrentText("")
+                edit.blockSignals(False)
+            self.sage_check.blockSignals(True)
+            self.sage_check.setChecked(False)
+            self.sage_check.blockSignals(False)
 
     def _load(self, draft) -> None:
         self._current = draft
-        for edit, value in ((self.subject_edit, draft.subject),
-                            (self.name_edit, draft.name),
+        self.subject_edit.blockSignals(True)
+        self.subject_edit.setText(draft.subject)
+        self.subject_edit.blockSignals(False)
+        for edit, value in ((self.name_edit, draft.name),
                             (self.mail_edit, draft.mail)):
             edit.blockSignals(True)
-            edit.setText(value)
+            edit.setCurrentText(value)
             edit.blockSignals(False)
+        self._mail_before_sage = "" if self._is_sage(draft.mail) \
+            else draft.mail
+        self.sage_check.blockSignals(True)
+        self.sage_check.setChecked(self._is_sage(draft.mail))
+        self.sage_check.blockSignals(False)
         self.message_edit.blockSignals(True)
         self.message_edit.setPlainText(draft.message)
         self.message_edit.blockSignals(False)
@@ -1126,8 +1194,8 @@ class DraftDialog(QDialog):
                 self._drafts().index(self._current))
             self.list_widget.blockSignals(False)
         self._current.subject = self.subject_edit.text()
-        self._current.name = self.name_edit.text()
-        self._current.mail = self.mail_edit.text()
+        self._current.name = self.name_edit.currentText()
+        self._current.mail = self.mail_edit.currentText()
         self._current.message = self.message_edit.toPlainText()
         self.store.update(self._current)
         row = self.list_widget.currentRow()
