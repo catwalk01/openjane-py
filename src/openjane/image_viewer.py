@@ -537,6 +537,10 @@ class ImageViewerDialog(QDialog):
             self._was_maximized = self.isMaximized()
             if not self._was_maximized:
                 self._normal_geometry = self.geometry()
+            else:
+                # 古い通常ジオメトリを残すと、全画面のまま
+                # 閉じたときに新しい保存値を上書きしてしまう
+                self._normal_geometry = None
             self.showFullScreen()
         else:
             self.showNormal()
@@ -553,7 +557,12 @@ class ImageViewerDialog(QDialog):
             flags &= ~Qt.WindowType.WindowStaysOnTopHint
         was_visible = self.isVisible()
         state = self.windowState()
-        geometry = self.geometry()
+        # 最大化・全画面中は geometry() がその矩形なので、
+        # 復元時の通常サイズへ焼き込まないよう normalGeometry
+        geometry = self.normalGeometry() if state & (
+            Qt.WindowState.WindowMaximized
+            | Qt.WindowState.WindowFullScreen
+            | Qt.WindowState.WindowMinimized) else self.geometry()
         self.setWindowFlags(flags)  # 窓が一旦隠れ、全画面・最大化が外れる
         if was_visible:
             self.setGeometry(geometry)
@@ -574,10 +583,19 @@ class ImageViewerDialog(QDialog):
         super().keyPressEvent(event)
 
     def _save_geometry(self) -> None:
-        if self._on_geometry_changed is None or self.isFullScreen() \
-                or self.isMaximized():
+        if self._on_geometry_changed is None:
             return
-        geo = self.geometry()
+        # 最大化・全画面・最小化中はその矩形でなく通常時の
+        # 位置・サイズを保存する（移動直後に最大化して閉じても
+        # 最後の通常位置を失わない／最小化矩形を保存しない）
+        if self.isFullScreen() or self.isMaximized() \
+                or self.isMinimized():
+            geo = self.normalGeometry()
+            if not geo.isValid() or geo.width() <= 0 \
+                    or geo.height() <= 0:
+                return
+        else:
+            geo = self.geometry()
         self._on_geometry_changed(
             [geo.x(), geo.y(), geo.width(), geo.height()])
 
@@ -593,19 +611,20 @@ class ImageViewerDialog(QDialog):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._geometry_timer.stop()
-        if self.isFullScreen() and self._normal_geometry is not None:
-            # 全画面のまま閉じても、元の位置・サイズを覚える
-            geo = self._normal_geometry
-            if self._on_geometry_changed is not None:
-                self._on_geometry_changed(
-                    [geo.x(), geo.y(), geo.width(), geo.height()])
-        else:
-            self._save_geometry()
+        # 全画面・最大化・最小化のまま閉じても通常時の
+        # 位置・サイズを覚える（_save_geometry が寄せる）
+        self._save_geometry()
         super().closeEvent(event)
 
     def open_image(self, url: str) -> None:
         self.viewer.open_image(url)
         self._sync_title()
+        # 最小化中は show() だけでは戻らないことがある。
+        # 最大化・全画面は解除せず最小化ビットだけ落とす
+        if self.isMinimized():
+            self.setWindowState(
+                self.windowState()
+                & ~Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
