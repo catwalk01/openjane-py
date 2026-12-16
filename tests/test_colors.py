@@ -441,3 +441,53 @@ def test_unread_sync_refreshes_row_colors_without_unread_first():
     off_branch = body[body.index(
         'if not getattr(self.settings, "unread_first", False):'):]
     assert "_refresh_thread_row_colors()" in off_branch[:400]
+
+
+def test_resolved_row_background_and_auto_foreground():
+    from openjane.colors import (list_filter_match_colors,
+                                 list_selected_colors,
+                                 resolved_row_background)
+    # 片方だけ指定でも未指定パリティはテーマ既定で確定し、
+    # 表示順の縞が物理行基準の alternate に崩されない
+    even_only = area_style(
+        {"list": {"row_even_background": "#eeeeee"}}, "list")
+    assert resolved_row_background(even_only, 0, "light") == "#ffffff"
+    assert resolved_row_background(even_only, 1, "light") == "#eeeeee"
+    assert resolved_row_background(even_only, 2, "dark") == "#1f2126"
+    assert resolved_row_background({}, 1, "dark") == "#23262c"
+    boardops = _source("boardops.py")
+    assert "resolved_row_background(" in boardops
+    assert "setAlternatingRowColors(False)" in _source("colors.py")
+    # 背景だけ指定時の中間色はコントラスト比で暗色を選ぶ
+    style = area_style(
+        {"list": {"selected_background": "#999999",
+                  "filter_match_background": "#4caf50"}}, "list")
+    assert list_selected_colors(style, "light") == \
+        ("#999999", "#1c1e21")
+    assert list_filter_match_colors(style, "light") == \
+        ("#4caf50", "#1c1e21")
+    dark = area_style(
+        {"list": {"selected_background": "#123456"}}, "list")
+    assert list_selected_colors(dark, "light")[1] == "#ffffff"
+
+
+def test_preview_labels_selection_and_dialog_initial():
+    dialog = _source("settings_dialog.py")
+    # ラベルと表示順パリティが一致し、選択は4行目に固定
+    assert 'preview_labels = ["奇数行", "偶数行", "絞り込み一致", "選択行"]' \
+        in dialog
+    assert "if r == 2 and c == 1:" in dialog
+    assert "_keep_preview_selection" in dialog
+    assert "itemSelectionChanged.connect" in dialog
+    # 色ダイアログ初期値は実効色（開いてそのままOKで変わらない）
+    assert "list_selected_colors(style, theme)[1]" in dialog
+    assert "list_filter_match_colors(style, theme)[1]" in dialog
+    # テーマ変更で領域プレビューも再描画、プレビュー表の
+    # フォント残留・見出し・グリッド線も選択中テーマへ追随
+    assert "_refresh_area_previews" in dialog
+    assert "preview_table.setFont(self.font())" in dialog
+    assert "QHeaderView::section" in dialog
+    # ログ検索の項目ラベルへ抽出領域の文字色を当てる
+    dialogs = _source("dialogs.py")
+    assert "_extract_font_color" in dialogs
+    assert "color:#1c1e21" in dialogs
