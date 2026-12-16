@@ -66,9 +66,16 @@ class TextList:
         p = Path(path)
         if not p.exists():
             return cls(limit=limit)
-        items = [line for line in
-                 p.read_text(encoding="utf-8", errors="replace").splitlines()
-                 if line.strip()]
+        # Jane由来の name.dat/mail.dat は Shift_JIS のことがある
+        try:
+            text = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            text = p.read_text(encoding="cp932", errors="replace")
+        items: list[str] = []
+        for line in text.splitlines():
+            line = line.strip()
+            if line and line not in items:
+                items.append(line)
         return cls(items=items[:limit], limit=limit)
 
 
