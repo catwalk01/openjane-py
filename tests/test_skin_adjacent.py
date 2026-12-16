@@ -365,14 +365,18 @@ def test_has_res_html_case_insensitive(tmp_path):
 
 def test_app_and_dialogs_wiring():
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    popupops = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    threadops = (ROOT / "src/openjane/threadops.py").read_text(
+        encoding="utf-8")
     # ポップアップ3経路とも PopupRes 描画＋そのスレのスキン
-    assert app.count("skin.render_popup(") >= 2  # アンカー/数字キー
-    assert "skin=skin" in app  # IDポップアップ・_show_popup
-    assert "self._skin_for_thread(thread)" in app
-    assert "view.skin = skin" in app
-    assert "view.set_skin_dirs(" in app
+    assert popupops.count("skin.render_popup(") >= 2  # アンカー/数字キー
+    assert "skin=skin" in popupops  # IDポップアップ・_show_popup
+    assert "self._skin_for_thread(thread)" in popupops
+    assert "view.skin = skin" in threadops
+    assert "view.set_skin_dirs(" in threadops
     # 文字サイズ注入は共通ヘルパー（</head> 無しでも効く）
-    assert "html = inject_style_block(html, style)" in app
+    assert "html = inject_style_block(html, style)" in threadops
     # スキン名解決は reload_skin と main の両方で共通関数
     assert app.count("resolve_skin_dir(") >= 2
     dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
@@ -441,9 +445,11 @@ def test_exe_adjacent_named_skin_folder(tmp_path):
 
 def test_skin_colors_view_wiring():
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    threadops = (ROOT / "src/openjane/threadops.py").read_text(
+        encoding="utf-8")
     # 通常描画と DAT落ち表示の両方でビューへ色を当てる
-    assert app.count("view.set_skin_colors(") >= 2
-    assert "base_colors()" in app
+    assert threadops.count("view.set_skin_colors(") >= 2
+    assert "base_colors()" in threadops
     # 板別スキンの上書きは設定保存時に分かるようにする
     assert "板別スキン" in app and "上書き中" in app
     dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
