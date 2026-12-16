@@ -616,8 +616,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 "開いているスレッドタブはありません")
             return
         self.show_pane_right_side("review")
+        # 意図的な移動を保留中の当て直しで引き戻さない
+        if hasattr(view, "cancel_pending_scroll_anchor"):
+            view.cancel_pending_scroll_anchor()
         bar = view.verticalScrollBar()
         bar.setValue(bar.value() + step * 400)
+        if hasattr(view, "note_scroll_position"):
+            view.note_scroll_position()
 
     def jump_to_res(self, number: int, view=None) -> None:
         # クリック元ビューが分かればそちらで飛ぶ（分離ウィンドウ・
@@ -626,7 +631,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             view = self.active_group.currentWidget()
             if view is None or self.current_thread is None:
                 return
+        # 折りたたみ展開の再描画等で保留中の当て直しが残っていても
+        # ジャンプ先から引き戻さない
+        if hasattr(view, "cancel_pending_scroll_anchor"):
+            view.cancel_pending_scroll_anchor()
         view.scrollToAnchor(f"res{number}")
+        if hasattr(view, "note_scroll_position"):
+            view.note_scroll_position()
 
     def open_favorites_board(self) -> None:
         """お気に入りを板として開く（スレッド一覧に表示）。"""
@@ -838,6 +849,24 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             webbrowser.open(url)
 
 
+    def toggle_follow_latest(self) -> None:
+        """新着チェックで新着があったら最新レスへ移動するか。
+
+        既定オン（最新レスで保持）。途中を読んでいる最中に
+        オートリロードで末尾へ飛ぶのが困る場合はオフにすると
+        見ていた位置を保持する。
+        """
+        self.settings.follow_latest_on_update = \
+            not self.settings.follow_latest_on_update
+        if hasattr(self, "follow_latest_action"):
+            self.follow_latest_action.setChecked(
+                self.settings.follow_latest_on_update)
+        self.settings.save(self.log_dir / "config.json")
+        self.statusBar().showMessage(
+            "新着があったら最新レスへ移動: "
+            + ("ON" if self.settings.follow_latest_on_update
+               else "OFF（見ていた位置を保持）"))
+
     def toggle_auto_reload(self) -> None:
         self.settings.auto_reload = not self.settings.auto_reload
         if hasattr(self, "auto_reload_action"):
@@ -901,7 +930,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         view = self.open_tab(thread)
         self.render_thread_tab(thread)
         QTimer.singleShot(
-            50, lambda: view.scrollToAnchor(f"res{hit.res_number}"))
+            50, lambda: self.jump_to_res(hit.res_number, view=view))
 
 
 def main(argv: list[str] | None = None) -> int:
