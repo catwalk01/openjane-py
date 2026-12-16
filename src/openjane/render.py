@@ -88,11 +88,26 @@ def decode_entities(text: str) -> str:
     return _ENTITY_RE.sub(repl, text)
 
 
-def body_to_html(body: str, embed_images: bool = False) -> str:
+_SAFE_COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
+
+
+def _style_attr(color: str) -> str:
+    """安全な色表記だけ style 属性にする（設定の手編集対策）。"""
+    color = (color or "").strip()
+    return f' style="color:{color}"' if _SAFE_COLOR_RE.match(color) \
+        else ""
+
+
+def body_to_html(body: str, embed_images: bool = False,
+                 link_color: str = "",
+                 anchor_link_color: str = "") -> str:
     """dat 本文（<br> 含む生テキスト）を表示用HTMLへ。
 
     embed_images=True のとき画像URLの下にサムネイルを埋め込む。
     クリックで画像ビューアを開けるよう class="image-link" を付ける。
+    link_color はURLリンク色、anchor_link_color は >>N リンク色
+    （空なら link_color、それも空ならスキン/既定のまま）。
+    インライン style で付けるのでスキンのCSSより優先される。
     """
     # 本文中の <br> は改行として残す。実体参照はタグ除去の後に
     # 1回だけほどく（&lt;b&gt; をタグと誤認して消さないため）。
@@ -106,9 +121,12 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
     text = html.escape(decode_entities(text))
     text = text.replace("\n", "<br>")
     # アンカー >>123 をリンク化
+    anchor_style = _style_attr(anchor_link_color or link_color)
     text = _ANCHOR_RE.sub(
-        lambda m: f'<a class="anchor" href="#res{m.group(1).split("-")[0]}">'
+        lambda m: f'<a class="anchor" href="#res{m.group(1).split("-")[0]}"'
+                  f"{anchor_style}>"
                   f"&gt;&gt;{m.group(1)}</a>", text)
+    link_style = _style_attr(link_color)
     # URL をリンク化（画像URLはサムネイル埋め込みも）。
     # BE アイコン（sssp://）は表示テキストを元のまま残しつつ
     # リンク先・取得先だけ https に読み替える。埋め込み時は
@@ -118,15 +136,17 @@ def body_to_html(body: str, embed_images: bool = False) -> str:
         url = m.group(0)
         href = https_url(url)
         if embed_images and is_be_icon_url(url):
-            return (f'<a class="image-link be-icon-link" href="{href}">'
+            return (f'<a class="image-link be-icon-link" href="{href}"'
+                    f"{link_style}>"
                     f'<img class="be-icon" src="{href}" alt="{url}" '
                     f'title="{url}"></a>')
         if embed_images and _IMAGE_URL_RE.fullmatch(url):
-            return (f'<a class="image-link" href="{href}">{url}</a><br>'
+            return (f'<a class="image-link" href="{href}"'
+                    f"{link_style}>{url}</a><br>"
                     f'<a class="image-link" href="{href}">'
                     f'<img class="thumb" src="{href}" loading="lazy"></a>')
         cls = "image-link" if _IMAGE_URL_RE.fullmatch(url) else "url"
-        return f'<a class="{cls}" href="{href}">{url}</a>'
+        return f'<a class="{cls}" href="{href}"{link_style}>{url}</a>'
     text = _URL_RE.sub(url_repl, text)
     return text
 
