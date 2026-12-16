@@ -320,7 +320,9 @@ class ContextMenuMixin:
         self.show_pane_right_side("review")
         dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
                      title=thread.title, res_list=list(thread.res_list),
-                     res_count=thread.res_count, notice=thread.notice)
+                     res_count=thread.res_count, notice=thread.notice,
+                     dat_dropped=thread.dat_dropped,
+                     log_broken=thread.log_broken)
         view = ThreadView(self)
         view.on_image = self.open_image_viewer
         view.on_font_size = self.change_thread_font
