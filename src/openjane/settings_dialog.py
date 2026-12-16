@@ -277,14 +277,15 @@ class SettingsDialog(QDialog):
         フォント（種類・サイズ）/文字色/背景色を個別に指定でき、
         「既定に戻す」で未指定（テーマ・既存文字サイズ設定）へ戻る。
         「すべて」は全領域へ一括適用。スレビューは Jane の仕様通り
-        文字色・フォントがスキン優先のため背景色のみ設定できる。
+        文字色だけスキン優先で、フォント（種類・サイズ）と
+        背景色は設定できる（設定がスキンより優先される）。
         変更はプレビューへ即反映し、OK（保存）で本体へ即反映する。
         """
         import copy
 
         from PySide6.QtWidgets import QGridLayout, QScrollArea
 
-        from .colors import (AREAS, BACKGROUND_ONLY_AREAS, area_style,
+        from .colors import (AREAS, SKIN_COLOR_AREAS, area_style,
                              qss_rules,
                              sanitize_area_styles)
 
@@ -382,27 +383,27 @@ class SettingsDialog(QDialog):
             grid.addWidget(preview, row, 0)
             if not bulk:
                 self._area_previews[key] = preview
-            bg_only = key in BACKGROUND_ONLY_AREAS
+            # スレビューは文字色だけスキン優先（フォントは設定可）
+            skin_color = key in SKIN_COLOR_AREAS
 
-            def apply_choice(choose, skip_bg_only: bool) -> None:
+            def apply_choice(choose, skip_skin_color: bool) -> None:
                 # 一括でもダイアログは1回だけ開いて全領域へ当てる
                 changes = choose(key if not bulk else AREAS[0][0])
                 if changes is None:
                     return
                 keys = [k for k, _l, _p in AREAS] if bulk else [key]
                 for area_key in keys:
-                    if skip_bg_only \
-                            and area_key in BACKGROUND_ONLY_AREAS:
+                    if skip_skin_color \
+                            and area_key in SKIN_COLOR_AREAS:
                         continue
                     set_style(area_key, **changes)
 
             font_button = QPushButton("フォント…", grid_widget)
-            font_button.setEnabled(not bg_only)
             font_button.clicked.connect(
-                lambda: apply_choice(choose_font, True))
+                lambda: apply_choice(choose_font, False))
             grid.addWidget(font_button, row, 1)
             color_button = QPushButton("文字色…", grid_widget)
-            color_button.setEnabled(not bg_only)
+            color_button.setEnabled(not skin_color)
             color_button.clicked.connect(lambda: apply_choice(
                 lambda k: choose_color(k, "font_color",
                                        "文字色を選択"), True))
@@ -676,8 +677,9 @@ class SettingsDialog(QDialog):
         content_layout.addWidget(row_section)
         content_layout.addWidget(res_section)
         content_layout.addWidget(QLabel(
-            "※スレビューの文字色・フォントはスキン優先です"
-            "（背景色だけ上書きできます）。未指定の領域はテーマと"
+            "※スレビューの文字色はスキン優先です"
+            "（フォントと背景色は設定が優先されます）。"
+            "未指定の領域はテーマと"
             "既存の文字サイズ設定のままです。OKで即反映されます。",
             content))
         scroll = QScrollArea(page)
