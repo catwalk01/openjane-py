@@ -38,6 +38,16 @@ class ReadState:
                              "opened": int(time.time())}
         self.version += 1
 
+    def clear_read(self, board_url: str, dat_name: str) -> None:
+        """既読を消す（「未読として閉じる」用）。
+
+        mark_read は巻き戻らない仕様なので、消去は専用経路で
+        行う。版数も進めて、省略判定側が古い材料で止まらない
+        ようにする。
+        """
+        self.entries.pop(self._key(board_url, dat_name), None)
+        self.version += 1
+
     def save(self, path: str | Path) -> None:
         Path(path).write_text(
             json.dumps(self.entries, ensure_ascii=False, indent=2),
