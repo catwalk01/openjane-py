@@ -5,7 +5,8 @@
 戻すと見ていたレスがずれる（レイアウト未確定の時点で戻すと
 最大値に切り詰められて数十レス戻ることもある）。代わりに
 「画面上端にあるレス番号＋そのレス先頭からのずれ」を覚えて、
-再描画後に同じレスの同じ位置へ戻す。
+再描画後に同じレスの同じ位置へ戻す。横スクロールは再描画で
+左端へ戻ってしまうため、ピクセル値を併せて覚える。
 """
 
 from __future__ import annotations
@@ -20,11 +21,34 @@ class ScrollAnchor:
     number: int | None
     offset: float = 0.0
     pixel: int = 0
+    h_pixel: int = 0
+    # True なら最新レス（文書末尾）に固定する。新着チェックで
+    # 新着があったときは見ていた位置でなく末尾へ移動して保持する
+    bottom: bool = False
+
+
+def _dedupe(
+        positions: list[tuple[int, float]],
+) -> list[tuple[int, float]]:
+    """同じレス番号のアンカーが複数あるスキンでは最初の1つだけ使う。
+
+    スキンの <NUMBER/> が複数回出ると同じ name="resN" が重複する。
+    取得側と復元側で違う出現を選ぶと、その分だけ位置がずれる。
+    """
+    seen: set[int] = set()
+    unique = []
+    for number, y in positions:
+        if number in seen:
+            continue
+        seen.add(number)
+        unique.append((number, y))
+    return unique
 
 
 def pick_scroll_anchor(
         positions: list[tuple[int, float]],
-        scroll: float) -> ScrollAnchor:
+        scroll: float,
+        h_pixel: int = 0) -> ScrollAnchor:
     """表示順の (レス番号, Y座標) から上端のレスを選ぶ。
 
     上端より上にある最後のレス（＝上端で見えているレス）を選び、
@@ -32,15 +56,17 @@ def pick_scroll_anchor(
     先頭レスに負のずれで紐付ける（先頭付近で勝手に動かない）。
     """
     pixel = max(0, int(round(scroll)))
+    h_pixel = max(0, int(h_pixel))
+    positions = _dedupe(positions)
     if not positions:
-        return ScrollAnchor(None, 0.0, pixel)
+        return ScrollAnchor(None, 0.0, pixel, h_pixel)
     chosen = positions[0]
     for number, y in positions:
         if y <= scroll + 1:
             chosen = (number, y)
         else:
             break
-    return ScrollAnchor(chosen[0], scroll - chosen[1], pixel)
+    return ScrollAnchor(chosen[0], scroll - chosen[1], pixel, h_pixel)
 
 
 def resolve_scroll_anchor(
@@ -51,11 +77,16 @@ def resolve_scroll_anchor(
 
     覚えたレスが表示に無い場合（抽出・折りたたみ・NGで消えた等）は
     次の番号のレス、それも無ければ前の番号のレスを基準にする。
-    アンカーが取れていない場合はピクセル値をそのまま使う。
-    どちらもスクロール範囲内に収める。
+    その際のずれは基準レスの表示間隔までに抑える（長いレスの
+    途中を見ていたとき、ずれをそのまま足すと次のレスを何件も
+    飛び越えてしまうため）。アンカーが取れていない場合は
+    ピクセル値をそのまま使う。どちらもスクロール範囲内に収める。
     """
     limit = max(0.0, float(maximum))
+    if anchor.bottom:
+        return int(round(limit))
     value: float | None = None
+    positions = _dedupe(positions)
     if anchor.number is not None and positions:
         by_number = dict(positions)
         if anchor.number in by_number:
@@ -63,10 +94,19 @@ def resolve_scroll_anchor(
         else:
             following = [n for n in by_number if n > anchor.number]
             preceding = [n for n in by_number if n < anchor.number]
+            fallback = None
             if following:
-                value = by_number[min(following)] + anchor.offset
+                fallback = min(following)
             elif preceding:
-                value = by_number[max(preceding)] + anchor.offset
+                fallback = max(preceding)
+            if fallback is not None:
+                offset = anchor.offset
+                index = [n for n, _y in positions].index(fallback)
+                if index + 1 < len(positions):
+                    spacing = (positions[index + 1][1]
+                               - positions[index][1])
+                    offset = min(offset, max(0.0, spacing))
+                value = by_number[fallback] + offset
     if value is None:
         value = float(anchor.pixel)
     return int(round(min(max(value, 0.0), limit)))
