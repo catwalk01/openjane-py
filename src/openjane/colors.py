@@ -77,9 +77,10 @@ def sanitize_area_styles(raw) -> dict:
         style = empty_style()
         family = entry.get("font_family")
         if isinstance(family, str):
-            # QSS へ埋めるので引用符・区切り文字は除く
+            # QSS へ埋めるので引用符・区切り文字・制御文字は除く
+            # （改行が残ると QSS ルール全体が無効になる）
             style["font_family"] = re.sub(
-                r'["\';{}<>\\]', "", family).strip()[:100]
+                r'["\';{}<>\\\x00-\x1f\x7f]', "", family).strip()[:100]
         size = entry.get("font_size")
         if isinstance(size, int) and not isinstance(size, bool) \
                 and 6 <= size <= 72:
@@ -159,15 +160,25 @@ def set_widget_font(widget, family: str = "", size: int = 0) -> None:
     font = QFont(widget.font())
     if family:
         font.setFamily(family)
+    try:
+        size = int(size or 0)
+    except (TypeError, ValueError):
+        size = 0
     if size:
-        font.setPixelSize(size)
+        font.setPixelSize(max(6, min(72, size)))
     widget.setFont(font)
-    viewport = getattr(widget, "viewport", None)
-    if callable(viewport):
-        try:
-            viewport().setFont(font)
-        except Exception:  # noqa: BLE001 - viewport が無い形もある
-            pass
+    # アイテムビューの viewport、コンボボックスの入力欄と
+    # ドロップダウン一覧は本体と別ウィジェットで、本体だけ
+    # setFont しても文字に効かないことがある
+    for getter_name in ("viewport", "lineEdit", "view"):
+        getter = getattr(widget, getter_name, None)
+        if callable(getter):
+            try:
+                child = getter()
+                if child is not None:
+                    child.setFont(font)
+            except Exception:  # noqa: BLE001 - 無い形もある
+                pass
 
 
 def list_row_colors(style: dict) -> tuple[str, str, str]:
@@ -258,7 +269,14 @@ def thread_view_font(styles: dict, base_size: int) -> tuple[str, int]:
     """
     style = area_style(styles, "thread_view")
     size = style["font_size"] or base_size or 15
-    return style["font_family"], max(6, min(72, int(size)))
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        size = 15
+    family = style["font_family"]
+    if not isinstance(family, str):
+        family = ""
+    return family, max(6, min(72, size or 15))
 
 
 def thread_font_style_block(family: str, size: int) -> str:
@@ -271,8 +289,13 @@ def thread_font_style_block(family: str, size: int) -> str:
     font-family/font-size 指定より設定を優先させる。名前行等の
     小さい文字は既定スキンの比率（13/15 等）で追随させる。
     """
-    size = max(6, min(72, int(size or 15)))
-    family = re.sub(r'["\';{}<>\\]', "", family or "").strip()
+    try:
+        size = int(size or 15)
+    except (TypeError, ValueError):
+        size = 15
+    size = max(6, min(72, size))
+    family = re.sub(r'["\';{}<>\\\x00-\x1f\x7f]', "",
+                    family if isinstance(family, str) else "").strip()
     rules = [f"font-size:{size}px"]
     if family:
         rules.append(f'font-family:"{family}"')
@@ -286,3 +309,33 @@ def thread_font_style_block(family: str, size: int) -> str:
             f".bookmark,.new-mark-line{{font-size:{small}px}}"
             f".new-mark{{font-size:{tiny}px}}"
             "</style>")
+
+_FONT_TAG_RE = re.compile(r"<font\b([^>]*)>", re.IGNORECASE)
+
+
+def strip_skin_font_attrs(html_text: str, *, strip_family: bool,
+                          strip_size: bool) -> str:
+    """スキンの <font face=/size=> を外して設定フォントを優先させる。
+
+    ポップアップはラベルの setFont でヒント／スレビューの
+    フォントを当てるが、PopupRes.html の <font face="..."> や
+    <font size="2"> はその内側の文字へ直接効いて setFont を
+    上書きしてしまう（設定した種類・サイズが効かない）。
+    color 等の他の属性は残す。スレビュー本文ではスキンの
+    個別指定を残す仕様なので、こちらはポップアップ専用。
+    """
+    if not html_text or not (strip_family or strip_size):
+        return html_text or ""
+    attrs = []
+    if strip_family:
+        attrs.append("face")
+    if strip_size:
+        attrs.append("size")
+    attr_re = re.compile(
+        r"\s+(?:" + "|".join(attrs) + r")\s*=\s*"
+        r"(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", re.IGNORECASE)
+
+    def repl(match: re.Match) -> str:
+        return "<font" + attr_re.sub("", match.group(1)) + ">"
+
+    return _FONT_TAG_RE.sub(repl, html_text)
