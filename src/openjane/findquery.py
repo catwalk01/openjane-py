@@ -48,6 +48,80 @@ def normalize_width(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def _is_cluster_continuation(ch: str) -> bool:
+    """正規化で前の文字と合成しうる文字か。
+
+    結合文字（e+◌́→é）、半角カナの濁点（ｶﾞ→ガ）、ハングル
+    字母（ᄀ+ᅡ→가）等は、1文字ずつ正規化すると全体を
+    正規化した結果と食い違い、抽出（matches）では当たるのに
+    ハイライト（spans）では当たらない／逆になる。
+    """
+    code = ord(ch)
+    # よくある文字は unicodedata を引かずに即判定する
+    # （1000レス分の走査で毎文字引くと再描画が重くなる）
+    if code < 0x0300:
+        return False
+    if 0x3041 <= code <= 0x30FF:
+        return code in (0x3099, 0x309A)      # 結合用濁点・半濁点
+    if 0x3400 <= code <= 0x9FFF \
+            or 0x1F300 <= code <= 0x1FAFF \
+            or 0x20000 <= code <= 0x2FA1F:
+        return False
+    return (unicodedata.combining(ch) != 0
+            or unicodedata.category(ch) in ("Mn", "Me")
+            or code in (0xFF9E, 0xFF9F)      # 半角濁点・半濁点
+            or 0x1160 <= code <= 0x11FF)     # ハングル中声・終声
+
+
+def _map_normalized_spans(text: str,
+                          spans: list[tuple[int, int]]
+                          ) -> list[tuple[int, int]]:
+    """正規化後の位置を元の文字列の位置へ戻す。
+
+    合成しうる文字をクラスタにまとめ、クラスタ単位で正規化
+    した長さだけを数える（全体正規化と同じ結果になる範囲で）。
+    対応表を全文字分作らず、一致境界の位置だけを1回走査で
+    変換する（1000レス分を毎再描画で処理しても重くならない
+    よう、クラスタの正規化結果はキャッシュする）。
+    """
+    if not spans:
+        return []
+    # 全文字が正規化後も1文字で合成もしない通常のテキストでは
+    # 位置はそのまま（distinct な文字だけ見れば判定できる）
+    if all(len(normalize_width(ch)) == 1
+           and not _is_cluster_continuation(ch)
+           for ch in set(text)):
+        return spans
+    # 開始位置はその文字を含むクラスタの先頭へ、終了位置
+    # （排他）は直前の文字を含むクラスタの末尾へ戻す
+    wanted = sorted({pos for start, end in spans
+                     for pos in (start, end - 1)})
+    mapped: dict[int, tuple[int, int]] = {}
+    cache: dict[str, int] = {}
+    index = 0          # 元の文字列の位置
+    normalized = 0     # 正規化後の位置
+    for pos in wanted:
+        while True:
+            if index >= len(text):
+                mapped[pos] = (len(text), len(text))
+                break
+            end = index + 1
+            while end < len(text) \
+                    and _is_cluster_continuation(text[end]):
+                end += 1
+            cluster = text[index:end]
+            width = cache.get(cluster)
+            if width is None:
+                width = cache[cluster] = len(normalize_width(cluster))
+            if normalized + width > pos:
+                mapped[pos] = (index, end)
+                break
+            normalized += width
+            index = end
+    return sorted({(mapped[start][0], mapped[end - 1][1])
+                   for start, end in spans})
+
+
 def to_utf16_spans(text: str,
                    spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Python文字列基準の範囲をQt文書（UTF-16単位）基準へ直す。
@@ -345,42 +419,38 @@ class FindMatcher:
         return all(hits)
 
     def spans(self, text: str, cap: int = 500) -> list[tuple[int, int]]:
-        """ハイライト用の一致範囲（元の文字列基準、重複除去済み）。"""
-        if not self.usable:
+        """ハイライト用の一致範囲（元の文字列基準、重複除去済み）。
+
+        cap は文書順で先頭 cap 件まで。マルチワードで語ごとに
+        打ち切ると、後ろの語の一致だけで cap が埋まって文書
+        先頭側の一致がハイライトから漏れるため、語ごとに
+        先頭 cap 件を集めてから文書順に切り詰める（全体の
+        先頭 cap 件は各語の先頭 cap 件に必ず含まれる）。
+        ゼロ幅一致は光らせようがなく次/前でも同じ場所へ
+        戻り続けるため含めない。
+        """
+        if not self.usable or cap <= 0:
             return []
-        if self.options.mode == "regex" \
-                and self.options.width_insensitive:
-            # 正規化で文字数が変わる（ß→ss、ﬁ→fi等）と、正規化後の
-            # 位置をそのまま元の文字列へ当てるとハイライトがずれる。
-            # 1文字ずつ正規化して対応表を作り、元の位置へ戻す。
-            # （ｶﾞ→ガ のような複数文字の合成は1文字単位では
-            # 拾えないが、ずれた場所を光らせるよりは光らせない）
-            pieces: list[str] = []
-            starts: list[int] = []   # 正規化後位置→元の開始位置
-            ends: list[int] = []     # 正規化後位置→元の終了位置
-            for i, ch in enumerate(text):
-                piece = normalize_width(ch)
-                pieces.append(piece)
-                starts.extend([i] * len(piece))
-                ends.extend([i + 1] * len(piece))
-            target = "".join(pieces)
-            found = set()
-            for pattern in self.patterns:
-                for m in pattern.finditer(target):
-                    if m.end() > m.start():
-                        found.add((starts[m.start()],
-                                   ends[m.end() - 1]))
-                    if len(found) >= cap:
-                        return sorted(found)
-            return sorted(found)
-        found = set()
+        normalized = self.options.mode == "regex" \
+            and self.options.width_insensitive
+        target = normalize_width(text) if normalized else text
+        found: set[tuple[int, int]] = set()
         for pattern in self.patterns:
-            for m in pattern.finditer(text):
-                if m.end() > m.start():
-                    found.add((m.start(), m.end()))
-                if len(found) >= cap:
-                    return sorted(found)
-        return sorted(found)
+            taken = 0
+            for m in pattern.finditer(target):
+                if m.end() <= m.start():
+                    continue
+                found.add((m.start(), m.end()))
+                taken += 1
+                if taken >= cap:
+                    break
+        spans = sorted(found)[:cap]
+        if normalized:
+            # 正規化で文字数が変わる（ß→ss、ﬁ→fi、ｶﾞ→ガ等）と
+            # 正規化後の位置のままではハイライトがずれるので、
+            # 元の文字列の位置へ戻す
+            spans = _map_normalized_spans(text, spans)
+        return spans
 
 
 def compile_find(query: str, options: FindOptions) -> FindMatcher:
