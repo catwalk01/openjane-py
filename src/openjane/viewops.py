@@ -368,6 +368,12 @@ class ViewOpsMixin:
             set_font(self.thread_tabs_b.tabBar(),
                      s.font_size_thread_tab)
 
+        # 新着太字は表フォント基準で当て直す（サイズ変更に追随）
+        refresh = getattr(self, "_refresh_thread_row_colors", None)
+        if refresh is not None and \
+                getattr(self, "thread_table", None) is not None:
+            refresh()
+
     def change_thread_font(self, delta: int) -> None:
         self.settings.font_size = max(
             8, min(40, self.settings.font_size + delta))
