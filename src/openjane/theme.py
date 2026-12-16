@@ -49,7 +49,10 @@ QTabBar::tab { background: transparent; padding: 7px 14px; margin: 4px 2px 0 2px
 QTabBar::tab:selected { background: #ffffff; color: #1c1e21;
     font-weight: 600; border: 1px solid #e2e4e9; border-bottom: none; }
 QTabBar::tab:hover:!selected { background: #eef1f6; }
-QSplitter::handle { background: #e2e4e9; width: 1px; height: 1px; }
+QMainWindow::separator { background: #e2e4e9; width: 6px; height: 6px; }
+QMainWindow::separator:hover { background: #2f6fed; }
+QSplitter::handle { background: #e2e4e9; width: 6px; height: 6px; }
+QSplitter::handle:hover { background: #2f6fed; }
 QStatusBar { background: #ffffff; border-top: 1px solid #e2e4e9;
              color: #5a6068; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
@@ -111,7 +114,10 @@ QTabBar::tab { background: transparent; padding: 7px 14px; margin: 4px 2px 0 2px
 QTabBar::tab:selected { background: #1f2126; color: #ffffff;
     font-weight: 600; border: 1px solid #33373f; border-bottom: none; }
 QTabBar::tab:hover:!selected { background: #2e323a; }
-QSplitter::handle { background: #33373f; width: 1px; height: 1px; }
+QMainWindow::separator { background: #33373f; width: 6px; height: 6px; }
+QMainWindow::separator:hover { background: #2f6fed; }
+QSplitter::handle { background: #33373f; width: 6px; height: 6px; }
+QSplitter::handle:hover { background: #2f6fed; }
 QStatusBar { background: #23262c; border-top: 1px solid #33373f;
              color: #9aa1ab; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
