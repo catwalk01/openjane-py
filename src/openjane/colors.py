@@ -10,8 +10,13 @@
     {"tree": {"font_family": "MS PGothic", "font_size": 14,
               "font_color": "#00ff00", "background": "#002020"}, ...}
 空文字・0 は未指定。スレ一覧（list）だけは追加で
-row_odd_background / row_even_background（奇数行・偶数行の背景色）と
-gridline_color（カラム間の縦線などグリッド線の色）を持てる。
+row_odd_background / row_even_background（奇数行・偶数行の背景色）、
+gridline_color（カラム間の縦線などグリッド線の色）、
+selected_background / selected_color（選択行の背景色・文字色）、
+filter_match_background / filter_match_color（検索で絞り込んだときの
+一致タイトルの背景色・文字色）を持てる。いずれも未指定はテーマ既定。
+表示の優先順位は 選択行 ＞ 絞り込み一致 ＞ 行の偶奇色 で、
+新着太字はどの状態でも保たれる。
 """
 
 from __future__ import annotations
@@ -39,7 +44,9 @@ SKIN_COLOR_AREAS = {"thread_view"}
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # スレ一覧だけの追加項目（行の偶奇色分けとグリッド線色）
 LIST_EXTRA_FIELDS = ("row_odd_background", "row_even_background",
-                     "gridline_color")
+                     "gridline_color", "selected_background",
+                     "selected_color", "filter_match_background",
+                     "filter_match_color")
 _FIELDS = ("font_family", "font_size", "font_color", "background",
            *LIST_EXTRA_FIELDS)
 _COLOR_FIELDS = ("font_color", "background", *LIST_EXTRA_FIELDS)
@@ -47,9 +54,14 @@ _COLOR_FIELDS = ("font_color", "background", *LIST_EXTRA_FIELDS)
 # テーマ別の既定（グリッド線・選択行）。theme.py の QSS と揃える
 _THEME_TABLE_DEFAULTS = {
     "light": {"gridline": "#d8dce3", "selected_bg": "#e3ebfd",
-              "selected_fg": "#1c1e21"},
+              "selected_fg": "#1c1e21",
+              "filter_match_bg": "#ffe58a",
+              "filter_match_fg": "#1c1e21"},
     "dark": {"gridline": "#33373f", "selected_bg": "#2c3a57",
-             "selected_fg": "#ffffff"},
+             "selected_fg": "#ffffff",
+             # 淡い黄色地＋暗い文字はダークでもそのまま読める
+             "filter_match_bg": "#ffe58a",
+             "filter_match_fg": "#1c1e21"},
 }
 
 
@@ -57,7 +69,9 @@ def empty_style() -> dict:
     return {"font_family": "", "font_size": 0,
             "font_color": "", "background": "",
             "row_odd_background": "", "row_even_background": "",
-            "gridline_color": ""}
+            "gridline_color": "", "selected_background": "",
+            "selected_color": "", "filter_match_background": "",
+            "filter_match_color": ""}
 
 
 def sanitize_area_styles(raw) -> dict:
@@ -203,13 +217,73 @@ def row_background(style: dict, visible_index: int) -> str:
     return odd if visible_index % 2 == 0 else even
 
 
+def table_theme_defaults(theme: str = "light") -> dict:
+    """スレ一覧のテーマ既定色（グリッド線・選択・絞り込み一致）。"""
+    return dict(_THEME_TABLE_DEFAULTS.get(
+        theme, _THEME_TABLE_DEFAULTS["light"]))
+
+
+def _readable_foreground(background: str) -> str:
+    """背景色に対して読める文字色（明るい地は暗く、暗い地は白）。"""
+    try:
+        r = int(background[1:3], 16)
+        g = int(background[3:5], 16)
+        b = int(background[5:7], 16)
+    except (TypeError, ValueError, IndexError):
+        return "#1c1e21"
+    luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+    return "#1c1e21" if luminance > 0.6 else "#ffffff"
+
+
+def _resolve_pair(style: dict, bg_field: str, fg_field: str,
+                  default_bg: str, default_fg: str) -> tuple[str, str]:
+    """背景・文字の組を解決する。
+
+    両方未指定はテーマ既定。背景だけ指定されたら文字色は
+    その背景で読める色を自動で選ぶ（テーマ既定の文字色のままだと
+    暗い背景を選んだときに読めなくなるため）。文字だけ指定されたら
+    背景はテーマ既定。
+    """
+    bg = style.get(bg_field, "")
+    fg = style.get(fg_field, "")
+    if bg and fg:
+        return bg, fg
+    if bg:
+        return bg, _readable_foreground(bg)
+    if fg:
+        return default_bg, fg
+    return default_bg, default_fg
+
+
+def list_selected_colors(style: dict,
+                         theme: str = "light") -> tuple[str, str]:
+    """選択行の (背景色, 文字色)。未指定はテーマ既定。"""
+    defaults = table_theme_defaults(theme)
+    return _resolve_pair(style, "selected_background", "selected_color",
+                         defaults["selected_bg"], defaults["selected_fg"])
+
+
+def list_filter_match_colors(style: dict,
+                             theme: str = "light") -> tuple[str, str]:
+    """絞り込み一致タイトルの (背景色, 文字色)。未指定はテーマ既定。"""
+    defaults = table_theme_defaults(theme)
+    return _resolve_pair(style, "filter_match_background",
+                         "filter_match_color",
+                         defaults["filter_match_bg"],
+                         defaults["filter_match_fg"])
+
+
 def thread_table_qss(style: dict, theme: str = "light") -> str:
     """スレ一覧（QTableWidget）用 QSS。
 
     背景は QTableWidget 自体（奇数行）と alternate-background-color
     （偶数行）へ入れ、::item には背景を入れない。::item に背景を
     入れると偶奇色分けと選択ハイライトの両方を潰してしまうため。
-    選択行はテーマ色を明示して、行背景より優先させる。
+    選択行は設定色（未指定はテーマ色）を明示して、行背景と
+    絞り込み一致ハイライト（セル背景）より優先させる。フォーカスが
+    無いとき（:!active）も同じ色にして、複数選択・非フォーカスでも
+    選択が見えるようにする。絞り込み一致色はセル背景側で当てる
+    （boardops._refresh_thread_row_colors）ので QSS には出さない。
     グリッド線は指定時のみ出す（未指定はテーマ QSS の既定色）。
     何も指定がなければ空（テーマ任せ）。
     """
@@ -223,19 +297,22 @@ def thread_table_qss(style: dict, theme: str = "light") -> str:
         table_rules.append(f"gridline-color:{grid}")
     item_rules = [r for r in qss_rules(style)
                   if not r.startswith("background-color:")]
-    if not table_rules and not item_rules:
+    selected_custom = bool(style.get("selected_background")
+                           or style.get("selected_color"))
+    if not table_rules and not item_rules and not selected_custom:
         return ""
-    defaults = _THEME_TABLE_DEFAULTS.get(
-        theme, _THEME_TABLE_DEFAULTS["light"])
-    parts = []
-    if table_rules:
-        parts.append("QTableWidget{" + ";".join(table_rules) + "}")
+    selected_bg, selected_fg = list_selected_colors(style, theme)
+    # 選択色はプロパティでも明示する（::item:selected が効かない
+    # 描画経路・非フォーカス時の保険）
+    table_rules.append(f"selection-background-color:{selected_bg}")
+    table_rules.append(f"selection-color:{selected_fg}")
+    parts = ["QTableWidget{" + ";".join(table_rules) + "}"]
     if item_rules:
         parts.append("QTableWidget::item{" + ";".join(item_rules) + "}")
     parts.append(
-        "QTableWidget::item:selected{"
-        f"background:{defaults['selected_bg']};"
-        f"color:{defaults['selected_fg']}" + "}")
+        "QTableWidget::item:selected,"
+        "QTableWidget::item:selected:!active{"
+        f"background:{selected_bg};color:{selected_fg}" + "}")
     return "".join(parts)
 
 
@@ -250,6 +327,28 @@ def apply_thread_table_style(widget, style: dict,
     widget.setShowGrid(True)
     widget.setAlternatingRowColors(True)
     widget.setStyleSheet(thread_table_qss(style, theme))
+    # 選択色はパレット（Highlight）でも当てる。QSS の
+    # ::item:selected だけだと、フォーカスが無いときや描画経路に
+    # よってはテーマ既定へ戻ってしまうため、Active/Inactive 両方へ
+    # 同じ色を入れる。未指定に戻したときもテーマ既定を当て直して
+    # 前回のカスタム色を残さない
+    try:
+        from PySide6.QtGui import QColor, QPalette
+        selected_bg, selected_fg = list_selected_colors(style, theme)
+        palette = widget.palette()
+        for group in (QPalette.ColorGroup.Active,
+                      QPalette.ColorGroup.Inactive):
+            palette.setColor(group, QPalette.ColorRole.Highlight,
+                             QColor(selected_bg))
+            palette.setColor(group,
+                             QPalette.ColorRole.HighlightedText,
+                             QColor(selected_fg))
+        widget.setPalette(palette)
+        viewport = widget.viewport()
+        if viewport is not None:
+            viewport.setPalette(palette)
+    except Exception:  # noqa: BLE001 - QSS 側だけでも効く
+        pass
     if style.get("font_family") or style.get("font_size"):
         set_widget_font(widget, style.get("font_family", ""),
                         style.get("font_size", 0))
@@ -277,6 +376,29 @@ def thread_view_font(styles: dict, base_size: int) -> tuple[str, int]:
     if not isinstance(family, str):
         family = ""
     return family, max(6, min(72, size or 15))
+
+
+def board_tab_container_height(tab_height, spin_size,
+                               area_size=0) -> int:
+    """板タブ容器（タブバーだけ）の最大高さpx。
+
+    タブ高さを明示している場合はそちらを正とする。明示が
+    無ければ実効フォントサイズ（色・フォント設定「その他」
+    があればそちら、無ければ板タブ文字サイズ）に追随させる。
+    固定40pxに戻すと、文字を大きくしたときにタブ文字が
+    見切れる（起動時の apply_tab_size が apply_font_sizes の
+    高さを上書きしていた）。
+    """
+    def _int(value) -> int:
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+    explicit = _int(tab_height)
+    if explicit > 0:
+        return explicit + 8
+    effective = _int(area_size) or _int(spin_size) or 13
+    return max(40, effective + 20)
 
 
 def thread_font_style_block(family: str, size: int) -> str:
