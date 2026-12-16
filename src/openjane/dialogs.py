@@ -541,6 +541,10 @@ class ThreadView(QTextBrowser):
         if anchor is not None and (anchor.number is not None
                                    or anchor.bottom):
             self._scroll_snapshot = anchor
+            # ホイール・スクロールバーで自分で末尾まで行ったら
+            # 末尾固定に戻す（画像読み込みで文書が伸びても
+            # 最新レスからずれない）。末尾でなければ固定しない
+            self._pinned_latest = bool(anchor.bottom)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -707,6 +711,8 @@ class ThreadView(QTextBrowser):
         if anchor is not None and (anchor.number is not None
                                    or anchor.bottom):
             self._scroll_snapshot = anchor
+            # ジャンプ・キー移動で末尾に着いたら末尾固定にする
+            self._pinned_latest = bool(anchor.bottom)
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
