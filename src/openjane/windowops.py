@@ -7,7 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
 
 from .dialogs import DetachedThreadWindow
-from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES, other_right_side,
+from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
+                          layout_for_visibility, other_right_side,
                           pane_visibility, sanitize_pane_layout,
                           sanitize_right_side, toggle_two_three)
 
@@ -65,38 +66,52 @@ class WindowOpsMixin:
         layout = sanitize_pane_layout(self.settings.pane_layout)
         visible = pane_visibility(layout, self.settings.pane_right_side)
         board, listing = self.board_dock, self.list_dock
-        skipped = []
-        # 並び: 縦3列だけ板一覧の右にスレ一覧を割り込ませ、
-        # それ以外は板一覧=左、スレ一覧=上（右上）の通常の並びに戻す
-        if not board.isFloating() and not listing.isFloating():
-            self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, board)
-            if layout == "columns3":
-                self.splitDockWidget(board, listing,
-                                     Qt.Orientation.Horizontal)
-            else:
-                self.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea,
-                                   listing)
+        skipped = [d.windowTitle() for d in (board, listing)
+                   if d.isFloating()]
+        # 表示切替が手動操作と誤認されないよう、適用中は同期を止める
+        self._applying_pane_layout = True
+        try:
+            # 並び: 縦3列だけ板一覧の右にスレ一覧を割り込ませ、
+            # それ以外は板一覧=左、スレ一覧=上（右上）の通常の並びに戻す。
+            # 片方だけ分離中でも、残りのドックは配置の並びへ寄せる
+            if not board.isFloating() and not listing.isFloating():
+                self.addDockWidget(
+                    Qt.DockWidgetArea.LeftDockWidgetArea, board)
+                if layout == "columns3":
+                    self.splitDockWidget(board, listing,
+                                         Qt.Orientation.Horizontal)
+                else:
+                    self.addDockWidget(
+                        Qt.DockWidgetArea.TopDockWidgetArea, listing)
+            elif not board.isFloating():
+                self.addDockWidget(
+                    Qt.DockWidgetArea.LeftDockWidgetArea, board)
+            elif not listing.isFloating():
+                self.addDockWidget(
+                    Qt.DockWidgetArea.LeftDockWidgetArea
+                    if layout == "columns3"
+                    else Qt.DockWidgetArea.TopDockWidgetArea, listing)
             self.setCorner(Qt.Corner.TopLeftCorner,
                            Qt.DockWidgetArea.LeftDockWidgetArea)
-        else:
-            skipped = [d.windowTitle() for d in (board, listing)
-                       if d.isFloating()]
-        for dock, key in ((board, "board"), (listing, "list")):
-            if dock.isFloating():
-                continue  # 分離中は表示もそのまま
-            dock.setVisible(visible[key])
-            if visible[key]:
-                dock.raise_()
-        # スレビューは中央ウィジェット。隠すときは高さも潰して
-        # スレ一覧が右側いっぱいに広がるようにする
-        review = getattr(self, "review_pane", None)
-        if review is not None:
-            if visible["review"]:
-                review.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
-                review.show()
-            else:
-                review.hide()
-                review.setMaximumHeight(0)
+            for dock, key in ((board, "board"), (listing, "list")):
+                if dock.isFloating():
+                    continue  # 分離中は表示もそのまま
+                dock.setVisible(visible[key])
+                if visible[key]:
+                    dock.raise_()
+            # スレビューは中央ウィジェット。隠すときは高さも潰して
+            # スレ一覧が右側いっぱいに広がるようにする
+            review = getattr(self, "review_pane", None)
+            if review is not None:
+                if visible["review"]:
+                    review.setMaximumHeight(16777215)  # QWIDGETSIZE_MAX
+                    review.show()
+                else:
+                    review.hide()
+                    review.setMaximumHeight(0)
+        finally:
+            self._applying_pane_layout = False
+        self._rescue_pane_focus(visible)
         # 潰れていたら最低限の大きさへ戻す（ユーザーの調整は尊重）
         if visible["board"] and not board.isFloating() \
                 and board.width() < 180:
@@ -119,6 +134,85 @@ class WindowOpsMixin:
         layout = sanitize_pane_layout(self.settings.pane_layout)
         for name, action in actions.items():
             action.setChecked(name == layout)
+
+    def _rescue_pane_focus(self, visible: dict) -> None:
+        """隠れたペインにフォーカスが残ったら見えている側へ移す。
+
+        ダイアログやアドレスバー等、見えている場所のフォーカスは奪わない。
+        """
+        focus = QApplication.focusWidget()
+        if focus is not None and focus.isVisible():
+            return
+        target = None
+        group = getattr(self, "active_group", None)
+        view = group.currentWidget() if group is not None else None
+        if visible.get("review") and not visible.get("list") \
+                and view is not None:
+            target = view
+        elif visible.get("list") and not visible.get("review"):
+            target = getattr(self, "thread_table", None)
+        elif visible.get("board") and not visible.get("list") \
+                and not visible.get("review"):
+            target = getattr(self, "board_tree", None)
+        elif focus is not None:
+            # 全部表示なのにフォーカス先が隠れている場合の逃げ道
+            target = view or getattr(self, "thread_table", None)
+        if target is not None:
+            target.setFocus()
+
+    def _on_pane_dock_visibility(self, _visible: bool) -> None:
+        """表示メニューやドックの×で手動表示/非表示されたときの同期。
+
+        結果がプリセットに一致すれば配置として保存し、一致しなければ
+        プリセット外であること（再起動・配置切替で戻る）を知らせる。
+        配置適用中・分離中・起動直後は対象外。
+        """
+        if getattr(self, "_applying_pane_layout", False):
+            return
+        if not self.isVisible():
+            return  # 起動前・最小化等で全部隠れて見える状態は対象外
+        board, listing = self.board_dock, self.list_dock
+        if board.isFloating() or listing.isFloating():
+            return
+        review = getattr(self, "review_pane", None)
+        matched = layout_for_visibility(
+            board.isVisible(), listing.isVisible(),
+            review.isVisible() if review is not None else True,
+            self.settings.pane_layout, self.settings.pane_right_side)
+        if matched is None:
+            self.statusBar().showMessage(
+                "ペイン配置プリセット外の表示です"
+                "（配置切替や再起動でプリセットに戻ります）")
+            return
+        layout, side = matched
+        if layout == self.settings.pane_layout and \
+                side == self.settings.pane_right_side:
+            return
+        self.settings.pane_layout = layout
+        self.settings.pane_right_side = side
+        self._sync_pane_layout_menu()
+        self.settings.save(self.log_dir / "config.json")
+        label = PANE_LAYOUTS[layout]
+        if layout == "two_pane":
+            label += f"（右側: {PANE_RIGHT_SIDES[side]}）"
+        self.statusBar().showMessage(f"ペイン配置: {label}")
+
+    def toggle_detach_pane(self, dock) -> None:
+        """板一覧/スレ一覧ペインの分離⇔結合。
+
+        配置で隠れているペインを分離したら見えるようにし、結合したら
+        配置プリセットの表示へ戻す（勝手に全部出てこない）。
+        """
+        self._applying_pane_layout = True
+        try:
+            dock.setFloating(not dock.isFloating())
+            if dock.isFloating():
+                dock.show()
+                dock.raise_()
+        finally:
+            self._applying_pane_layout = False
+        if not dock.isFloating():
+            self._apply_pane_layout()
 
     # --- 分割ビュー・ウィンドウ分離（マルチモニタ対応） ---
     def _activate_group(self, group: QTabWidget) -> None:
@@ -143,6 +237,9 @@ class WindowOpsMixin:
             lambda i: self.close_tab(i, group_b))
         group_b.currentChanged.connect(
             lambda _i: self._activate_group(group_b))
+        group_b.tabBarDoubleClicked.connect(
+            lambda i: self._on_thread_tab_double_clicked(group_b, i))
+        group_b.tabBar().installEventFilter(self)
         # 2つ目のグループでもタブ右クリック（ロック等）を使えるように
         group_b.tabBar().setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu)
@@ -205,9 +302,14 @@ class WindowOpsMixin:
 
     def reattach_all(self) -> None:
         """分離したドックとスレッドウィンドウをすべて戻す。"""
-        for dock in (self.board_dock, self.list_dock, self.viewer_dock):
-            dock.setFloating(False)
-            dock.show()
+        self._applying_pane_layout = True
+        try:
+            for dock in (self.board_dock, self.list_dock,
+                         self.viewer_dock):
+                dock.setFloating(False)
+                dock.show()
+        finally:
+            self._applying_pane_layout = False
         # 戻した板一覧・スレ一覧は現在のペイン配置の並び・表示へ寄せる
         # （スレビューのみ等の配置で勝手に全部出てこないように）
         self._apply_pane_layout()
