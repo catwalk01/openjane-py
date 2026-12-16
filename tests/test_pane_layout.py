@@ -171,4 +171,7 @@ def test_pane_adjacent_wiring_static():
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")
     assert 'show_pane_right_side("list")' in viewops
-    assert 'show_pane_right_side("review")' in viewops
+    # スレ内検索（findopsへ移行）でもスレビューへ寄る
+    findops = (ROOT / "src/openjane/findops.py").read_text(
+        encoding="utf-8")
+    assert 'show_pane_right_side("review")' in findops
