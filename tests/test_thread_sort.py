@@ -66,13 +66,15 @@ def test_since_shows_minutes_and_survives_bogus_keys():
 
 def test_since_column_widens_with_list_font():
     viewops = _src("viewops.py")
-    body = viewops[viewops.index("def apply_font_sizes"):]
+    body = viewops[viewops.index("def _widen_since_column"):]
     body = body[:body.index("def change_thread_font")]
     # 分まで表示したsinceが文字サイズ次第で見切れないよう、
-    # 足りないときだけ列幅を広げる（広げた幅は縮めない）
+    # 足りないときだけ列幅を広げる（広げた幅は縮めない）。
+    # 表示設定・領域フォントの両経路から呼ぶ
     assert 'horizontalAdvance(\n            "99/99/99 99:99")' in body
-    assert "if self.thread_table.columnWidth(5) < needed:" in body
-    assert "self.thread_table.setColumnWidth(5, needed)" in body
+    assert "if table.columnWidth(5) < needed:" in body
+    assert "table.setColumnWidth(5, needed)" in body
+    assert viewops.count("self._widen_since_column()") >= 2
 
 
 def test_s_key_toggles_title_sort_order():
