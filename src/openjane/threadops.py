@@ -594,9 +594,26 @@ class ThreadOpsMixin:
         if getattr(self, "_ref_tree", None) == key:
             self._ref_tree = None
             self.render_thread_tab(thread)
-            self.statusBar().showMessage("ツリー表示を解除しました")
+            self.statusBar().showMessage("返信ツリー表示を解除しました")
             return
         self._ref_tree = key
+        self.render_thread_tab(thread)
+
+    def toggle_tree_collapse(self, number: int) -> None:
+        """ツリー表示の折りたたみ（▼/▶）を切り替える。"""
+        thread = self.current_thread
+        if thread is None:
+            return
+        key = (thread.board_url, thread.dat_name)
+        collapsed = getattr(self, "_tree_collapsed", None)
+        if collapsed is None or collapsed[0] != key:
+            collapsed = (key, set())
+            self._tree_collapsed = collapsed
+        numbers = collapsed[1]
+        if number in numbers:
+            numbers.discard(number)
+        else:
+            numbers.add(number)
         self.render_thread_tab(thread)
 
     def render_current_thread(self) -> None:
@@ -672,7 +689,7 @@ class ThreadOpsMixin:
                     visible, matched,
                     tree=extract_mode == "extract_tree")
                 visible = [r for r in visible if r.number in keep]
-                label = "抽出＋ツリー" \
+                label = "抽出＋返信ツリー" \
                     if extract_mode == "extract_tree" else "抽出"
                 extract_note = (
                     f"{label}「{matcher.query}」: 一致{len(matched)}レス"
@@ -737,7 +754,12 @@ class ThreadOpsMixin:
             anchor_color_rules=self._anchor_color_rules(),
             link_color=self.settings.link_color,
             id_base_color=self.settings.id_base_color,
-            background_override=view_bg or "")
+            background_override=view_bg or "",
+            collapsed_numbers=(
+                self._tree_collapsed[1]
+                if getattr(self, "_tree_collapsed", None)
+                and self._tree_collapsed[0]
+                == (thread.board_url, thread.dat_name) else None))
         if extract_note and not visible:
             html = html.replace(
                 "</body></html>",
