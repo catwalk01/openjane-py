@@ -409,6 +409,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         lower_layout.addWidget(self.thread_multi_bar)
         lower_layout.addWidget(self.find_bar)
         lower_layout.addWidget(self.thread_splitter, 1)
+        # ペイン配置（2ペインの右側切替等）で表示を切り替える対象
+        self.review_pane = lower
         self.setCentralWidget(lower)
         # 板一覧・スレッド一覧はドック（ドラッグで分離して別モニタへ）
         self.board_dock = QDockWidget("板一覧", self)
@@ -471,15 +473,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                         encoding="ascii").encode()))
             except Exception:
                 pass
-        # 板一覧・スレッド一覧ペインは必ず表示する
-        for dock, area in (
-                (self.board_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
-                (self.list_dock, Qt.DockWidgetArea.TopDockWidgetArea)):
-            if dock.isFloating():
-                dock.setFloating(False)
-            self.addDockWidget(area, dock)
-            dock.show()
-            dock.raise_()
+        # ペイン配置プリセットを復元する。window_state.txt は
+        # ドックの大きさ・ツールバー位置等の復元に使い、配置そのものは
+        # 設定（pane_layout）を正とする（両者が食い違っても配置が勝つ）。
+        # 分離中だったドックは引き戻さない
+        self._apply_pane_layout()
+        self._sync_pane_layout_menu()
         # 表示メニューにペイン表示トグルを追加
         board_act = self.board_dock.toggleViewAction()
         board_act.setText("板一覧ペイン")
@@ -488,12 +487,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.view_menu.insertAction(
             self.view_menu.actions()[0], list_act)
         self.view_menu.insertAction(list_act, board_act)
-        if self.board_dock.width() < 180:
-            self.resizeDocks([self.board_dock], [260],
-                             Qt.Orientation.Horizontal)
-        if self.list_dock.height() < 200:
-            self.resizeDocks([self.list_dock], [420],
-                             Qt.Orientation.Vertical)
         self.apply_font_sizes()
         self.apply_area_styles()
         self.apply_multi_row_tabs()
@@ -503,13 +496,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
 
 
     # --- ショートカット系ハンドラ ---
-    def cycle_pane(self, step: int) -> None:
-        panes = [self.board_tree, self.thread_table, self.active_group]
-        current = QApplication.focusWidget()
-        index = next((i for i, p in enumerate(panes)
-                      if p is current or p.isAncestorOf(current)), -1)
-        panes[(index + step) % len(panes)].setFocus()
-
     def cycle_tab(self, step: int) -> None:
         group = self.active_group
         count = group.count()
@@ -1365,6 +1351,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def _open_thread_from_list(self, thread: Thread) -> bool:
         """一覧からスレを開く。既に開いていればそのタブへ移動するだけ
         （重複タブを作らず、再取得もしない）。既存なら True。"""
+        # 2ペイン時は右側をスレビューへ寄せる（Jane式）
+        self.show_pane_right_side("review")
         existing = self._existing_tab_thread(thread)
         if existing is not None:
             self.open_tab(existing)
@@ -1965,6 +1953,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.search_results.addItem(label)
             self.search_results.item(self.search_results.count() - 1) \
                 .setData(0x0100, hit)
+        if hits:
+            # 検索結果はスレビュー側にあるので、2ペイン時はそちらを出す
+            self.show_pane_right_side("review")
         self.search_results.setVisible(bool(hits))
         self.statusBar().showMessage(f"検索結果 {len(hits)} 件")
 
