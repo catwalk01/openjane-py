@@ -11,7 +11,8 @@ SRC = ROOT / "src" / "openjane"
 sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.scroll_anchor import (  # noqa: E402
-    ScrollAnchor, pick_scroll_anchor, resolve_scroll_anchor)
+    ScrollAnchor, is_at_bottom, pick_scroll_anchor,
+    resolve_scroll_anchor)
 
 
 def _src(name):
@@ -201,10 +202,9 @@ def test_new_posts_scroll_to_latest_only_when_new():
     assert "render_thread_tab" not in check
     on_dat = threadops[threadops.index("def on_dat"):]
     on_dat = on_dat[:on_dat.index("def _fetch_kako")]
-    # 件数が増えたときだけ最新レスへ（取得失敗の旧ログ再描画では
-    # 件数が増えないので飛ばない）。全取得し直しでも引き継ぐ
-    assert "len(thread.res_list) > prev_count" in on_dat
-    assert "scroll_to_latest=bool(follow_latest and has_new)" in on_dat
+    # follow_latest の再描画は新着の有無によらず最新へ
+    # （416→全取得等の新着なし再描画で1ページ分戻らないように）
+    assert "scroll_to_latest=bool(follow_latest))" in on_dat
     assert on_dat.count("follow_latest=follow_latest") >= 3
     render = threadops[threadops.index("def render_thread_tab"):]
     assert "view.scroll_to_latest(" in render
@@ -233,3 +233,25 @@ def test_latest_pin_survives_growth_and_user_scroll_cancels():
     # ユーザー自身のスクロール（ホイール・バー・キー）で解除
     assert "_pinned_latest = False" in cancel
     assert "actionTriggered" in view
+
+
+def test_is_at_bottom():
+    # 212番が最新で末尾にいる状態（上端は194番あたり）
+    assert is_at_bottom(5000, 5000)
+    assert is_at_bottom(4997, 5000)
+    assert not is_at_bottom(4500, 5000)
+    # 文書が画面に収まる場合は末尾扱いにしない
+    assert not is_at_bottom(0, 0)
+
+
+def test_bottom_capture_and_repin_wiring():
+    dialogs = _src("dialogs.py")
+    # 末尾にいたら上端レスでなく bottom として覚える
+    assert "is_at_bottom(scroll, bar.maximum())" in dialogs
+    # カーソル末尾＋複数回タイマーで当て直す
+    assert "MoveOperation.End" in dialogs
+    assert "ensureCursorVisible" in dialogs
+    assert "(0, 50, 150, 400)" in dialogs
+    # follow_latest の再描画は新着の有無によらず最新へ
+    threadops = _src("threadops.py")
+    assert "scroll_to_latest=bool(follow_latest))" in threadops
