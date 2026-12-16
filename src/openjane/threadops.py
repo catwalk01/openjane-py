@@ -609,11 +609,10 @@ class ThreadOpsMixin:
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
+        # on_dat と同じく、follow_latest なら件数が増えていなくても
+        # 最新へ（過去ログ再取得で上端レス基準に戻らないように）
         self.render_thread_tab(
-            thread,
-            scroll_to_latest=bool(
-                follow_latest and prev_count is not None
-                and thread.res_count > prev_count))
+            thread, scroll_to_latest=bool(follow_latest))
         # 過去ログで読んだ分も既読に数える（通常取得と同じ扱い。
         # でないと次回一覧で未取得／新着ありの判定が古いままになる）
         self.read_state.mark_read(thread.board_url, thread.dat_name,
