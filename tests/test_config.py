@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.aa import load_aa_list
 from openjane.boardcfg import BoardCustomize
 from openjane.commands import CommandSet
-from openjane.config import Settings, save_with_backup
+from openjane.config import Settings
 from openjane.model import Res
 from openjane.ng import NGFilter
 from openjane.replace import Replacer
