@@ -368,11 +368,6 @@ class ThreadView(QTextBrowser):
             bar = self.verticalScrollBar()
             bar.setValue(bar.maximum())
             return
-        if key == Qt.Key.Key_Backspace:
-            self.on_res_key(
-                "forward" if event.modifiers()
-                & Qt.KeyboardModifier.ShiftModifier else "back")
-            return
         text = event.text()
         if text.isdigit():
             self._digit_buffer += text
