@@ -212,6 +212,16 @@ class SettingsDialog(QDialog):
         self.font_size_thread_tab = QSpinBox(self)
         self.font_size_thread_tab.setRange(8, 32)
         self.font_size_thread_tab.setValue(settings.font_size_thread_tab)
+        # 色・フォントの領域サイズが表示サイズと同値（Ctrl+ホイール
+        # 同期等）のまま表示サイズだけ変えたら、領域側も追随させる
+        # ための初期値（apply_to で使う）
+        self._initial_font_sizes = {
+            "font_size": settings.font_size,
+            "font_size_board": settings.font_size_board,
+            "font_size_list": settings.font_size_list,
+            "font_size_board_tab": settings.font_size_board_tab,
+            "font_size_thread_tab": settings.font_size_thread_tab,
+        }
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default=従来通り。スキンフォルダ内／実行ファイル直下"
@@ -320,7 +330,9 @@ class SettingsDialog(QDialog):
             label.setStyleSheet(";".join(rules) + ";")
             if style["font_family"] or style["font_size"]:
                 from PySide6.QtGui import QFont
-                font = QFont(label.font())
+                # 前回プレビューの種類を引き継がないよう基準は
+                # ダイアログのフォント（サイズだけ指定等で残る）
+                font = QFont(self.font())
                 if style["font_family"]:
                     font.setFamily(style["font_family"])
                 if style["font_size"]:
@@ -890,6 +902,23 @@ class SettingsDialog(QDialog):
         settings.image_fit = self.image_fit_check.isChecked()
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
+        # 表示サイズと領域サイズが同値だった領域は、表示サイズの
+        # 変更へ追随させる（領域が優先されるため、表示サイズだけ
+        # 変えても効かないように見えるのを防ぐ）。領域で意図的に
+        # 違うサイズを指定している場合はそちらを正とする
+        for spin_name, area_key in (
+                ("font_size", "thread_view"),
+                ("font_size_board", "tree"),
+                ("font_size_list", "list"),
+                ("font_size_board_tab", "other"),
+                ("font_size_thread_tab", "thread_title")):
+            initial = self._initial_font_sizes.get(spin_name)
+            new_value = getattr(settings, spin_name)
+            entry = settings.area_styles.get(area_key)
+            if initial is not None and new_value != initial \
+                    and isinstance(entry, dict) \
+                    and entry.get("font_size") == initial:
+                entry["font_size"] = new_value
         settings.anchor_color_thresholds = list(
             self._anchor_thresholds)
         settings.anchor_colors = list(self._anchor_colors)
