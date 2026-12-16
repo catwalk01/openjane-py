@@ -432,7 +432,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.find_extract_button.toggled.connect(
             lambda on: self._on_find_extract_toggled("extract", on))
         self.find_extract_tree_button = QPushButton(
-            "抽出＋ツリー", self.find_bar)
+            "抽出＋返信ツリー", self.find_bar)
         self.find_extract_tree_button.setCheckable(True)
         self.find_extract_tree_button.setToolTip(
             "一致レスと返信関係（祖先・子孫）をツリーで抽出表示")
