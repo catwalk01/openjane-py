@@ -177,6 +177,20 @@ class WindowOpsMixin:
                     review.setMaximumHeight(0)
         finally:
             self._applying_pane_layout = False
+        if visible["review"]:
+            # スレビュー再表示ではタブ切替が起きないので、
+            # Ctrl+ホイールで保留中のフォント再描画を当てる
+            # （分離側でサイズを変えた間に隠れていた表示中タブ等）
+            for group in (getattr(self, "thread_tabs", None),
+                          getattr(self, "thread_tabs_b", None)):
+                if group is None:
+                    continue
+                view = group.currentWidget()
+                thread = next(
+                    (t for t, v in getattr(
+                        self, "tabs", {}).values() if v is view),
+                    None)
+                self._render_font_pending(thread, view)
         self._rescue_pane_focus(visible)
         self._applied_pane_layout = layout
         # ドックの再配置で幅が既定へ戻るため、保存した幅を当て直す。
@@ -399,10 +413,14 @@ class WindowOpsMixin:
             return
         view = group.widget(index)
         title = group.tabText(index)
+        thread = next((t for t, v in self.tabs.values()
+                       if v is view), None)
         group.removeTab(index)
         window = DetachedThreadWindow(self, view, title)
         window.show()
         self.detached_windows.append(window)
+        # 保留中のフォント再描画があれば分離先で当てる
+        self._render_font_pending(thread, view)
 
     def reattach_view(self, view, title: str) -> None:
         idx = self.active_group.addTab(view, title)
