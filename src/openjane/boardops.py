@@ -185,6 +185,8 @@ class BoardOpsMixin:
             getattr(self, "_board_unread", {}).pop(closed_url, None)
             getattr(self, "_board_thread_counts", {}).pop(
                 closed_url, None)
+            self._board_counts_version = getattr(
+                self, "_board_counts_version", 0) + 1
         self.board_tabs.removeTab(index)
         self.refresh_tab_colors()
 
@@ -309,14 +311,17 @@ class BoardOpsMixin:
         # タブ色用: 開いているスレタブの既知レス数を subject で
         # 更新する（未取得あり/新着ありを板更新で判定できるように。
         # 取得済みレス数より小さくはしない）
+        open_by_dat = {
+            open_thread.dat_name: open_thread
+            for open_thread, _view in list(self.tabs.values())
+            if open_thread.board_url == board.url}
         for entry_thread in threads:
-            for open_thread, _view in list(self.tabs.values()):
-                if open_thread.board_url == board.url and \
-                        open_thread.dat_name == entry_thread.dat_name:
-                    open_thread.res_count = max(
-                        open_thread.res_count or 0,
-                        entry_thread.res_count,
-                        len(open_thread.res_list))
+            open_thread = open_by_dat.get(entry_thread.dat_name)
+            if open_thread is not None:
+                open_thread.res_count = max(
+                    open_thread.res_count or 0,
+                    entry_thread.res_count,
+                    len(open_thread.res_list))
         # 板タブ色用: subject のレス数を板ごとに保持し、refresh の
         # たびに既読の現在値で新着を再計算できるようにする
         # （スレを読んだ後に板タブの点灯が残らないため）
@@ -325,6 +330,8 @@ class BoardOpsMixin:
             self._board_thread_counts = {}
         self._board_thread_counts[board.url] = [
             (t.dat_name, t.res_count) for t in threads]
+        self._board_counts_version = getattr(
+            self, "_board_counts_version", 0) + 1
         # 板タブ色用: この板に取得済み新着ありスレがあるか
         self._board_unread[board.url] = any(
             has_fetched_unread(
@@ -338,6 +345,21 @@ class BoardOpsMixin:
             # 先頭から見せる（ChMate式に新着ありが上位にまとまる）
             same_board = getattr(
                 self, "_thread_list_source", None) == board.url
+            # キャッシュ表示→取得完了で同じ subject を二度詰め
+            # 直さない（600行×8列のセル生成がリロードのたびに
+            # 2回走っていた）。材料（生データ・NGThread・既読・
+            # 板名）が前回と同じときだけ詰め直しを省く
+            import hashlib
+            fingerprint = (
+                hashlib.sha1(raw).digest(), board.name,
+                tuple(r.pattern for r in self.ng_filter.rules
+                      if r.kind == "thread"),
+                getattr(self.read_state, "version", None),
+            )
+            shown = getattr(self, "_shown_subject_fingerprint", None)
+            if same_board and shown == (board.url, fingerprint):
+                return len(entries)
+            self._shown_subject_fingerprint = (board.url, fingerprint)
             self._fill_thread_table(
                 threads, preserve_scroll=same_board, source=board.url)
         return len(entries)
@@ -690,6 +712,19 @@ class BoardOpsMixin:
     def _fill_thread_table(self, threads: list[Thread],
                            preserve_scroll: bool = True,
                            source: str | None = None) -> None:
+        # 詰める間は再描画を止める（600行×8列のセル差し替えで
+        # 描画が何度も走らないように。例外でも必ず戻す）
+        self.thread_table.setUpdatesEnabled(False)
+        try:
+            self._fill_thread_table_rows(
+                threads, preserve_scroll=preserve_scroll,
+                source=source)
+        finally:
+            self.thread_table.setUpdatesEnabled(True)
+
+    def _fill_thread_table_rows(self, threads: list[Thread],
+                                preserve_scroll: bool = True,
+                                source: str | None = None) -> None:
         import time as time_mod
         if source is not None:
             self._thread_list_source = source
@@ -925,19 +960,25 @@ class BoardOpsMixin:
                         and matcher.matches(item.text()):
                     # 絞り込み一致色（設定色、未指定はテーマ既定。
                     # 背景だけ指定時は読める文字色を自動で選ぶ）
-                    item.setBackground(QBrush(QColor(filter_bg)))
-                    item.setForeground(QBrush(QColor(filter_fg)))
+                    bg = QBrush(QColor(filter_bg))
+                    fg = QBrush(QColor(filter_fg))
                 else:
-                    item.setBackground(brush)
-                    item.setForeground(
-                        unread_fg if fetched_unread and col == 4
-                        else QBrush())
+                    bg = brush
+                    fg = unread_fg if fetched_unread and col == 4 \
+                        else QBrush()
+                # 変わっていないセルは触らない（絞り込みの
+                # キー入力ごとに全セルへ当て直すと再描画が重い）
+                if item.background() != bg:
+                    item.setBackground(bg)
+                if item.foreground() != fg:
+                    item.setForeground(fg)
                 if col in (1, 4):
                     # 現在の表フォント基準で太字だけ切り替える
                     # （文字サイズ・種類の設定を凍らせない）
                     font = QFont(base_font)
                     font.setBold(fetched_unread)
-                    item.setFont(font)
+                    if item.font() != font:
+                        item.setFont(font)
 
     # --- 過去ログ検索 ---
     def _filter_thread_list(self, text: str,
