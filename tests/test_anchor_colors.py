@@ -166,6 +166,14 @@ def test_wiring_settings_and_rerender():
     # 人気レス閾値変更で2段階目も同期し、抽出OFFでも再描画
     assert "thresholds[1] = value" in viewops
     assert "def _rerender_all_tabs" in viewops
+    # 表示メニューから閾値を変えた場合も設定画面と揃えて
+    # 全タブへ反映する（他タブに古い被アンカー色を残さない）
+    threshold_body = viewops[
+        viewops.index("def set_popular_threshold"):
+        viewops.index("def set_id_colors")]
+    assert "self._rerender_all_tabs()" in threshold_body
+    assert "self.render_thread_tab(self.current_thread)" \
+        not in threshold_body
     dialog = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
     assert "被アンカー色分け" in dialog
