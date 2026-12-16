@@ -234,10 +234,6 @@ class InputOpsMixin:
             self.jump_to_res(int(payload[5:]))
         elif payload.startswith("popup:"):
             self.show_res_popup(int(payload[6:]))
-        elif payload == "back":
-            self.jump_back()
-        elif payload == "forward":
-            self.jump_forward()
 
     def edit_gestures(self) -> None:
         dialog = GestureDialog(self, self.gestures)
