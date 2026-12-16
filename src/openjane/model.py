@@ -36,6 +36,8 @@ class Thread:
     last_modified: str | None = None  # If-Modified-Since 用
     dat_size: int = 0  # 取得済みバイト数（差分取得用）
     notice: str = ""  # レスが無い理由（DAT落ち・取得失敗等）。再描画でも消えないよう保持
+    dat_dropped: bool = False  # DAT落ち・過去ログ（書き込み不可。タブ色用）
+    log_broken: bool = False  # 取得失敗・空dat（ログ破損。タブ色用）
 
     @property
     def dat_url(self) -> str:
