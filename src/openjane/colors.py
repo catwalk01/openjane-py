@@ -56,12 +56,16 @@ _THEME_TABLE_DEFAULTS = {
     "light": {"gridline": "#d8dce3", "selected_bg": "#e3ebfd",
               "selected_fg": "#1c1e21",
               "filter_match_bg": "#ffe58a",
-              "filter_match_fg": "#1c1e21"},
+              "filter_match_fg": "#1c1e21",
+              "row_odd": "#ffffff", "row_even": "#f8f9fb",
+              "foreground": "#1c1e21"},
     "dark": {"gridline": "#33373f", "selected_bg": "#2c3a57",
              "selected_fg": "#ffffff",
              # 淡い黄色地＋暗い文字はダークでもそのまま読める
              "filter_match_bg": "#ffe58a",
-             "filter_match_fg": "#1c1e21"},
+             "filter_match_fg": "#1c1e21",
+             "row_odd": "#1f2126", "row_even": "#23262c",
+             "foreground": "#e6e8eb"},
 }
 
 
@@ -140,24 +144,44 @@ def qss_rules(style: dict) -> list[str]:
 
 
 def widget_qss(selector: str, style: dict,
-               extra_selectors: tuple = ()) -> str:
-    """ウィジェット単位のスタイルシート文字列（未指定なら空）。"""
+               extra_selectors: tuple = (),
+               theme: str = "light") -> str:
+    """ウィジェット単位のスタイルシート文字列（未指定なら空）。
+
+    ::item へ背景・文字色を当てる一覧（板一覧・お気に入り・
+    検索結果・下書き一覧）では、選択行の規則も後ろへ足す。
+    足さないと ::item の背景がテーマの選択ハイライトを潰して
+    選択が見えなくなることがある。
+    """
     rules = qss_rules(style)
     if not rules:
         return ""
     selectors = ", ".join((selector, *extra_selectors))
-    return selectors + "{" + ";".join(rules) + "}"
+    qss = selectors + "{" + ";".join(rules) + "}"
+    item_selectors = [s for s in extra_selectors
+                      if s.endswith("::item")]
+    if item_selectors and (style.get("background")
+                           or style.get("font_color")):
+        defaults = table_theme_defaults(theme)
+        selected = ", ".join(
+            f"{s}:selected, {s}:selected:!active"
+            for s in item_selectors)
+        qss += (selected + "{background:" + defaults["selected_bg"]
+                + ";color:" + defaults["selected_fg"] + "}")
+    return qss
 
 
 def apply_style_to_widget(widget, style: dict, selector: str,
-                          extra_selectors: tuple = ()) -> None:
+                          extra_selectors: tuple = (),
+                          theme: str = "light") -> None:
     """ウィジェットへ領域スタイルを当てる（未指定なら解除）。
 
     フォントは setFont でも当てる（QSS の font-family は
     アイテム描画等で効かないことがあるため）。サイズ未指定時は
     現在のフォントサイズ（既存の文字サイズ設定）を維持する。
     """
-    widget.setStyleSheet(widget_qss(selector, style, extra_selectors))
+    widget.setStyleSheet(
+        widget_qss(selector, style, extra_selectors, theme))
     if style.get("font_family") or style.get("font_size"):
         set_widget_font(widget, style.get("font_family", ""),
                         style.get("font_size", 0))
@@ -311,7 +335,8 @@ def thread_table_qss(style: dict, theme: str = "light") -> str:
         parts.append("QTableWidget::item{" + ";".join(item_rules) + "}")
     parts.append(
         "QTableWidget::item:selected,"
-        "QTableWidget::item:selected:!active{"
+        "QTableWidget::item:selected:!active,"
+        "QTableWidget::item:selected:disabled{"
         f"background:{selected_bg};color:{selected_fg}" + "}")
     return "".join(parts)
 
@@ -337,7 +362,8 @@ def apply_thread_table_style(widget, style: dict,
         selected_bg, selected_fg = list_selected_colors(style, theme)
         palette = widget.palette()
         for group in (QPalette.ColorGroup.Active,
-                      QPalette.ColorGroup.Inactive):
+                      QPalette.ColorGroup.Inactive,
+                      QPalette.ColorGroup.Disabled):
             palette.setColor(group, QPalette.ColorRole.Highlight,
                              QColor(selected_bg))
             palette.setColor(group,
