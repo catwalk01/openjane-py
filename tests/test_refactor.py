@@ -103,3 +103,35 @@ def test_multi_row_buttons_reused_on_count_change():
     assert "_clear_layout" not in tabbar
     assert "del self.buttons[count:]" in tabbar
     assert "range(len(self.buttons), count)" in tabbar
+
+
+def test_app_split_into_more_mixins_and_stays_small():
+    # app.py が肥大化すると push（argv経由）が
+    # Argument list too long で失敗する。80KB以下を保つ
+    assert (SRC / "app.py").stat().st_size < 80_000
+    tree = ast.parse(_src("app.py"))
+    cls = next(n for n in tree.body
+               if isinstance(n, ast.ClassDef) and n.name == "MainWindow")
+    bases = [b.id for b in cls.bases if isinstance(b, ast.Name)]
+    for mixin in ("InputOpsMixin", "PopupOpsMixin", "WriteOpsMixin",
+                  "ThreadOpsMixin"):
+        assert mixin in bases
+    methods = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+    for moved in ("eventFilter", "_show_popup", "open_write_dialog",
+                  "render_thread_tab", "on_dat", "open_tab"):
+        assert moved not in methods
+    assert "def eventFilter" in _src("inputops.py")
+    assert "def _show_popup" in _src("popupops.py")
+    assert "def open_write_dialog" in _src("writeops.py")
+    assert "def render_thread_tab" in _src("threadops.py")
+    # MainWindow/各ミックスインでメソッドが重複していない
+    seen = {}
+    for path in SRC.glob("*.py"):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.ClassDef) and (
+                    node.name == "MainWindow"
+                    or node.name.endswith("Mixin")):
+                for m in node.body:
+                    if isinstance(m, ast.FunctionDef):
+                        assert m.name not in seen, (m.name, path.name)
+                        seen[m.name] = path.name
