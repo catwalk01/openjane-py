@@ -12,7 +12,7 @@ from .dat import parse_dat
 from .dialogs import NGDialog, ThreadView
 from .model import Board, Thread
 from .net import fetch, merge_diff
-from .render import body_to_html
+from .render import body_to_html, body_to_text
 from .skin import (Skin, count_ids, find_child_dir, has_res_html,
                    inject_style_block, skin_for_thread)
 
@@ -544,6 +544,34 @@ class ThreadOpsMixin:
             threshold = self.settings.popular_threshold
             visible = [r for r in visible
                        if counts.get(r.number, 0) >= threshold]
+        # 検索抽出（抽出／抽出＋ツリー）。NG・人気レス抽出と併用でき、
+        # NGで隠れたレスは抽出でも復活しない
+        extract_mode = getattr(self, "find_extract_mode", "none")
+        extract_note = ""
+        if extract_mode in ("extract", "extract_tree"):
+            from .findquery import extract_numbers
+            matcher = self._find_matcher()
+            if matcher.error:
+                extract_note = matcher.error
+            elif not matcher.usable:
+                extract_note = "抽出する検索語がありません"
+            else:
+                matched = {
+                    r.number for r in visible
+                    if matcher.matches(
+                        f"{r.name} {r.mail} {r.date_id} "
+                        f"{body_to_text(r.body)}")}
+                keep = extract_numbers(
+                    visible, matched,
+                    tree=extract_mode == "extract_tree")
+                visible = [r for r in visible if r.number in keep]
+                label = "抽出＋ツリー" \
+                    if extract_mode == "extract_tree" else "抽出"
+                extract_note = (
+                    f"{label}「{matcher.query}」: 一致{len(matched)}レス"
+                    f"／表示{len(visible)}レス"
+                    + ("（一致なし。抽出ボタンをもう一度押すと"
+                       "全表示に戻ります）" if not matched else ""))
         body_html = {}
         for r in visible:
             body = self.replacer.apply(r.body)  # ReplaceStr.txt
@@ -588,11 +616,19 @@ class ThreadOpsMixin:
         html = skin.render_thread(
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
-            else None, view_mode=self.settings.res_view_mode,
+            else None,
+            view_mode=("tree" if extract_mode == "extract_tree"
+                       else self.settings.res_view_mode),
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=self._id_color_rules(),
             id_counts=count_ids(thread.res_list),
             id_ordinals=self._id_ordinals(thread))
+        if extract_note and not visible:
+            html = html.replace(
+                "</body></html>",
+                f'<div class="res-body">'
+                f'{_html.escape(extract_note)}</div>'
+                "</body></html>", 1)
         if getattr(self, "popular_only", False) and not visible:
             html = html.replace(
                 "</body></html>",
@@ -618,5 +654,15 @@ class ThreadOpsMixin:
         view.setHtml(html)
         if had_content and scroll_pos:
             bar.setValue(scroll_pos)
+        # 再描画で検索ハイライトが消えないよう当て直す
+        find_edit = getattr(self, "find_edit", None)
+        find_bar = getattr(self, "find_bar", None)
+        if find_edit is not None and find_bar is not None \
+                and find_bar.isVisible() \
+                and find_edit.currentText().strip():
+            self._highlight_thread_matches(
+                view, find_edit.currentText().strip(), announce=False)
+        if extract_note and thread is self.current_thread:
+            self.statusBar().showMessage(extract_note)
         if self.settings.embed_images:
             self._load_inline_thumbnails(view, thread)
