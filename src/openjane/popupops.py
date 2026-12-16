@@ -125,6 +125,52 @@ class PopupOpsMixin:
                     or limit == 1:
                 break
 
+    def show_refs_popup(self, thread: Thread, number: int,
+                        announce: bool = False) -> None:
+        """被アンカーされたレス番号のアンカー元をポップアップする。
+
+        ホバーと左クリック共通。NGは伏せ、件数は画面に収まる
+        まで減らす。アンカー元が無ければポップアップは出さず、
+        左クリック時（announce）だけ理由をステータスバーに出す。
+        """
+        from .tree import anchor_sources
+        source_numbers = anchor_sources(thread.res_list).get(number, [])
+        if not source_numbers:
+            self.popup.hide()
+            if announce:
+                self.statusBar().showMessage(
+                    f">>{number} へのアンカーはありません")
+            return
+        by_number = {r.number: r for r in thread.res_list}
+        skin = self._skin_for_thread(thread)
+        avail = self._popup_avail()
+        for limit in (20, 10, 5, 2, 1):
+            parts = [f"<b>&gt;&gt;{number} へのアンカー元 "
+                     f"({len(source_numbers)}件)</b>"]
+            for src_number in source_numbers[:limit]:
+                res = by_number[src_number]
+                if self.ng_filter.matches(res):
+                    parts.append(f"<b>{res.number}</b> あぼーん")
+                    continue
+                parts.append(skin.render_popup_res(
+                    res, body_to_html(
+                        res.body,
+                        link_color=self.settings.link_color,
+                        anchor_link_color=(
+                            self.settings.anchor_link_color)),
+                    id_color_rules=self._id_color_rules(),
+                    id_counts=count_ids(thread.res_list),
+                    id_ordinals=id_ordinals(thread.res_list),
+                    **self._res_color_kwargs(thread)))
+            if len(source_numbers) > limit:
+                parts.append(
+                    f"…他 {len(source_numbers) - limit} 件")
+            self._show_popup(skin.popup_wrap("<br>".join(parts)),
+                             720, skin=skin)
+            if avail is None or self.popup.height() <= avail.height() \
+                    or limit == 1:
+                break
+
     def on_link_hovered(self, thread: Thread, url) -> None:
         """アンカー >>N はレス、IDはそのIDのレス一覧、
         画像リンクは画像をポップアップ表示。"""
@@ -141,6 +187,15 @@ class PopupOpsMixin:
         # 作り直さない（IDポップアップは最大20レス分の再生成になる）
         key = (id(thread), url_text, len(thread.res_list))
         if key == self._popup_hover_key and self.popup.isVisible():
+            return
+        if url_text.startswith("resnum:"):
+            # レス番号ホバー: アンカー元ポップアップ
+            # （被アンカー無しなら何も出さない）
+            self._popup_hover_key = key
+            try:
+                self.show_refs_popup(thread, int(url_text[7:]))
+            except ValueError:
+                self.popup.hide()
             return
         if url_text.startswith("id:"):
             self._popup_hover_key = key
