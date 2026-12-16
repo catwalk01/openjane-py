@@ -215,7 +215,7 @@ def test_fetched_unread_emphasis():
     # ダーク/ライトで読める色に切り替える
     assert "#ff8a80" in body and "#c62828" in body
     # 絞り込みハイライトが新着色より優先（if 側にある）
-    assert body.index('QColor("#ffe58a")') < \
+    assert body.index("QColor(filter_bg)") < \
         body.index("unread_fg if fetched_unread")
     # 文字サイズ変更でも太字が表フォントに追随する
     viewops = _src("viewops.py")
