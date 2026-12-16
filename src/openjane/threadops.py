@@ -152,6 +152,25 @@ class ThreadOpsMixin:
         return list(zip(self.settings.id_color_thresholds,
                         self.settings.id_colors))
 
+    def _anchor_color_rules(self) -> list:
+        return list(zip(self.settings.anchor_color_thresholds,
+                        self.settings.anchor_colors))
+
+    def _res_color_kwargs(self, thread: Thread | None = None) -> dict:
+        """被アンカー色・リンク色・ID基本色の描画引数。
+
+        被アンカー数は人気レス抽出と同じ anchor_counts
+        （表示絞り込み前の全レス）で数える。
+        """
+        from .tree import anchor_counts
+        return {
+            "anchor_counts": anchor_counts(thread.res_list)
+            if thread is not None else {},
+            "anchor_color_rules": self._anchor_color_rules(),
+            "link_color": self.settings.link_color,
+            "id_base_color": self.settings.id_base_color,
+        }
+
     def add_favorite(self) -> None:
         if self.current_thread is not None and self.current_board is not None:
             self.favorites.add_thread(self.current_thread.title,
@@ -574,9 +593,10 @@ class ThreadOpsMixin:
                 "</div></body></html>")
             return
         visible = self.ng_filter.apply(thread.res_list)
+        # 被アンカー数は人気レス抽出と色分けで同じ数え方を共有する
+        from .tree import anchor_counts
+        counts = anchor_counts(thread.res_list)
         if getattr(self, "popular_only", False):
-            from .tree import anchor_counts
-            counts = anchor_counts(thread.res_list)
             threshold = self.settings.popular_threshold
             visible = [r for r in visible
                        if counts.get(r.number, 0) >= threshold]
@@ -612,7 +632,9 @@ class ThreadOpsMixin:
         for r in visible:
             body = self.replacer.apply(r.body)  # ReplaceStr.txt
             body_html[r.number] = body_to_html(
-                body, embed_images=self.settings.embed_images)
+                body, embed_images=self.settings.embed_images,
+                link_color=self.settings.link_color,
+                anchor_link_color=self.settings.anchor_link_color)
         view_thread = Thread(board_url=thread.board_url,
                              dat_name=thread.dat_name, title=thread.title,
                              res_list=visible)
@@ -658,7 +680,12 @@ class ThreadOpsMixin:
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=self._id_color_rules(),
             id_counts=count_ids(thread.res_list),
-            id_ordinals=self._id_ordinals(thread))
+            id_ordinals=self._id_ordinals(thread),
+            anchor_counts=counts,
+            anchor_color_rules=self._anchor_color_rules(),
+            link_color=self.settings.link_color,
+            id_base_color=self.settings.id_base_color,
+            background_override=view_bg or "")
         if extract_note and not visible:
             html = html.replace(
                 "</body></html>",
