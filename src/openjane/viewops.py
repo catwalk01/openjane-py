@@ -11,8 +11,11 @@ from .dialogs import ExternalBoardDialog, set_window_on_top
 class ViewOpsMixin:
     def toggle_popular(self, checked: bool) -> None:
         self.popular_only = checked
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
+        # 人気レス抽出は全タブ共通の状態。現在のタブだけ描き直す
+        # と他タブが旧表示のまま残り、そちらで▼▶を押したときに
+        # 人気レス文脈の折りたたみへ突然切り替わる（閾値変更時と
+        # 同じく全タブへ反映する）
+        self._rerender_all_tabs()
         self.statusBar().showMessage(
             f"人気レス抽出: {self.settings.popular_threshold}アンカー以上"
             if checked else "人気レス抽出: OFF")
@@ -79,17 +82,28 @@ class ViewOpsMixin:
                   if g is not None]
         current = [(g, g.currentWidget()) for g in groups]
         active = getattr(self, "active_group", None)
+        current_thread = self.current_thread \
+            if active is not None else None
         seen = set()
+        targets = []
         for thread, _view in list(getattr(self, "tabs", {}).values()):
             if id(thread) in seen or not thread.res_list:
                 continue
             seen.add(id(thread))
-            self.render_thread_tab(thread)
+            targets.append(thread)
+        for thread in targets:
+            if thread is not current_thread:
+                self.render_thread_tab(thread)
         for group, widget in current:
             if widget is not None:
                 group.setCurrentWidget(widget)
         if active is not None:
             self.active_group = active
+        # 表示中タブは最後に（抽出注記等のステータス表示が
+        # そのタブのものになるように。was_current 判定も効く）
+        if current_thread is not None and \
+                any(t is current_thread for t in targets):
+            self.render_thread_tab(current_thread)
 
     @staticmethod
     def set_always_on_top(window, on: bool) -> None:
@@ -268,12 +282,15 @@ class ViewOpsMixin:
                 bar.refresh()
 
     def set_res_view_mode(self, mode: str) -> None:
+        if mode not in ("normal", "outline", "tree"):
+            mode = "normal"
         self.settings.res_view_mode = mode
         self.settings.save(self.log_dir / "config.json")
         for m, act in self.res_mode_actions.items():
             act.setChecked(m == mode)
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
+        # 現在のタブだけ描き直すと、他タブ（分割・分離・重複含む）
+        # が旧モードのまま残ってメニュー表示と食い違う
+        self._rerender_all_tabs()
 
     def toggle_search_bar(self) -> None:
         """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
