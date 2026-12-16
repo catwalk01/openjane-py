@@ -827,19 +827,25 @@ class ThreadOpsMixin:
         if not thread.res_list and thread.notice:
             view.skin = self.skin
             view.set_skin_dirs([self.skin.folder, self.skin_dir])
-            from .colors import thread_view_background
+            from .colors import (thread_font_style_block,
+                                 thread_view_background,
+                                 thread_view_font)
             _bg, _fg = self.skin.base_colors()
             view.set_skin_colors(
                 thread_view_background(self.settings.area_styles)
                 or _bg, _fg)
+            _family, _size = thread_view_font(
+                self.settings.area_styles, self.settings.font_size)
+            view.set_thread_font(_family, _size)
             # 理由表示を挟んでも見ていた位置を失わない
             # （取得し直してレスが戻ったときに引き継ぐ）
             scroll_anchor = view.capture_scroll_anchor()
-            view.setHtml(
+            view.setHtml(inject_style_block(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"
                 f"<p>{_html.escape(thread.title)}</p>"
-                "</div></body></html>")
+                "</div></body></html>",
+                thread_font_style_block(_family, _size)))
             view.restore_scroll_anchor(
                 scroll_anchor, defer_if_no_anchor=True)
             return
@@ -980,17 +986,26 @@ class ThreadOpsMixin:
                 f'ありません（表示メニューで閾値を下げられます）</div>'
                 "</body></html>", 1)
         if view_bg:
-            # 背景色だけ設定で上書き（文字色はスキンのまま）。
+            # 背景色は設定で上書き（文字色はスキンのまま）。
             # スキンの body スタイルより後に効くよう最後に差し込む
             html = inject_style_block(
                 html, f"<style>body{{background-color:{view_bg}}}"
                       "</style>")
-        if self.settings.font_size != 15:
-            # </head> が無い Jane 系 Header でも <head> を作って
-            # 入れる（背景色注入と同じ inject_style_block）
-            style = (f"<style>body{{font-size:"
-                     f"{self.settings.font_size}px}}</style>")
-            html = inject_style_block(html, style)
+        # フォント（種類・サイズ）は設定がスキンより優先される
+        # （Jane 仕様: 大きさは表示設定）。従来は font_size!=15 の
+        # ときだけ body{font-size} を入れていたが、Qt のリッチ
+        # テキストでは body 指定だけでは dt/dd/div の中身に効かず、
+        # 既定15pxでもアプリフォント13pxのまま描かれていた。
+        # 本文要素へ直接指定する注入CSSと文書既定フォントの
+        # 両方で当てる。色・フォント設定のスレビュー行で
+        # 種類/サイズを指定していればそちらが実効値になる
+        from .colors import (thread_font_style_block,
+                             thread_view_font)
+        family, size = thread_view_font(
+            self.settings.area_styles, self.settings.font_size)
+        html = inject_style_block(
+            html, thread_font_style_block(family, size))
+        view.set_thread_font(family, size)
         # 見ていた位置はピクセル値でなくレス番号基準で保持する。
         # setHtml 直後はレイアウト未確定で、ピクセル値を戻すと
         # 最大値に切り詰められて数十レス戻ってしまうため。
