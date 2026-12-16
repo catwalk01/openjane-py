@@ -69,6 +69,19 @@ def pick_scroll_anchor(
     return ScrollAnchor(chosen[0], scroll - chosen[1], pixel, h_pixel)
 
 
+def is_at_bottom(scroll: float, maximum: float,
+                 tolerance: float = 4.0) -> bool:
+    """スクロールが末尾（最新レス）にあるか。
+
+    末尾にいるとき上端レス（例: 最新212番表示中の上端194番）を
+    覚えて再描画で戻すと、新着分だけ最新レスが画面外へ押し出され
+    「194番まで戻った」ように見える。末尾にいたら bottom として
+    覚え、再描画後も末尾へ張り付けるための判定。文書が画面に
+    収まる（maximum=0）ときは末尾扱いにしない（先頭表示のまま）。
+    """
+    return maximum > 0 and scroll >= maximum - tolerance
+
+
 def resolve_scroll_anchor(
         positions: list[tuple[int, float]],
         anchor: ScrollAnchor,
