@@ -95,9 +95,23 @@ def clamp_popup_pos(cursor_x: int, cursor_y: int, width: int, height: int,
     return x, y
 
 
+_valid_rules_cache: dict = {}
+
+
 def _valid_rules(rules) -> list[tuple[int, str]]:
     """設定ファイルが壊れていても描画で落ちないよう、
-    閾値が正の整数で色が安全な表記のルールだけを通す。"""
+    閾値が正の整数で色が安全な表記のルールだけを通す。
+
+    レスごとに呼ばれるので、同じルール列の検証結果は
+    キャッシュする（1000レス×ID色・被アンカー色の2回分）。
+    """
+    try:
+        key = tuple(tuple(rule) for rule in rules or [])
+        hash(key)
+    except TypeError:
+        key = None
+    if key is not None and key in _valid_rules_cache:
+        return _valid_rules_cache[key]
     out = []
     for rule in rules or []:
         try:
@@ -110,7 +124,12 @@ def _valid_rules(rules) -> list[tuple[int, str]]:
                 or not _COLOR_RE.match(color):
             continue
         out.append((threshold, color))
-    return sorted(out)
+    out = sorted(out)
+    if key is not None:
+        if len(_valid_rules_cache) > 32:
+            _valid_rules_cache.clear()
+        _valid_rules_cache[key] = out
+    return out
 
 
 _NAMED_LUMINANCE = {"white": 1.0, "black": 0.0, "pink": 0.75,
@@ -762,6 +781,7 @@ class Skin:
         self.new_mark = self._read("NewMark.html") or \
             '<div class="new-mark-line">新着レス</div>'
         self.css = self._read("style.css")
+        self._skinpath_uri: str | None = None
         self._normalize_templates()
 
     @property
@@ -802,11 +822,18 @@ class Skin:
         <SKINPATH/>img.png と <SKINPATH/>/img.png の両方に対応
         する（後者は // になるが解決側で正規化する）。
         """
+        # フォルダは生成後に変わらないので1回だけ解決する。
+        # resolve() は stat を伴い、レスごとに呼ぶと
+        # 1000レス描画の半分近くを占めていた
+        cached = getattr(self, "_skinpath_uri", None)
+        if cached is not None:
+            return cached
         try:
             uri = self.folder.resolve().as_uri()
         except (OSError, ValueError):
             uri = Path(self.folder).absolute().as_uri()
-        return uri.rstrip("/") + "/"
+        self._skinpath_uri = uri.rstrip("/") + "/"
+        return self._skinpath_uri
 
     def base_colors(self) -> tuple[str, str]:
         """attrib.ini の (背景色, 基本文字色)。無ければ空文字。
@@ -1131,10 +1158,13 @@ class Skin:
             ordinal=ordinals.get(res.number), base_color=base or "")
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", self.skinpath_uri)
-        # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある
-        nobr = re.sub(r"<br\s*/?>", " ", body_html, flags=re.I)
-        out = out.replace("<MESSAGENOBR/>", nobr)
-        out = out.replace("<MESSAGENOBR>", nobr)
+        # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある。
+        # プレースホルダが無い通常スキンでは本文全体への
+        # 正規表現置換をレスごとにやらない
+        if "<MESSAGENOBR" in out:
+            nobr = re.sub(r"<br\s*/?>", " ", body_html, flags=re.I)
+            out = out.replace("<MESSAGENOBR/>", nobr)
+            out = out.replace("<MESSAGENOBR>", nobr)
         out = out.replace("<MESSAGE/>", body_html)
         return out
 
