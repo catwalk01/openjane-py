@@ -156,6 +156,17 @@ class ViewOpsMixin:
         return ("QTabBar::tab{" + ";".join(rules) + "}"
                 if rules else "")
 
+    def _board_tabs_height(self) -> int:
+        """板タブ容器の最大高さ（明示高さ＞領域フォント＞表示設定）。"""
+        from .colors import area_style, board_tab_container_height
+        styles = getattr(self.settings, "area_styles", None)
+        area_size = area_style(styles, "other")["font_size"] \
+            if isinstance(styles, dict) else 0
+        return board_tab_container_height(
+            getattr(self.settings, "board_tab_height", 0),
+            getattr(self.settings, "font_size_board_tab", 13),
+            area_size)
+
     def apply_tab_size(self) -> None:
         # 旧共通設定からの移行
         if (self.settings.tab_width or self.settings.tab_height) and not (
@@ -184,10 +195,11 @@ class ViewOpsMixin:
             if tabs is not None:
                 tabs.tabBar().setStyleSheet(
                     self._tab_bar_qss("thread", "thread_title"))
-        height = self.settings.board_tab_height
-        # 高さを明示したら40pxの下限で余白を作らない
-        # （小さい高さを指定しても入れ物だけ40px残っていた）
-        self.board_tabs.setMaximumHeight(height + 8 if height else 40)
+        # 高さを明示したらそちらを正とし、明示が無ければ
+        # 実効フォントサイズに追随させる（固定40pxへ戻すと
+        # 板タブ文字を大きくしたときに見切れる。起動時は
+        # apply_font_sizes の後でここが上書きしていた）
+        self.board_tabs.setMaximumHeight(self._board_tabs_height())
         board_bar = getattr(self, "board_multi_bar", None)
         if board_bar is not None:
             board_bar.set_button_size(self.settings.board_tab_width,
@@ -374,6 +386,25 @@ class ViewOpsMixin:
         self.show_pane_right_side("list")
         self.load_board(board)
 
+    def _widen_since_column(self) -> None:
+        """since列幅を現在のスレ一覧フォントに合わせて広げる。
+
+        分まで表示するようになった分、文字を大きくすると
+        固定幅116pxでは「26/12/15 14:…」と見切れる。必要な
+        幅に足りないときだけ広げる（ユーザーが広げた幅は
+        縮めない）。色・フォント設定のスレ一覧フォントを
+        当てた後にも呼ぶこと（表示設定のサイズだけで計算
+        すると領域指定で大きくしたときに追随しない）。
+        """
+        table = getattr(self, "thread_table", None)
+        if table is None:
+            return
+        from PySide6.QtGui import QFontMetrics
+        needed = QFontMetrics(table.font()).horizontalAdvance(
+            "99/99/99 99:99") + 16
+        if table.columnWidth(5) < needed:
+            table.setColumnWidth(5, needed)
+
     def apply_font_sizes(self) -> None:
         from PySide6.QtGui import QFont
         s = self.settings
@@ -393,14 +424,7 @@ class ViewOpsMixin:
         set_font(self.fav_tree, s.font_size_board)
         set_font(self.thread_table, s.font_size_list)
         set_font(self.thread_table.horizontalHeader(), s.font_size_list)
-        # since列は分まで表示するようになった分、文字を大きくすると
-        # 固定幅116pxでは「26/12/15 14:…」と見切れる。必要な幅に
-        # 足りないときだけ広げる（ユーザーが広げた幅は縮めない）
-        from PySide6.QtGui import QFontMetrics
-        needed = QFontMetrics(self.thread_table.font()).horizontalAdvance(
-            "99/99/99 99:99") + 16
-        if self.thread_table.columnWidth(5) < needed:
-            self.thread_table.setColumnWidth(5, needed)
+        self._widen_since_column()
         # QTabWidget への setFont はタブバーへ伝わらないことがあるため
         # タブバー自体にも設定する
         set_font(self.board_tabs, s.font_size_board_tab)
@@ -408,12 +432,9 @@ class ViewOpsMixin:
         # 板タブはタブバーだけの高さに固定しているので、
         # 文字を大きくしたら高さも追随させる（見切れ防止）。
         # ただしタブ高さを明示している場合はそちらを正とする
-        # （設定画面で文字サイズを変えると高さ指定が上書きされていた）
-        if s.board_tab_height:
-            self.board_tabs.setMaximumHeight(s.board_tab_height + 8)
-        else:
-            self.board_tabs.setMaximumHeight(
-                max(40, s.font_size_board_tab + 20))
+        # （設定画面で文字サイズを変えると高さ指定が上書きされていた）。
+        # 色・フォント設定「その他」のサイズも実効値として見る
+        self.board_tabs.setMaximumHeight(self._board_tabs_height())
         # 多段タブのボタンにも各タブの文字サイズを効かせる
         for bar, size in (
                 (getattr(self, "board_multi_bar", None),
@@ -513,6 +534,37 @@ class ViewOpsMixin:
         if source is not None and \
                 any(t is source for t in targets):
             self.render_thread_tab(source)
+
+    def _render_font_pending(self, thread, view) -> bool:
+        """Ctrl+ホイール時に非表示だったタブが表示されたら描き直す。
+
+        タブ切替（on_thread_tab_changed）以外でも表示される
+        経路がある: 非表示タブを右クリックから分離ウィンドウで
+        開く、2ペインでスレビューを再表示する等。そのままでは
+        旧サイズの注入CSSが残る。表示中・登録済みのビューだけ
+        対象にし、アクティブグループと表示中タブは戻す。
+        """
+        if thread is None or view is None \
+                or not getattr(view, "_font_rerender_pending", False) \
+                or not view.isVisible() \
+                or not any(v is view for _t, v in
+                           getattr(self, "tabs", {}).values()):
+            return False
+        view._font_rerender_pending = False
+        if not (thread.res_list or thread.notice):
+            return False
+        groups = [g for g in (getattr(self, "thread_tabs", None),
+                              getattr(self, "thread_tabs_b", None))
+                  if g is not None]
+        current = [(g, g.currentWidget()) for g in groups]
+        active = getattr(self, "active_group", None)
+        self.render_thread_tab(thread)
+        for group, widget in current:
+            if widget is not None:
+                group.setCurrentWidget(widget)
+        if active is not None:
+            self.active_group = active
+        return True
 
     def apply_theme(self, theme: str) -> None:
         from .theme import THEMES
@@ -615,6 +667,8 @@ class ViewOpsMixin:
             refresh = getattr(self, "_refresh_thread_row_colors", None)
             if refresh is not None:
                 refresh()
+            # 領域フォントで大きくなった分、since列幅も追随させる
+            self._widen_since_column()
         # 抽出（スレ一覧絞込み欄＋検索結果）
         apply(getattr(self, "list_search", None), "extract", "QComboBox")
         apply(getattr(self, "search_results", None), "extract",
