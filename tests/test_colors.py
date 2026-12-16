@@ -252,4 +252,6 @@ def test_row_color_refresh_keeps_filter_highlight():
     # ハイライト中は文字色も固定（ダークの白文字が黄色地で読めない）
     # し、解除時は前景ブラシを外してテーマ／設定色へ戻す
     assert 'item.setForeground(QBrush(QColor("#1c1e21")))' in body
-    assert "item.setForeground(QBrush())" in body
+    # 新着列のアクセント色以外は前景ブラシを外してテーマ／設定色へ
+    assert "unread_fg if fetched_unread and col == 4" in body
+    assert "else QBrush())" in body
