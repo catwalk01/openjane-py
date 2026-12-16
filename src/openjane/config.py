@@ -70,8 +70,12 @@ class Settings:
     # 書き込み
     default_name: str = ""   # 全体固定ハンドル（名前）
     default_mail: str = ""   # 全体固定ハンドル（メール。sage可）
+    # 空のまま全体固定（名無し・メールなし）も表せるよう指定済みかを持つ
+    global_fixed_set: bool = False
     last_name: str = ""      # 前回書き込みで使った名前（自動記憶）
     last_mail: str = ""      # 前回書き込みで使ったメール（自動記憶）
+    # 前回値が空（名無しで書いた）でも履歴へ落ちないよう指定済みかを持つ
+    last_identity_set: bool = False
     record_kakikomi: bool = True        # kakikomi.txt に履歴保存
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
@@ -177,6 +181,22 @@ class Settings:
                 value = default
             setattr(obj, field_name,
                     max(low, min(high, int(value))))
+        # 名前・メールは手編集等で数値・null 等になっていても
+        # 書き込み画面・設定画面で落ちないよう文字列へ寄せる。
+        # 前後の空白と sage の表記もここで揃える
+        from .write_identity import normalize_mail, normalize_name
+        obj.default_name = normalize_name(obj.default_name)
+        obj.default_mail = normalize_mail(obj.default_mail)
+        obj.last_name = normalize_name(obj.last_name)
+        obj.last_mail = normalize_mail(obj.last_mail)
+        obj.global_fixed_set = obj.global_fixed_set is True
+        # 旧設定（指定済みフラグなし）で前回値があれば指定済みとみなす。
+        # 両方空の旧設定は「まだ書いていない」と区別できないので
+        # 従来通り履歴へ落とす
+        obj.last_identity_set = obj.last_identity_set is True or bool(
+            obj.last_name or obj.last_mail)
+        if obj.theme not in ("light", "dark"):
+            obj.theme = "light"
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         from .tabcolors import sanitize_tab_colors
