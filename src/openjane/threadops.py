@@ -582,6 +582,23 @@ class ThreadOpsMixin:
         self.statusBar().showMessage(
             f"過去ログから取得: {thread.res_count} レス")
 
+    def toggle_ref_tree(self, number: int) -> None:
+        """レス番号右クリック: そのレス起点の返信ツリー表示を切替。
+
+        同じレスをもう一度右クリックすると全表示に戻る。
+        """
+        thread = self.current_thread
+        if thread is None:
+            return
+        key = (thread.board_url, thread.dat_name, number)
+        if getattr(self, "_ref_tree", None) == key:
+            self._ref_tree = None
+            self.render_thread_tab(thread)
+            self.statusBar().showMessage("ツリー表示を解除しました")
+            return
+        self._ref_tree = key
+        self.render_thread_tab(thread)
+
     def render_current_thread(self) -> None:
         if self.current_thread is not None:
             self.render_thread_tab(self.current_thread)
@@ -616,7 +633,17 @@ class ThreadOpsMixin:
         # 被アンカー数は人気レス抽出と色分けで同じ数え方を共有する
         from .tree import anchor_counts
         counts = anchor_counts(thread.res_list)
-        if getattr(self, "popular_only", False):
+        # レス番号右クリックの返信ツリー（人気レス・検索抽出より優先。
+        # NGで隠れたレスはツリーでも復活しない）
+        ref_tree = getattr(self, "_ref_tree", None)
+        ref_root = None
+        if ref_tree is not None and ref_tree[:2] == \
+                (thread.board_url, thread.dat_name):
+            ref_root = ref_tree[2]
+            from .findquery import extract_numbers
+            keep = extract_numbers(visible, {ref_root}, tree=True)
+            visible = [r for r in visible if r.number in keep]
+        if ref_root is None and getattr(self, "popular_only", False):
             threshold = self.settings.popular_threshold
             visible = [r for r in visible
                        if counts.get(r.number, 0) >= threshold]
@@ -624,7 +651,11 @@ class ThreadOpsMixin:
         # NGで隠れたレスは抽出でも復活しない
         extract_mode = getattr(self, "find_extract_mode", "none")
         extract_note = ""
-        if extract_mode in ("extract", "extract_tree"):
+        if ref_root is not None:
+            extract_note = (
+                f">>{ref_root} の返信ツリー: 表示{len(visible)}レス"
+                "（レス番号を右クリックでもう一度押すと全表示）")
+        elif extract_mode in ("extract", "extract_tree"):
             from .findquery import extract_numbers
             matcher = self._find_matcher()
             if matcher.error:
@@ -695,7 +726,8 @@ class ThreadOpsMixin:
             view_thread, body_html, new_from=new_from,
             bookmark_at=prev_read if 0 < prev_read < thread.res_count
             else None,
-            view_mode=("tree" if extract_mode == "extract_tree"
+            view_mode=("tree" if ref_root is not None
+                       or extract_mode == "extract_tree"
                        else self.settings.res_view_mode),
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=self._id_color_rules(),
