@@ -241,8 +241,20 @@ class ContextMenuMixin:
         thread = self._table_thread(item.row())
         if thread is None or not thread.dat_name:
             return
+        # 右クリックした行が複数選択の中なら選択を保ち、外なら
+        # その行だけを選択し直す（別の選択分を誤って開かない）
+        selected = self._selected_table_threads()
+        if not any(t.board_url == thread.board_url
+                   and t.dat_name == thread.dat_name for t in selected):
+            self.thread_table.clearSelection()
+            self.thread_table.setCurrentCell(item.row(), item.column())
+            selected = [thread]
         menu = QMenu(self)
-        menu.addAction("開く(&O)", lambda: self.load_thread(thread))
+        menu.addAction("開く(&O)",
+                       lambda: self._open_thread_from_list(thread))
+        menu.addAction(
+            f"選択したスレを全部タブで開く（{len(selected)}件）",
+            lambda: self.open_selected_threads(selected))
         menu.addAction("新しいタブで開く",
                        lambda: self.open_thread_new_tab(thread))
         menu.addAction("新しいウィンドウで開く",
