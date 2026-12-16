@@ -177,11 +177,16 @@ class ViewOpsMixin:
         self.board_multi_bar.is_locked = lambda index: \
             0 <= index < len(self.open_boards) and \
             self.open_boards[index].url in self.locked_boards
+        self.board_multi_bar.on_double_click = lambda index: \
+            self._on_board_tab_double_clicked(index, from_multi=True)
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)
         self.thread_multi_bar.is_locked = lambda index: \
             self.thread_tabs.widget(index) in self.locked_views
+        self.thread_multi_bar.on_double_click = lambda index: \
+            self._on_thread_tab_double_clicked(
+                self.thread_tabs, index, from_multi=True)
         # 旧設定（両方共通）からの移行
         if self.settings.multi_row_tabs and not (
                 self.settings.multi_row_board_tabs
@@ -206,6 +211,9 @@ class ViewOpsMixin:
                 self._thread_tab_menu_at(group_b, index, pos)
             bar_b.is_locked = lambda index: \
                 group_b.widget(index) in self.locked_views
+            bar_b.on_double_click = lambda index: \
+                self._on_thread_tab_double_clicked(
+                    group_b, index, from_multi=True)
             bar_b.setVisible(on)
             group_b.tabBar().setVisible(not on)
         if on_board:
@@ -280,8 +288,15 @@ class ViewOpsMixin:
                  if self.find_bar.isVisible()
                  else self.search_edit.currentText().strip())
         view = self.active_group.currentWidget()
-        if not query or view is None:
+        if view is None:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
             return
+        if not query:
+            self.statusBar().showMessage(
+                "検索語がありません（Ctrl+Fでスレ内検索を開いてください）")
+            return
+        self.show_pane_right_side("review")
         self._record_search_history(query)
         from PySide6.QtGui import QTextDocument
         flags = (QTextDocument.FindFlag(0) if forward
@@ -360,6 +375,7 @@ class ViewOpsMixin:
         self.external_boards.save(self.log_dir / "external_boards.json")
         self.refresh_external_tree()
         self.statusBar().showMessage(f"外部板を登録: {board.name} ({board.url})")
+        self.show_pane_right_side("list")
         self.load_board(board)
 
     def apply_font_sizes(self) -> None:
