@@ -53,9 +53,10 @@ class WriteOpsMixin:
             self.draft_store.remove(draft)
             if draft.kind == "thread":
                 self.load_board(board)
-        elif dialog.message_edit.toPlainText().strip() or \
-                dialog.subject_edit.text().strip():
+        else:
             # 投稿せず閉じても編集が消えないよう下書きへ書き戻す。
+            # 本文を全部消した場合や名前・メール・sageだけを
+            # 変えた場合も書き戻す（しないと旧下書きが復活する）。
             # 画面で見えていた名前・メール（空含む）を指定済みに
             # して、開き直したときに固定・前回値へ戻らないようにする
             from .write_identity import normalize_mail, normalize_name
@@ -64,9 +65,19 @@ class WriteOpsMixin:
             draft.mail = normalize_mail(dialog.mail_edit.currentText())
             draft.name_set = True
             draft.mail_set = True
+            draft.be_on = dialog.be_check.isChecked()
+            draft.board_fixed = dialog.board_fixed_check.isChecked()
+            draft.global_fixed = \
+                dialog.global_fixed_check.isChecked()
             draft.message = dialog.message_edit.toPlainText()
-            self.draft_store.update(draft)
-            self.statusBar().showMessage("下書きに保存しました")
+            if not (draft.subject.strip() or draft.message.strip()
+                    or draft.name or draft.mail):
+                # 全部消して閉じたら下書き自体を捨てる
+                self.draft_store.remove(draft)
+                self.statusBar().showMessage("下書きを削除しました")
+            else:
+                self.draft_store.update(draft)
+                self.statusBar().showMessage("下書きに保存しました")
 
     def open_write_dialog(self, new_thread: bool) -> None:
         if not new_thread and self.current_thread is None:
@@ -103,6 +114,9 @@ class WriteOpsMixin:
                 name=normalize_name(dialog.name_edit.currentText()),
                 mail=normalize_mail(dialog.mail_edit.currentText()),
                 name_set=True, mail_set=True,
+                be_on=dialog.be_check.isChecked(),
+                board_fixed=dialog.board_fixed_check.isChecked(),
+                global_fixed=dialog.global_fixed_check.isChecked(),
                 message=dialog.message_edit.toPlainText(),
                 board_url=board.url, board_name=board.name,
                 dat_name=thread.dat_name if thread else "",
