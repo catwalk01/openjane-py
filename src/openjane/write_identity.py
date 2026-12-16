@@ -34,6 +34,45 @@ def is_sage(mail: str | None) -> bool:
     return normalize_mail(mail) == "sage"
 
 
+def is_sage_typing_prefix(mail: str | None) -> bool:
+    """sage を手入力している途中（s/sa/sag）かどうか。
+
+    途中経過で「sage 前のメール」を上書きすると、チェックを
+    外したときに元のメールでなく sag へ戻ってしまう。
+    空は途中経過に含めない（欄を消した意図を残すため）。
+    """
+    text = normalize_name(mail).lower()
+    return bool(text) and text != "sage" and "sage".startswith(text)
+
+
+def truthy_flag(value) -> bool:
+    """指定済みフラグの受理表記（手編集の 1/"true" 等も拾う）。"""
+    if value is True:
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0
+    return isinstance(value, str) \
+        and value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def global_fixed_set_after_settings(initial_name: str,
+                                    initial_mail: str,
+                                    initial_set: bool,
+                                    name: str, mail: str) -> bool:
+    """設定画面保存後の全体固定「指定済み」フラグ。
+
+    値が未変更ならフラグを保持する（片側だけ空の固定や
+    両方空の固定を、無関係な設定変更のOKで無言解除しない）。
+    変更した場合は、両方空なら解除、片側でも入っていれば
+    その組で固定（空の項目は前回値等から補わない）。
+    """
+    if (normalize_name(name), normalize_mail(mail)) == \
+            (normalize_name(initial_name),
+             normalize_mail(initial_mail)):
+        return bool(initial_set)
+    return bool(normalize_name(name) or normalize_mail(mail))
+
+
 def _resolve_field(*stages) -> str:
     """(値, 指定済みか) の段階列から最初の確定値を返す。"""
     for value, is_set in stages:
