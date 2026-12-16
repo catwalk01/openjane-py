@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
 
 from .asyncutil import run_async
 from .ng import NGFilter
+from .scroll_anchor import (pick_scroll_anchor,
+                            resolve_scroll_anchor)
 from .skin import resolve_skin_resource
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
@@ -270,6 +272,106 @@ class ThreadView(QTextBrowser):
             self.viewport().setPalette(palette)
         except Exception:  # noqa: BLE001 - 色が付かなくても表示は続ける
             pass
+
+    # --- スクロール位置の保持（レス番号アンカー基準） ---
+    def _res_anchor_positions(self, target=None, upto_y=None):
+        """表示中のレス番号アンカー (name="resN") のY座標一覧。
+
+        表示順（ツリー表示では番号順とは限らない）で返す。
+        target が見つかったら、upto_y を超えたアンカーを
+        1つ含めたら、そこで打ち切る（全走査を避ける）。
+        """
+        import re as _re
+        document = self.document()
+        layout = document.documentLayout()
+        positions = []
+        block = document.firstBlock()
+        while block.isValid():
+            block_top = layout.blockBoundingRect(block).top()
+            iterator = block.begin()
+            while not iterator.atEnd():
+                fragment = iterator.fragment()
+                for name in fragment.charFormat().anchorNames():
+                    match = _re.fullmatch(r"res(\d+)", name)
+                    if match is None:
+                        continue
+                    number = int(match.group(1))
+                    y = block_top
+                    # 番号が行頭でないスキンでも行の位置で取る
+                    line = block.layout().lineForTextPosition(
+                        fragment.position() - block.position())
+                    if line.isValid():
+                        y += line.rect().top()
+                    positions.append((number, y))
+                    if number == target:
+                        return positions
+                    if upto_y is not None and y > upto_y:
+                        return positions
+                iterator += 1
+            block = block.next()
+        return positions
+
+    def capture_scroll_anchor(self):
+        """再描画・画像挿入の前に見ていた位置を覚える。
+
+        空表示のときは None（戻す位置が無い）。
+        """
+        if not self.toPlainText().strip():
+            return None
+        scroll = self.verticalScrollBar().value()
+        return pick_scroll_anchor(
+            self._res_anchor_positions(upto_y=scroll), scroll)
+
+    def restore_scroll_anchor(self, anchor) -> None:
+        """覚えた位置へ戻す。レイアウト確定後にもう一度当てる。
+
+        setHtml 直後はレイアウトが未確定で、スクロール値を
+        そのまま戻すと最大値に切り詰められて数十レス戻って
+        しまう。文書サイズを確定させてからアンカー基準で
+        戻し、表示直後（幅が決まった後）にも再適用する。
+        非表示タブでは表示されたときに当てる。
+        """
+        if anchor is None:
+            return
+        generation = getattr(self, "_scroll_restore_generation", 0) + 1
+        self._scroll_restore_generation = generation
+        self._pending_scroll_anchor = anchor
+        self._apply_scroll_anchor(anchor)
+        QTimer.singleShot(
+            0, self,
+            lambda: self._apply_pending_scroll_anchor(generation))
+
+    def _apply_pending_scroll_anchor(self, generation) -> None:
+        if generation != getattr(
+                self, "_scroll_restore_generation", None):
+            return  # 新しい再描画・画像挿入に取って代わられた
+        anchor = getattr(self, "_pending_scroll_anchor", None)
+        if anchor is None or not self.isVisible():
+            return  # 非表示なら showEvent で当てる
+        self._pending_scroll_anchor = None
+        self._apply_scroll_anchor(anchor)
+
+    def _apply_scroll_anchor(self, anchor) -> None:
+        document = self.document()
+        try:
+            # レイアウトを確定させてから位置を決める
+            document.documentLayout().documentSize()
+        except Exception:  # noqa: BLE001 - 失敗しても現在値で戻す
+            pass
+        bar = self.verticalScrollBar()
+        positions = self._res_anchor_positions(target=anchor.number)
+        bar.setValue(resolve_scroll_anchor(
+            positions, anchor, bar.maximum()))
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        generation = getattr(self, "_scroll_restore_generation", None)
+        if generation is not None and getattr(
+                self, "_pending_scroll_anchor", None) is not None:
+            QTimer.singleShot(
+                0, self,
+                lambda: self._apply_pending_scroll_anchor(
+                    generation))
 
     def wheelEvent(self, event) -> None:
         # Ctrl+ホイールでスレ欄の文字サイズ変更
