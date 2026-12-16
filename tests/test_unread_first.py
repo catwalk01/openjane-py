@@ -122,8 +122,8 @@ def test_read_change_syncs_list_row():
     close_unread = ctx[ctx.index("def _close_tab_unread"):]
     close_unread = close_unread[:close_unread.index(
         "def _close_other_thread_tabs")]
-    assert "mark_read(thread.board_url, thread.dat_name, 0)" in \
-        close_unread
+    # mark_read(0) は巻き戻らないため専用の clear_read で消す
+    assert "clear_read(thread.board_url" in close_unread
     assert "self._sync_thread_list_row(thread)" in close_unread
 
 
