@@ -793,7 +793,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         current = self.current_thread
         seen: set[int] = set()
         for thread, _view in list(self.tabs.values()):
-            if id(thread) in seen or not thread.res_list:
+            # 理由表示（notice のみ）のタブも対象（旧フォント残り防止）
+            if id(thread) in seen or not (
+                    thread.res_list or thread.notice):
                 continue
             seen.add(id(thread))
             if thread is not current:
