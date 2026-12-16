@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.colors import (  # noqa: E402
     AREAS, area_style, list_row_colors, qss_rules, row_background,
-    sanitize_area_styles, thread_table_qss, thread_view_background,
-    widget_qss)
+    sanitize_area_styles, thread_font_style_block, thread_table_qss,
+    thread_view_background, thread_view_font, widget_qss)
 from openjane.config import Settings  # noqa: E402
 
 SRC = ROOT / "src" / "openjane"
@@ -44,16 +44,45 @@ def test_sanitize_keeps_valid_and_drops_broken():
     assert sanitize_area_styles([1, 2]) == {}
 
 
-def test_thread_view_background_only():
-    # スレビューは文字色・フォントがスキン優先で背景だけ通る
+def test_thread_view_font_allowed_color_skin_priority():
+    # スレビューは文字色だけスキン優先。フォント種類・サイズと
+    # 背景色は設定が通る（Jane 仕様: 大きさは表示設定）
     out = sanitize_area_styles({"thread_view": {
         "font_family": "X", "font_size": 20,
         "font_color": "#ffffff", "background": "#002020"}})
     assert out["thread_view"]["background"] == "#002020"
     assert out["thread_view"]["font_color"] == ""
-    assert out["thread_view"]["font_size"] == 0
+    assert out["thread_view"]["font_family"] == "X"
+    assert out["thread_view"]["font_size"] == 20
     assert thread_view_background(out) == "#002020"
     assert thread_view_background({}) == ""
+
+
+def test_thread_view_font_effective():
+    # 領域指定があればそちら、無ければスレ欄フォントサイズ
+    assert thread_view_font({}, 15) == ("", 15)
+    styles = {"thread_view": {"font_family": "MS PGothic",
+                              "font_size": 20}}
+    assert thread_view_font(styles, 15) == ("MS PGothic", 20)
+    # サイズだけ未指定なら表示設定のサイズ、種類は領域指定
+    styles = {"thread_view": {"font_family": "MS PGothic"}}
+    assert thread_view_font(styles, 18) == ("MS PGothic", 18)
+
+
+def test_thread_font_style_block_targets_body_elements():
+    # body 指定だけでは dt/dd/div の中身に効かないため、
+    # 本文要素へ直接指定する（スキンCSSより後に差し込む前提）
+    block = thread_font_style_block("MS PGothic", 20)
+    assert "dt,dd" in block and "div" in block
+    assert "font-size:20px" in block
+    assert 'font-family:"MS PGothic"' in block
+    # 名前行等の小さい文字は比率で追随する
+    assert ".res-head{font-size:17px}" in block
+    # 種類未指定なら font-family を出さない（スキンの種類を残す）
+    assert "font-family" not in thread_font_style_block("", 15)
+    # 注入対策: 引用符・区切りは除去される
+    evil = thread_font_style_block('x";}body{color:red', 15)
+    assert '";}' not in evil
 
 
 def test_font_family_qss_injection_stripped():
