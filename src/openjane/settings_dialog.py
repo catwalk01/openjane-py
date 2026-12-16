@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QRadioButton,
     QSpinBox,
     QTreeWidget,
     QTreeWidgetItem,
@@ -29,7 +30,7 @@ class SettingsDialog(QDialog):
 
     [基本] 一般/書き込み/User
     [機能] あぼーん/接続
-    [外観] スレ覧項目/表示/色・フォント
+    [外観] スレ覧項目/表示/色・フォント/タブ色
     [ビューア] キャッシュ
     """
 
@@ -226,6 +227,9 @@ class SettingsDialog(QDialog):
         # [外観] 色・フォント（Jane Style「色・フォント」相当）
         add_page("外観", "色・フォント",
                  self._build_color_font_page(settings))
+
+        # [外観] タブ色（Jane Xeno「タブ色」相当）
+        add_page("外観", "タブ色", self._build_tab_color_page(settings))
 
         # [ビューア] キャッシュ
         self.cache_check = QCheckBox("画像ビューアのキャッシュを使う", self)
@@ -682,6 +686,170 @@ class SettingsDialog(QDialog):
         outer.addWidget(scroll, 1)
         return page
 
+    def _build_tab_color_page(self, settings: Settings) -> QWidget:
+        """タブ色ページ（Xeno式）。
+
+        タブの背景色のモード（おまかせ/カスタム）と状態の表示
+        （マーク(View型)/文字色(Style型)）を選び、アクティブ/
+        非アクティブそれぞれの状態色を指定する。おまかせでは
+        テーマ既定の色になり、色ボタンは無効化する。
+        変更はプレビューへ即反映し、OK（保存）で本体へ即反映する。
+        Qt のタブは背景色を持てないため、色は文字色／●マーク色
+        として反映される。
+        """
+        from PySide6.QtWidgets import QGridLayout, QScrollArea
+
+        from .tabcolors import (TAB_STATES, default_tab_colors,
+                                resolve_tab_color, sanitize_tab_colors)
+
+        self._tab_colors = sanitize_tab_colors(settings.tab_colors)
+        page = QWidget(self)
+        outer = QVBoxLayout(page)
+
+        # モード・表示のラジオ（スクリーンショット上段）
+        top = QHBoxLayout()
+        mode_box = QVBoxLayout()
+        mode_box.addWidget(QLabel("タブの背景色のモード", page))
+        self._tab_mode_auto = QRadioButton("おまかせ", page)
+        self._tab_mode_custom = QRadioButton("カスタム", page)
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(self._tab_mode_auto)
+        mode_row.addWidget(self._tab_mode_custom)
+        mode_box.addLayout(mode_row)
+        top.addLayout(mode_box)
+        display_box = QVBoxLayout()
+        display_box.addWidget(QLabel("状態の表示", page))
+        self._tab_display_mark = QRadioButton("マーク(View型)", page)
+        self._tab_display_style = QRadioButton("文字色(Style型)", page)
+        display_row = QHBoxLayout()
+        display_row.addWidget(self._tab_display_mark)
+        display_row.addWidget(self._tab_display_style)
+        display_box.addLayout(display_row)
+        top.addLayout(display_box)
+        top.addStretch(1)
+        outer.addLayout(top)
+        self._tab_mode_auto.setChecked(
+            self._tab_colors["mode"] == "auto")
+        self._tab_mode_custom.setChecked(
+            self._tab_colors["mode"] == "custom")
+        self._tab_display_mark.setChecked(
+            self._tab_colors["display"] == "mark")
+        self._tab_display_style.setChecked(
+            self._tab_colors["display"] == "style")
+
+        # 状態ごとの色ボタン（アクティブ/非アクティブ）とプレビュー
+        grid_widget = QWidget(page)
+        grid = QGridLayout(grid_widget)
+        for col, text in enumerate(
+                ("状態", "アクティブタブ", "非アクティブタブ",
+                 "プレビュー")):
+            grid.addWidget(QLabel(text, grid_widget), 0, col)
+        self._tab_color_buttons: dict[tuple[str, str], QPushButton] = {}
+        self._tab_color_previews: dict[str, QLabel] = {}
+
+        def refresh() -> None:
+            custom = self._tab_colors["mode"] == "custom"
+            for (side, key), button in \
+                    self._tab_color_buttons.items():
+                color = resolve_tab_color(
+                    self._tab_colors, settings.theme,
+                    side == "active", key)
+                label = dict(TAB_STATES)[key]
+                button.setText(f"{label} {color}")
+                button.setStyleSheet(f"color:{color}")
+                button.setEnabled(custom)
+            for key, preview in self._tab_color_previews.items():
+                parts = []
+                for side, active in (("active", True),
+                                     ("inactive", False)):
+                    color = resolve_tab_color(
+                        self._tab_colors, settings.theme, active, key)
+                    if self._tab_colors["display"] == "mark" \
+                            and key != "default":
+                        parts.append(
+                            f'<span style="color:{color}">●</span>'
+                            f" スレタイトル")
+                    else:
+                        parts.append(
+                            f'<span style="color:{color}">'
+                            "スレタイトル</span>")
+                preview.setText(" / ".join(parts))
+
+        def pick(side: str, key: str, label: str) -> None:
+            from PySide6.QtGui import QColor
+            from PySide6.QtWidgets import QColorDialog
+            current = self._tab_colors[side][key]
+            color = QColorDialog.getColor(
+                QColor(current), self,
+                f"{'アクティブ' if side == 'active' else '非アクティブ'}"
+                f"タブ: {label}")
+            if color.isValid():
+                self._tab_colors[side][key] = color.name()
+                refresh()
+
+        for row, (key, label) in enumerate(TAB_STATES, start=1):
+            grid.addWidget(QLabel(label, grid_widget), row, 0)
+            for col, side in enumerate(("active", "inactive"), start=1):
+                button = QPushButton(label, grid_widget)
+                button.clicked.connect(
+                    lambda _c=False, sd=side, k=key, lb=label:
+                    pick(sd, k, lb))
+                self._tab_color_buttons[(side, key)] = button
+                grid.addWidget(button, row, col)
+            preview = QLabel("", grid_widget)
+            self._tab_color_previews[key] = preview
+            grid.addWidget(preview, row, 3)
+
+        def on_mode() -> None:
+            self._tab_colors["mode"] = (
+                "custom" if self._tab_mode_custom.isChecked()
+                else "auto")
+            refresh()
+
+        def on_display() -> None:
+            self._tab_colors["display"] = (
+                "mark" if self._tab_display_mark.isChecked()
+                else "style")
+            refresh()
+
+        self._tab_mode_auto.toggled.connect(lambda _on: on_mode())
+        self._tab_mode_custom.toggled.connect(lambda _on: on_mode())
+        self._tab_display_mark.toggled.connect(
+            lambda _on: on_display())
+        self._tab_display_style.toggled.connect(
+            lambda _on: on_display())
+
+        def reset() -> None:
+            # 色だけ既定へ戻す（モード・表示の選択は保つ）
+            defaults = default_tab_colors()
+            self._tab_colors["active"] = defaults["active"]
+            self._tab_colors["inactive"] = defaults["inactive"]
+            refresh()
+
+        reset_button = QPushButton("タブ色を既定に戻す", page)
+        reset_button.clicked.connect(reset)
+
+        content = QWidget(page)
+        content_layout = QVBoxLayout(content)
+        content_layout.addWidget(grid_widget)
+        content_layout.addWidget(reset_button)
+        content_layout.addWidget(QLabel(
+            "※おまかせではテーマ既定の色になります（色ボタンは"
+            "カスタムのときだけ選べます）。Qtのタブは背景色を"
+            "持てないため、色は文字色（Style型）／●マーク色"
+            "（View型）として反映されます。重要レスありは未読レスに"
+            "被アンカー数が人気レス閾値以上のものがある場合、"
+            "ログ破損は取得失敗・空dat、書き込み不可はDAT落ち・"
+            "過去ログ・1000レス到達で判定します。板タブは"
+            "読み込み中・新着あり・オートリロード中だけ判定します。"
+            "OKで即反映されます。", content))
+        scroll = QScrollArea(page)
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll, 1)
+        refresh()
+        return page
+
     def apply_to(self, settings: Settings) -> None:
         settings.restore_session = self.restore_check.isChecked()
         settings.sound_on_update = self.sound_check.isChecked()
@@ -727,3 +895,5 @@ class SettingsDialog(QDialog):
         settings.link_color = self._link_color
         settings.anchor_link_color = self._anchor_link_color
         settings.id_base_color = self._id_base_color
+        from .tabcolors import sanitize_tab_colors
+        settings.tab_colors = sanitize_tab_colors(self._tab_colors)
