@@ -219,10 +219,15 @@ class ContextMenuMixin:
     def _detach_tab_at(self, group, index: int) -> None:
         view = group.widget(index)
         title = group.tabText(index)
+        thread = next((t for t, v in self.tabs.values()
+                       if v is view), None)
         group.removeTab(index)
         window = DetachedThreadWindow(self, view, title)
         window.show()
         self.detached_windows.append(window)
+        # 非表示タブの分離ではタブ切替が起きないので、
+        # Ctrl+ホイールで保留中のフォント再描画をここで当てる
+        self._render_font_pending(thread, view)
 
     def _add_thread_favorite(self, thread: Thread) -> None:
         self.favorites.add_thread(thread.title, thread.board_url,
