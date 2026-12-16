@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
@@ -26,6 +26,7 @@ class MultiRowTabBar(QWidget):
         self.tabs = tabs
         self.buttons: list[QPushButton] = []
         self.on_context_menu = None  # (index, global_pos) -> None
+        self.on_double_click = None  # (index) -> None。ダブルクリック更新用
         self.is_locked = None  # (index) -> bool。ロック中は🔒を付ける
         self._button_width = 0
         self._button_height = 0
@@ -137,6 +138,10 @@ class MultiRowTabBar(QWidget):
         button.setToolTip(self.tabs.tabToolTip(index))
         button.clicked.connect(
             lambda _c=False, i=index: self._on_button_clicked(i))
+        # QPushButtonにダブルクリック用シグナルは無いので
+        # イベントフィルタで拾う（左ボタンだけ。右クリックメニューや
+        # 中クリックでは更新しない）
+        button.installEventFilter(self)
         # 多段表示でもタブロック等の右クリックメニューを使えるように
         button.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu)
@@ -145,6 +150,17 @@ class MultiRowTabBar(QWidget):
             self.on_context_menu(i, b.mapToGlobal(pos))
             if self.on_context_menu else None)
         return button
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.MouseButtonDblClick and \
+                event.button() == Qt.MouseButton.LeftButton and \
+                obj in self.buttons:
+            if self.on_double_click is not None:
+                self.on_double_click(self.buttons.index(obj))
+            # 2回目の押下でチェックが外れるのを防ぐため消費する
+            # （タブ切替は1回目のクリックで済んでいる）
+            return True
+        return super().eventFilter(obj, event)
 
     def _on_button_clicked(self, index: int) -> None:
         self.tabs.setCurrentIndex(index)
