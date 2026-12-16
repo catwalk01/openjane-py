@@ -871,9 +871,10 @@ class BoardOpsMixin:
         絞り込みで隠れた行があると見えている行同士で色が連続して
         しまう。セル背景で表示順基準に当てることで、ソート・
         絞り込み・再読み込みの後も偶奇が保たれる。未指定の行は
-        ブラシを外してテーマの偶奇色分けに任せる。絞り込み一致の
-        タイトルハイライトは行色より優先する。選択行は QSS の
-        ::item:selected が行背景より優先される。
+        ブラシを外してテーマの偶奇色分けに任せる。表示の優先順位は
+        選択行（QSS の ::item:selected とパレット）＞ 絞り込み一致
+        タイトル（設定色、未指定はテーマ既定）＞ 行の偶奇色。
+        選択中かつ一致の行は選択色で読め、新着太字は保たれる。
 
         query 省略時は絞り込み欄の現在値を使う。テーマ切替や
         設定保存（apply_area_styles）・Sキーソートから呼ぶときに
@@ -881,9 +882,12 @@ class BoardOpsMixin:
         """
         from PySide6.QtGui import QBrush, QColor, QFont
 
-        from .colors import area_style, row_background
+        from .colors import (area_style, list_filter_match_colors,
+                             row_background)
         style = area_style(
             getattr(self.settings, "area_styles", {}), "list")
+        filter_bg, filter_fg = list_filter_match_colors(
+            style, getattr(self.settings, "theme", "light"))
         if query is None:
             search = getattr(self, "list_search", None)
             query = search.currentText() if search is not None else ""
@@ -911,10 +915,10 @@ class BoardOpsMixin:
                     continue
                 if col == 1 and matcher is not None \
                         and matcher.matches(item.text()):
-                    item.setBackground(QBrush(QColor("#ffe58a")))
-                    # ダークテーマの白文字が淡い黄色地で読めなく
-                    # ならないよう、ハイライト中は文字色も固定する
-                    item.setForeground(QBrush(QColor("#1c1e21")))
+                    # 絞り込み一致色（設定色、未指定はテーマ既定。
+                    # 背景だけ指定時は読める文字色を自動で選ぶ）
+                    item.setBackground(QBrush(QColor(filter_bg)))
+                    item.setForeground(QBrush(QColor(filter_fg)))
                 else:
                     item.setBackground(brush)
                     item.setForeground(
