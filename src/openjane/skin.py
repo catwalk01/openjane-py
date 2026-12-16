@@ -892,7 +892,8 @@ class Skin:
                       anchor_color_rules: list | None = None,
                       link_color: str = "",
                       id_base_color: str = "",
-                      background_override: str = "") -> str:
+                      background_override: str = "",
+                      collapsed_numbers=None) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -940,9 +941,13 @@ class Skin:
         header = apply_body_colors(header, background, base)
         parts.append(header)
         if view_mode in ("outline", "tree"):
-            from .tree import tree_order
+            from .tree import tree_rows
             mark_shown = False
-            for res, depth in tree_order(thread.res_list):
+            # アウトライン=返信インデントのみ、ツリー=罫線ガイド＋
+            # 折りたたみ（Jane式）。どちらも親→子の深さ優先順
+            for row in tree_rows(thread.res_list,
+                                 set(collapsed_numbers or ())):
+                res, depth = row["res"], row["depth"]
                 if (not mark_shown and new_from is not None
                         and res.number >= new_from):
                     parts.append(new_mark)
@@ -952,15 +957,31 @@ class Skin:
                     else self.res
                 rendered = self._render_res(
                     tmpl, res, body_html.get(res.number, ""))
-                indent = depth * 24
                 if view_mode == "tree":
-                    guide = "│　" * depth + ("├ " if depth else "")
-                    rendered = (f'<div style="margin-left:{indent}px">'
-                                f"{guide}{rendered}</div>")
+                    toggle = ""
+                    if row["children"]:
+                        mark = "▶" if row["collapsed"] else "▼"
+                        toggle = (
+                            f'<a href="treetoggle:{res.number}" '
+                            f'style="text-decoration:none">{mark}</a> ')
+                    note = (f' <span style="color:#888">'
+                            f'（返信{row["descendants"]}件を'
+                            f'折りたたみ中）</span>'
+                            if row["collapsed"] else "")
+                    guide = row["guide"]
+                    rendered = (
+                        '<table cellspacing="0" cellpadding="0"><tr>'
+                        f'<td valign="top" style="white-space:nowrap;'
+                        f'color:#999;font-family:monospace">'
+                        f'{guide}{toggle}</td>'
+                        f'<td valign="top">{rendered}{note}</td>'
+                        '</tr></table>')
                 else:
+                    indent = depth * 24
+                    border = ('border-left:2px solid #ccc;'
+                              'padding-left:8px' if depth else '')
                     rendered = (f'<div style="margin-left:{indent}px;'
-                                f'border-left:2px solid #ccc;'
-                                f'padding-left:8px">{rendered}</div>')
+                                f'{border}">{rendered}</div>')
                 parts.append(rendered)
                 if bookmark_at is not None and res.number == bookmark_at:
                     parts.append(bookmark)
