@@ -220,6 +220,13 @@ class MenuMixin:
             "スレ一覧タブ…", lambda: self.set_tab_size("board"))
         tab_size_menu.addAction(
             "スレ欄タブ…", lambda: self.set_tab_size("thread"))
+        self.unread_first_action = QAction(
+            "取得済み新着スレを上位に並べる", self)
+        self.unread_first_action.setCheckable(True)
+        self.unread_first_action.setChecked(self.settings.unread_first)
+        self.unread_first_action.triggered.connect(
+            lambda on: self.set_unread_first(on))
+        view_menu.addAction(self.unread_first_action)
         self.popular_action = QAction("人気レスのみ抽出", self)
         self.popular_action.setCheckable(True)
         self.popular_action.triggered.connect(self.toggle_popular)
