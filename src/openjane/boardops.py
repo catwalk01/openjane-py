@@ -160,6 +160,7 @@ class BoardOpsMixin:
     def open_board_url(self) -> None:
         url = self.url_edit.text().strip()
         if url:
+            self.show_pane_right_side("list")
             if not url.endswith("/"):
                 url += "/"
             self.load_board(Board(name=url, url=url))
@@ -182,6 +183,7 @@ class BoardOpsMixin:
 
     def reload_thread_list(self) -> None:
         if self.current_board is not None:
+            self.show_pane_right_side("list")
             self.load_board(self.current_board)
         else:
             self.statusBar().showMessage("先に板を開いてください")
@@ -203,15 +205,30 @@ class BoardOpsMixin:
         cached = self.board_log(board.url).load_subject()
         if cached:
             self._show_subject(board, cached)
+        if board.url in self._loading_boards:
+            # タブ切替＋ダブルクリック等で二重取得しない
+            self.statusBar().showMessage(
+                f"{board.name} のスレッド一覧を更新中です")
+            return
+        self._loading_boards.add(board.url)
         self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
         ims = (self.subject_modified.get(board.url)
                or self.board_log(board.url).subject_last_modified())
         run_async(self,
                   lambda: fetch(board.subject_url, if_modified_since=ims,
                                 proxy=self.settings.proxy_url),
-                  lambda r: self.on_subject(board, r))
+                  lambda r: self.on_subject(board, r),
+                  on_error=lambda m: self._board_load_failed(board, m))
+
+    def _board_load_failed(self, board: Board, message: str) -> None:
+        self._loading_boards.discard(board.url)
+        self.statusBar().showMessage(
+            f"{board.name} のスレッド一覧の更新に失敗しました: {message}")
 
     def on_subject(self, board: Board, result) -> None:
+        # 移転確認（on_board_top）へ進む場合も一旦解除する。
+        # 移転先の取得は load_board が改めてガードを張る
+        self._loading_boards.discard(board.url)
         self._note_server_date(result.date)
         if result.status == 304:
             self.statusBar().showMessage("スレッド一覧は更新されていません")
@@ -226,7 +243,9 @@ class BoardOpsMixin:
             self.statusBar().showMessage(
                 f"subject.txt の取得に失敗（{_fail_reason(result)}）。移転を確認中…")
             run_async(self, lambda: fetch(board.url),
-                      lambda r: self.on_board_top(board, r))
+                      lambda r: self.on_board_top(board, r),
+                      on_error=lambda m: self._board_load_failed(
+                          board, m))
             return
         if result.last_modified:
             self.subject_modified[board.url] = result.last_modified
