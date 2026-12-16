@@ -63,9 +63,11 @@ class WriteDialog(QDialog):
         # 名前・メール: 履歴リスト（name.dat/mail.dat）から選べ、
         # 板別固定＞全体固定＞前回使った値の順で自動入力する
         from .write_identity import (history_items, is_sage,
+                                     is_sage_typing_prefix,
                                      normalize_mail, normalize_name,
                                      resolve_identity)
         self._is_sage = is_sage
+        self._is_sage_typing_prefix = is_sage_typing_prefix
         self._normalize_name = normalize_name
         self._normalize_mail = normalize_mail
         self._posting = False
@@ -143,14 +145,24 @@ class WriteDialog(QDialog):
         self._board_fixed_initial = bool(
             board_set or board_name or board_mail) and \
             (board_name, board_mail) == (initial_name, initial_mail)
-        self.board_fixed_check.setChecked(self._board_fixed_initial)
+        # 下書きに保存された固定チェックの意図があればそちら
+        # （外して閉じた下書きが開き直しで再び付かないように）
+        draft_board_fixed = getattr(draft, "board_fixed", None) \
+            if draft is not None else None
+        self.board_fixed_check.setChecked(
+            self._board_fixed_initial if draft_board_fixed is None
+            else bool(draft_board_fixed))
         self.global_fixed_check = QCheckBox(
             "この名前・メールを全体で固定", self)
         self._global_fixed_initial = bool(
             global_set or global_name or global_mail) and \
             (global_name, global_mail) == \
             (initial_name, initial_mail)
-        self.global_fixed_check.setChecked(self._global_fixed_initial)
+        draft_global_fixed = getattr(draft, "global_fixed", None) \
+            if draft is not None else None
+        self.global_fixed_check.setChecked(
+            self._global_fixed_initial if draft_global_fixed is None
+            else bool(draft_global_fixed))
         fixed_row = QWidget(self)
         fixed_layout = QHBoxLayout(fixed_row)
         fixed_layout.setContentsMargins(0, 0, 0, 0)
@@ -169,6 +181,12 @@ class WriteDialog(QDialog):
                 0, BEAccount(settings.be_mail, settings.be_password))
         self.be_check = QCheckBox("BE", self)
         be_on = bool(self.be_accounts)
+        # 下書きでBEを外して閉じた意図を復元する（付けて
+        # 閉じた場合も。ただし下の自動チェックアウトが優先）
+        draft_be_on = getattr(draft, "be_on", None) \
+            if draft is not None else None
+        if draft_be_on is not None:
+            be_on = bool(draft_be_on) and be_on
         # 経過時間でBE自動チェックアウト。最終使用時刻は設定に保存するので
         # 再起動後も効く。ここで時刻を消すと次に開いたとき復活するので消さない。
         self._be_touched = False
@@ -180,6 +198,13 @@ class WriteDialog(QDialog):
             clear_be_cookies(self.poster.jar)
             self.poster.save_cookies()
         self.be_check.setChecked(be_on)
+        if not self.be_accounts:
+            # アカウントが無いのに付けられると、無言でBEなし
+            # 投稿になるのでチェック自体を無効にする
+            self.be_check.setEnabled(False)
+            self.be_check.setToolTip(
+                "BEアカウントがありません（BEIDList.txt または"
+                "設定のBEメール）")
         self.be_combo = QComboBox(self)
         self.be_combo.addItems([a.label for a in self.be_accounts])
         self.be_combo.setEnabled(self.be_check.isChecked())
@@ -260,7 +285,10 @@ class WriteDialog(QDialog):
     def _on_mail_text_changed(self, text: str) -> None:
         if self._syncing_sage:
             return
-        if not self._is_sage(text):
+        # sage 手入力の途中（s/sa/sag）で上書きすると、チェックを
+        # 外したときに元のメールでなく sag へ戻ってしまう
+        if not self._is_sage(text) \
+                and not self._is_sage_typing_prefix(text):
             self._mail_before_sage = text
         self._syncing_sage = True
         try:
@@ -491,20 +519,32 @@ class WriteDialog(QDialog):
         self.post_button.setEnabled(True)
         if self._posted_with_be and result.status in (
                 PostStatus.SUCCESS, PostStatus.CONFIRM):
-            self._note_be_used()
+            try:
+                self._note_be_used()
+            except Exception:  # noqa: BLE001 - 保存失敗で止めない
+                pass
         if result.status is PostStatus.SUCCESS:
             snapshot = self._posted_snapshot or {}
-            self._save_fixed_identity(snapshot)
-            if self.window is not None:
-                self.window.on_post_success(
-                    self.board, self.thread,
-                    snapshot.get("name",
-                                 self.name_edit.currentText()),
-                    snapshot.get("mail",
-                                 self.mail_edit.currentText()),
-                    snapshot.get("message",
-                                 self.message_edit.toPlainText()),
-                    subject=snapshot.get("subject", ""))
+            # 投稿自体は成功している。固定・履歴等の保存で
+            # 例外が出ても画面を残すと無言で再投稿可能状態に
+            # 戻って二重投稿できるので、警告して必ず閉じる
+            try:
+                self._save_fixed_identity(snapshot)
+                if self.window is not None:
+                    self.window.on_post_success(
+                        self.board, self.thread,
+                        snapshot.get("name",
+                                     self.name_edit.currentText()),
+                        snapshot.get("mail",
+                                     self.mail_edit.currentText()),
+                        snapshot.get("message",
+                                     self.message_edit.toPlainText()),
+                        subject=snapshot.get("subject", ""))
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.warning(
+                    self, "書き込み",
+                    "書き込みは成功しましたが、固定ハンドル・"
+                    f"履歴などの保存に失敗しました: {exc}")
             self.accept()
         elif result.status is PostStatus.CONFIRM:
             self.confirm_fields = result.confirm_fields
