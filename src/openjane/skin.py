@@ -1058,15 +1058,18 @@ class Skin:
         num_style = number_style(num_color, background)
         title_attr = f' title="被アンカー{a_count}件"' if a_count else ""
         if num_style:
-            plain = (f'<span style="{num_style}"{title_attr}>'
-                     f"{res.number}</span>")
+            plain = (f'<a href="resnum:{res.number}" '
+                     f'style="{num_style}"{title_attr}>'
+                     f"{res.number}</a>")
             number_html = (
-                f'<a name="res{res.number}" href="#res{res.number}"'
+                f'<a name="res{res.number}" href="resnum:{res.number}"'
                 f' style="{num_style}"{title_attr}>{res.number}</a>')
         else:
-            plain = str(res.number)
+            plain = (
+                f'<a href="resnum:{res.number}"'
+                f"{link_style}{title_attr}>{res.number}</a>")
             number_html = (
-                f'<a name="res{res.number}" href="#res{res.number}"'
+                f'<a name="res{res.number}" href="resnum:{res.number}"'
                 f"{link_style}{title_attr}>{res.number}</a>")
         # id="res<PLAINNUMBER/>" のような属性内の置換は素の数字の
         # ままにする（span を入れると属性が壊れる）
