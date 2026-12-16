@@ -150,3 +150,24 @@ def test_fullscreen_top_geometry_wiring():
     assert "clamp_geometry" in app
     assert "viewer.parent() is not self.viewer_dock" in app
     assert "viewer.parent() is not self._image_dialog" in app
+
+
+def test_minimize_maximize_adjacent_wiring():
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    app = (SRC / "popupops.py").read_text(encoding="utf-8")
+    # 最大化・最小化ボタン
+    assert "WindowMinimizeButtonHint" in viewer
+    assert "WindowMaximizeButtonHint" in viewer
+    # 最小化中に画像を開いたら最小化だけ解除して表示する
+    assert "self.isMinimized()" in viewer
+    assert "~Qt.WindowState.WindowMinimized" in viewer
+    # 最大化・全画面・最小化中は通常ジオメトリを保存する
+    # （移動直後に最大化して閉じても最後の通常位置を失わない）
+    assert "geo = self.normalGeometry()" in viewer
+    assert "self._normal_geometry = None" in viewer
+    # 最前面切替で最大化矩形を通常サイズへ焼き込まない
+    assert "self.normalGeometry() if state &" in viewer
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    assert "window.normalGeometry() if state &" in dialogs
+    # ドックへ移したら空のビューア窓を隠す
+    assert "self._image_dialog.hide()" in app
