@@ -144,6 +144,11 @@ def test_no_connect_to_nonexistent_qt_signals():
         "tabMoved",
         "textChanged", "valueChanged", "visibilityChanged",
         "timeout", "toggled", "triggered",
+        # QAbstractSlider.actionTriggered(int)（スタブで確認）
+        "actionTriggered",
+        # QAbstractSlider.rangeChanged(int,int)／
+        # QAbstractTextDocumentLayout.documentSizeChanged(QSizeF)
+        "rangeChanged", "documentSizeChanged",
         # asyncutil.Workerの自前Signal
         "done", "failed",
     }
