@@ -216,6 +216,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.detached_windows: list[QMainWindow] = []
         self.locked_views: set = set()
         self.locked_boards: set[str] = set()
+        # 更新中（取得中）のスレ/板。ダブルクリック連打や
+        # オートリロードで二重取得しないためのガード
+        self._refreshing_threads: set[tuple[str, str]] = set()
+        self._loading_boards: set[str] = set()
+        # ネイティブタブバーのダブルクリックが×ボタン上/左以外
+        # だったら更新を抑止する（eventFilterで判定）
+        self._tab_dblclick_suppress = False
 
         self.list_search_bar = QToolBar("スレ一覧検索バー", self)
         self.list_search_bar.setObjectName("list_search_toolbar")
@@ -255,6 +262,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.board_tabs.setMaximumHeight(40)
         self.board_tabs.tabCloseRequested.connect(self.close_board_tab)
         self.board_tabs.currentChanged.connect(self.on_board_tab_changed)
+        # 板タブのダブルクリックでスレ一覧を更新
+        # （tabBarDoubleClickedはQTabWidgetの実在シグナル）
+        self.board_tabs.tabBarDoubleClicked.connect(
+            self._on_board_tab_double_clicked)
         self.open_boards: list[Board] = []
         self.thread_table = QTableWidget(0, 8, self)
         self.thread_table.setHorizontalHeaderLabels(
@@ -301,6 +312,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             lambda i: self.close_tab(i, self.thread_tabs))
         self.thread_tabs.currentChanged.connect(
             lambda _i: self._activate_group(self.thread_tabs))
+        # スレタブのダブルクリックでそのスレの新着チェック
+        self.thread_tabs.tabBarDoubleClicked.connect(
+            lambda i: self._on_thread_tab_double_clicked(
+                self.thread_tabs, i))
         self._setup_context_menus()
         self.statusBar().installEventFilter(self)
         self.setAcceptDrops(True)
@@ -309,7 +324,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             "クリックで書き込み / Shift+クリックでレス下書き / "
             "Ctrl+右クリックでスレ立て下書き")
         self.auto_reload_timer = QTimer(self)
-        self.auto_reload_timer.timeout.connect(self.check_new_only)
+        self.auto_reload_timer.timeout.connect(
+            lambda: self.check_new_only(notify_busy=False))
         if self.settings.auto_reload:
             self.auto_reload_timer.start(
                 max(5, self.settings.auto_reload_interval) * 1000)
@@ -479,6 +495,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # 分離中だったドックは引き戻さない
         self._apply_pane_layout()
         self._sync_pane_layout_menu()
+        # 手動のペイン表示/非表示（表示メニュー・ドックの×）を
+        # 配置プリセットへ同期する。起動時の復元では発火させない
+        self.board_dock.visibilityChanged.connect(
+            self._on_pane_dock_visibility)
+        self.list_dock.visibilityChanged.connect(
+            self._on_pane_dock_visibility)
         # 表示メニューにペイン表示トグルを追加
         board_act = self.board_dock.toggleViewAction()
         board_act.setText("板一覧ペイン")
@@ -505,6 +527,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         elif count == 1:
             self.statusBar().showMessage("スレッドタブは1つだけです")
         else:
+            self.show_pane_right_side("review")
             group.setCurrentIndex((group.currentIndex() + step) % count)
 
     def _record_search_history(self, query: str) -> None:
@@ -547,6 +570,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
+        self.show_pane_right_side("review")
         bar = view.verticalScrollBar()
         bar.setValue(bar.value() + step * 400)
 
@@ -565,16 +589,23 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if self.jump_index > 0:
             self.jump_index -= 1
             _b, _d, number = self.jump_history[self.jump_index]
+            self.show_pane_right_side("review")
             self.jump_to_res(number, record=False)
+        else:
+            self.statusBar().showMessage("戻る履歴がありません")
 
     def jump_forward(self) -> None:
         if self.jump_index < len(self.jump_history) - 1:
             self.jump_index += 1
             _b, _d, number = self.jump_history[self.jump_index]
+            self.show_pane_right_side("review")
             self.jump_to_res(number, record=False)
+        else:
+            self.statusBar().showMessage("進む履歴がありません")
 
     def open_favorites_board(self) -> None:
         """お気に入りを板として開く（スレッド一覧に表示）。"""
+        self.show_pane_right_side("list")
         entries = [f for f in self.favorites.items if f.kind == "thread"]
         self._fill_thread_table(
             [Thread(board_url=f.board_url, dat_name=f.dat_name,
@@ -583,6 +614,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
 
     def open_log_list(self) -> None:
         """ログ一覧を開く（保存済み dat の一覧）。"""
+        self.show_pane_right_side("list")
         threads: list[Thread] = []
         for dat_file in sorted(self.log_dir.rglob("*.dat")):
             if dat_file.name in ("session.dat", "RecentlyClosed.dat",
@@ -601,6 +633,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 thread.board_url, thread.dat_name)
             if unread > 0 and (thread.board_url,
                                thread.dat_name) not in self.tabs:
+                self.show_pane_right_side("review")
                 self.load_thread(thread)
                 return
         self.statusBar().showMessage("新着のあるスレッドはありません")
@@ -747,6 +780,43 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     # --- 固定キー・マウスジェスチャ ---
     def eventFilter(self, obj, event) -> bool:
         from PySide6.QtCore import QEvent
+        # タブのダブルクリック更新: ×ボタン上や中・右ボタンでは
+        # 更新しない（×は閉じる操作、右はメニュー）。
+        # tabBarDoubleClicked は位置・ボタンを渡さないので、
+        # 先に届くここで判定してフラグに残す
+        if event.type() in (QEvent.Type.MouseButtonPress,
+                            QEvent.Type.MouseButtonDblClick):
+            bars = [tabs.tabBar() for tabs in
+                    (getattr(self, "board_tabs", None),
+                     getattr(self, "thread_tabs", None),
+                     getattr(self, "thread_tabs_b", None))
+                    if tabs is not None]
+            if obj in bars:
+                from PySide6.QtWidgets import QTabBar
+                pos = event.position().toPoint()
+                index = obj.tabAt(pos)
+                on_close = False
+                if index >= 0:
+                    for side in (QTabBar.ButtonPosition.LeftSide,
+                                 QTabBar.ButtonPosition.RightSide):
+                        button = obj.tabButton(index, side)
+                        if button is not None and \
+                                button.geometry().contains(pos):
+                            on_close = True
+                if event.type() == QEvent.Type.MouseButtonPress:
+                    if on_close and event.button() == \
+                            Qt.MouseButton.LeftButton:
+                        # ×を押した直後のダブルクリックは、閉じた
+                        # タブの隣を更新しないよう時刻を覚える
+                        import time as _time
+                        self._tab_close_press_at = _time.monotonic()
+                else:
+                    import time as _time
+                    recent_close = _time.monotonic() - getattr(
+                        self, "_tab_close_press_at", -10) < 0.6
+                    self._tab_dblclick_suppress = (
+                        event.button() != Qt.MouseButton.LeftButton
+                        or on_close or recent_close)
         if obj is getattr(getattr(self, "find_edit", None),
                           "lineEdit", lambda: None)() \
                 and event.type() == QEvent.Type.KeyPress:
@@ -868,6 +938,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_O,
                    Qt.Key.Key_N, Qt.Key.Key_H):
             if thread is not None and thread.board_url:
+                self.show_pane_right_side("review")
                 self.load_thread(thread)
             return True
         if key == Qt.Key.Key_Delete:
@@ -1418,6 +1489,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.statusBar().showMessage(
                 f"スレッドを開けませんでした: {type(e).__name__}: {e}")
             return
+        key = (thread.board_url, thread.dat_name)
+        if key in self._refreshing_threads:
+            self.statusBar().showMessage(
+                f"{thread.title} は更新中です")
+            return
+        self._refreshing_threads.add(key)
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
         self.statusBar().showMessage(f"{thread.title} を取得中…")
@@ -1429,8 +1506,73 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                            range_from=len(old) if old else None)
             return old, result
 
-        run_async(self, job, lambda r: self.on_dat(thread, r))
+        run_async(self, job, lambda r: self.on_dat(thread, r),
+                  on_error=lambda m: self._thread_refresh_failed(
+                      thread, m))
         self._step_log("dat fetch started")
+
+    def _consume_tab_dblclick_suppress(self, from_multi: bool) -> bool:
+        """×上/左以外のダブルクリックなら True（更新しない）。"""
+        if from_multi:
+            return False
+        suppress = getattr(self, "_tab_dblclick_suppress", False)
+        self._tab_dblclick_suppress = False
+        return suppress
+
+    def _on_thread_tab_double_clicked(self, group, index: int,
+                                      from_multi: bool = False) -> None:
+        """スレタブのダブルクリックでそのスレの新着チェック。"""
+        if self._consume_tab_dblclick_suppress(from_multi):
+            return
+        if group is None or not 0 <= index < group.count():
+            self.statusBar().showMessage("更新するスレタブがありません")
+            return
+        view = group.widget(index)
+        thread = next((t for t, v in self.tabs.values() if v is view),
+                      None)
+        if thread is None:
+            self.statusBar().showMessage(
+                "このタブのスレが見つからないため更新できません")
+            return
+        # 1回目のクリックで切替済みのはずだが、多段ボタンや
+        # 分割ビューでも対象タブを前面にしてから更新する
+        group.setCurrentIndex(index)
+        self.active_group = group
+        self.show_pane_right_side("review")
+        self.check_new_only(thread)
+
+    def _on_board_tab_double_clicked(self, index: int,
+                                     from_multi: bool = False) -> None:
+        """板タブのダブルクリックでその板のスレ一覧を更新。"""
+        if self._consume_tab_dblclick_suppress(from_multi):
+            return
+        if not 0 <= index < len(self.open_boards):
+            self.statusBar().showMessage("更新する板タブがありません")
+            return
+        board = self.open_boards[index]
+        was_current = self.current_board is not None and \
+            self.current_board.url == board.url
+        self.show_pane_right_side("list")
+        # 別板のタブなら1回目のクリックの切替で取得が始まっている
+        # ので二重に取得しない。表示中の板だけ明示的に更新する
+        self.board_tabs.setCurrentIndex(index)
+        if not was_current:
+            return
+        if board.url in self._loading_boards:
+            self.statusBar().showMessage(
+                f"{board.name} のスレッド一覧を更新中です")
+            return
+        self.load_board(board)
+
+    def _finish_thread_refresh(self, thread: Thread) -> None:
+        self._refreshing_threads.discard(
+            (thread.board_url, thread.dat_name))
+
+    def _thread_refresh_failed(self, thread: Thread,
+                               message: str) -> None:
+        self._finish_thread_refresh(thread)
+        self.statusBar().showMessage(
+            f"{thread.title} の更新に失敗しました: {message}")
 
     def reload_thread(self) -> None:
         if self.current_thread is not None:
@@ -1439,12 +1581,31 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.statusBar().showMessage(
                 "開いているスレッドはありません")
 
-    def check_new_only(self) -> None:
+    def check_new_only(self, thread: Thread | None = None,
+                       notify_busy: bool = True) -> None:
         """更新だけチェック: 差分取得し、新着がなければ再描画しない。
-        新着があってもスクロール位置は保持する。"""
-        thread = self.current_thread
+        新着があってもスクロール位置は保持する。
+
+        thread 指定時はそのスレ（タブのダブルクリック更新）、
+        無指定時は表示中のスレ。対象なし・更新中は理由を出す
+        （オートリロード時は notify_busy=False で静かにする）。
+        """
+        thread = thread if thread is not None else self.current_thread
         if thread is None:
+            self.statusBar().showMessage(
+                "開いているスレッドはありません")
             return
+        if not thread.board_url or not thread.dat_name:
+            self.statusBar().showMessage(
+                "このスレは更新できません（板URL/キーがありません）")
+            return
+        key = (thread.board_url, thread.dat_name)
+        if key in self._refreshing_threads:
+            if notify_busy:
+                self.statusBar().showMessage(
+                    f"{thread.title} は更新中です")
+            return
+        self._refreshing_threads.add(key)
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
         prev_count = len(thread.res_list)
@@ -1457,16 +1618,21 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
 
         def done(payload):
             _old, result = payload
-            if result.status == 304:
+            if result.status == 304 and old:
+                self._finish_thread_refresh(thread)
                 self.statusBar().showMessage("新着はありません")
                 self._play_sound("no")
                 return
+            # 304でもローカルが無い場合は on_dat が取り直すので、
+            # 終了判定（ガード解除）は on_dat 側に任せる
             self.on_dat(thread, payload)
             new_count = len(thread.res_list) - prev_count
             if new_count > 0:
                 self.statusBar().showMessage(f"新着 {new_count} 件")
 
-        run_async(self, job, done)
+        run_async(self, job, done,
+                  on_error=lambda m: self._thread_refresh_failed(
+                      thread, m))
 
     def open_external(self, url: str) -> None:
         """外部ブラウザで開く（設定パス優先、失敗時は既定ブラウザ）。"""
@@ -1518,11 +1684,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         if thread_m:
             host, board_key, key = thread_m.groups()
             board_url = f"https://{host}/{board_key}/"
+            self.show_pane_right_side("review")
             self.load_thread(Thread(board_url=board_url, dat_name=key,
                                     title=""))
             return
         board_m = _re.match(r"https://([^/]+)/([^/]+)/?$", url)
         if board_m and "5ch.io" in url:
+            self.show_pane_right_side("list")
             self.load_board(Board(name=board_m.group(2), url=url.rstrip("/")
                                   + "/"))
             return
@@ -1672,7 +1840,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             # ローカルに何も無いのに304（ログ削除後など）→ 条件なしで取り直す
             thread.last_modified = None
             run_async(self, lambda: fetch(thread.dat_url),
-                      lambda r: self.on_dat(thread, (b"", r)))
+                      lambda r: self.on_dat(thread, (b"", r)),
+                      on_error=lambda m: self._thread_refresh_failed(thread, m))
             return
         if result.status == 304:
             raw = old
@@ -1681,7 +1850,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             if raw is None:  # あぼーん等で dat が作り直された → 全取得し直す
                 thread.last_modified = None
                 run_async(self, lambda: fetch(thread.dat_url),
-                          lambda r: self.on_dat(thread, (b"", r)))
+                          lambda r: self.on_dat(thread, (b"", r)),
+                      on_error=lambda m: self._thread_refresh_failed(thread, m))
                 return
             if result.last_modified:
                 thread.last_modified = result.last_modified
@@ -1689,13 +1859,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             # あぼーんでローカルDAT＞リモートDAT（仕様メモ）→ 全取得し直す
             thread.last_modified = None
             run_async(self, lambda: fetch(thread.dat_url),
-                      lambda r: self.on_dat(thread, (b"", r)))
+                      lambda r: self.on_dat(thread, (b"", r)),
+                      on_error=lambda m: self._thread_refresh_failed(thread, m))
             return
         elif result.status in (302, 403, 404, 410) and not old:
             # DAT落ち → 過去ログ倉庫（kako）を探す（仕様メモ）
             self.statusBar().showMessage("DAT落ちのため過去ログを探しています…")
             run_async(self, lambda: self._fetch_kako(thread),
-                      lambda r: self.on_kako(thread, r))
+                      lambda r: self.on_kako(thread, r),
+                      on_error=lambda m: self._thread_refresh_failed(
+                          thread, m))
             return
         elif result.status in (302, 403, 404, 410):
             # DAT落ちだがローカルログがある → それを表示し、状態を明示する
@@ -1707,6 +1880,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             thread.res_count = 0
             thread.notice = \
                 f"スレッドを取得できませんでした（{_fail_reason(result)}）"
+            self._finish_thread_refresh(thread)
             self.render_thread_tab(thread)
             self.statusBar().showMessage(thread.notice)
             return
@@ -1719,6 +1893,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             # 空／datでない応答を保存してログを汚さない
             thread.res_count = 0
             thread.notice = "レスが見つかりませんでした"
+            self._finish_thread_refresh(thread)
             self.render_thread_tab(thread)
             self.statusBar().showMessage(thread.notice)
             return
@@ -1748,6 +1923,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.setWindowTitle(f"{thread.title} — OpenJane-Py")
         unread_note = (f"（新着 {thread.res_count - prev_read}）"
                        if new_from else "")
+        self._finish_thread_refresh(thread)
         self.statusBar().showMessage(
             fail_note or f"{thread.res_count} レス{unread_note}")
 
@@ -1767,6 +1943,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         return None
 
     def on_kako(self, thread: Thread, raw: bytes | None) -> None:
+        self._finish_thread_refresh(thread)
         thread.res_list = parse_dat(raw) if raw else []
         if not thread.res_list:
             # 真っ白のままだと描画不良と誤解するので、理由を保持して出す
