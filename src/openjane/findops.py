@@ -214,8 +214,10 @@ class FindOpsMixin:
             view.setExtraSelections([])
 
     def _rerender_for_extract(self) -> None:
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
+        # 抽出クエリは全タブ共通。現在タブだけ描くと分割・
+        # 分離側が旧クエリの抽出結果のまま残り、非表示タブにも
+        # 保留印が付かない（表示中＋現在だけ即時、他は表示時）
+        self._rerender_all_tabs()
 
     def find_in_thread(self, forward: bool) -> None:
         """F3/Shift+F3・Enter: 検索条件で次/前の一致へ移動する。"""
