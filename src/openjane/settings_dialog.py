@@ -286,6 +286,16 @@ class SettingsDialog(QDialog):
 
         self._area_styles = sanitize_area_styles(
             copy.deepcopy(settings.area_styles or {}))
+        # 被アンカー色・リンク色・ID基本色（保存で即反映）
+        self._anchor_thresholds = (
+            list(settings.anchor_color_thresholds)
+            + [1, 3, 10])[:3]
+        self._anchor_colors = (
+            list(settings.anchor_colors)
+            + ["#e91e63", "#c62828", "#ffffff"])[:3]
+        self._link_color = settings.link_color
+        self._anchor_link_color = settings.anchor_link_color
+        self._id_base_color = settings.id_base_color
         self._area_previews: dict[str, QLabel] = {}
 
         page = QWidget(self)
@@ -485,19 +495,191 @@ class SettingsDialog(QDialog):
         row_layout.addLayout(row_buttons)
         refresh_row_preview()
 
-        scroll = QScrollArea(page)
-        scroll.setWidget(grid_widget)
-        scroll.setWidgetResizable(True)
-        outer.addWidget(scroll, 1)
-        outer.addWidget(QLabel(
+        # 被アンカー色分け・リンク色・ID基本色
+        from PySide6.QtWidgets import QGridLayout as _Grid
+
+        res_section = QWidget(page)
+        res_layout = _VBox(res_section)
+        res_layout.addWidget(QLabel(
+            "被アンカー色分け（レス番号の色。2段階目の閾値は"
+            "人気レス抽出の閾値と共通）・リンク色・ID基本色"
+            "（スキン使用時もインライン指定で効きます）:", res_section))
+        res_grid_widget = QWidget(res_section)
+        res_grid = _Grid(res_grid_widget)
+        stage_labels = ["1段階目", "2段階目（人気レス）", "3段階目"]
+        self._anchor_spins = []
+        self._anchor_previews = []
+        self._anchor_color_buttons = []
+
+        def refresh_res_preview() -> None:
+            from .skin import number_style
+            for i in range(3):
+                color = self._anchor_colors[i]
+                style = number_style(color)
+                self._anchor_previews[i].setText(
+                    f"{self._anchor_thresholds[i]}件以上")
+                self._anchor_previews[i].setStyleSheet(
+                    f"color:{color};font-weight:bold;"
+                    + ("background-color:#333333;padding:0 4px;"
+                       if "background-color" in style else ""))
+                self._anchor_color_buttons[i].setText(color)
+            self._link_preview.setStyleSheet(
+                f"color:{self._link_color}" if self._link_color
+                else "")
+            self._link_preview.setText(
+                "URLリンク" + (f" {self._link_color}"
+                                if self._link_color else "（未指定）"))
+            anchor_color = self._anchor_link_color or self._link_color
+            self._anchor_link_preview.setStyleSheet(
+                f"color:{anchor_color}" if anchor_color else "")
+            self._anchor_link_preview.setText(
+                ">>12" + (f" {self._anchor_link_color}"
+                          if self._anchor_link_color
+                          else "（URLリンク色/未指定）"))
+            self._id_preview.setStyleSheet(
+                f"color:{self._id_base_color}"
+                if self._id_base_color else "")
+            self._id_preview.setText(
+                "ID:abcd1234" + (f" {self._id_base_color}"
+                                  if self._id_base_color
+                                  else "（未指定）"))
+
+        def pick_color(current: str, title: str) -> str | None:
+            from PySide6.QtGui import QColor
+            from PySide6.QtWidgets import QColorDialog
+            color = QColorDialog.getColor(
+                QColor(current or "#000000"), self, title)
+            return color.name() if color.isValid() else None
+
+        for i in range(3):
+            res_grid.addWidget(QLabel(stage_labels[i],
+                                      res_grid_widget), i, 0)
+            spin = QSpinBox(res_grid_widget)
+            spin.setRange(1, 1000)
+            spin.setSuffix(" 件以上")
+            spin.setValue(self._anchor_thresholds[i])
+            self._anchor_spins.append(spin)
+            res_grid.addWidget(spin, i, 1)
+            button = QPushButton(self._anchor_colors[i],
+                                 res_grid_widget)
+            self._anchor_color_buttons.append(button)
+            res_grid.addWidget(button, i, 2)
+            preview = QLabel("", res_grid_widget)
+            self._anchor_previews.append(preview)
+            res_grid.addWidget(preview, i, 3)
+
+            def on_spin(value: int, index: int = i) -> None:
+                self._anchor_thresholds[index] = value
+                # 段階順が逆転しないよう前後を挟み込む
+                if index == 1:
+                    self._anchor_thresholds[0] = min(
+                        self._anchor_thresholds[0], value)
+                    self._anchor_thresholds[2] = max(
+                        self._anchor_thresholds[2], value)
+                elif index == 0:
+                    self._anchor_thresholds[1] = max(
+                        self._anchor_thresholds[1], value)
+                    self._anchor_thresholds[2] = max(
+                        self._anchor_thresholds[2],
+                        self._anchor_thresholds[1])
+                else:
+                    self._anchor_thresholds[1] = min(
+                        self._anchor_thresholds[1], value)
+                    self._anchor_thresholds[0] = min(
+                        self._anchor_thresholds[0],
+                        self._anchor_thresholds[1])
+                for j, other in enumerate(self._anchor_spins):
+                    if other.value() != self._anchor_thresholds[j]:
+                        other.blockSignals(True)
+                        other.setValue(self._anchor_thresholds[j])
+                        other.blockSignals(False)
+                refresh_res_preview()
+
+            spin.valueChanged.connect(on_spin)
+
+            def on_color(_checked: bool = False,
+                         index: int = i) -> None:
+                picked = pick_color(
+                    self._anchor_colors[index],
+                    f"被アンカー色 {stage_labels[index]}")
+                if picked:
+                    self._anchor_colors[index] = picked
+                    refresh_res_preview()
+
+            button.clicked.connect(on_color)
+
+        link_rows = [
+            ("URLリンク色", "_link_color", "_link_preview"),
+            (">>N アンカーリンク色", "_anchor_link_color",
+             "_anchor_link_preview"),
+            ("ID基本色（色分け未満）", "_id_base_color",
+             "_id_preview"),
+        ]
+        for offset, (label_text, attr, preview_attr) in \
+                enumerate(link_rows):
+            row_index = 3 + offset
+            res_grid.addWidget(QLabel(label_text, res_grid_widget),
+                               row_index, 0)
+            button = QPushButton("色…", res_grid_widget)
+            res_grid.addWidget(button, row_index, 2)
+            preview = QLabel("", res_grid_widget)
+            setattr(self, preview_attr, preview)
+            res_grid.addWidget(preview, row_index, 3)
+            clear = QPushButton("未指定に戻す", res_grid_widget)
+            res_grid.addWidget(clear, row_index, 1)
+
+            def on_pick(_checked: bool = False, a: str = attr,
+                        label: str = label_text) -> None:
+                picked = pick_color(getattr(self, a), label)
+                if picked:
+                    setattr(self, a, picked)
+                    refresh_res_preview()
+
+            def on_clear(_checked: bool = False,
+                         a: str = attr) -> None:
+                setattr(self, a, "")
+                refresh_res_preview()
+
+            button.clicked.connect(on_pick)
+            clear.clicked.connect(on_clear)
+
+        def reset_res_colors() -> None:
+            self._anchor_thresholds = [1, 3, 10]
+            self._anchor_colors = ["#e91e63", "#c62828", "#ffffff"]
+            self._link_color = ""
+            self._anchor_link_color = ""
+            self._id_base_color = ""
+            for j, spin in enumerate(self._anchor_spins):
+                spin.blockSignals(True)
+                spin.setValue(self._anchor_thresholds[j])
+                spin.blockSignals(False)
+            refresh_res_preview()
+
+        res_reset = QPushButton(
+            "被アンカー・リンク・ID色を既定に戻す"
+            "（人気レス閾値も3に戻ります）", res_section)
+        res_reset.clicked.connect(reset_res_colors)
+        res_layout.addWidget(res_grid_widget)
+        res_layout.addWidget(res_reset)
+        refresh_res_preview()
+
+        content = QWidget(page)
+        content_layout = _VBox(content)
+        content_layout.addWidget(grid_widget)
+        content_layout.addWidget(QLabel(
             "スレ一覧の行色・縦線（未指定はテーマの偶奇色分けと"
-            "既定の縦線色）:", page))
-        outer.addWidget(row_section)
-        outer.addWidget(QLabel(
+            "既定の縦線色）:", content))
+        content_layout.addWidget(row_section)
+        content_layout.addWidget(res_section)
+        content_layout.addWidget(QLabel(
             "※スレビューの文字色・フォントはスキン優先です"
             "（背景色だけ上書きできます）。未指定の領域はテーマと"
             "既存の文字サイズ設定のままです。OKで即反映されます。",
-            page))
+            content))
+        scroll = QScrollArea(page)
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll, 1)
         return page
 
     def apply_to(self, settings: Settings) -> None:
@@ -537,3 +719,11 @@ class SettingsDialog(QDialog):
         settings.image_fit = self.image_fit_check.isChecked()
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
+        settings.anchor_color_thresholds = list(
+            self._anchor_thresholds)
+        settings.anchor_colors = list(self._anchor_colors)
+        # 人気レス閾値は被アンカー色の2段階目と共通
+        settings.popular_threshold = self._anchor_thresholds[1]
+        settings.link_color = self._link_color
+        settings.anchor_link_color = self._anchor_link_color
+        settings.id_base_color = self._id_base_color
