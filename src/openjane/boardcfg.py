@@ -39,10 +39,16 @@ class BoardCustomize:
         p = Path(path)
         if not p.exists():
             return cls()
-        parser = configparser.ConfigParser()
-        try:
-            parser.read(p, encoding="utf-8")
-        except configparser.Error:
+        # 名前に % が入っても壊れないよう補間を切る。
+        # Jane由来ファイルは Shift_JIS のことがあるので両方試す
+        parser = configparser.ConfigParser(interpolation=None)
+        for encoding in ("utf-8", "cp932"):
+            try:
+                parser.read(p, encoding=encoding)
+                break
+            except (configparser.Error, UnicodeDecodeError):
+                parser = configparser.ConfigParser(interpolation=None)
+        else:
             return cls()
         customs: dict[str, BoardCustom] = {}
         for section in parser.sections():
@@ -58,8 +64,16 @@ class BoardCustomize:
         custom.skin = skin
         self.customs[key] = custom
 
+    def set_identity(self, board_url: str, name: str, mail: str) -> None:
+        """板別固定ハンドルを設定する（空なら固定解除、skinは残す）。"""
+        key = board_key(board_url)
+        custom = self.customs.get(key, BoardCustom())
+        custom.name = name
+        custom.mail = mail
+        self.customs[key] = custom
+
     def save(self, path: str | Path) -> None:
-        parser = configparser.ConfigParser()
+        parser = configparser.ConfigParser(interpolation=None)
         for key, custom in self.customs.items():
             parser[key] = {"name": custom.name, "mail": custom.mail,
                            "skin": custom.skin}
