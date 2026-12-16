@@ -33,6 +33,9 @@ def board_key(board_url: str) -> str:
 class BoardCustomize:
     def __init__(self, customs: dict[str, BoardCustom] | None = None):
         self.customs = customs or {}
+        # 読込に失敗したファイルは、保存で上書きする前に
+        # バックアップを取る（他板の固定・スキンを無言で消さない）
+        self.load_failed = False
 
     def for_board(self, board_url: str) -> BoardCustom:
         return self.customs.get(board_key(board_url), BoardCustom())
@@ -52,7 +55,13 @@ class BoardCustomize:
             except (configparser.Error, UnicodeDecodeError):
                 parser = configparser.ConfigParser(interpolation=None)
         else:
-            return cls()
+            failed = cls()
+            failed.load_failed = True
+            return failed
+        # [DEFAULT] があると全板へ名前・メールが継承されて
+        # 次の保存で全セクションへ焼き込まれるので落とす
+        if parser.defaults():
+            parser._defaults.clear()
         from .write_identity import normalize_mail, normalize_name
         customs: dict[str, BoardCustom] = {}
         for section in parser.sections():
@@ -89,8 +98,19 @@ class BoardCustomize:
         self.customs[key] = custom
 
     def save(self, path: str | Path) -> None:
+        p = Path(path)
+        if self.load_failed and p.exists():
+            # 壊れた元ファイルを残してから上書きする
+            backup = p.with_suffix(p.suffix + ".bak")
+            if not backup.exists():
+                backup.write_bytes(p.read_bytes())
+            self.load_failed = False
         parser = configparser.ConfigParser(interpolation=None)
         for key, custom in self.customs.items():
+            if not key:
+                # 空キーで [] / [DEFAULT] を含む壊れた
+                # ファイルを作らない
+                continue
             parser[key] = {"name": custom.name, "mail": custom.mail,
                            "skin": custom.skin,
                            "identity_set": "1" if custom.identity_set
