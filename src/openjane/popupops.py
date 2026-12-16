@@ -74,7 +74,8 @@ class PopupOpsMixin:
         （本文側の popup_wrap と二重に効いても問題ない）。
         色が無いスキンではスタイルシートを外して既定に戻す。
         """
-        from .colors import area_style, qss_rules, thread_view_font
+        from .colors import (area_style, qss_rules,
+                             strip_skin_font_attrs, thread_view_font)
         hint = area_style(self.settings.area_styles, "hint")
         # フォントはヒント指定が無ければスレビューの実効フォント
         # （種類・サイズ）に合わせる。表示のたびに当てるので、
@@ -104,6 +105,12 @@ class PopupOpsMixin:
         else:
             self.popup.setStyleSheet(
                 skin.popup_stylesheet() if skin else "")
+        # PopupRes.html の <font face=/size=> はラベルの setFont を
+        # 上書きするので、設定フォントが優先されるよう外す
+        # （color 等は残す）
+        text = strip_skin_font_attrs(
+            text, strip_family=bool(family),
+            strip_size=bool(size))
         self.popup.setMaximumWidth(max_width)
         avail = self._popup_avail()
         if avail is not None:
