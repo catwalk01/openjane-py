@@ -14,6 +14,8 @@ class ContextMenuMixin:
         for tabs in (self.board_tabs, self.thread_tabs):
             tabs.tabBar().setContextMenuPolicy(
                 Qt.ContextMenuPolicy.CustomContextMenu)
+            # ダブルクリック更新の位置・ボタン判定用
+            tabs.tabBar().installEventFilter(self)
         self.board_tabs.tabBar().customContextMenuRequested.connect(
             self._board_tab_menu)
         self.thread_tabs.tabBar().customContextMenuRequested.connect(
@@ -224,6 +226,7 @@ class ContextMenuMixin:
     def _open_thread_board(self, thread: Thread) -> None:
         board = self.board_registry.get(thread.board_url)
         if board is not None:
+            self.show_pane_right_side("list")
             self.load_board(board)
 
     def _delete_thread_log(self, thread: Thread) -> None:
@@ -312,6 +315,7 @@ class ContextMenuMixin:
 
     def open_thread_new_tab(self, thread: Thread) -> None:
         """同じスレを新しいタブでも開く（重複タブ）。"""
+        self.show_pane_right_side("review")
         dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
                      title=thread.title, res_list=list(thread.res_list),
                      res_count=thread.res_count, notice=thread.notice)
