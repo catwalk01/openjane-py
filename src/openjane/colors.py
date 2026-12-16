@@ -2,8 +2,9 @@
 
 領域ごとにフォント（種類・サイズ・色）と背景色を指定できる。
 未指定の項目はテーマ（ライト/ダーク）と既存の領域別文字サイズ
-設定（font_size_*）がそのまま効く。スレビューの文字色・フォントは
-Jane の仕様通りスキン優先で、背景色だけ設定で上書きできる。
+設定（font_size_*）がそのまま効く。スレビューは Jane の仕様通り
+文字色だけスキン優先で、フォント（種類・サイズ）と背景色は
+設定がスキンより優先される（大きさは表示設定、が Jane の仕様）。
 
 設定の保存形式（config.json の area_styles）:
     {"tree": {"font_family": "MS PGothic", "font_size": 14,
@@ -22,7 +23,7 @@ AREAS = [
     ("tree", "板ツリー", "板覧"),
     ("list", "スレ一覧", "スレ覧"),
     ("extract", "抽出（絞込み）", "抽出"),
-    ("thread_view", "スレビュー（背景のみ）", "スレビュー"),
+    ("thread_view", "スレビュー", "スレビュー"),
     ("thread_title", "スレタイトル", "スレタイトル"),
     ("write", "書き込み欄", "書き込み"),
     ("memo", "メモ欄・下書き", "メモ欄"),
@@ -31,8 +32,9 @@ AREAS = [
 ]
 AREA_KEYS = [key for key, _label, _preview in AREAS]
 
-# スレビューは文字色・フォントがスキン優先なので背景色だけ設定可
-BACKGROUND_ONLY_AREAS = {"thread_view"}
+# スレビューは文字色だけスキン優先（フォント種類・サイズと
+# 背景色は設定で上書きできる）
+SKIN_COLOR_AREAS = {"thread_view"}
 
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # スレ一覧だけの追加項目（行の偶奇色分けとグリッド線色）
@@ -86,9 +88,8 @@ def sanitize_area_styles(raw) -> dict:
             value = entry.get(field)
             if isinstance(value, str) and _COLOR_RE.match(value.strip()):
                 style[field] = value.strip().lower()
-        if key in BACKGROUND_ONLY_AREAS:
-            style["font_family"] = ""
-            style["font_size"] = 0
+        if key in SKIN_COLOR_AREAS:
+            # 文字色はスキン優先。フォント種類・サイズは通す
             style["font_color"] = ""
         if key != "list":
             # 行色・グリッド線色はスレ一覧だけの項目
@@ -143,13 +144,30 @@ def apply_style_to_widget(widget, style: dict, selector: str,
     """
     widget.setStyleSheet(widget_qss(selector, style, extra_selectors))
     if style.get("font_family") or style.get("font_size"):
-        from PySide6.QtGui import QFont
-        font = QFont(widget.font())
-        if style.get("font_family"):
-            font.setFamily(style["font_family"])
-        if style.get("font_size"):
-            font.setPixelSize(style["font_size"])
-        widget.setFont(font)
+        set_widget_font(widget, style.get("font_family", ""),
+                        style.get("font_size", 0))
+
+
+def set_widget_font(widget, family: str = "", size: int = 0) -> None:
+    """ウィジェットとその viewport へフォントを当てる。
+
+    アイテムビュー（板一覧・スレ一覧）は描画が viewport 側で
+    行われるため、本体だけ setFont しても項目の文字に効かない
+    ことがある。両方へ同じフォントを当てる。
+    """
+    from PySide6.QtGui import QFont
+    font = QFont(widget.font())
+    if family:
+        font.setFamily(family)
+    if size:
+        font.setPixelSize(size)
+    widget.setFont(font)
+    viewport = getattr(widget, "viewport", None)
+    if callable(viewport):
+        try:
+            viewport().setFont(font)
+        except Exception:  # noqa: BLE001 - viewport が無い形もある
+            pass
 
 
 def list_row_colors(style: dict) -> tuple[str, str, str]:
@@ -222,15 +240,49 @@ def apply_thread_table_style(widget, style: dict,
     widget.setAlternatingRowColors(True)
     widget.setStyleSheet(thread_table_qss(style, theme))
     if style.get("font_family") or style.get("font_size"):
-        from PySide6.QtGui import QFont
-        font = QFont(widget.font())
-        if style.get("font_family"):
-            font.setFamily(style["font_family"])
-        if style.get("font_size"):
-            font.setPixelSize(style["font_size"])
-        widget.setFont(font)
+        set_widget_font(widget, style.get("font_family", ""),
+                        style.get("font_size", 0))
 
 
 def thread_view_background(styles: dict) -> str:
     """スレビュー背景色の上書き（未指定は空＝スキン通り）。"""
     return area_style(styles, "thread_view")["background"]
+
+
+def thread_view_font(styles: dict, base_size: int) -> tuple[str, int]:
+    """スレビューの実効フォント（種類, サイズpx）。
+
+    色・フォント設定のスレビュー行で種類/サイズが指定されていれば
+    そちら、サイズ未指定なら表示設定のスレ欄フォントサイズ
+    （settings.font_size）を使う。種類未指定は空（スキン/既定）。
+    """
+    style = area_style(styles, "thread_view")
+    size = style["font_size"] or base_size or 15
+    return style["font_family"], max(6, min(72, int(size)))
+
+
+def thread_font_style_block(family: str, size: int) -> str:
+    """スレビューへフォントを効かせる <style> ブロック。
+
+    Qt のリッチテキストでは body{font-size:...} だけでは dt/dd/div
+    等の中身に効かないことがある（背景色が body CSS で付かず
+    bgcolor 属性が必要だったのと同じ）。本文を包む要素へ直接
+    指定し、スキンの style.css より後に差し込むことで、スキンの
+    font-family/font-size 指定より設定を優先させる。名前行等の
+    小さい文字は既定スキンの比率（13/15 等）で追随させる。
+    """
+    size = max(6, min(72, int(size or 15)))
+    family = re.sub(r'["\';{}<>\\]', "", family or "").strip()
+    rules = [f"font-size:{size}px"]
+    if family:
+        rules.append(f'font-family:"{family}"')
+    main = ";".join(rules)
+    head = max(6, round(size * 13 / 15))
+    small = max(6, round(size * 12 / 15))
+    tiny = max(6, round(size * 10 / 15))
+    return ("<style>"
+            f"body,div,p,dt,dd,li,td,th,blockquote{{{main}}}"
+            f".res-head{{font-size:{head}px}}"
+            f".bookmark,.new-mark-line{{font-size:{small}px}}"
+            f".new-mark{{font-size:{tiny}px}}"
+            "</style>")
