@@ -72,6 +72,7 @@ class Settings:
     theme: str = "light"  # light / dark
     pane_layout: str = "normal"  # normal/two_pane/columns3/review_only
     pane_right_side: str = "list"  # 2ペイン時の右側 list/review
+    unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
@@ -112,6 +113,8 @@ class Settings:
                                   sanitize_right_side)
         obj.pane_layout = sanitize_pane_layout(obj.pane_layout)
         obj.pane_right_side = sanitize_right_side(obj.pane_right_side)
+        # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
+        obj.unread_first = obj.unread_first is True
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         return obj
