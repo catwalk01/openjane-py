@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtWidgets import (
     QDialog,
     QMessageBox,
@@ -269,18 +269,37 @@ class BoardOpsMixin:
             self._fill_thread_table(threads)
         return len(entries)
 
-    def _remember_thread_selection(self, *_args) -> None:
-        """並べ替え前に選択中のスレを覚える（行番号は並べ替えで変わる）。"""
-        row = self.thread_table.currentRow()
-        thread = self._table_thread(row) if row >= 0 else None
-        self._sort_selection = (
-            (thread, self.thread_table.currentColumn())
-            if thread is not None else None)
+    def _selected_table_threads(self) -> list[Thread]:
+        """選択中のスレを表示順に返す（隠れた行・重複は除く）。"""
+        model = self.thread_table.selectionModel()
+        rows = sorted({index.row() for index in model.selectedRows()}) \
+            if model is not None else []
+        threads: list[Thread] = []
+        seen: set[tuple[str, str]] = set()
+        for row in rows:
+            if self.thread_table.isRowHidden(row):
+                continue
+            thread = self._table_thread(row)
+            if thread is None:
+                continue
+            key = (thread.board_url, thread.dat_name)
+            if key not in seen:
+                seen.add(key)
+                threads.append(thread)
+        return threads
 
-    def _restore_thread_selection(self, thread, column: int = 1) -> bool:
-        """同じスレ（板URL+キー）の行へ選択を戻す。隠れた行は選ばない。"""
+    def _remember_thread_selection(self, *_args) -> None:
+        """並べ替え前に選択中のスレ全部を覚える（行番号は変わる）。"""
+        row = self.thread_table.currentRow()
+        current = self._table_thread(row) if row >= 0 else None
+        self._sort_selection = (
+            self._selected_table_threads(), current,
+            self.thread_table.currentColumn())
+
+    def _find_thread_row(self, thread) -> int:
+        """同じスレ（板URL+キー）の表示中の行。無ければ -1。"""
         if thread is None:
-            return False
+            return -1
         matches = []
         for row in range(self.thread_table.rowCount()):
             item = self.thread_table.item(row, 1)
@@ -290,20 +309,55 @@ class BoardOpsMixin:
                     cand.dat_name == thread.dat_name:
                 matches.append((row, cand))
         if not matches:
-            return False
+            return -1
         # 同じキーが複数ある場合（ログ一覧等）はタイトル一致を優先
         row = next((r for r, cand in matches
                     if cand is thread or cand.title == thread.title),
                    matches[0][0])
-        if self.thread_table.isRowHidden(row):
-            return False
+        return -1 if self.thread_table.isRowHidden(row) else row
+
+    def _restore_thread_selections(self, threads, current=None,
+                                   column: int = 1) -> bool:
+        """選択全部と現在行をスレ基準で戻す。隠れた行は選ばない。
+
+        1件でも戻せたら True。現在行のスレが居なければ、
+        戻せた選択の先頭を現在行にする。
+        """
         col = column if 0 <= column < self.thread_table.columnCount() \
             else 1
-        self.thread_table.setCurrentCell(row, col)
-        item = self.thread_table.item(row, 1)
+        rows = []
+        seen_rows: set[int] = set()
+        for thread in threads or []:
+            row = self._find_thread_row(thread)
+            if row >= 0 and row not in seen_rows:
+                seen_rows.add(row)
+                rows.append(row)
+        current_row = self._find_thread_row(current)
+        if not rows and current_row < 0:
+            return False
+        self.thread_table.clearSelection()
+        model = self.thread_table.selectionModel()
+        flags = (QItemSelectionModel.SelectionFlag.Select
+                 | QItemSelectionModel.SelectionFlag.Rows)
+        for row in rows:
+            if model is not None:
+                model.select(
+                    self.thread_table.model().index(row, 0), flags)
+        if current_row < 0:
+            current_row = rows[0]
+        # NoUpdate で複数選択を潰さず現在行だけ移す
+        self.thread_table.setCurrentCell(
+            current_row, col,
+            QItemSelectionModel.SelectionFlag.NoUpdate)
+        item = self.thread_table.item(current_row, 1)
         if item is not None:
             self.thread_table.scrollToItem(item)
         return True
+
+    def _restore_thread_selection(self, thread, column: int = 1) -> bool:
+        """同じスレ（板URL+キー）の行へ選択を戻す。隠れた行は選ばない。"""
+        return self._restore_thread_selections(
+            [thread] if thread is not None else [], thread, column)
 
     def _on_thread_sort_changed(self, *_args) -> None:
         # 見出しクリックの並べ替えが終わってから後始末する。
@@ -318,17 +372,20 @@ class BoardOpsMixin:
         remembered = getattr(self, "_sort_selection", None)
         self._sort_selection = None
         if remembered is not None:
-            thread, column = remembered
-            if not self._restore_thread_selection(thread, column):
+            threads, current, column = remembered
+            if (threads or current is not None) and not \
+                    self._restore_thread_selections(
+                        threads, current, column):
                 # 絞り込みで隠れたスレを選択したままにしない
                 self.thread_table.clearSelection()
                 self.thread_table.setCurrentCell(-1, -1)
 
     def _fill_thread_table(self, threads: list[Thread]) -> None:
         import time as time_mod
-        # 再読み込みで選択が消えないよう、詰め直す前に覚えておく
+        # 再読み込みで選択が消えないよう、詰め直す前に全部覚えておく
+        selected = self._selected_table_threads()
         selected_row = self.thread_table.currentRow()
-        selected = self._table_thread(selected_row) \
+        selected_current = self._table_thread(selected_row) \
             if selected_row >= 0 else None
         selected_col = self.thread_table.currentColumn()
         # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
@@ -404,8 +461,14 @@ class BoardOpsMixin:
             self._filter_thread_list(search.currentText())
         else:
             self._refresh_thread_row_colors()
-        if selected is not None:
-            self._restore_thread_selection(selected, selected_col)
+        if (selected or selected_current is not None) and not \
+                self._restore_thread_selections(
+                    selected, selected_current, selected_col):
+            # 選択していたスレが再読み込みで消えた／板切替で居ない／
+            # 絞り込みで隠れた場合、行番号に残った選択が別のスレを
+            # 指してしまうので外す（ソート後の後始末と同じ扱い）
+            self.thread_table.clearSelection()
+            self.thread_table.setCurrentCell(-1, -1)
 
     def _note_server_date(self, date_header: str | None) -> None:
         """応答の Date ヘッダからサーバ時刻とのずれを記録する。"""
@@ -480,7 +543,7 @@ class BoardOpsMixin:
         layout.addWidget(view)
         dialog.exec()
 
-    def _refresh_thread_row_colors(self, query: str = "") -> None:
+    def _refresh_thread_row_colors(self, query: str | None = None) -> None:
         """スレ一覧の行背景を、見えている順の偶奇で当て直す。
 
         QSS の alternate-background-color は行番号基準なので、
@@ -490,12 +553,19 @@ class BoardOpsMixin:
         ブラシを外してテーマの偶奇色分けに任せる。絞り込み一致の
         タイトルハイライトは行色より優先する。選択行は QSS の
         ::item:selected が行背景より優先される。
+
+        query 省略時は絞り込み欄の現在値を使う。テーマ切替や
+        設定保存（apply_area_styles）・Sキーソートから呼ぶときに
+        ハイライトだけ消えて絞り込みと食い違わないようにするため。
         """
         from PySide6.QtGui import QBrush, QColor
 
         from .colors import area_style, row_background
         style = area_style(
             getattr(self.settings, "area_styles", {}), "list")
+        if query is None:
+            search = getattr(self, "list_search", None)
+            query = search.currentText() if search is not None else ""
         query = query.strip().lower()
         visible_index = 0
         for row in range(self.thread_table.rowCount()):
@@ -510,8 +580,12 @@ class BoardOpsMixin:
                     continue
                 if col == 1 and query:
                     item.setBackground(QBrush(QColor("#ffe58a")))
+                    # ダークテーマの白文字が淡い黄色地で読めなく
+                    # ならないよう、ハイライト中は文字色も固定する
+                    item.setForeground(QBrush(QColor("#1c1e21")))
                 else:
                     item.setBackground(brush)
+                    item.setForeground(QBrush())
 
     # --- 過去ログ検索 ---
     def _filter_thread_list(self, text: str) -> None:
@@ -522,5 +596,27 @@ class BoardOpsMixin:
             title = item.text().lower() if item else ""
             match = not query or query in title
             self.thread_table.setRowHidden(row, not match)
+        # 絞り込みで隠れた行の選択だけ外す（見えている複数選択は
+        # 残す）。隠れたまま残ると Enter 等が見えないスレを開いて
+        # しまう（ソート後・再読み込み後の後始末と同じ扱い）
+        model = self.thread_table.selectionModel()
+        if model is not None:
+            flags = (QItemSelectionModel.SelectionFlag.Deselect
+                     | QItemSelectionModel.SelectionFlag.Rows)
+            for index in model.selectedRows():
+                if self.thread_table.isRowHidden(index.row()):
+                    model.select(index, flags)
+        current = self.thread_table.currentRow()
+        if current >= 0 and self.thread_table.isRowHidden(current):
+            remaining = sorted(
+                {index.row() for index in model.selectedRows()}
+                if model is not None else [])
+            if remaining:
+                self.thread_table.setCurrentCell(
+                    remaining[0], self.thread_table.currentColumn(),
+                    QItemSelectionModel.SelectionFlag.NoUpdate)
+            else:
+                self.thread_table.clearSelection()
+                self.thread_table.setCurrentCell(-1, -1)
         # 隠れた行を除いた表示順で偶奇色（と一致ハイライト）を当てる
         self._refresh_thread_row_colors(query)
