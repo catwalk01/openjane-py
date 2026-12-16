@@ -71,7 +71,7 @@ def test_on_top_preserves_window_state():
     assert "def set_window_on_top" in dialogs
     assert "WindowMaximized" in dialogs
     assert "set_window_on_top(self, checked)" in dialogs
-    app = (ROOT / "src" / "openjane" / "app.py").read_text(
+    app = (ROOT / "src" / "openjane" / "threadops.py").read_text(
         encoding="utf-8")
     viewops = (ROOT / "src" / "openjane" / "viewops.py").read_text(
         encoding="utf-8")
