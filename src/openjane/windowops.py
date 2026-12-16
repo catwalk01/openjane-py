@@ -328,6 +328,10 @@ class WindowOpsMixin:
         sizes = self.thread_splitter.sizes()
         total = sum(sizes) or 800
         self.thread_splitter.setSizes([total // 2, total // 2])
+        # 新しいグループのタブバー／多段ボタンへ色・フォント設定
+        # （スレタイトル）を当て、apply_font_sizes で基準サイズへ
+        # 戻った既存バーの領域フォントも当て直す
+        self.apply_area_styles()
 
     def unsplit_view(self) -> None:
         if self.thread_tabs_b is None:
