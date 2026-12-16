@@ -33,9 +33,10 @@ class ViewOpsMixin:
             thresholds[2] = max(thresholds[2], value)
             self.settings.anchor_color_thresholds = thresholds
             self.settings.save(self.log_dir / "config.json")
-            # 色も変わるので抽出OFFでも再描画する
-            if self.current_thread is not None:
-                self.render_thread_tab(self.current_thread)
+            # 色も変わるので抽出OFFでも再描画する。設定画面で
+            # 変えた場合と揃え、現在のタブだけでなく開いている
+            # 全タブへ反映する（他タブに古い色・抽出結果を残さない）
+            self._rerender_all_tabs()
 
     def set_id_colors(self) -> None:
         from PySide6.QtWidgets import QColorDialog, QInputDialog
