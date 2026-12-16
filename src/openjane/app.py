@@ -1916,6 +1916,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
+        # 一覧の取得・新着と上位表示を再読み込みなしで最新にする
+        self._sync_thread_list_row(thread)
         self.recent_read.add(thread.board_url, thread.dat_name, thread.title)
         self.recent_read.save(self.log_dir / "RecentlyRead.dat")
         self._refresh_history_menu()
@@ -1965,6 +1967,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
         self.render_thread_tab(thread)
+        # 過去ログで読んだ分も既読に数える（通常取得と同じ扱い。
+        # でないと次回一覧で未取得／新着ありの判定が古いままになる）
+        self.read_state.mark_read(thread.board_url, thread.dat_name,
+                                  thread.res_count)
+        self.read_state.save(self.log_dir / "readstate.json")
+        self._sync_thread_list_row(thread)
         self.statusBar().showMessage(
             f"過去ログから取得: {thread.res_count} レス")
 
