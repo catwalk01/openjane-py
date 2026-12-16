@@ -724,10 +724,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.settings.skin_path, self.settings.skin_name,
             exe_dir=exe_base_dir(), default_skin=DEFAULT_SKIN)
         if resolved.fatal or resolved.folder is None:
+            # スキンは維持でも色等の設定変更は全タブへ反映する
+            self._rerender_all_tabs()
             return f"スキンを反映できません: {resolved.reason}"
         folder = resolved.folder
         skin = Skin(folder)
         if not skin.is_valid:
+            self._rerender_all_tabs()
             return f"スキンを反映できません: {skin.load_error}"
         changed = folder != self.skin_dir
         self.skin_dir = folder
