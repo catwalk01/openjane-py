@@ -364,6 +364,10 @@ class PopupOpsMixin:
             # あるので、実際の親で判定して付け直す
             if viewer.parent() is not self.viewer_dock:
                 self.viewer_dock.setWidget(viewer)
+            # ビューア窓からドックへ移したら空の窓を残さない
+            # （最大化・最前面・全画面のままだと本体を覆う）
+            if self._image_dialog is not None:
+                self._image_dialog.hide()
             viewer.open_image(url)
             viewer.setFocus()
             return
