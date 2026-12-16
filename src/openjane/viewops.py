@@ -361,6 +361,14 @@ class ViewOpsMixin:
             font = QFont(widget.font())
             font.setPixelSize(size)
             widget.setFont(font)
+            # アイテムビューは描画が viewport 側なのでそちらへも
+            # 当てる（本体だけだと板一覧・スレ一覧の項目に効かない）
+            viewport = getattr(widget, "viewport", None)
+            if callable(viewport):
+                try:
+                    viewport().setFont(font)
+                except Exception:  # noqa: BLE001
+                    pass
         set_font(self.board_tree, s.font_size_board)
         set_font(self.fav_tree, s.font_size_board)
         set_font(self.thread_table, s.font_size_list)
@@ -416,6 +424,14 @@ class ViewOpsMixin:
     def change_thread_font(self, delta: int) -> None:
         self.settings.font_size = max(
             8, min(40, self.settings.font_size + delta))
+        # 色・フォント設定のスレビュー行でサイズを指定している
+        # 場合はそちらが優先されるので、Ctrl+ホイールが効かない
+        # ように見えないよう同じ値へ同期する
+        styles = getattr(self.settings, "area_styles", None) or {}
+        thread_view = styles.get("thread_view")
+        if isinstance(thread_view, dict) \
+                and thread_view.get("font_size"):
+            thread_view["font_size"] = self.settings.font_size
         self.settings.save(self.log_dir / "config.json")
         self.statusBar().showMessage(
             f"スレ欄フォントサイズ: {self.settings.font_size}px")
@@ -427,11 +443,18 @@ class ViewOpsMixin:
         from .theme import THEMES
         self.settings.theme = theme if theme in THEMES else "light"
         QApplication.instance().setStyleSheet(THEMES[self.settings.theme])
-        # 既定サイズは QSS の * ではなくアプリフォントで与える。
-        # QSS で font-size を指定すると各ウィジェットの setFont
-        # （文字サイズ設定）が上書きされて効かなくなるため
+        # 既定の種類・サイズは QSS の * ではなくアプリフォントで
+        # 与える。QSS で font-family/font-size を指定すると各
+        # ウィジェットの setFont（板一覧・スレ一覧等の文字
+        # サイズ/種類設定）が上書きされて効かなくなるため
         from PySide6.QtGui import QFont
         app_font = QFont(QApplication.instance().font())
+        try:
+            app_font.setFamilies(
+                ["Segoe UI", "Yu Gothic UI", "Hiragino Sans",
+                 "sans-serif"])
+        except Exception:  # noqa: BLE001 - 古い Qt では単一指定
+            app_font.setFamily("Yu Gothic UI")
         app_font.setPixelSize(13)
         QApplication.instance().setFont(app_font)
         # テーマ切替でスレ一覧の選択色・グリッド線既定も追随させる
@@ -448,8 +471,10 @@ class ViewOpsMixin:
         順序: 既存の文字サイズ設定（apply_font_sizes）を先に当て、
         領域でフォント種類/サイズが指定されていればそちらで上書き。
         未指定に戻した領域はスタイルシートを外してテーマへ戻す。
-        スレビューは背景色だけ上書きし、文字色・フォントは
-        スキン優先（描画時に render_thread_tab が背景を差し込む）。
+        スレビューは文字色だけスキン優先で、フォント（種類・
+        サイズ）と背景色は設定が優先される（描画時に
+        render_thread_tab が差し込む。開いているタブへはここでも
+        文書既定フォントとして即当てる）。
         書き込み欄・メモ欄はダイアログ生成時に当てる。
         """
         from .colors import (apply_style_to_widget, area_style,
@@ -475,7 +500,15 @@ class ViewOpsMixin:
         managed.append(self.statusBar())
         for widget in managed:
             if widget is not None:
-                widget.setFont(QFont(QApplication.instance().font()))
+                font = QFont(QApplication.instance().font())
+                widget.setFont(font)
+                # viewport 側に前回の領域フォントを残さない
+                viewport = getattr(widget, "viewport", None)
+                if callable(viewport):
+                    try:
+                        viewport().setFont(font)
+                    except Exception:  # noqa: BLE001
+                        pass
         # 既存文字サイズを基準に戻してから領域指定で上書きする
         self.apply_font_sizes()
 
@@ -550,11 +583,18 @@ class ViewOpsMixin:
               "QPushButton")
         apply(self.statusBar(), "other", "QStatusBar")
         apply(getattr(self, "status_info", None), "other", "QLabel")
-        # スレビュー背景の上書きは開いているタブへ即反映
-        # （文字色はスキンのまま。背景未指定ならスキン色に戻す）
-        from .colors import thread_view_background
+        # スレビュー背景・フォントの上書きは開いているタブへ
+        # 即反映（文字色はスキンのまま。背景未指定ならスキン色に
+        # 戻す。フォントは文書既定フォントとして当て、次回描画で
+        # 注入CSSも同じ値になる）
+        from .colors import thread_view_background, thread_view_font
         background = thread_view_background(styles)
+        family, size = thread_view_font(
+            styles, self.settings.font_size)
         for thread, view in list(getattr(self, "tabs", {}).values()):
+            set_font = getattr(view, "set_thread_font", None)
+            if callable(set_font):
+                set_font(family, size)
             skin = getattr(view, "skin", None) or getattr(
                 self, "skin", None)
             if skin is None:
