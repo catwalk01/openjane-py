@@ -102,3 +102,68 @@ def anchor_sources(res_list: list[Res]) -> dict[int, list[int]]:
             if target in numbers and target < res.number:
                 sources.setdefault(target, []).append(res.number)
     return sources
+
+
+def tree_rows(res_list: list[Res],
+              collapsed: set[int] | None = None) -> list[dict]:
+    """Jane式ツリー表示用の行情報（罫線ガイド・子数・折りたたみ）。
+
+    各行: res, depth, guide（│/├/└ の罫線文字列）, children（直接の
+    返信数）, descendants（子孫総数）, collapsed（折りたたみ中か）。
+    collapsed に入ったレスの子孫は行に出さない。
+    """
+    collapsed = collapsed or set()
+    parents = reply_parents(res_list)
+    children: dict[int, list[Res]] = {}
+    roots: list[Res] = []
+    for res in res_list:
+        parent = parents.get(res.number)
+        if parent is None:
+            roots.append(res)
+        else:
+            children.setdefault(parent, []).append(res)
+
+    def descendants(number: int) -> int:
+        return sum(1 + descendants(c.number)
+                   for c in children.get(number, []))
+
+    rows: list[dict] = []
+
+    def walk(res: Res, prefix: str, is_last: bool, depth: int) -> None:
+        if depth == 0:
+            guide = ""
+            child_prefix = ""
+        else:
+            guide = prefix + ("└─" if is_last else "├─")
+            child_prefix = prefix + ("　" if is_last else "│")
+        is_collapsed = res.number in collapsed
+        rows.append({
+            "res": res, "depth": depth, "guide": guide,
+            "children": len(children.get(res.number, [])),
+            "descendants": descendants(res.number),
+            "collapsed": is_collapsed,
+        })
+        if is_collapsed:
+            return
+        kids = children.get(res.number, [])
+        for i, child in enumerate(kids):
+            walk(child, child_prefix, i == len(kids) - 1, depth + 1)
+
+    for i, root in enumerate(roots):
+        walk(root, "", i == len(roots) - 1, 0)
+    # 折りたたみで隠れた子孫を「漏れ」と誤認しない
+    hidden: set[int] = set()
+    stack = [c.number for n in collapsed
+             for c in children.get(n, [])]
+    while stack:
+        number = stack.pop()
+        if number not in hidden:
+            hidden.add(number)
+            stack.extend(c.number for c in children.get(number, []))
+    seen = {r["res"].number for r in rows}
+    for res in res_list:
+        if res.number not in seen and res.number not in hidden:
+            rows.append({"res": res, "depth": 0, "guide": "",
+                         "children": 0, "descendants": 0,
+                         "collapsed": False})
+    return rows
