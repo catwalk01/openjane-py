@@ -75,7 +75,7 @@ def test_config_roundtrip(tmp_path):
 def test_wiring_source():
     viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
     dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
-    app = (SRC / "app.py").read_text(encoding="utf-8")
+    app = (SRC / "popupops.py").read_text(encoding="utf-8")
     # 既存import互換（dialogs から再エクスポート）
     assert "from .image_viewer import ImageViewerDialog" in dialogs
     assert "class ImageViewerDialog" not in dialogs
@@ -135,7 +135,7 @@ def test_clamp_geometry():
 
 def test_fullscreen_top_geometry_wiring():
     viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
-    app = (SRC / "app.py").read_text(encoding="utf-8")
+    app = (SRC / "popupops.py").read_text(encoding="utf-8")
     # タブ並べ替えで pages も動く
     assert "tabMoved.connect(self._on_tab_moved)" in viewer
     # 最前面切替で全画面・最大化を失わない
