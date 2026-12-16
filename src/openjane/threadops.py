@@ -545,13 +545,13 @@ class ThreadOpsMixin:
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
         new_from = prev_read + 1 if 0 < prev_read < thread.res_count else None
-        # 新着があったときだけ最新レスへ。無ければ位置は動かさない
-        # （304はここへ来ず、取得失敗で旧ログ再描画でも件数は増えない）
-        has_new = prev_count is not None and \
-            len(thread.res_list) > prev_count
+        # follow_latest の再描画では新着の有無によらず最新へ。
+        # 新着なしでも再描画が起きる経路（416→全取得、再読込）
+        # で上端レス基準の復元になると、末尾にいたのに1ページ分
+        # 戻って見える。304はここへ来ないので位置は動かない
         self.render_thread_tab(
             thread, new_from=new_from,
-            scroll_to_latest=bool(follow_latest and has_new))
+            scroll_to_latest=bool(follow_latest))
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
