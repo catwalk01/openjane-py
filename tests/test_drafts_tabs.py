@@ -77,9 +77,10 @@ def test_separate_tab_settings_have_no_stale_state():
     assert "self._sync_multi_row_actions()" in viewops
     # 旧共通サイズは移行・再設定で消し、両方0に戻しても復活させない
     assert viewops.count("self.settings.tab_width = 0") >= 2
-    # 小さいタブ高さでも入れ物40pxの余白を作らない
-    assert "height + 8 if height else 40" in viewops
-    assert "s.board_tab_height + 8" in viewops
+    # 小さいタブ高さでも入れ物40pxの余白を作らず、明示が
+    # 無ければ実効フォントサイズに追随する（共通計算）
+    assert "board_tab_container_height" in viewops
+    assert viewops.count("self._board_tabs_height()") >= 2
     # 多段ボタンにもタブ文字サイズを効かせる
     assert "board_multi_bar" in viewops[viewops.index(
         "def apply_font_sizes"):]
@@ -137,6 +138,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QtWidgets/QtCore/QtGuiの実在シグナル（PySide6スタブで確認）
         "accepted", "anchorClicked", "clicked", "currentChanged",
         "currentIndexChanged", "currentRowChanged",
+        "currentTextChanged",  # QComboBox（PySide6スタブで確認）
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
         "returnPressed", "sectionPressed", "sortIndicatorChanged",
