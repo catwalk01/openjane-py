@@ -142,7 +142,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         "returnPressed", "sectionPressed", "sortIndicatorChanged",
         "started", "tabBarDoubleClicked", "tabCloseRequested",
         "tabMoved",
-        "textChanged", "visibilityChanged",
+        "textChanged", "valueChanged", "visibilityChanged",
         "timeout", "toggled", "triggered",
         # asyncutil.Workerの自前Signal
         "done", "failed",
