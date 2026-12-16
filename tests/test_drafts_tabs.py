@@ -30,7 +30,7 @@ def test_draft_store_survives_broken_entries(tmp_path):
 
 
 def test_open_draft_posts_to_saved_board_and_thread():
-    app = _src("app.py")
+    app = _src("writeops.py")
     body = app[app.index("def open_draft"):app.index("def open_write_dialog")]
     # 保存された板を正とし、開いている板へ流用しない
     assert "if draft.board_url:" in body
@@ -89,7 +89,7 @@ def test_separate_tab_settings_have_no_stale_state():
 
 
 def test_locked_tab_not_counted_as_closed():
-    app = _src("app.py")
+    app = _src("threadops.py")
     assert "-> bool:" in app[app.index("def close_tab"):]
     context = _src("contextmenus.py")
     assert "if self.close_tab(i, group):" in context
