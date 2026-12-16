@@ -13,11 +13,19 @@
 - 未取得あり: subject等の既知レス数が取得済みレス数より多い／未取得
 - 新着あり: 取得済みで既読より多い（subject更新で既知数が増えた場合含む）
 - 重要レスあり: 未読レスの中に被アンカー数が人気レス閾値以上のもの
+  （新着の部分集合なので新着より優先する）
 - オートリロード中: オートリロードONで表示中のスレ（板は現在の板）
+- 板タブの新着あり: refresh のたびに再計算する。材料は板ごとの
+  subject スナップショット（_board_thread_counts、_show_subject が
+  保持）＋開いているスレタブの未読。現在板はスナップショットが
+  無くても board_threads がその板のものならそれで再計算する。
+  スナップショットも一覧も無い板は、開いているタブの未読で
+  点けることはできても、消す材料が無いので点灯は残す
 """
 
 from __future__ import annotations
 
+from .list_order import has_fetched_unread
 from .tabcolors import (TAB_STATE_LABELS, board_tab_state,
                         default_text_color, resolve_tab_color,
                         sanitize_tab_colors, thread_tab_state)
@@ -77,6 +85,66 @@ class TabColorOpsMixin:
                      if number > read)
         cache[key] = (stamp, result)
         return result
+
+    def _sync_board_unread(self) -> None:
+        """板タブ「新着あり」を現在の材料で再計算する。
+
+        以前は _show_subject のときだけ _board_unread を更新して
+        いたため、スレを読んで既読化しても板タブが点いたまま
+        残り、逆に開いているスレに新着が来ても板タブが
+        点かなかった。refresh（定期タイマー含む）のたびに、
+        板ごとの subject スナップショットと開いているスレタブの
+        未読から当て直す。既読は read_state の現在値で見るので、
+        読み終われば消える。
+
+        スナップショットが無い板は現在板の board_threads
+        （その板のものと確認できた場合だけ）で代用する。
+        どちらも無い板は消す材料が無いので、開いているタブの
+        未読で点けるだけにして、既存の点灯は残す。
+        """
+        unread_map = getattr(self, "_board_unread", None)
+        if not isinstance(unread_map, dict):
+            unread_map = self._board_unread = {}
+        read_state = getattr(self, "read_state", None)
+        if read_state is None:
+            return
+        # 開いているスレタブ（分割・分離ウィンドウ含む。tabs に
+        # 残っているもの）の未読がある板
+        open_unread: set[str] = set()
+        for thread, _view in list(getattr(self, "tabs", {}).values()):
+            board_url = getattr(thread, "board_url", "")
+            if not board_url:
+                continue
+            total = max(thread.res_count or 0,
+                        len(thread.res_list or []))
+            if has_fetched_unread(
+                    read_state.read_count(board_url, thread.dat_name),
+                    total):
+                open_unread.add(board_url)
+        snapshots = getattr(self, "_board_thread_counts", None) or {}
+        for board_url, counts in snapshots.items():
+            unread_map[board_url] = board_url in open_unread or any(
+                has_fetched_unread(
+                    read_state.read_count(board_url, dat_name), count)
+                for dat_name, count in counts)
+        # 現在板でスナップショットが無い場合は board_threads で
+        # 再計算する（別板の一覧が残っている間は使わない）
+        current = getattr(self, "current_board", None)
+        if current is not None and current.url not in snapshots:
+            entries = [t for t in
+                       getattr(self, "board_threads", None) or []
+                       if getattr(t, "board_url", "") == current.url]
+            if entries:
+                unread_map[current.url] = \
+                    current.url in open_unread or any(
+                        has_fetched_unread(
+                            read_state.read_count(current.url,
+                                                  t.dat_name),
+                            t.res_count or 0)
+                        for t in entries)
+        # 材料の無い板でも、開いているタブの未読では点ける
+        for board_url in open_unread:
+            unread_map[board_url] = True
 
     def _board_tab_state(self, board) -> str:
         loading = board.url in getattr(self, "_loading_boards", set())
@@ -169,6 +237,8 @@ class TabColorOpsMixin:
         """
         if getattr(self, "thread_tabs", None) is None:
             return
+        # 板タブの新着は古い dict を使い回さず、材料から当て直す
+        self._sync_board_unread()
         # スレタブ（分割ビューの2グループとも）
         for group in (self.thread_tabs,
                       getattr(self, "thread_tabs_b", None)):
