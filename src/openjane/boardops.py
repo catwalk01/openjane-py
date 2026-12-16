@@ -663,6 +663,10 @@ class BoardOpsMixin:
                 table.setSortingEnabled(sorting)
                 header.setSortIndicator(section, sort_order)
         if not getattr(self.settings, "unread_first", False):
+            # 並びは変えなくても、新着判定が変わった行の太字・
+            # 新着列アクセント色（と絞り込み一致色）は当て直す。
+            # 当て直さないと読み終わった行が太字のまま残る
+            self._refresh_thread_row_colors()
             return True
         # 読み終わった行が上位グループに残らないよう、現在の
         # ソートだけの並びに戻してから分割し直す（分割だけだと
