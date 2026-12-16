@@ -197,6 +197,8 @@ class ContextMenuMixin:
         if thread is not None:
             self.read_state.mark_read(thread.board_url, thread.dat_name, 0)
             self.read_state.save(self.log_dir / "readstate.json")
+            # 未取得に戻ったので一覧の取得・新着と上位表示も戻す
+            self._sync_thread_list_row(thread)
         self.close_tab(index, group)
 
     def _close_other_thread_tabs(self, group, keep: int) -> None:
