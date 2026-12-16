@@ -81,10 +81,12 @@ def test_sample_mouse_dat_matches_defaults():
 
 def test_gesture_actions_report_why_nothing_happens():
     root = Path(__file__).resolve().parents[1] / "src" / "openjane"
-    app = (root / "app.py").read_text(encoding="utf-8")
+    app = (root / "inputops.py").read_text(encoding="utf-8")
     boardops = (root / "boardops.py").read_text(encoding="utf-8")
     # 板一覧・スレ一覧でも未割り当てジェスチャは理由を表示して消費する
     assert "self.on_gesture(seq)" in app
-    assert "開いているスレッドタブはありません" in app
-    assert "開いているスレッドはありません" in app
+    assert "開いているスレッドタブはありません" in \
+        (root / "app.py").read_text(encoding="utf-8")
+    assert "開いているスレッドはありません" in \
+        (root / "threadops.py").read_text(encoding="utf-8")
     assert "先に板を開いてください" in boardops
