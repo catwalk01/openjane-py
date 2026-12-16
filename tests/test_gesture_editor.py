@@ -55,21 +55,41 @@ def test_old_default_mouse_dat_migrates_to_new_defaults(tmp_path):
 
 
 def test_custom_mouse_dat_is_not_migrated(tmp_path):
-    # 一部でもカスタムしてあれば旧既定の項目も含めてそのまま尊重する
+    # 一部でもカスタムしてあれば方向列は尊重し、廃止された
+    # 戻る/進むだけ意味の近い現行アクションへ読み替える
     path = tmp_path / "mouse.dat"
     path.write_text(OLD_DEFAULTS_TEXT + "←→=reload\n", encoding="utf-8")
     gestures = load_gestures(path)
-    assert gestures["←"] == "back"
+    assert gestures["←"] == "restore_closed_tab"
+    assert gestures["→"] == "close_tab"
+    assert gestures["↑"] == "prev_tab"
     assert gestures["←→"] == "reload"
 
 
-def test_intentional_old_defaults_saved_by_editor_stay(tmp_path):
-    # 編集画面で意図的に旧既定と同じ割り当てを保存したら移行しない
+def test_old_defaults_saved_by_editor_migrate(tmp_path):
+    # 旧既定と完全一致する mouse.dat は、編集画面で保存された
+    # ものでも新既定へ移行する（戻る/進むは廃止済みのため）
+    from openjane.keyconf import DEFAULT_GESTURES
     old = {"←": "back", "→": "forward", "↑": "prev_tab",
            "↓": "next_tab", "↓→": "close_tab", "↑↓": "check_new",
            "→↓": "next_res", "→↑": "prev_res"}
     save_gestures(tmp_path / "mouse.dat", old)
-    assert load_gestures(tmp_path / "mouse.dat") == old
+    assert load_gestures(tmp_path / "mouse.dat") == DEFAULT_GESTURES
+
+
+def test_previous_defaults_gain_restore_gesture(tmp_path):
+    # 直前の既定（↓←なし）のままの mouse.dat は新既定へ移行し、
+    # 直前に閉じたスレを戻すジェスチャが付く
+    from openjane.keyconf import DEFAULT_GESTURES
+    previous = {"←": "prev_tab", "→": "next_tab", "↑": "prev_res",
+                "↓": "next_res", "↓→": "close_tab",
+                "↑↓": "check_new", "↓↑": "list_reload",
+                "→↓": "next_res", "→↑": "prev_res"}
+    save_gestures(tmp_path / "mouse.dat", previous)
+    gestures = load_gestures(tmp_path / "mouse.dat")
+    assert gestures == DEFAULT_GESTURES
+    assert gestures["↓←"] == "restore_closed_tab"
+    assert gestures["↓→"] == "close_tab"
 
 
 def test_sample_mouse_dat_matches_defaults():
