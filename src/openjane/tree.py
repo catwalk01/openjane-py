@@ -57,20 +57,37 @@ def tree_order(res_list: list[Res]) -> list[tuple[Res, int]]:
         else:
             children.setdefault(parent, []).append(res)
     ordered: list[tuple[Res, int]] = []
-
-    def walk(res: Res, depth: int) -> None:
+    # 返信チェーンは1000レスまで深くなりうる。再帰だと
+    # RecursionError になるので明示スタックで辿る
+    stack = [(root, 0) for root in reversed(roots)]
+    while stack:
+        res, depth = stack.pop()
         ordered.append((res, depth))
-        for child in children.get(res.number, []):
-            walk(child, depth + 1)
-
-    for root in roots:
-        walk(root, 0)
+        for child in reversed(children.get(res.number, [])):
+            stack.append((child, depth + 1))
     # 循環等で漏れた分は末尾に
     seen = {r.number for r, _ in ordered}
     for res in res_list:
         if res.number not in seen:
             ordered.append((res, 0))
     return ordered
+
+
+def ancestors_of(res_list: list[Res], number: int) -> list[int]:
+    """レス番号の祖先（親→根の順）。無ければ空。
+
+    アンカージャンプ先が折りたたみに隠れているとき、祖先の
+    折りたたみだけ解いて見えるようにするために使う。
+    """
+    parents = reply_parents(res_list)
+    ancestors: list[int] = []
+    seen = {number}
+    parent = parents.get(number)
+    while parent is not None and parent not in seen:
+        ancestors.append(parent)
+        seen.add(parent)
+        parent = parents.get(parent)
+    return ancestors
 
 
 def anchor_counts(res_list: list[Res]) -> dict[int, int]:
@@ -109,8 +126,15 @@ def tree_rows(res_list: list[Res],
     """Jane式ツリー表示用の行情報（罫線ガイド・子数・折りたたみ）。
 
     各行: res, depth, guide（│/├/└ の罫線文字列）, children（直接の
-    返信数）, descendants（子孫総数）, collapsed（折りたたみ中か）。
-    collapsed に入ったレスの子孫は行に出さない。
+    返信数）, descendants（子孫総数）, max_descendant（子孫の最大
+    レス番号。新着が折りたたみに隠れているかの判定用。子孫なしは
+    自分の番号）, collapsed（折りたたみ中か）。
+    collapsed に入ったレスの子孫は行に出さない。ただし表示対象に
+    子がいないレス（NG・抽出で子が欠けた等）は折りたたみ扱いに
+    しない（▶も「0件を折りたたみ中」も出さず、戻す手段が無い
+    状態を作らない）。
+    返信チェーン1000段でも落ちないよう再帰は使わず、子孫数は
+    逆順集計で O(n) にする（行ごとに数え直すと O(n^2)）。
     """
     collapsed = collapsed or set()
     parents = reply_parents(res_list)
@@ -123,47 +147,133 @@ def tree_rows(res_list: list[Res],
         else:
             children.setdefault(parent, []).append(res)
 
-    def descendants(number: int) -> int:
-        return sum(1 + descendants(c.number)
-                   for c in children.get(number, []))
+    # 子は必ず親より番号が大きい（reply_parents の条件）ので、
+    # 番号の降順に集計すれば子孫数・最大子孫番号が1パスで出る
+    descendants: dict[int, int] = {}
+    max_descendant: dict[int, int] = {}
+    for res in sorted(res_list, key=lambda r: r.number, reverse=True):
+        kids = children.get(res.number, [])
+        descendants[res.number] = sum(
+            1 + descendants[c.number] for c in kids)
+        max_descendant[res.number] = max(
+            [res.number] + [max_descendant[c.number] for c in kids])
 
     rows: list[dict] = []
-
-    def walk(res: Res, prefix: str, is_last: bool, depth: int) -> None:
+    # (レス, 親までの罫線prefix, 兄弟の最後か, 深さ)
+    stack = [(root, "", i == len(roots) - 1, 0)
+             for i, root in reversed(list(enumerate(roots)))]
+    while stack:
+        res, prefix, is_last, depth = stack.pop()
         if depth == 0:
             guide = ""
             child_prefix = ""
         else:
             guide = prefix + ("└─" if is_last else "├─")
             child_prefix = prefix + ("　" if is_last else "│")
-        is_collapsed = res.number in collapsed
+        kids = children.get(res.number, [])
+        is_collapsed = res.number in collapsed and bool(kids)
+        # 折りたたみ行だけ子孫番号集合を持つ（既読境界が本当に
+        # 中に隠れているかの判定用。番号の範囲だけでは別枝の
+        # レスを誤認する）。表示される折りたたみ行同士の部分木は
+        # 重ならないので合計 O(n)
+        descendant_numbers: set[int] = set()
+        if is_collapsed:
+            pending = [c.number for c in kids]
+            while pending:
+                number = pending.pop()
+                if number not in descendant_numbers:
+                    descendant_numbers.add(number)
+                    pending.extend(
+                        c.number for c in children.get(number, []))
         rows.append({
             "res": res, "depth": depth, "guide": guide,
-            "children": len(children.get(res.number, [])),
-            "descendants": descendants(res.number),
+            "children": len(kids),
+            "descendants": descendants[res.number],
+            "max_descendant": max_descendant[res.number],
+            "descendant_numbers": descendant_numbers,
             "collapsed": is_collapsed,
         })
         if is_collapsed:
-            return
-        kids = children.get(res.number, [])
-        for i, child in enumerate(kids):
-            walk(child, child_prefix, i == len(kids) - 1, depth + 1)
-
-    for i, root in enumerate(roots):
-        walk(root, "", i == len(roots) - 1, 0)
+            continue
+        for i in range(len(kids) - 1, -1, -1):
+            stack.append((kids[i], child_prefix,
+                          i == len(kids) - 1, depth + 1))
     # 折りたたみで隠れた子孫を「漏れ」と誤認しない
     hidden: set[int] = set()
-    stack = [c.number for n in collapsed
-             for c in children.get(n, [])]
-    while stack:
-        number = stack.pop()
+    stack_numbers = [c.number for n in collapsed
+                     for c in children.get(n, [])]
+    while stack_numbers:
+        number = stack_numbers.pop()
         if number not in hidden:
             hidden.add(number)
-            stack.extend(c.number for c in children.get(number, []))
+            stack_numbers.extend(
+                c.number for c in children.get(number, []))
     seen = {r["res"].number for r in rows}
     for res in res_list:
         if res.number not in seen and res.number not in hidden:
             rows.append({"res": res, "depth": 0, "guide": "",
                          "children": 0, "descendants": 0,
+                         "max_descendant": res.number,
+                         "descendant_numbers": set(),
                          "collapsed": False})
     return rows
+
+
+# --- 折りたたみ状態の保持 -------------------------------------------------
+# 状態は (板URL, dat名, 文脈) ごとに分ける。文脈は表示の絞り込み条件
+# （通常／返信ツリー起点／抽出条件／人気レス閾値）で、通常表示で
+# 折りたたんだ枝が抽出・返信ツリー表示で一致レスを隠したり、
+# 別スレの折りたたみで消えたりしないようにする。
+
+PLAIN_CONTEXT = ("plain",)
+
+
+def extract_collapse_context(extract_mode: str, query: str,
+                             popular, find_mode: str,
+                             multiword: str,
+                             width_insensitive: bool) -> tuple:
+    """検索抽出中の折りたたみ文脈キー。
+
+    検索語だけでなく検索方法（通常/正規表現/migemo・AND/OR・
+    全半角一致）も入れる。同じ検索語でも方法を変えると一致レス
+    の集合が変わるので、前の一致集合で畳んだ枝が新しい一致レス
+    を隠さないようにする。インクリメンタルは一致集合を変えない
+    ので入れない。
+    """
+    return ("extract", extract_mode, query, popular, find_mode,
+            multiword, bool(width_insensitive))
+
+
+def collapsed_for(store: dict, board_url: str, dat_name: str,
+                  context: tuple) -> set[int]:
+    """そのスレ・その文脈の折りたたみ集合（無ければ空集合）。"""
+    return store.get((board_url, dat_name, context), set())
+
+
+def toggle_collapsed(store: dict, board_url: str, dat_name: str,
+                     context: tuple, number: int) -> set[int]:
+    """折りたたみを切り替えて、その文脈の集合を返す。"""
+    numbers = store.setdefault((board_url, dat_name, context), set())
+    if number in numbers:
+        numbers.discard(number)
+    else:
+        numbers.add(number)
+    if not numbers:
+        del store[(board_url, dat_name, context)]
+    return numbers
+
+
+def prune_collapsed(store: dict, board_url: str, dat_name: str,
+                    keep_context: tuple) -> None:
+    """同じスレの通常表示以外の古い文脈を捨てる。
+
+    抽出クエリを変えるたびに文脈が増えて際限なく溜まるのを防ぎ、
+    次に抽出・返信ツリーへ入ったときは展開状態から始める
+    （前回の折りたたみで今回の一致レスが隠れない）。
+    通常表示（PLAIN_CONTEXT）の状態は残す。
+    """
+    for key in list(store):
+        if key[:2] == (board_url, dat_name) \
+                and key[2] != keep_context \
+                and key[2] != PLAIN_CONTEXT:
+            del store[key]
