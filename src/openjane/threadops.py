@@ -24,6 +24,12 @@ class ThreadOpsMixin:
             self.url_edit.setText(thread.thread_url)
             self.status_info.setText(
                 f"{thread.title}  全{thread.res_count}レス")
+            # Ctrl+ホイール時に非表示だったタブは旧サイズの
+            # 注入CSSが残っているので、表示されたら描き直す
+            view = self.active_group.currentWidget()
+            if getattr(view, "_font_rerender_pending", False):
+                view._font_rerender_pending = False
+                self.render_thread_tab(thread)
 
     # --- スレッドタブ ---
     @property
@@ -75,7 +81,8 @@ class ThreadOpsMixin:
             return view
         view = ThreadView(self)
         view.on_image = self.open_image_viewer
-        view.on_font_size = self.change_thread_font
+        view.on_font_size = lambda delta, t=thread: \
+            self.change_thread_font(delta, thread=t)
         view.on_url_exec = self.commands.run_url_exec
         # クリック元ビュー／スレを束縛する。current_thread 経由だと
         # 分離ウィンドウや分割ビューの非アクティブ側で▼▶・レス番号
@@ -824,6 +831,7 @@ class ThreadOpsMixin:
         was_current = getattr(self, "active_group", None) is not None \
             and thread is self.current_thread
         view = self.open_tab(thread)
+        view._font_rerender_pending = False
         if not thread.res_list and thread.notice:
             view.skin = self.skin
             view.set_skin_dirs([self.skin.folder, self.skin_dir])
