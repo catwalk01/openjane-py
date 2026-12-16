@@ -177,7 +177,14 @@ class BoardOpsMixin:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
             return
         if 0 <= index < len(self.open_boards):
+            closed_url = self.open_boards[index].url
             del self.open_boards[index]
+            # 閉じた板の新着点灯・subject スナップショットは捨てる
+            # （開き直したときに古い点灯が復活しないように。
+            # 開いているスレタブに未読があれば refresh が点け直す）
+            getattr(self, "_board_unread", {}).pop(closed_url, None)
+            getattr(self, "_board_thread_counts", {}).pop(
+                closed_url, None)
         self.board_tabs.removeTab(index)
         self.refresh_tab_colors()
 
@@ -310,6 +317,14 @@ class BoardOpsMixin:
                         open_thread.res_count or 0,
                         entry_thread.res_count,
                         len(open_thread.res_list))
+        # 板タブ色用: subject のレス数を板ごとに保持し、refresh の
+        # たびに既読の現在値で新着を再計算できるようにする
+        # （スレを読んだ後に板タブの点灯が残らないため）
+        if not isinstance(getattr(self, "_board_thread_counts", None),
+                          dict):
+            self._board_thread_counts = {}
+        self._board_thread_counts[board.url] = [
+            (t.dat_name, t.res_count) for t in threads]
         # 板タブ色用: この板に取得済み新着ありスレがあるか
         self._board_unread[board.url] = any(
             has_fetched_unread(
