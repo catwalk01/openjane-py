@@ -87,7 +87,10 @@ class ViewOpsMixin:
         seen = set()
         targets = []
         for thread, _view in list(getattr(self, "tabs", {}).values()):
-            if id(thread) in seen or not thread.res_list:
+            # DAT落ち等の理由表示（res_list 無し・notice あり）も
+            # 対象にする。外すと設定変更後も旧フォントのまま残る
+            if id(thread) in seen or not (
+                    thread.res_list or thread.notice):
                 continue
             seen.add(id(thread))
             targets.append(thread)
@@ -131,6 +134,28 @@ class ViewOpsMixin:
         self.settings.save(self.log_dir / "config.json")
         self.apply_tab_size()
 
+    def _tab_bar_qss(self, kind: str, area_key: str) -> str:
+        """タブバーの QSS（タブサイズ＋色・フォント領域の合成）。
+
+        領域の文字色は入れない（QSS color が setTabTextColor の
+        状態色を上書きしてしまうため。背景・フォントは効く）。
+        """
+        width = getattr(self.settings, f"{kind}_tab_width", 0)
+        height = getattr(self.settings, f"{kind}_tab_height", 0)
+        rules = []
+        if width:
+            rules.append(f"min-width:{width}px;max-width:{width}px")
+        if height:
+            rules.append(
+                f"min-height:{height}px;max-height:{height}px")
+        from .colors import area_style, qss_rules
+        style = dict(area_style(
+            getattr(self.settings, "area_styles", {}), area_key))
+        style["font_color"] = ""
+        rules.extend(qss_rules(style))
+        return ("QTabBar::tab{" + ";".join(rules) + "}"
+                if rules else "")
+
     def apply_tab_size(self) -> None:
         # 旧共通設定からの移行
         if (self.settings.tab_width or self.settings.tab_height) and not (
@@ -147,23 +172,18 @@ class ViewOpsMixin:
             self.settings.tab_width = 0
             self.settings.tab_height = 0
 
-        def style_for(kind):
-            width = getattr(self.settings, f"{kind}_tab_width")
-            height = getattr(self.settings, f"{kind}_tab_height")
-            rules = []
-            if width:
-                rules.append(f"min-width:{width}px;max-width:{width}px")
-            if height:
-                rules.append(
-                    f"min-height:{height}px;max-height:{height}px")
-            return ("QTabBar::tab{" + ";".join(rules) + "}"
-                    if rules else "")
-
-        self.board_tabs.tabBar().setStyleSheet(style_for("board"))
+        # タブバーのスタイルシートはタブサイズと色・フォント設定
+        # （スレタイトル／その他）の両方が書く。どちらか一方で
+        # setStyleSheet すると他方が消える（起動時は apply_tab_size
+        # が後で領域フォントが消え、設定保存時は逆にタブサイズが
+        # 消えていた）ので、常に合成して当てる
+        self.board_tabs.tabBar().setStyleSheet(
+            self._tab_bar_qss("board", "other"))
         for tabs in (self.thread_tabs,
                      getattr(self, "thread_tabs_b", None)):
             if tabs is not None:
-                tabs.tabBar().setStyleSheet(style_for("thread"))
+                tabs.tabBar().setStyleSheet(
+                    self._tab_bar_qss("thread", "thread_title"))
         height = self.settings.board_tab_height
         # 高さを明示したら40pxの下限で余白を作らない
         # （小さい高さを指定しても入れ物だけ40px残っていた）
@@ -421,9 +441,23 @@ class ViewOpsMixin:
                 getattr(self, "thread_table", None) is not None:
             refresh()
 
-    def change_thread_font(self, delta: int) -> None:
-        self.settings.font_size = max(
-            8, min(40, self.settings.font_size + delta))
+    def change_thread_font(self, delta: int, thread=None) -> None:
+        """Ctrl+ホイールでスレ欄フォントサイズを変更する。
+
+        thread はホイール操作したビューのスレ。current_thread
+        基準だと分離ウィンドウ・分割の非アクティブ側で操作しても
+        メイン側の別タブが再描画され、操作した画面が変わらない。
+        実効サイズ（色・フォント設定のスレビュー行が優先）から
+        増減する（領域で60px指定中にホイール1回で表示設定の
+        16pxへ跳ばないように）。
+        """
+        from .colors import thread_view_font
+        _family, effective = thread_view_font(
+            getattr(self.settings, "area_styles", {}),
+            self.settings.font_size)
+        new_size = max(8, min(72, effective + delta))
+        # 表示設定のスレ欄サイズは設定画面の範囲（8〜40）に収める
+        self.settings.font_size = max(8, min(40, new_size))
         # 色・フォント設定のスレビュー行でサイズを指定している
         # 場合はそちらが優先されるので、Ctrl+ホイールが効かない
         # ように見えないよう同じ値へ同期する
@@ -431,13 +465,54 @@ class ViewOpsMixin:
         thread_view = styles.get("thread_view")
         if isinstance(thread_view, dict) \
                 and thread_view.get("font_size"):
-            thread_view["font_size"] = self.settings.font_size
+            thread_view["font_size"] = new_size
         self.settings.save(self.log_dir / "config.json")
         self.statusBar().showMessage(
-            f"スレ欄フォントサイズ: {self.settings.font_size}px")
-        thread = self.current_thread
-        if thread is not None:
-            self.render_thread_tab(thread)
+            f"スレ欄フォントサイズ: {new_size}px")
+        source = thread if thread is not None \
+            else self.current_thread
+        self._rerender_font_change(source)
+
+    def _rerender_font_change(self, source) -> None:
+        """フォントサイズ変更を開いている全ビューへ反映する。
+
+        表示中（分割の両側・分離ウィンドウ含む）と操作元は即
+        再描画する（注入CSSが旧サイズのまま残るため文書既定
+        フォントだけでは効かない）。非表示タブは切替時に
+        再描画するよう印を付ける（ホイールのたびに全タブを
+        再描画すると重いため）。
+        """
+        from .colors import thread_view_font
+        family, size = thread_view_font(
+            getattr(self.settings, "area_styles", {}),
+            self.settings.font_size)
+        groups = [g for g in (getattr(self, "thread_tabs", None),
+                              getattr(self, "thread_tabs_b", None))
+                  if g is not None]
+        current = [(g, g.currentWidget()) for g in groups]
+        active = getattr(self, "active_group", None)
+        targets = []
+        for thread, view in list(getattr(self, "tabs", {}).values()):
+            if not (thread.res_list or thread.notice):
+                continue
+            if thread is source or view.isVisible():
+                targets.append(thread)
+            else:
+                view._font_rerender_pending = True
+                set_font = getattr(view, "set_thread_font", None)
+                if callable(set_font):
+                    set_font(family, size)
+        for thread in targets:
+            if thread is not source:
+                self.render_thread_tab(thread)
+        for group, widget in current:
+            if widget is not None:
+                group.setCurrentWidget(widget)
+        if active is not None:
+            self.active_group = active
+        if source is not None and \
+                any(t is source for t in targets):
+            self.render_thread_tab(source)
 
     def apply_theme(self, theme: str) -> None:
         from .theme import THEMES
@@ -478,7 +553,7 @@ class ViewOpsMixin:
         書き込み欄・メモ欄はダイアログ生成時に当てる。
         """
         from .colors import (apply_style_to_widget, area_style,
-                             sanitize_area_styles)
+                             sanitize_area_styles, set_widget_font)
         styles = sanitize_area_styles(self.settings.area_styles)
         self.settings.area_styles = styles
         # フォント種類を既定に戻したときに前回の setFont が
@@ -487,7 +562,8 @@ class ViewOpsMixin:
         from PySide6.QtGui import QFont
         managed = [getattr(self, name, None) for name in (
             "board_tree", "fav_tree", "thread_table", "list_search",
-            "search_results", "popup", "url_edit", "find_edit",
+            "search_results", "popup", "image_popup", "url_edit",
+            "find_edit", "search_edit",
             "board_multi_bar", "thread_multi_bar",
             "thread_multi_bar_b", "status_info")]
         for tabs_name in ("board_tabs", "thread_tabs", "thread_tabs_b",
@@ -502,13 +578,17 @@ class ViewOpsMixin:
             if widget is not None:
                 font = QFont(QApplication.instance().font())
                 widget.setFont(font)
-                # viewport 側に前回の領域フォントを残さない
-                viewport = getattr(widget, "viewport", None)
-                if callable(viewport):
-                    try:
-                        viewport().setFont(font)
-                    except Exception:  # noqa: BLE001
-                        pass
+                # viewport・コンボの入力欄/一覧側に前回の
+                # 領域フォントを残さない
+                for getter_name in ("viewport", "lineEdit", "view"):
+                    getter = getattr(widget, getter_name, None)
+                    if callable(getter):
+                        try:
+                            child = getter()
+                            if child is not None:
+                                child.setFont(font)
+                        except Exception:  # noqa: BLE001
+                            pass
         # 既存文字サイズを基準に戻してから領域指定で上書きする
         self.apply_font_sizes()
 
@@ -544,43 +624,55 @@ class ViewOpsMixin:
         # 文字色はタブバーへは当てない（QSS color が
         # setTabTextColor を上書きして状態色が消えるため。
         # 背景色・フォントは従来通り効く）
-        def apply_tab_bar(widget, key):
+        def apply_tab_bar(widget, key, kind):
             if widget is not None:
-                style = dict(area_style(styles, key))
-                style["font_color"] = ""
-                apply_style_to_widget(widget, style, "QTabBar::tab")
+                # タブサイズQSSと合成する（一方で上書きしない）
+                widget.setStyleSheet(self._tab_bar_qss(kind, key))
+                style = area_style(styles, key)
+                if style["font_family"] or style["font_size"]:
+                    set_widget_font(widget, style["font_family"],
+                                    style["font_size"])
 
         thread_tabs = getattr(self, "thread_tabs", None)
         if thread_tabs is not None:
-            apply_tab_bar(thread_tabs.tabBar(), "thread_title")
+            apply_tab_bar(thread_tabs.tabBar(), "thread_title",
+                          "thread")
         if getattr(self, "thread_tabs_b", None) is not None:
-            apply_tab_bar(self.thread_tabs_b.tabBar(), "thread_title")
+            apply_tab_bar(self.thread_tabs_b.tabBar(),
+                          "thread_title", "thread")
         for bar in (getattr(self, "thread_multi_bar", None),
                     getattr(self, "thread_multi_bar_b", None)):
             apply(bar, "thread_title", "QPushButton")
         # ヒント（ポップアップ。表示時の背景・文字色は
-        # _show_popup がスキンと合成するので、ここではフォント）
-        popup = getattr(self, "popup", None)
-        if popup is not None:
-            hint = area_style(styles, "hint")
-            if hint["font_family"] or hint["font_size"]:
-                from PySide6.QtGui import QFont
-                font = QFont(popup.font())
-                if hint["font_family"]:
-                    font.setFamily(hint["font_family"])
-                if hint["font_size"]:
-                    font.setPixelSize(hint["font_size"])
-                popup.setFont(font)
+        # _show_popup がスキンと合成するので、ここではフォント。
+        # 画像プレビューの「読み込み中…」等の文字も同じ扱い）
+        hint = area_style(styles, "hint")
+        if hint["font_family"] or hint["font_size"]:
+            for popup in (getattr(self, "popup", None),
+                          getattr(self, "image_popup", None)):
+                if popup is not None:
+                    set_widget_font(popup, hint["font_family"],
+                                    hint["font_size"])
         # その他（アドレスバー・検索欄・板タブ・ステータスバー）
         apply(getattr(self, "url_edit", None), "other", "QLineEdit")
         apply(getattr(self, "find_edit", None), "other", "QComboBox")
+        apply(getattr(self, "search_edit", None), "other",
+              "QComboBox")
         board_tabs = getattr(self, "board_tabs", None)
         if board_tabs is not None:
-            apply_tab_bar(board_tabs.tabBar(), "other")
+            apply_tab_bar(board_tabs.tabBar(), "other", "board")
         if getattr(self, "left_tabs", None) is not None:
             apply(self.left_tabs.tabBar(), "other", "QTabBar::tab")
         apply(getattr(self, "board_multi_bar", None), "other",
               "QPushButton")
+        # 多段タブボタンは領域フォントで文字幅が変わるので
+        # 行詰めを当て直す（apply_font_sizes の refresh は
+        # 領域適用前で、ポーリング署名にもフォントは入らない）
+        for bar in (getattr(self, "board_multi_bar", None),
+                    getattr(self, "thread_multi_bar", None),
+                    getattr(self, "thread_multi_bar_b", None)):
+            if bar is not None:
+                bar.refresh()
         apply(self.statusBar(), "other", "QStatusBar")
         apply(getattr(self, "status_info", None), "other", "QLabel")
         # スレビュー背景・フォントの上書きは開いているタブへ
