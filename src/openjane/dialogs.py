@@ -31,7 +31,8 @@ from PySide6.QtWidgets import (
 
 from .asyncutil import run_async
 from .ng import NGFilter
-from .scroll_anchor import (ScrollAnchor, pick_scroll_anchor,
+from .scroll_anchor import (ScrollAnchor, is_at_bottom,
+                            pick_scroll_anchor,
                             resolve_scroll_anchor)
 from .skin import resolve_skin_resource
 
@@ -367,7 +368,16 @@ class ThreadView(QTextBrowser):
             self.document().documentLayout().documentSize()
         except Exception:  # noqa: BLE001 - 失敗しても現在値で取る
             pass
-        scroll = self.verticalScrollBar().value()
+        bar = self.verticalScrollBar()
+        scroll = bar.value()
+        if is_at_bottom(scroll, bar.maximum()):
+            # 末尾（最新レス）にいたら上端レスでなく末尾として
+            # 覚える。上端レス（212番表示中の194番等）を覚えて
+            # 戻すと新着分だけ最新が画面外へ押し出され、数十レス
+            # 戻ったように見える（実機報告の主因）
+            return ScrollAnchor(
+                None, 0.0, 0, self.horizontalScrollBar().value(),
+                bottom=True)
         positions = self._res_anchor_positions(upto_y=scroll)
         if not positions and pending is not None \
                 and pending.number is not None:
@@ -403,9 +413,14 @@ class ThreadView(QTextBrowser):
         if anchor.number is not None or anchor.bottom:
             self._scroll_snapshot = anchor
         self._apply_scroll_anchor(anchor, defer_if_no_anchor)
-        QTimer.singleShot(
-            0, self,
-            lambda: self._apply_pending_scroll_anchor(generation))
+        # setHtml 直後はレイアウト／スクロール範囲が未確定で、
+        # 1回の当て直しでは最大値に切り詰められたまま終わる
+        # ことがある。イベントループを跨いで複数回当てる
+        # （世代が変わっていたら＝ユーザーが動いたら何もしない）
+        for delay in (0, 50, 150, 400):
+            QTimer.singleShot(
+                delay, self,
+                lambda: self._apply_pending_scroll_anchor(generation))
 
     def cancel_pending_scroll_anchor(self) -> None:
         """保留中の当て直しを取り消す。
@@ -461,10 +476,13 @@ class ThreadView(QTextBrowser):
         if anchor is None or not self.isVisible():
             return  # 非表示なら showEvent で当てる
         defer = getattr(self, "_pending_defer_if_no_anchor", False)
-        if self._apply_scroll_anchor(anchor, defer):
+        if self._apply_scroll_anchor(anchor, defer) \
+                and not anchor.bottom:
             self._pending_scroll_anchor = None
             self._pending_defer_if_no_anchor = False
-        # 当てられなかった（レスの無い文書）場合は保留したまま
+        # 末尾固定は保留を残し、複数回のタイマー・範囲確定の
+        # たびに当て直す（ユーザーのスクロールで取り消される）。
+        # 当てられなかった（レスの無い文書）場合も保留したまま
 
     def _apply_scroll_anchor(self, anchor,
                              defer_if_no_anchor: bool = False) -> bool:
@@ -480,6 +498,19 @@ class ThreadView(QTextBrowser):
             if defer_if_no_anchor and \
                     not self._res_anchor_positions():
                 return False  # レスの無い文書では保留したまま
+            # カーソルを文書末尾へ移して表示させる。スクロール
+            # 範囲（maximum）が未確定でもレイアウトを末尾まで
+            # 確定させるので、setValue(maximum) の切り詰めで
+            # 1ページ分戻ることがない
+            try:
+                from PySide6.QtGui import QTextCursor
+                cursor = self.textCursor()
+                cursor.movePosition(
+                    QTextCursor.MoveOperation.End)
+                self.setTextCursor(cursor)
+                self.ensureCursorVisible()
+            except Exception:  # noqa: BLE001 - 失敗しても下で当てる
+                pass
             bar.setValue(bar.maximum())
             h_bar = self.horizontalScrollBar()
             h_bar.setValue(min(max(anchor.h_pixel, 0),
