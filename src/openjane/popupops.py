@@ -18,12 +18,15 @@ from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
 
 
 class PopupOpsMixin:
-    def show_res_popup(self, number: int) -> None:
+    def show_res_popup(self, number: int, thread=None) -> None:
         """数字キー（Ctrl+数字）のレスポップアップ。
 
         PopupRes.html テンプレートで描く。NGは伏せる。
+        thread はキー入力元ビューのスレ（分離・分割・重複タブで
+        current_thread と食い違う場合に備える）。
         """
-        thread = self.current_thread
+        if thread is None:
+            thread = self.current_thread
         if thread is None:
             return
         skin = self._skin_for_thread(thread)
