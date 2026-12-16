@@ -216,6 +216,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self._loading_boards: set[str] = set()
         # 板タブ色用: 板URL -> 取得済み新着ありスレがあるか
         self._board_unread: dict[str, bool] = {}
+        # 板タブ色用: 板URL -> subject の (dat_name, レス数) 一覧。
+        # refresh のたびに既読の現在値で新着を再計算する材料
+        self._board_thread_counts: dict[str, list[tuple[str, int]]] = {}
         # ネイティブタブバーのダブルクリックが×ボタン上/左以外
         # だったら更新を抑止する（eventFilterで判定）
         self._tab_dblclick_suppress = False
@@ -253,6 +256,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.left_tabs = left_tabs
         left_tabs.addTab(self.board_tree, "板一覧")
         left_tabs.addTab(self.fav_tree, "お気に入り")
+        # アクティブ/非アクティブで既定文字色が変わる
+        # （定期タイマー任せだと最大1秒古い色が残る）
+        left_tabs.currentChanged.connect(
+            lambda _i: self.refresh_tab_colors())
 
         self.board_tabs = QTabWidget(self)
         self.board_tabs.setTabsClosable(True)
