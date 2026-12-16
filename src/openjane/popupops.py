@@ -482,7 +482,10 @@ class PopupOpsMixin:
             view.document().markContentsDirty(
                 0, view.document().characterCount())
             if anchor is not None:
-                view.restore_scroll_anchor(anchor)
+                # 理由表示・抽出0件の文書に古いサムネイルが
+                # 届いても、保留中の位置を消さない
+                view.restore_scroll_anchor(
+                    anchor, defer_if_no_anchor=True)
 
         if result.status != 200:
             reason = _fail_reason(result)
