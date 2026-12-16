@@ -175,3 +175,51 @@ def test_pane_adjacent_wiring_static():
     findops = (ROOT / "src/openjane/findops.py").read_text(
         encoding="utf-8")
     assert 'show_pane_right_side("review")' in findops
+
+
+def test_pane_sizes_sanitize_and_roundtrip(tmp_path):
+    from openjane.pane_layout import sanitize_pane_sizes
+    assert sanitize_pane_sizes([300, 500]) == [300, 500]
+    assert sanitize_pane_sizes(None) == [260, 420]
+    assert sanitize_pane_sizes(["x", True]) == [260, 420]
+    # 小さすぎ/大きすぎは挟み込む
+    assert sanitize_pane_sizes([10, 99999]) == [140, 3000]
+    assert sanitize_pane_sizes([300]) == [300, 420]
+    path = tmp_path / "config.json"
+    Settings(pane_layout="columns3",
+             pane_columns3_widths=[310, 520]).save(path)
+    loaded = Settings.load(path)
+    assert loaded.pane_columns3_widths == [310, 520]
+    path.write_text('{"pane_columns3_widths": "wide",'
+                    ' "pane_normal_sizes": [1, 2]}', encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.pane_columns3_widths == [260, 420]
+    assert loaded.pane_normal_sizes == [140, 240]
+
+
+def test_columns3_drag_wiring_static():
+    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    # 縦3列は入れ子ドック。許可しないと境界ドラッグで幅を変えられない
+    assert "AllowNestedDocks" in app
+    assert "setDockOptions" in app
+    # 中身の最小幅が境界ドラッグを止めない
+    assert "self.thread_table.setMinimumWidth(0)" in app
+    assert "lower.setMinimumWidth(240)" in app
+    # 終了時にドラッグした幅を取り込んでから設定を保存する
+    assert app.index("_capture_pane_sizes()") < \
+        app.index('self.settings.save(self.log_dir / "config.json")',
+                  app.index("def closeEvent"))
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    assert "def _capture_pane_sizes" in windowops
+    assert "def _restore_pane_sizes" in windowops
+    assert "_applied_pane_layout" in windowops
+    assert "pane_columns3_widths" in windowops
+    # 配置切替前に取り込み、適用後に当て直す（遅延分も含む）
+    assert windowops.index("_capture_pane_sizes()") < \
+        windowops.index("self.settings.pane_layout = layout")
+    assert "QTimer.singleShot" in windowops
+    theme = (ROOT / "src/openjane/theme.py").read_text(encoding="utf-8")
+    # ドック境界・スプリッタの掴み代を確保する（1pxだと掴めない）
+    assert theme.count("QMainWindow::separator") >= 2
+    assert "width: 6px" in theme
