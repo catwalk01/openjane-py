@@ -74,8 +74,27 @@ class PopupOpsMixin:
         （本文側の popup_wrap と二重に効いても問題ない）。
         色が無いスキンではスタイルシートを外して既定に戻す。
         """
-        from .colors import area_style, qss_rules
+        from .colors import area_style, qss_rules, thread_view_font
         hint = area_style(self.settings.area_styles, "hint")
+        # フォントはヒント指定が無ければスレビューの実効フォント
+        # （種類・サイズ）に合わせる。表示のたびに当てるので、
+        # 設定変更後も古いフォントが残らない
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import QApplication
+        family, size = thread_view_font(
+            self.settings.area_styles, self.settings.font_size)
+        if hint["font_family"]:
+            family = hint["font_family"]
+        if hint["font_size"]:
+            size = hint["font_size"]
+        app = QApplication.instance()
+        font = QFont(app.font()) if app is not None \
+            else QFont(self.popup.font())
+        if family:
+            font.setFamily(family)
+        if size:
+            font.setPixelSize(size)
+        self.popup.setFont(font)
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
