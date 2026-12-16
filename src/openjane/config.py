@@ -56,6 +56,10 @@ class Settings:
     thread_tab_width: int = 0
     thread_tab_height: int = 0
     auto_reload: bool = False           # オートリロード
+    # 新着チェックで新着があったら最新レスへ移動して保持する
+    # （オフなら見ていた位置を保持。途中を読んでいる最中に
+    # オートリロードで末尾へ飛ぶのが困る場合はオフにする）
+    follow_latest_on_update: bool = True
     auto_reload_interval: int = 30      # オートリロード間隔（秒）
     image_cache: bool = True            # ビューアのキャッシュ（VwCache）
     image_two_page: bool = False        # 画像ビューア見開き（二画面）
@@ -140,6 +144,9 @@ class Settings:
         obj.pane_normal_sizes = sanitize_pane_sizes(obj.pane_normal_sizes)
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
+        # 既定はオン。明示的に False のときだけオフにする
+        obj.follow_latest_on_update = \
+            obj.follow_latest_on_update is not False
         # レス表示モードは互換のため normal/outline/tree のまま。
         # 未知の値は通常表示へ寄せる（メニューでどれも選択されて
         # いない状態にしない）
