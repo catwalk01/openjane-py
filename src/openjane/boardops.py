@@ -179,8 +179,11 @@ class BoardOpsMixin:
         if 0 <= index < len(self.open_boards):
             del self.open_boards[index]
         self.board_tabs.removeTab(index)
+        self.refresh_tab_colors()
 
     def on_board_tab_changed(self, index: int) -> None:
+        # アクティブ/非アクティブでタブ色が変わる
+        self.refresh_tab_colors()
         if 0 <= index < len(self.open_boards):
             board = self.open_boards[index]
             if self.current_board is None or \
@@ -217,6 +220,7 @@ class BoardOpsMixin:
                 f"{board.name} のスレッド一覧を更新中です")
             return
         self._loading_boards.add(board.url)
+        self.refresh_tab_colors()
         self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
         ims = (self.subject_modified.get(board.url)
                or self.board_log(board.url).subject_last_modified())
@@ -228,6 +232,7 @@ class BoardOpsMixin:
 
     def _board_load_failed(self, board: Board, message: str) -> None:
         self._loading_boards.discard(board.url)
+        self.refresh_tab_colors()
         self.statusBar().showMessage(
             f"{board.name} のスレッド一覧の更新に失敗しました: {message}")
 
@@ -235,6 +240,7 @@ class BoardOpsMixin:
         # 移転確認（on_board_top）へ進む場合も一旦解除する。
         # 移転先の取得は load_board が改めてガードを張る
         self._loading_boards.discard(board.url)
+        self.refresh_tab_colors()
         self._note_server_date(result.date)
         if result.status == 304:
             self.statusBar().showMessage("スレッド一覧は更新されていません")
@@ -293,6 +299,24 @@ class BoardOpsMixin:
         threads = [Thread(board_url=board.url, dat_name=e.dat_name,
                           title=e.title, res_count=e.res_count)
                    for e in entries]
+        # タブ色用: 開いているスレタブの既知レス数を subject で
+        # 更新する（未取得あり/新着ありを板更新で判定できるように。
+        # 取得済みレス数より小さくはしない）
+        for entry_thread in threads:
+            for open_thread, _view in list(self.tabs.values()):
+                if open_thread.board_url == board.url and \
+                        open_thread.dat_name == entry_thread.dat_name:
+                    open_thread.res_count = max(
+                        open_thread.res_count or 0,
+                        entry_thread.res_count,
+                        len(open_thread.res_list))
+        # 板タブ色用: この板に取得済み新着ありスレがあるか
+        self._board_unread[board.url] = any(
+            has_fetched_unread(
+                self.read_state.read_count(board.url, t.dat_name),
+                t.res_count)
+            for t in threads)
+        self.refresh_tab_colors()
         if self.current_board and self.current_board.url == board.url:
             self.board_threads = threads
             # 同じ板の再読み込みでは見ている位置を保ち、板切替では
