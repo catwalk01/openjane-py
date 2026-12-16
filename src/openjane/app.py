@@ -269,6 +269,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             QAbstractItemView.EditTrigger.NoEditTriggers)
         self.thread_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows)
+        # Shift/Ctrlで複数選択できる（右クリックで選択分を全部
+        # タブで開くため）。ソート・再読み込み・絞り込みでの
+        # 選択保持は行番号でなくスレ（板URL+キー）基準で行う
+        self.thread_table.setSelectionMode(
+            QTableWidget.SelectionMode.ExtendedSelection)
         self.thread_table.verticalHeader().setVisible(False)
         self.thread_table.setSortingEnabled(True)
         # タイトル列を残り幅いっぱいに広げる
@@ -285,7 +290,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         for col, width in ((0, 48), (2, 56), (3, 56), (4, 56),
                            (5, 116), (6, 72), (7, 130)):
             self.thread_table.setColumnWidth(col, width)
-        self.thread_table.itemDoubleClicked.connect(self.on_thread_chosen)
+        # スレ一覧はシングルクリックで開く。判定は eventFilter の
+        # viewport 側で行う（itemClicked はボタン・修飾キーが分からず、
+        # 右クリックや Shift/Ctrl の複数選択でも開いてしまうため）
 
         self.thread_tabs = QTabWidget(self)
         self.thread_tabs.setTabsClosable(True)
@@ -777,6 +784,39 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                     and not ctrl:
                 self.open_write_dialog(False)
             return True
+        # スレ一覧のシングルクリックで開く。左ボタン・修飾キーなしで
+        # 押して、ほぼ動かさず同じ行で離したときだけ。見出しは
+        # viewport 外なのでソートクリックでは開かず、右クリックと
+        # Shift/Ctrl の複数選択、ドラッグでの範囲選択でも開かない。
+        # 選択自体は Qt に任せるのでイベントは消費しない
+        thread_viewport = getattr(self, "thread_table", None)
+        if thread_viewport is not None and \
+                obj is thread_viewport.viewport() and event.type() in (
+                    QEvent.Type.MouseButtonPress,
+                    QEvent.Type.MouseButtonRelease):
+            plain_left = event.button() == Qt.MouseButton.LeftButton \
+                and not event.modifiers() & (
+                    Qt.KeyboardModifier.ShiftModifier
+                    | Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.MetaModifier)
+            if event.type() == QEvent.Type.MouseButtonPress:
+                item = self.thread_table.itemAt(
+                    event.position().toPoint()) if plain_left else None
+                self._list_click = (
+                    (event.position().toPoint(), item.row())
+                    if item is not None else None)
+            elif event.type() == QEvent.Type.MouseButtonRelease:
+                pressed = getattr(self, "_list_click", None)
+                self._list_click = None
+                if plain_left and pressed is not None:
+                    pos, row = pressed
+                    item = self.thread_table.itemAt(
+                        event.position().toPoint())
+                    moved = (event.position().toPoint() - pos) \
+                        .manhattanLength()
+                    if item is not None and item.row() == row and \
+                            moved <= QApplication.startDragDistance():
+                        self.on_thread_chosen(item)
         # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧の表示部だけ。
         # ステータスバーや検索欄の右ドラッグまで拾わない）
         gesture_views = tuple(
@@ -1310,10 +1350,50 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self._image_dialog.open_image(url)
 
     # --- スレッド表示 ---
+    def _existing_tab_thread(self, thread: Thread) -> Thread | None:
+        """同じスレ（板URL+キー）で既に開いているタブの Thread。
+
+        重複タブはキーが (板, キー, id(view)) になるので、
+        self.tabs のキー一致だけでなく値側も探す。
+        """
+        for existing, _view in self.tabs.values():
+            if existing.board_url == thread.board_url and \
+                    existing.dat_name == thread.dat_name:
+                return existing
+        return None
+
+    def _open_thread_from_list(self, thread: Thread) -> bool:
+        """一覧からスレを開く。既に開いていればそのタブへ移動するだけ
+        （重複タブを作らず、再取得もしない）。既存なら True。"""
+        existing = self._existing_tab_thread(thread)
+        if existing is not None:
+            self.open_tab(existing)
+            return True
+        self.load_thread(thread)
+        return False
+
+    def open_selected_threads(self, threads: list[Thread]) -> None:
+        """選択したスレを全部タブで開く（表示順・重複なし）。"""
+        seen: set[tuple[str, str]] = set()
+        targets = []
+        for thread in threads:
+            key = (thread.board_url, thread.dat_name)
+            if thread.board_url and thread.dat_name and key not in seen:
+                seen.add(key)
+                targets.append(thread)
+        if not targets:
+            self.statusBar().showMessage("開くスレが選択されていません")
+            return
+        existing = sum(1 for t in targets
+                       if self._open_thread_from_list(t))
+        note = f"（{existing}件は開いていたタブへ移動）" if existing else ""
+        self.statusBar().showMessage(
+            f"{len(targets)}件のスレをタブで開きました{note}")
+
     def on_thread_chosen(self, item: QTableWidgetItem) -> None:
         thread = self._table_thread(item.row())
-        if thread is not None and thread.board_url:
-            self.load_thread(thread)
+        if thread is not None and thread.board_url and thread.dat_name:
+            self._open_thread_from_list(thread)
 
     def _table_thread(self, row: int) -> Thread | None:
         item = self.thread_table.item(row, 1)
