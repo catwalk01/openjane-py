@@ -24,9 +24,17 @@ class ViewOpsMixin:
             self.settings.popular_threshold, 1, 100)
         if ok:
             self.settings.popular_threshold = value
+            # 被アンカー色の2段階目閾値と共通なので同期する
+            thresholds = list(self.settings.anchor_color_thresholds)
+            while len(thresholds) < 3:
+                thresholds.append([1, 3, 10][len(thresholds)])
+            thresholds[1] = value
+            thresholds[0] = min(thresholds[0], value)
+            thresholds[2] = max(thresholds[2], value)
+            self.settings.anchor_color_thresholds = thresholds
             self.settings.save(self.log_dir / "config.json")
-            if getattr(self, "popular_only", False) \
-                    and self.current_thread is not None:
+            # 色も変わるので抽出OFFでも再描画する
+            if self.current_thread is not None:
                 self.render_thread_tab(self.current_thread)
 
     def set_id_colors(self) -> None:
@@ -56,8 +64,14 @@ class ViewOpsMixin:
         self.settings.id_color_thresholds = thresholds
         self.settings.id_colors = colors
         self.settings.save(self.log_dir / "config.json")
-        # 開いている全タブへ反映する（renderはタブを切り替えるので
-        # 各グループの表示中タブとアクティブグループを戻す）
+        self._rerender_all_tabs()
+
+    def _rerender_all_tabs(self) -> None:
+        """開いている全タブへ反映する（色等の設定を即反映）。
+
+        renderはタブを切り替えるので、各グループの表示中タブと
+        アクティブグループを戻す。
+        """
         groups = [g for g in (getattr(self, "thread_tabs", None),
                               getattr(self, "thread_tabs_b", None))
                   if g is not None]
@@ -65,7 +79,7 @@ class ViewOpsMixin:
         active = getattr(self, "active_group", None)
         seen = set()
         for thread, _view in list(getattr(self, "tabs", {}).values()):
-            if id(thread) in seen:
+            if id(thread) in seen or not thread.res_list:
                 continue
             seen.add(id(thread))
             self.render_thread_tab(thread)
