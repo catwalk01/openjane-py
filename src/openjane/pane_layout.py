@@ -33,6 +33,20 @@ def sanitize_pane_layout(value: object) -> str:
         else "normal"
 
 
+def sanitize_pane_sizes(value: object, defaults=(260, 420),
+                        minimums=(140, 240)) -> list[int]:
+    """保存されたペイン幅/高さを [板一覧, スレ一覧] の妥当な値へ寄せる。"""
+    sizes = []
+    values = value if isinstance(value, (list, tuple)) else ()
+    for i in range(2):
+        raw = values[i] if i < len(values) else None
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            sizes.append(defaults[i])
+        else:
+            sizes.append(max(minimums[i], min(3000, int(raw))))
+    return sizes
+
+
 def sanitize_right_side(value: object) -> str:
     return value if isinstance(value, str) and value in PANE_RIGHT_SIDES \
         else "list"
