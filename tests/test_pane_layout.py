@@ -116,3 +116,55 @@ def test_wiring_static():
     boardops = (ROOT / "src/openjane/boardops.py").read_text(
         encoding="utf-8")
     assert 'show_pane_right_side("list")' in boardops
+
+
+def test_layout_for_visibility_manual_toggle():
+    from openjane.pane_layout import layout_for_visibility
+    # 手動表示/非表示の結果がプリセットに一致すれば配置として拾える
+    assert layout_for_visibility(True, True, True) == ("normal", "list")
+    # 縦3列のまま全部表示なら縦3列を保つ
+    assert layout_for_visibility(True, True, True, "columns3") == \
+        ("columns3", "list")
+    assert layout_for_visibility(True, True, False) == \
+        ("two_pane", "list")
+    assert layout_for_visibility(True, False, True) == \
+        ("two_pane", "review")
+    assert layout_for_visibility(False, False, True) == \
+        ("review_only", "list")
+    # プリセットにない組み合わせは None（勝手に配置を書き換えない）
+    assert layout_for_visibility(False, True, True) is None
+    assert layout_for_visibility(False, True, False) is None
+    assert layout_for_visibility(True, False, False) is None
+    assert layout_for_visibility(False, False, False) is None
+
+
+def test_pane_adjacent_wiring_static():
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    # 手動トグル同期・フォーカス救済・分離トグル
+    assert "_on_pane_dock_visibility" in windowops
+    assert "_rescue_pane_focus" in windowops
+    assert "def toggle_detach_pane" in windowops
+    assert "_applying_pane_layout" in windowops
+    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    assert "visibilityChanged.connect" in app
+    # 2ペイン時の自動寄せが開く経路に漏れていない
+    # （お気に入り板/ログ一覧/新着1件/キー/ドロップ/タブ移動/レス移動）
+    assert app.count('show_pane_right_side("list")') >= 3
+    assert app.count('show_pane_right_side("review")') >= 6
+    boardops = (ROOT / "src/openjane/boardops.py").read_text(
+        encoding="utf-8")
+    # アドレスバー・スレ一覧更新でも一覧側へ寄る
+    assert boardops.count('show_pane_right_side("list")') >= 4
+    contextmenus = (ROOT / "src/openjane/contextmenus.py").read_text(
+        encoding="utf-8")
+    assert 'show_pane_right_side("list")' in contextmenus
+    assert 'show_pane_right_side("review")' in contextmenus
+    menus = (ROOT / "src/openjane/menus.py").read_text(encoding="utf-8")
+    # 履歴から開くときもスレビューへ寄る／分離は専用処理を通る
+    assert "_open_thread_from_list" in menus
+    assert "toggle_detach_pane" in menus
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    assert 'show_pane_right_side("list")' in viewops
+    assert 'show_pane_right_side("review")' in viewops
