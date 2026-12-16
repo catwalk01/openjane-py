@@ -1,0 +1,290 @@
+"""固定キー・マウスジェスチャ・ドラッグ&ドロップ（MainWindowミックスイン）。"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog
+
+from .dialogs import GestureDialog
+from .model import Board, Thread
+
+
+class InputOpsMixin:
+    # --- 固定キー・マウスジェスチャ ---
+    def eventFilter(self, obj, event) -> bool:
+        from PySide6.QtCore import QEvent
+        # タブのダブルクリック更新: ×ボタン上や中・右ボタンでは
+        # 更新しない（×は閉じる操作、右はメニュー）。
+        # tabBarDoubleClicked は位置・ボタンを渡さないので、
+        # 先に届くここで判定してフラグに残す
+        if event.type() in (QEvent.Type.MouseButtonPress,
+                            QEvent.Type.MouseButtonDblClick):
+            bars = [tabs.tabBar() for tabs in
+                    (getattr(self, "board_tabs", None),
+                     getattr(self, "thread_tabs", None),
+                     getattr(self, "thread_tabs_b", None))
+                    if tabs is not None]
+            if obj in bars:
+                from PySide6.QtWidgets import QTabBar
+                pos = event.position().toPoint()
+                index = obj.tabAt(pos)
+                on_close = False
+                if index >= 0:
+                    for side in (QTabBar.ButtonPosition.LeftSide,
+                                 QTabBar.ButtonPosition.RightSide):
+                        button = obj.tabButton(index, side)
+                        if button is not None and \
+                                button.geometry().contains(pos):
+                            on_close = True
+                if event.type() == QEvent.Type.MouseButtonPress:
+                    if on_close and event.button() == \
+                            Qt.MouseButton.LeftButton:
+                        # ×を押した直後のダブルクリックは、閉じた
+                        # タブの隣を更新しないよう時刻を覚える
+                        import time as _time
+                        self._tab_close_press_at = _time.monotonic()
+                else:
+                    import time as _time
+                    recent_close = _time.monotonic() - getattr(
+                        self, "_tab_close_press_at", -10) < 0.6
+                    self._tab_dblclick_suppress = (
+                        event.button() != Qt.MouseButton.LeftButton
+                        or on_close or recent_close)
+        if obj is getattr(getattr(self, "find_edit", None),
+                          "lineEdit", lambda: None)() \
+                and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.toggle_find_bar()
+                return True
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                    and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.find_in_thread(False)
+                return True
+        if obj is self.statusBar() \
+                and event.type() == QEvent.Type.MouseButtonRelease:
+            mods = event.modifiers()
+            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            if event.button() == Qt.MouseButton.RightButton and ctrl:
+                self.open_drafts("thread")
+            elif event.button() == Qt.MouseButton.LeftButton and shift:
+                self.open_drafts("reply")
+            elif event.button() == Qt.MouseButton.LeftButton \
+                    and not ctrl:
+                self.open_write_dialog(False)
+            return True
+        # スレ一覧のシングルクリックで開く。左ボタン・修飾キーなしで
+        # 押して、ほぼ動かさず同じ行で離したときだけ。見出しは
+        # viewport 外なのでソートクリックでは開かず、右クリックと
+        # Shift/Ctrl の複数選択、ドラッグでの範囲選択でも開かない。
+        # 選択自体は Qt に任せるのでイベントは消費しない
+        thread_viewport = getattr(self, "thread_table", None)
+        if thread_viewport is not None and \
+                obj is thread_viewport.viewport() and event.type() in (
+                    QEvent.Type.MouseButtonPress,
+                    QEvent.Type.MouseButtonRelease):
+            plain_left = event.button() == Qt.MouseButton.LeftButton \
+                and not event.modifiers() & (
+                    Qt.KeyboardModifier.ShiftModifier
+                    | Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.MetaModifier)
+            if event.type() == QEvent.Type.MouseButtonPress:
+                item = self.thread_table.itemAt(
+                    event.position().toPoint()) if plain_left else None
+                self._list_click = (
+                    (event.position().toPoint(), item.row())
+                    if item is not None else None)
+            elif event.type() == QEvent.Type.MouseButtonRelease:
+                pressed = getattr(self, "_list_click", None)
+                self._list_click = None
+                if plain_left and pressed is not None:
+                    pos, row = pressed
+                    item = self.thread_table.itemAt(
+                        event.position().toPoint())
+                    moved = (event.position().toPoint() - pos) \
+                        .manhattanLength()
+                    if item is not None and item.row() == row and \
+                            moved <= QApplication.startDragDistance():
+                        self.on_thread_chosen(item)
+        # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧の表示部だけ。
+        # ステータスバーや検索欄の右ドラッグまで拾わない）
+        gesture_views = tuple(
+            w.viewport() for w in (getattr(self, "board_tree", None),
+                                   getattr(self, "thread_table", None))
+            if w is not None)
+        if obj in gesture_views:
+            if event.type() == QEvent.Type.MouseButtonPress and \
+                    event.button() == Qt.MouseButton.RightButton:
+                self._gesture_points = [event.position().toPoint()]
+                return False
+            if event.type() == QEvent.Type.MouseMove and \
+                    getattr(self, "_gesture_points", None):
+                if event.buttons() & Qt.MouseButton.RightButton:
+                    self._gesture_points.append(
+                        event.position().toPoint())
+                else:
+                    # 右ボタンを離したあとの移動で軌跡を伸ばさない
+                    self._gesture_points = []
+                return False
+            if event.type() == QEvent.Type.MouseButtonRelease and \
+                    event.button() == Qt.MouseButton.RightButton and \
+                    getattr(self, "_gesture_points", None):
+                from .keyconf import gesture_sequence
+                points = [(p.x(), p.y()) for p in self._gesture_points]
+                self._gesture_points = []
+                seq = gesture_sequence(points)
+                if seq:
+                    self._gesture_done = True
+                    # ContextMenuイベントが来ない場合に次の右クリックを
+                    # 飲み込まないよう、少し待って解除する
+                    QTimer.singleShot(
+                        200,
+                        lambda: setattr(self, "_gesture_done", False))
+                    # 未割り当てでも右クリックメニューを出さず理由を表示
+                    # （スレ表示欄のジェスチャと挙動をそろえる）
+                    self.on_gesture(seq)
+                    return True
+                return False
+        if event.type() == QEvent.Type.ContextMenu and \
+                getattr(self, "_gesture_done", False):
+            self._gesture_done = False
+            return True
+        if event.type() != QEvent.Type.KeyPress:
+            return super().eventFilter(obj, event)
+        key = event.key()
+        if obj is self.board_tree:
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                item = self.board_tree.currentItem()
+                if item is not None:
+                    self.on_board_chosen(item, 0)
+                return True
+        if obj is self.thread_table:
+            return self._thread_table_key(event)
+        return super().eventFilter(obj, event)
+
+    def _thread_table_key(self, event) -> bool:
+        """スレッド一覧の固定キー: Enter/Delete/Esc/A/M/O/N/H/L/T/S"""
+        row = self.thread_table.currentRow()
+        thread = self._table_thread(row) if row >= 0 else None
+        key = event.key()
+        text = event.text().upper()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_O,
+                   Qt.Key.Key_N, Qt.Key.Key_H):
+            if thread is not None and thread.board_url:
+                self.show_pane_right_side("review")
+                self.load_thread(thread)
+            return True
+        if key == Qt.Key.Key_Delete:
+            if thread is not None:
+                path = self.log_path(thread)
+                if path.exists():
+                    path.unlink()
+                    self.statusBar().showMessage("ログを削除しました")
+            return True
+        if key == Qt.Key.Key_Escape:
+            self.thread_table.clearSelection()
+            return True
+        if text == "S":
+            # 一覧全体の操作なので、スレ未選択（起動直後など）でも効く
+            # 見出しクリックと同じく、押すたび昇順／降順を切り替える
+            self._remember_thread_selection()
+            header = self.thread_table.horizontalHeader()
+            order = Qt.SortOrder.AscendingOrder
+            if header.sortIndicatorSection() == 1 and \
+                    header.sortIndicatorOrder() == \
+                    Qt.SortOrder.AscendingOrder:
+                order = Qt.SortOrder.DescendingOrder
+            header.setSortIndicator(1, order)
+            self.thread_table.sortItems(1, order)
+            # 表示順が変わるので行の偶奇色を当て直す
+            self._refresh_thread_row_colors()
+            return True
+        if thread is None:
+            return False
+        if text == "A":
+            self.favorites.add_thread(thread.title, thread.board_url,
+                                      thread.dat_name)
+            self.favorites.save(self.log_dir / "favorites.json")
+            self.refresh_favorites_tree()
+            self.statusBar().showMessage("お気に入りに追加しました")
+            return True
+        if text == "M":
+            item = self.thread_table.item(row, 1)
+            item.setText("● " + item.text().removeprefix("● "))
+            return True
+        if text in ("L", "T"):
+            clipboard = QApplication.clipboard()
+            clipboard.setText(
+                thread.thread_url if text == "L"
+                else f"{thread.title}\n{thread.thread_url}")
+            self.statusBar().showMessage("コピーしました")
+            return True
+        return False
+
+    def on_gesture(self, seq: str) -> None:
+        action = self.gestures.get(seq)
+        if action:
+            self.run_action(action)
+        else:
+            self.statusBar().showMessage(f"ジェスチャ {seq} は未割り当て")
+
+    def on_res_key(self, payload: str) -> None:
+        """レス表示欄の固定キー（JSから ojkey: で通知）。"""
+        if payload.startswith("jump:"):
+            self.jump_to_res(int(payload[5:]))
+        elif payload.startswith("popup:"):
+            self.show_res_popup(int(payload[6:]))
+        elif payload == "back":
+            self.jump_back()
+        elif payload == "forward":
+            self.jump_forward()
+
+    def edit_gestures(self) -> None:
+        dialog = GestureDialog(self, self.gestures)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.gestures = dialog.gestures
+            from .keyconf import save_gestures
+            save_gestures(self.log_dir / "mouse.dat", self.gestures)
+            self.statusBar().showMessage("マウスジェスチャを保存しました")
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls() or event.mimeData().hasText():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        mime = event.mimeData()
+        text = ""
+        if mime.hasUrls() and mime.urls():
+            text = mime.urls()[0].toString()
+        elif mime.hasText():
+            text = mime.text().strip()
+        if not text:
+            return
+        event.acceptProposedAction()
+        self.handle_dropped_text(text)
+
+    def handle_dropped_text(self, text: str) -> None:
+        """ドロップされたURL/テキストを開く。"""
+        import re as _re
+        m = _re.search(r"https?://\S+", text)
+        url = m.group(0) if m else ""
+        thread_m = _re.match(
+            r"https://([^/]+)/test/read\.cgi/([^/]+)/(\d+)", url)
+        if thread_m:
+            host, board_key, key = thread_m.groups()
+            board_url = f"https://{host}/{board_key}/"
+            self.show_pane_right_side("review")
+            self.load_thread(Thread(board_url=board_url, dat_name=key,
+                                    title=""))
+            return
+        board_m = _re.match(r"https://([^/]+)/([^/]+)/?$", url)
+        if board_m and "5ch.io" in url:
+            self.show_pane_right_side("list")
+            self.load_board(Board(name=board_m.group(2), url=url.rstrip("/")
+                                  + "/"))
+            return
+        if url:
+            self.open_external(url)
+            return
+        # テキストはログ検索へ
+        self.open_search_dialog(text)
