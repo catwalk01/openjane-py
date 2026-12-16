@@ -287,7 +287,9 @@ def test_row_color_refresh_keeps_filter_highlight():
     assert "QBrush(QColor(filter_fg))" in body
     # 新着列のアクセント色以外は前景ブラシを外してテーマ／設定色へ
     assert "unread_fg if fetched_unread and col == 4" in body
-    assert "else QBrush())" in body
+    assert "else QBrush()" in body
+    # 変わっていないセルは触らない（キー入力ごとの再描画対策）
+    assert "if item.background() != bg:" in body
 
 
 def test_list_selected_and_filter_colors_sanitize():
