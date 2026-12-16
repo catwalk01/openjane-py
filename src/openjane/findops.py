@@ -156,8 +156,11 @@ class FindOpsMixin:
                 button.blockSignals(True)
                 button.setChecked(mode == key)
                 button.blockSignals(False)
-        if rerender and self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
+        if rerender:
+            # 抽出状態は全タブ共通。現在のタブだけ描き直すと
+            # 他タブが旧表示のまま残り、そちらで▼▶を押した
+            # ときに抽出文脈の折りたたみへ突然切り替わる
+            self._rerender_all_tabs()
         if mode == "none" and rerender:
             self.statusBar().showMessage("抽出を解除しました（全レス表示）")
 
