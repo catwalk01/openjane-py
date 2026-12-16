@@ -100,10 +100,15 @@ class SettingsDialog(QDialog):
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
         add_page("基本", "書き込み", form_page([
-            ("既定の名前", self.default_name),
-            ("既定のメール", self.default_mail),
+            ("固定ハンドル（全体）名前", self.default_name),
+            ("固定ハンドル（全体）メール", self.default_mail),
             ("", self.kakikomi_check),
-            ("Sambaカウント補正（秒）", self.wait_adjust)]))
+            ("Sambaカウント補正（秒）", self.wait_adjust),
+            ("", QLabel(
+                "固定ハンドルは書き込み画面でも板ごと／全体で"
+                "設定できます。メールに sage と入れると"
+                "sage投稿になります。名前・メールの履歴は"
+                "書き込み画面のドロップダウンから選べます。", self))]))
 
         # [基本] User
         self.account_id = QLineEdit(settings.account_id, self)
@@ -379,10 +384,22 @@ class SettingsDialog(QDialog):
             from PySide6.QtGui import QColor
             from PySide6.QtWidgets import QColorDialog
             style = area_style(self._area_styles, key)
-            initial = QColor(style[field]) if style[field] \
-                else QColor("#000000" if field == "font_color"
-                            else "#d8dce3" if field == "gridline_color"
-                            else "#ffffff")
+            if style[field]:
+                initial = QColor(style[field])
+            else:
+                # 未指定の初期値はテーマ既定（選択・絞り込み一致・
+                # 縦線はダークでも読める既定から選べるように）
+                from .colors import table_theme_defaults
+                defaults = table_theme_defaults(settings.theme)
+                initial = QColor({
+                    "font_color": "#000000",
+                    "gridline_color": defaults["gridline"],
+                    "selected_background": defaults["selected_bg"],
+                    "selected_color": defaults["selected_fg"],
+                    "filter_match_background":
+                        defaults["filter_match_bg"],
+                    "filter_match_color": defaults["filter_match_fg"],
+                }.get(field, "#ffffff"))
             color = QColorDialog.getColor(initial, self, title)
             if not color.isValid():
                 return None
@@ -450,20 +467,26 @@ class SettingsDialog(QDialog):
                                        QTableWidgetItem,
                                        QVBoxLayout as _VBox)
 
-        from .colors import row_background, thread_table_qss
+        from .colors import (apply_thread_table_style,
+                             list_filter_match_colors, row_background)
         row_section = QWidget(page)
         row_layout = _HBox(row_section)
-        preview_table = QTableWidget(3, 2, row_section)
+        preview_table = QTableWidget(4, 2, row_section)
         preview_table.setHorizontalHeaderLabels(["番号", "タイトル"])
-        for r in range(3):
+        preview_labels = ["奇数行", "絞り込み一致", "偶数行", "選択行"]
+        for r in range(4):
             preview_table.setItem(
                 r, 0, QTableWidgetItem(str(r + 1)))
             preview_table.setItem(
-                r, 1, QTableWidgetItem(f"スレッド{r + 1}"))
+                r, 1, QTableWidgetItem(preview_labels[r]))
         preview_table.setShowGrid(True)
         preview_table.setAlternatingRowColors(True)
+        preview_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows)
         preview_table.verticalHeader().setVisible(False)
-        preview_table.setMaximumHeight(110)
+        preview_table.setMaximumHeight(140)
+        # 選択行のプレビュー（フォーカスが無くても色が見える）
+        preview_table.selectRow(3)
         row_layout.addWidget(preview_table, 1)
         row_buttons = _VBox()
         row_status = QLabel("", row_section)
@@ -471,21 +494,39 @@ class SettingsDialog(QDialog):
         def refresh_row_preview() -> None:
             from PySide6.QtGui import QBrush, QColor
             style = area_style(self._area_styles, "list")
-            preview_table.setStyleSheet(
-                thread_table_qss(style, settings.theme))
+            # 本体と同じ適用（選択色は QSS＋パレット、非フォーカス
+            # でも見える）。選択行は4行目に固定して見せる
+            apply_thread_table_style(
+                preview_table, style, settings.theme)
+            filter_bg, filter_fg = list_filter_match_colors(
+                style, settings.theme)
             for r in range(preview_table.rowCount()):
                 color = row_background(style, r)
                 brush = QBrush(QColor(color)) if color else QBrush()
                 for c in range(preview_table.columnCount()):
                     item = preview_table.item(r, c)
-                    if item is not None:
+                    if item is None:
+                        continue
+                    if r == 1 and c == 1:
+                        # 絞り込み一致タイトルのプレビュー
+                        item.setBackground(QBrush(QColor(filter_bg)))
+                        item.setForeground(QBrush(QColor(filter_fg)))
+                    else:
                         item.setBackground(brush)
+                        item.setForeground(QBrush())
+            if not preview_table.selectedItems():
+                preview_table.selectRow(3)
             def show(field: str) -> str:
                 return style[field] or "未指定（テーマ）"
             row_status.setText(
                 f"奇数行: {show('row_odd_background')} / "
                 f"偶数行: {show('row_even_background')} / "
-                f"縦線: {show('gridline_color')}")
+                f"縦線: {show('gridline_color')}\n"
+                f"選択行: 背景 {show('selected_background')} / "
+                f"文字 {show('selected_color')}\n"
+                f"絞り込み一致: 背景 "
+                f"{show('filter_match_background')} / "
+                f"文字 {show('filter_match_color')}")
 
         self._refresh_list_row_preview = refresh_row_preview
         for field, label_text, title in (
@@ -494,7 +535,15 @@ class SettingsDialog(QDialog):
                 ("row_even_background", "偶数行の背景色…",
                  "偶数行（2・4・6…行目）の背景色を選択"),
                 ("gridline_color", "縦線（グリッド線）の色…",
-                 "グリッド線の色を選択")):
+                 "グリッド線の色を選択"),
+                ("selected_background", "選択行の背景色…",
+                 "選択行の背景色を選択"),
+                ("selected_color", "選択行の文字色…",
+                 "選択行の文字色を選択"),
+                ("filter_match_background", "絞り込み一致の背景色…",
+                 "検索で絞り込んだときの一致タイトルの背景色を選択"),
+                ("filter_match_color", "絞り込み一致の文字色…",
+                 "検索で絞り込んだときの一致タイトルの文字色を選択")):
             button = QPushButton(label_text, row_section)
             button.clicked.connect(
                 lambda _checked=False, f=field, t=title:
@@ -503,10 +552,12 @@ class SettingsDialog(QDialog):
                      choose_color("list", f, t)))
             row_buttons.addWidget(button)
         row_reset = QPushButton(
-            "行色・縦線を既定に戻す", row_section)
+            "行色・縦線・選択・絞り込みを既定に戻す", row_section)
         row_reset.clicked.connect(lambda: set_style(
             "list", row_odd_background="",
-            row_even_background="", gridline_color=""))
+            row_even_background="", gridline_color="",
+            selected_background="", selected_color="",
+            filter_match_background="", filter_match_color=""))
         row_buttons.addWidget(row_reset)
         row_buttons.addWidget(row_status)
         row_layout.addLayout(row_buttons)
