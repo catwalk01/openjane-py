@@ -600,7 +600,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         entries = [f for f in self.favorites.items if f.kind == "thread"]
         self._fill_thread_table(
             [Thread(board_url=f.board_url, dat_name=f.dat_name,
-                    title=f.name) for f in entries])
+                    title=f.name) for f in entries],
+            preserve_scroll=False, source="")
         self.statusBar().showMessage(f"お気に入り {len(entries)} 件")
 
     def open_log_list(self) -> None:
@@ -614,7 +615,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             threads.append(Thread(board_url="", dat_name=dat_file.stem,
                                   title=str(dat_file.relative_to(
                                       self.log_dir))))
-        self._fill_thread_table(threads)
+        self._fill_thread_table(threads, preserve_scroll=False,
+                                source="")
         self.statusBar().showMessage(f"ログ {len(threads)} 件")
 
     def open_one_new(self) -> None:
