@@ -113,9 +113,16 @@ class SearchDialog(QDialog):
         # 色・フォント設定（抽出）。メイン側の絞込み欄・検索結果と
         # 同じ領域で、ログ検索ダイアログだけ効かない状態にしない
         settings = getattr(window, "settings", None)
+        # 結果項目ラベル（項目ウィジェット）へも抽出領域の
+        # 文字色を当てるため保持する（暗い背景に暗い文字で
+        # 読めなくならないように）
+        self._extract_font_color = ""
+        self._extract_theme = "light"
         if settings is not None:
             from .colors import apply_style_to_widget, area_style
             extract = area_style(settings.area_styles, "extract")
+            self._extract_font_color = extract.get("font_color", "")
+            self._extract_theme = getattr(settings, "theme", "light")
             apply_style_to_widget(self.query_edit, extract,
                                   "QComboBox")
             apply_style_to_widget(
@@ -190,13 +197,20 @@ class SearchDialog(QDialog):
             self.results.addItem(item)
             label = QLabel(_html.escape(text), self.results)
             # 項目ウィジェットは一覧の QSS ::item が効かないので
-            # フォントを直接当てる（抽出領域の指定に追随）
+            # フォントと文字色を直接当てる（抽出領域の指定に追随。
+            # 文字色未指定はテーマ前景色）
             label.setFont(self.results.font())
+            from .colors import table_theme_defaults
+            foreground = getattr(self, "_extract_font_color", "") \
+                or table_theme_defaults(
+                    getattr(self, "_extract_theme", "light"))["foreground"]
+            label.setStyleSheet(f"color:{foreground}")
             label.setWordWrap(True)
             for term in terms:
                 label.setText(_re.sub(
                     _re.escape(_html.escape(term)),
-                    lambda m: f"<b style='background:#ffe58a'>{m.group(0)}</b>",
+                    lambda m: "<b style='background:#ffe58a;"
+                              f"color:#1c1e21'>{m.group(0)}</b>",
                     label.text(), flags=_re.IGNORECASE))
             self.results.setItemWidget(item, label)
             item.setSizeHint(label.sizeHint())
@@ -945,7 +959,12 @@ def set_window_on_top(window, on: bool) -> None:
     復元する。
     """
     state = window.windowState()
-    geometry = window.geometry()
+    # 最大化・全画面・最小化中は geometry() がその矩形なので、
+    # 通常サイズへ焼き込まないよう normalGeometry を使う
+    geometry = window.normalGeometry() if state & (
+        Qt.WindowState.WindowMaximized
+        | Qt.WindowState.WindowFullScreen
+        | Qt.WindowState.WindowMinimized) else window.geometry()
     flags = window.windowFlags()
     if on:
         window.setWindowFlags(
@@ -1018,8 +1037,10 @@ class DraftDialog(QDialog):
         self.subject_edit.setPlaceholderText("スレッドタイトル")
         self.subject_edit.setVisible(kind == "thread")
         # 名前・メールは履歴リストから選べる（書き込み画面と同じ）
-        from .write_identity import history_items, is_sage
+        from .write_identity import (history_items, is_sage,
+                                     is_sage_typing_prefix)
         self._is_sage = is_sage
+        self._is_sage_typing_prefix = is_sage_typing_prefix
         settings = getattr(window, "settings", None)
         self.name_edit = QComboBox(self)
         self.name_edit.setEditable(True)
@@ -1117,7 +1138,10 @@ class DraftDialog(QDialog):
     def _on_mail_text_changed(self, text: str) -> None:
         if self._syncing_sage:
             return
-        if not self._is_sage(text):
+        # sage 手入力の途中（s/sa/sag）で上書きしない
+        # （外したときに sag へ戻ってしまうため）
+        if not self._is_sage(text) \
+                and not self._is_sage_typing_prefix(text):
             self._mail_before_sage = text
         self._syncing_sage = True
         try:
