@@ -34,10 +34,15 @@ class PopupOpsMixin:
                         f"<b>{res.number}</b> あぼーん")
                 else:
                     text = skin.render_popup(
-                        res, body_to_html(res.body),
+                        res, body_to_html(
+                            res.body,
+                            link_color=self.settings.link_color,
+                            anchor_link_color=(
+                                self.settings.anchor_link_color)),
                         id_color_rules=self._id_color_rules(),
                         id_counts=count_ids(thread.res_list),
-                        id_ordinals=id_ordinals(thread.res_list))
+                        id_ordinals=id_ordinals(thread.res_list),
+                        **self._res_color_kwargs(thread))
                 self._popup_hover_key = None
                 self._show_popup(text, 560, skin=skin)
                 QTimer.singleShot(4000, self.popup.hide)
@@ -105,10 +110,13 @@ class PopupOpsMixin:
         # 画面に収まる件数まで減らす（収まらないと末尾の
         # 「…他 n 件」ごと画面外へ消えてしまう）
         for limit in (20, 10, 5, 2, 1):
-            text = id_popup_html(thread.res_list, ident,
-                                 self._id_color_rules(),
-                                 is_ng=self.ng_filter.matches,
-                                 limit=limit, skin=skin)
+            text = id_popup_html(
+                thread.res_list, ident,
+                self._id_color_rules(),
+                is_ng=self.ng_filter.matches,
+                limit=limit, skin=skin,
+                anchor_link_color=self.settings.anchor_link_color,
+                **self._res_color_kwargs(thread))
             if text is None:
                 self.popup.hide()
                 return
@@ -166,10 +174,14 @@ class PopupOpsMixin:
             return
         self._show_popup(
             skin.render_popup(
-                res, body_to_html(res.body),
+                res, body_to_html(
+                    res.body,
+                    link_color=self.settings.link_color,
+                    anchor_link_color=self.settings.anchor_link_color),
                 id_color_rules=self._id_color_rules(),
                 id_counts=count_ids(thread.res_list),
-                id_ordinals=id_ordinals(thread.res_list)),
+                id_ordinals=id_ordinals(thread.res_list),
+                **self._res_color_kwargs(thread)),
             560, skin=skin)
 
     def show_image_popup(self, url: str) -> None:
