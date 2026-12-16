@@ -450,7 +450,17 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         lower_layout.addWidget(self.thread_splitter, 1)
         # ペイン配置（2ペインの右側切替等）で表示を切り替える対象
         self.review_pane = lower
+        # 中央（スレビュー）の最小幅が大きいと縦3列の境界を
+        # ドラッグしても動かせないので下限を小さく保つ
+        lower.setMinimumWidth(240)
         self.setCentralWidget(lower)
+        # 縦3列は左ドック領域の中で板一覧とスレ一覧を横に並べる
+        # 入れ子配置。入れ子ドックを許可しないと境界のドラッグで
+        # 幅を変えられない
+        self.setDockOptions(
+            QMainWindow.DockOption.AnimatedDocks
+            | QMainWindow.DockOption.AllowNestedDocks
+            | QMainWindow.DockOption.AllowTabbedDocks)
         # 板一覧・スレッド一覧はドック（ドラッグで分離して別モニタへ）
         self.board_dock = QDockWidget("板一覧", self)
         self.board_dock.setObjectName("board_dock")
@@ -464,8 +474,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                            self.list_dock)
         self.setCorner(Qt.Corner.TopLeftCorner,
                        Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.board_dock.setMinimumWidth(180)
+        self.board_dock.setMinimumWidth(140)
+        self.list_dock.setMinimumWidth(240)
         self.list_dock.setMinimumHeight(200)
+        # 中身の最小幅（列幅の合計等）がドック幅の下限にならないように
+        left_tabs.setMinimumWidth(0)
+        upper.setMinimumWidth(0)
+        self.thread_table.setMinimumWidth(0)
         self.resizeDocks([self.board_dock], [260],
                          Qt.Orientation.Horizontal)
         self.resizeDocks([self.list_dock], [420],
@@ -651,6 +666,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                        "title": t.title} for t, _v in self.tabs.values()],
                 active_tab=self.active_group.currentIndex())
             session.save(self.log_dir / "session.dat")
+        # 縦3列等でドラッグしたペイン幅を設定へ取り込んでから保存
+        self._capture_pane_sizes()
         self.settings.save(self.log_dir / "config.json")
         state = self.saveState().toBase64().data().decode()
         (self.log_dir / "window_state.txt").write_text(
