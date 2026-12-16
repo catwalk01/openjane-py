@@ -29,7 +29,13 @@ class ThreadOpsMixin:
             view = self.active_group.currentWidget()
             if getattr(view, "_font_rerender_pending", False):
                 view._font_rerender_pending = False
-                self.render_thread_tab(thread)
+                try:
+                    self.render_thread_tab(thread)
+                except Exception:
+                    # 失敗したら保留印を戻し、次に表示された
+                    # ときに描き直せるようにする
+                    view._font_rerender_pending = True
+                    raise
 
     # --- スレッドタブ ---
     @property
@@ -223,8 +229,8 @@ class ThreadOpsMixin:
                 self.ng_filter.add(kind, pattern)
                 self.ng_filter.save(self.log_dir / "ng.json")
                 self.statusBar().showMessage(f"NG追加: {kind}「{pattern}」")
-                if self.current_thread is not None:
-                    self.render_current_thread()
+                # NGは全タブ共通（非表示タブは表示時に描く）
+                self._rerender_all_tabs()
 
     # --- スレッド表示 ---
     def _existing_tab_thread(self, thread: Thread) -> Thread | None:
@@ -667,18 +673,36 @@ class ThreadOpsMixin:
         now, later = split_render_targets(pairs, thread)
         for _tab_thread, view in later:
             view._font_rerender_pending = True
-        targets = [tab_thread for tab_thread, _view in now]
-        for tab_thread in targets:
-            if tab_thread is not thread:
+        # _rerender_all_tabs と同じく、1タブの例外で残りと
+        # 復元を止めず、失敗タブは保留印で表示時に描き直す
+        errors: list[Exception] = []
+
+        def render_one(tab_thread, view):
+            try:
                 self.render_thread_tab(tab_thread)
-        for group, widget in current:
-            if widget is not None:
-                group.setCurrentWidget(widget)
-        if active is not None:
-            self.active_group = active
+            except Exception as e:  # noqa: BLE001
+                if view is not None:
+                    view._font_rerender_pending = True
+                errors.append(e)
+
+        try:
+            for tab_thread, view in now:
+                if tab_thread is not thread:
+                    render_one(tab_thread, view)
+        finally:
+            for group, widget in current:
+                if widget is not None:
+                    group.setCurrentWidget(widget)
+            if active is not None:
+                self.active_group = active
         # クリック元は最後に（表示中タブなら抽出注記等の
         # ステータス表示がそのタブのものになるように）
-        self.render_thread_tab(thread)
+        source_view = next(
+            (view for tab_thread, view in now
+             if tab_thread is thread), None)
+        render_one(thread, source_view)
+        if errors:
+            raise errors[0]
 
     def toggle_ref_tree(self, number: int, thread=None) -> None:
         """レス番号右クリック: そのレス起点の返信ツリー表示を切替。
@@ -830,9 +854,10 @@ class ThreadOpsMixin:
         self.board_customize.set_skin(board.url, skin)
         self.board_customize.save(self.log_dir / "brdcustomize.ini")
         self.statusBar().showMessage(
-            f"板別スキン: {skin or '既定'}（次に開くスレから反映）")
-        if self.current_thread is not None:
-            self.render_thread_tab(self.current_thread)
+            f"板別スキン: {skin or '既定'}（開いているタブにも反映）")
+        # その板のタブが現在タブとは限らない。表示中＋現在だけ
+        # 即時描画し、非表示タブは表示時に新しいスキンで描く
+        self._rerender_all_tabs()
 
     def _body_html_cached(self, body: str) -> str:
         """本文HTML（ReplaceStr適用後）をキャッシュして返す。
