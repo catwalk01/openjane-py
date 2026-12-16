@@ -104,6 +104,42 @@ class ThreadOpsMixin:
         group.removeTab(index)
         return True
 
+    def restore_closed_tab(self) -> None:
+        """直前に閉じたスレ（RecentlyClosed の先頭）をタブで開き直す。
+
+        開いた履歴は消費するので、繰り返し実行すると古い順に
+        さかのぼって戻せる。履歴なし・既に開いている（ロック中含む）
+        場合は理由をステータスバーに表示する。
+        """
+        entries = self.recent_closed.entries
+        # 板URL/キーのない壊れた履歴は開けないので捨てて次を探す
+        while entries and not (entries[0].board_url
+                               and entries[0].dat_name):
+            entries.pop(0)
+        if not entries:
+            self.statusBar().showMessage(
+                "最近閉じたスレの履歴がありません")
+            return
+        entry = entries.pop(0)
+        self.recent_closed.save(self.log_dir / "RecentlyClosed.dat")
+        self._refresh_history_menu()
+        thread = Thread(board_url=entry.board_url,
+                        dat_name=entry.dat_name, title=entry.title)
+        label = entry.title or entry.dat_name
+        existing = self._existing_tab_thread(thread)
+        if existing is not None:
+            locked = any(tab_view in self.locked_views
+                         for tab_thread, tab_view in self.tabs.values()
+                         if tab_thread is existing)
+            self._open_thread_from_list(thread)
+            note = "（ロック中のタブです）" if locked else ""
+            self.statusBar().showMessage(
+                f"既に開いているためそのタブへ移動しました{note}: {label}")
+            return
+        self._open_thread_from_list(thread)
+        self.statusBar().showMessage(
+            f"直前に閉じたスレを戻しました: {label}")
+
     def _skin_for_thread(self, thread: Thread) -> Skin:
         """そのスレの描画に使ったスキン（板別スキン含む）。
 
