@@ -949,12 +949,13 @@ class ThreadOpsMixin:
             style = (f"<style>body{{font-size:"
                      f"{self.settings.font_size}px}}</style>")
             html = inject_style_block(html, style)
-        bar = view.verticalScrollBar()
-        scroll_pos = bar.value()
-        had_content = bool(view.toPlainText())
+        # 見ていた位置はピクセル値でなくレス番号基準で保持する。
+        # setHtml 直後はレイアウト未確定で、ピクセル値を戻すと
+        # 最大値に切り詰められて数十レス戻ってしまうため。
+        # 新着が無い再描画でも位置は動かない
+        scroll_anchor = view.capture_scroll_anchor()
         view.setHtml(html)
-        if had_content and scroll_pos:
-            bar.setValue(scroll_pos)
+        view.restore_scroll_anchor(scroll_anchor)
         # 再描画で検索ハイライトが消えないよう当て直す
         find_edit = getattr(self, "find_edit", None)
         find_bar = getattr(self, "find_bar", None)
