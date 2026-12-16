@@ -136,6 +136,9 @@ class Settings:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             return cls()
+        if not isinstance(data, dict):
+            # [] 等の非dict JSONで起動時に落ちない
+            return cls()
         known = {f for f in cls.__dataclass_fields__}
         obj = cls(**{k: v for k, v in data.items() if k in known})
         obj._sanitize_id_colors()
@@ -184,16 +187,18 @@ class Settings:
         # 名前・メールは手編集等で数値・null 等になっていても
         # 書き込み画面・設定画面で落ちないよう文字列へ寄せる。
         # 前後の空白と sage の表記もここで揃える
-        from .write_identity import normalize_mail, normalize_name
+        from .write_identity import (normalize_mail, normalize_name,
+                                     truthy_flag)
         obj.default_name = normalize_name(obj.default_name)
         obj.default_mail = normalize_mail(obj.default_mail)
         obj.last_name = normalize_name(obj.last_name)
         obj.last_mail = normalize_mail(obj.last_mail)
-        obj.global_fixed_set = obj.global_fixed_set is True
+        obj.global_fixed_set = truthy_flag(obj.global_fixed_set)
         # 旧設定（指定済みフラグなし）で前回値があれば指定済みとみなす。
         # 両方空の旧設定は「まだ書いていない」と区別できないので
         # 従来通り履歴へ落とす
-        obj.last_identity_set = obj.last_identity_set is True or bool(
+        obj.last_identity_set = truthy_flag(
+            obj.last_identity_set) or bool(
             obj.last_name or obj.last_mail)
         if obj.theme not in ("light", "dark"):
             obj.theme = "light"
