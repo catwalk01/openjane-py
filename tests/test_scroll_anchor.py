@@ -65,9 +65,10 @@ def test_resolve_anchor_when_res_hidden():
 def test_render_preserves_position_by_res_anchor():
     threadops = _src("threadops.py")
     render = threadops[threadops.index("def render_thread_tab"):]
-    capture = render.index("view.capture_scroll_anchor()")
+    # 理由表示側にも同じ配線があるため、本文側（最後の出現）で見る
+    capture = render.rindex("view.capture_scroll_anchor()")
     set_html = render.index("view.setHtml(html)")
-    restore = render.index("view.restore_scroll_anchor(scroll_anchor)")
+    restore = render.rindex("view.restore_scroll_anchor(")
     assert capture < set_html < restore
     # ピクセル値をそのまま戻す旧方式は残っていない
     assert "bar.setValue(scroll_pos)" not in threadops
@@ -79,7 +80,7 @@ def test_thumbnail_insert_preserves_position():
     show = show[:show.index("if result.status != 200:")]
     capture = show.index("view.capture_scroll_anchor()")
     add = show.index("addResource(")
-    restore = show.index("view.restore_scroll_anchor(anchor)")
+    restore = show.index("view.restore_scroll_anchor(")
     assert capture < add < restore
 
 
@@ -98,3 +99,137 @@ def test_restore_forces_layout_and_reapplies():
     check = check[:check.index("def on_dat")]
     assert 'result.status == 304 and old' in check
     assert "render_thread_tab" not in check
+
+
+def test_duplicate_anchor_and_fallback_offset_cap():
+    # <NUMBER/> が複数回出るスキンでは最初の出現を基準にする
+    positions = [(1, 0.0), (2, 100.0), (2, 180.0), (3, 300.0)]
+    anchor = pick_scroll_anchor(positions, 150)
+    assert (anchor.number, anchor.offset) == (2, 50)
+    assert resolve_scroll_anchor(positions, anchor, 1000) == 150
+    # 長いレスの途中（ずれ大）を見ていてそのレスが消えたら、
+    # 次のレスを何件も飛び越えないようずれを表示間隔で抑える
+    long_anchor = ScrollAnchor(3, 3000, 3280)
+    assert resolve_scroll_anchor(
+        [(1, 0.0), (2, 100.0), (4, 400.0), (5, 520.0)],
+        long_anchor, 10000) == 520
+    # 横スクロール位置も覚える（再描画で左端へ戻らない）
+    side = pick_scroll_anchor([(1, 0.0), (2, 100.0)], 120, 240)
+    assert side.h_pixel == 240
+    assert pick_scroll_anchor([], 10, 30).h_pixel == 30
+
+
+def test_intentional_jump_cancels_pending_restore():
+    # 折りたたみ展開→ジャンプ、抽出中検索ジャンプのように
+    # 再描画直後に意図的に動く経路で、保留中の当て直しが
+    # 元の位置へ引き戻さない
+    app = _src("app.py")
+    jump = app[app.index("def jump_to_res"):]
+    jump = jump[:jump.index("def open_favorites_board")]
+    assert jump.index("cancel_pending_scroll_anchor") \
+        < jump.index("scrollToAnchor")
+    scroll = app[app.index("def scroll_res"):]
+    scroll = scroll[:scroll.index("def jump_to_res")]
+    assert "cancel_pending_scroll_anchor" in scroll
+    # ログ検索ヒットも同じジャンプ経路を通る
+    assert "self.jump_to_res(hit.res_number, view=view)" in app
+    findops = _src("findops.py")
+    find = findops[findops.index("def find_in_thread"):]
+    assert find.index("cancel_pending_scroll_anchor") \
+        < find.index("ensureCursorVisible")
+    dialogs = _src("dialogs.py")
+    view = dialogs[dialogs.index("class ThreadView"):]
+    # Home/End・ホイール・スクロールバー操作でも取り消す
+    assert view.count("cancel_pending_scroll_anchor") >= 5
+    assert "actionTriggered" in view
+
+
+def test_empty_and_notice_render_keep_anchor():
+    # 抽出0件・人気レス0件・DAT落ち理由表示を挟んでも位置を失わない
+    threadops = _src("threadops.py")
+    render = threadops[threadops.index("def render_thread_tab"):]
+    assert "defer_if_no_anchor=not visible" in render
+    assert "defer_if_no_anchor=True" in render  # 理由表示側
+    dialogs = _src("dialogs.py")
+    view = dialogs[dialogs.index("class ThreadView"):]
+    capture = view[view.index("def capture_scroll_anchor"):]
+    capture = capture[:capture.index("def restore_scroll_anchor")]
+    # レスの無い文書では保留中のアンカーを引き継ぐ
+    assert "_pending_scroll_anchor" in capture
+    # 古いサムネイルが空文書へ届いても保留を消さない
+    popupops = _src("popupops.py")
+    assert "defer_if_no_anchor=True" in popupops
+
+
+def test_resize_restores_top_res():
+    # 分割・分離・ペイン切替・窓リサイズで幅が変わっても
+    # 見ていたレスがずれない（高さだけの変更では動かさない）
+    dialogs = _src("dialogs.py")
+    view = dialogs[dialogs.index("class ThreadView"):]
+    resize = view[view.index("def resizeEvent"):]
+    resize = resize[:resize.index("def hideEvent")]
+    assert "oldSize().width()" in resize
+    assert "_scroll_snapshot" in resize
+    assert "def hideEvent" in view
+    # 横スクロールも当て直す
+    apply = view[view.index("def _apply_scroll_anchor"):]
+    apply = apply[:apply.index("def _schedule_scroll_snapshot")]
+    assert "horizontalScrollBar" in apply
+    assert "h_pixel" in apply
+
+
+def test_bottom_anchor_resolves_to_latest():
+    # 最新レス固定は文書が伸びても（画像挿入・新着追加）末尾
+    bottom = ScrollAnchor(None, 0, 0, bottom=True)
+    assert resolve_scroll_anchor(
+        [(1, 0.0), (2, 100.0)], bottom, 500) == 500
+    assert resolve_scroll_anchor(
+        [(1, 0.0), (2, 900.0)], bottom, 2000) == 2000
+    assert resolve_scroll_anchor([], bottom, 0) == 0
+
+
+def test_new_posts_scroll_to_latest_only_when_new():
+    threadops = _src("threadops.py")
+    check = threadops[threadops.index("def check_new_only"):]
+    check = check[:check.index("def on_dat")]
+    # 更新だけチェック／オートリロード／タブダブルクリックは
+    # 全部 check_new_only 経由で、設定と取得前件数を渡す
+    assert "follow_latest=self.settings.follow_latest_on_update" in check
+    assert "prev_count=prev_count" in check
+    # 新着なし（304）は再描画せず位置も動かさない
+    assert 'result.status == 304 and old' in check
+    assert "render_thread_tab" not in check
+    on_dat = threadops[threadops.index("def on_dat"):]
+    on_dat = on_dat[:on_dat.index("def _fetch_kako")]
+    # 件数が増えたときだけ最新レスへ（取得失敗の旧ログ再描画では
+    # 件数が増えないので飛ばない）。全取得し直しでも引き継ぐ
+    assert "len(thread.res_list) > prev_count" in on_dat
+    assert "scroll_to_latest=bool(follow_latest and has_new)" in on_dat
+    assert on_dat.count("follow_latest=follow_latest") >= 3
+    render = threadops[threadops.index("def render_thread_tab"):]
+    assert "view.scroll_to_latest(" in render
+    # 既定はオン、更新メニューで切り替えられる
+    config = _src("config.py")
+    assert "follow_latest_on_update: bool = True" in config
+    menus = _src("menus.py")
+    assert "新着があったら最新レスへ移動" in menus
+    assert "toggle_follow_latest" in _src("app.py")
+
+
+def test_latest_pin_survives_growth_and_user_scroll_cancels():
+    dialogs = _src("dialogs.py")
+    view = dialogs[dialogs.index("class ThreadView"):]
+    # 末尾固定と、範囲確定・文書拡大・画像挿入後の当て直し
+    assert "def scroll_to_latest" in view
+    assert "_pinned_latest" in view
+    assert "rangeChanged" in view
+    assert "documentSizeChanged" in view
+    capture = view[view.index("def capture_scroll_anchor"):]
+    capture = capture[:capture.index("def restore_scroll_anchor")]
+    # 画像挿入時の capture/restore でも末尾固定を引き継ぐ
+    assert "bottom=True" in capture
+    cancel = view[view.index("def cancel_pending_scroll_anchor"):]
+    cancel = cancel[:cancel.index("def scroll_to_latest")]
+    # ユーザー自身のスクロール（ホイール・バー・キー）で解除
+    assert "_pinned_latest = False" in cancel
+    assert "actionTriggered" in view
