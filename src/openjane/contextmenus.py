@@ -168,7 +168,10 @@ class ContextMenuMixin:
                            lambda: self._add_thread_favorite(thread))
             menu.addSeparator()
             menu.addAction("新着チェック(&N)",
-                           lambda: self.load_thread(thread))
+                           lambda: self.load_thread(
+                               thread,
+                               follow_latest=self.settings
+                               .follow_latest_on_update))
             menu.addAction("全タブの新着チェック(&X)", self.check_all_tabs_new)
             self._auto_reload_submenu(menu)
             menu.addAction("レス(&R)...",
@@ -187,7 +190,10 @@ class ContextMenuMixin:
             menu.addAction("このログ削除(&D)",
                            lambda: self._delete_thread_log(thread))
             menu.addAction("再読み込み(&O)",
-                           lambda: self.load_thread(thread))
+                           lambda: self.load_thread(
+                               thread,
+                               follow_latest=self.settings
+                               .follow_latest_on_update))
         menu.exec(global_pos)
 
     def _close_tab_unread(self, index, group, thread) -> None:
@@ -293,7 +299,9 @@ class ContextMenuMixin:
             menu.addAction("コピー(&C)", view.copy)
             menu.addSeparator()
         menu.addAction("レス(&R)...", lambda: self.open_write_dialog(False))
-        menu.addAction("新着チェック(&N)", lambda: self.load_thread(thread))
+        menu.addAction("新着チェック(&N)", lambda: self.load_thread(
+            thread,
+            follow_latest=self.settings.follow_latest_on_update))
         menu.addAction("更新だけチェック(&U)", self.check_new_only)
         self._auto_reload_submenu(menu)
         menu.addSeparator()
@@ -369,5 +377,7 @@ class ContextMenuMixin:
 
     def check_all_tabs_new(self) -> None:
         for thread, _view in list(self.tabs.values()):
-            self.load_thread(thread)
+            self.load_thread(
+                thread,
+                follow_latest=self.settings.follow_latest_on_update)
 
