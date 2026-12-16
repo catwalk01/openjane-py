@@ -375,8 +375,10 @@ def test_app_and_dialogs_wiring():
     assert "self._skin_for_thread(thread)" in popupops
     assert "view.skin = skin" in threadops
     assert "view.set_skin_dirs(" in threadops
-    # 文字サイズ注入は共通ヘルパー（</head> 無しでも効く）
-    assert "html = inject_style_block(html, style)" in threadops
+    # フォント注入は共通ヘルパー（</head> 無しでも効く）。
+    # body 指定だけでは中身に効かないため本文要素へ直接指定する
+    assert "thread_font_style_block(family, size)" in threadops
+    assert "inject_style_block(" in threadops
     # スキン名解決は reload_skin と main の両方で共通関数
     assert app.count("resolve_skin_dir(") >= 2
     dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
