@@ -101,20 +101,36 @@ class ViewOpsMixin:
         now, later = split_render_targets(pairs, current_thread)
         for _thread, view in later:
             view._font_rerender_pending = True
-        targets = [thread for thread, _view in now]
-        for thread in targets:
-            if thread is not current_thread:
+        # 1タブの描画で例外が出ても残りのタブと現在タブの
+        # 復元を止めない。失敗したタブは保留印を付けて
+        # 表示時に描き直し、例外は最後に伝える（無言で
+        # 古い表示のまま固定しない）
+        errors: list[Exception] = []
+
+        def render_one(thread, view):
+            try:
                 self.render_thread_tab(thread)
-        for group, widget in current:
-            if widget is not None:
-                group.setCurrentWidget(widget)
-        if active is not None:
-            self.active_group = active
+            except Exception as e:  # noqa: BLE001
+                view._font_rerender_pending = True
+                errors.append(e)
+
+        try:
+            for thread, view in now:
+                if thread is not current_thread:
+                    render_one(thread, view)
+        finally:
+            for group, widget in current:
+                if widget is not None:
+                    group.setCurrentWidget(widget)
+            if active is not None:
+                self.active_group = active
         # 表示中タブは最後に（抽出注記等のステータス表示が
         # そのタブのものになるように。was_current 判定も効く）
-        if current_thread is not None and \
-                any(t is current_thread for t in targets):
-            self.render_thread_tab(current_thread)
+        for thread, view in now:
+            if thread is current_thread:
+                render_one(thread, view)
+        if errors:
+            raise errors[0]
 
     @staticmethod
     def set_always_on_top(window, on: bool) -> None:
@@ -525,23 +541,38 @@ class ViewOpsMixin:
             if not (thread.res_list or thread.notice):
                 continue
             if thread is source or view.isVisible():
-                targets.append(thread)
+                targets.append((thread, view))
             else:
                 view._font_rerender_pending = True
                 set_font = getattr(view, "set_thread_font", None)
                 if callable(set_font):
                     set_font(family, size)
-        for thread in targets:
-            if thread is not source:
+        # _rerender_all_tabs と同じく、1タブの例外で残りと
+        # 復元を止めず、失敗タブは保留印で表示時に描き直す
+        errors: list[Exception] = []
+
+        def render_one(thread, view):
+            try:
                 self.render_thread_tab(thread)
-        for group, widget in current:
-            if widget is not None:
-                group.setCurrentWidget(widget)
-        if active is not None:
-            self.active_group = active
-        if source is not None and \
-                any(t is source for t in targets):
-            self.render_thread_tab(source)
+            except Exception as e:  # noqa: BLE001
+                view._font_rerender_pending = True
+                errors.append(e)
+
+        try:
+            for thread, view in targets:
+                if thread is not source:
+                    render_one(thread, view)
+        finally:
+            for group, widget in current:
+                if widget is not None:
+                    group.setCurrentWidget(widget)
+            if active is not None:
+                self.active_group = active
+        for thread, view in targets:
+            if thread is source:
+                render_one(thread, view)
+        if errors:
+            raise errors[0]
 
     def _render_font_pending(self, thread, view) -> bool:
         """Ctrl+ホイール時に非表示だったタブが表示されたら描き直す。
@@ -566,12 +597,19 @@ class ViewOpsMixin:
                   if g is not None]
         current = [(g, g.currentWidget()) for g in groups]
         active = getattr(self, "active_group", None)
-        self.render_thread_tab(thread)
-        for group, widget in current:
-            if widget is not None:
-                group.setCurrentWidget(widget)
-        if active is not None:
-            self.active_group = active
+        try:
+            self.render_thread_tab(thread)
+        except Exception:
+            # 描画に失敗したら保留印を戻す（古い表示のまま
+            # 固定されず、次に表示されたときに描き直せる）
+            view._font_rerender_pending = True
+            raise
+        finally:
+            for group, widget in current:
+                if widget is not None:
+                    group.setCurrentWidget(widget)
+            if active is not None:
+                self.active_group = active
         return True
 
     def apply_theme(self, theme: str) -> None:
