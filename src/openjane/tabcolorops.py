@@ -108,6 +108,30 @@ class TabColorOpsMixin:
         read_state = getattr(self, "read_state", None)
         if read_state is None:
             return
+        # 定期タイマー（1秒）でも呼ばれるので、材料が前回と
+        # 同じなら全板×全スレの既読走査をやり直さない。
+        # 材料 = 既読の版数・subjectスナップショットの版数・
+        # 開いているタブのレス数・現在板の一覧
+        snapshots0 = getattr(self, "_board_thread_counts", None) or {}
+        current0 = getattr(self, "current_board", None)
+        board_threads0 = getattr(self, "board_threads", None) or []
+        signature = (
+            getattr(read_state, "version", None),
+            getattr(self, "_board_counts_version", 0),
+            id(snapshots0), len(snapshots0),
+            tuple((getattr(t, "board_url", ""),
+                   getattr(t, "dat_name", ""),
+                   max(t.res_count or 0, len(t.res_list or [])))
+                  for t, _v in list(
+                      getattr(self, "tabs", {}).values())),
+            current0.url if current0 is not None else "",
+            id(board_threads0), len(board_threads0),
+            id(unread_map),
+        )
+        if signature[0] is not None and signature == getattr(
+                self, "_board_unread_signature", None):
+            return
+        self._board_unread_signature = signature
         # 開いているスレタブ（分割・分離ウィンドウ含む。tabs に
         # 残っているもの）の未読がある板
         open_unread: set[str] = set()
@@ -157,6 +181,32 @@ class TabColorOpsMixin:
                                auto_reload=auto)
 
     # --- 見た目の解決 ---
+    def _sanitized_tab_colors(self) -> dict:
+        """tab_colors のサニタイズ結果（設定が変わるまで使い回す）。
+
+        タブごと・ポーリングごとにサニタイズし直すと、タブ数に
+        比例して無駄が増える。設定オブジェクトの同一性と
+        中身の指紋で判定する（その場で書き換えられても拾う）。
+        """
+        raw = getattr(self.settings, "tab_colors", {})
+        try:
+            fingerprint = (
+                id(raw), raw.get("mode"), raw.get("display"),
+                tuple(sorted((raw.get("active") or {}).items())),
+                tuple(sorted((raw.get("inactive") or {}).items())),
+            ) if isinstance(raw, dict) else (id(raw),)
+            hash(fingerprint)
+        except (TypeError, AttributeError):
+            fingerprint = None
+        cached = getattr(self, "_tab_colors_cache", None)
+        if fingerprint is not None and cached is not None \
+                and cached[0] == fingerprint:
+            return cached[1]
+        colors = sanitize_tab_colors(raw)
+        if fingerprint is not None:
+            self._tab_colors_cache = (fingerprint, colors)
+        return colors
+
     def _tab_appearance(self, state: str, active: bool):
         """(文字色, マーク色 or None, 状態ラベル) を返す。
 
@@ -164,8 +214,7 @@ class TabColorOpsMixin:
         マーク(View型): 文字色=テーマ既定、マーク色=状態色
         （デフォルト状態ではマークを付けない）。
         """
-        colors = sanitize_tab_colors(
-            getattr(self.settings, "tab_colors", {}))
+        colors = self._sanitized_tab_colors()
         theme = getattr(self.settings, "theme", "light")
         state_color = resolve_tab_color(colors, theme, active, state)
         label = TAB_STATE_LABELS.get(state, state)
@@ -179,13 +228,38 @@ class TabColorOpsMixin:
         if group is None or not 0 <= index < group.count():
             return None
         view = group.widget(index)
-        thread = next((t for t, v in self.tabs.values() if v is view),
-                      None)
+        thread = self._thread_for_view(view)
         if thread is None:
             return None
         active = index == group.currentIndex()
         return self._tab_appearance(
             self._thread_tab_state(thread, active), active)
+
+    def _thread_for_view(self, view):
+        """ビューに対応するスレ。束縛済みなら辞書引きで済ませる。
+
+        多段タブのポーリング（500ms）がボタンごとに全タブを
+        線形走査するとタブ数の二乗になるため、ビュー生成時に
+        view._thread_ref へ束縛しておく。束縛が古い（タブを
+        閉じた・付け替えた）場合はキーで照合して外す。
+        """
+        tabs = getattr(self, "tabs", {}) or {}
+        thread = getattr(view, "_thread_ref", None)
+        if thread is not None:
+            for key in ((thread.board_url, thread.dat_name),
+                        (thread.board_url, thread.dat_name,
+                         id(view))):
+                entry = tabs.get(key)
+                if entry is not None and entry[1] is view:
+                    return entry[0]
+        thread = next((t for t, v in tabs.values() if v is view),
+                      None)
+        if thread is not None:
+            try:
+                view._thread_ref = thread
+            except Exception:  # noqa: BLE001
+                pass
+        return thread
 
     def _board_tab_appearance(self, index: int):
         if not 0 <= index < len(self.open_boards):
@@ -218,15 +292,36 @@ class TabColorOpsMixin:
 
     _mark_icon_cache: dict = {}
 
-    def _apply_native_tab(self, tabs, index: int, appearance) -> None:
+    def _apply_native_tab(self, tabs, index: int, appearance) -> bool:
+        """タブへ見た目を当てる。変わったときだけ触り、変化を返す。
+
+        定期タイマー（1秒）やタブ切替のたびに全タブへ
+        setTabTextColor/setTabIcon すると再描画が走るため、
+        前回と同じ見た目のタブは触らない。
+        """
         if appearance is None:
-            return
+            return False
+        bar = tabs.tabBar()
+        applied = getattr(bar, "_applied_tab_appearances", None)
+        if applied is None:
+            applied = {}
+            try:
+                bar._applied_tab_appearances = applied
+            except Exception:  # noqa: BLE001
+                applied = None
+        if applied is not None and applied.get(index) == appearance:
+            return False
         text_color, mark_color, _label = appearance
         from PySide6.QtGui import QColor, QIcon
-        bar = tabs.tabBar()
         bar.setTabTextColor(index, QColor(text_color))
         bar.setTabIcon(index, self._mark_icon(mark_color)
                        if mark_color else QIcon())
+        if applied is not None:
+            applied[index] = appearance
+            # 閉じたタブの分を溜めない
+            for stale in [i for i in applied if i >= tabs.count()]:
+                del applied[stale]
+        return True
 
     def refresh_tab_colors(self) -> None:
         """全タブ（スレ・板・左タブ・多段ボタン）へ状態色を当てる。
@@ -238,35 +333,42 @@ class TabColorOpsMixin:
         if getattr(self, "thread_tabs", None) is None:
             return
         # 板タブの新着は古い dict を使い回さず、材料から当て直す
+        # （材料が変わっていなければ内部で走査を省く）
         self._sync_board_unread()
+        changed = False
         # スレタブ（分割ビューの2グループとも）
         for group in (self.thread_tabs,
                       getattr(self, "thread_tabs_b", None)):
             if group is None:
                 continue
             for index in range(group.count()):
-                self._apply_native_tab(
+                changed = self._apply_native_tab(
                     group, index,
-                    self._thread_tab_appearance(group, index))
+                    self._thread_tab_appearance(group, index)) or changed
         # 板タブ
         board_tabs = getattr(self, "board_tabs", None)
         if board_tabs is not None:
             for index in range(board_tabs.count()):
-                self._apply_native_tab(
-                    board_tabs, index, self._board_tab_appearance(index))
+                changed = self._apply_native_tab(
+                    board_tabs, index,
+                    self._board_tab_appearance(index)) or changed
         # 左タブ（板一覧/お気に入り）は状態なし。テーマ既定色だけ当てる
         # （theme.py の QTabBar::tab color を外した分）
         left_tabs = getattr(self, "left_tabs", None)
         if left_tabs is not None:
             theme = getattr(self.settings, "theme", "light")
             for index in range(left_tabs.count()):
-                self._apply_native_tab(left_tabs, index, (
+                changed = self._apply_native_tab(left_tabs, index, (
                     default_text_color(
                         theme, index == left_tabs.currentIndex()),
-                    None, "デフォルト"))
-        # 多段タブボタン（表示中は署名照合で、非表示中は表示時に反映）
-        for bar in (getattr(self, "board_multi_bar", None),
-                    getattr(self, "thread_multi_bar", None),
-                    getattr(self, "thread_multi_bar_b", None)):
-            if bar is not None:
-                bar.refresh()
+                    None, "デフォルト")) or changed
+        # 多段タブボタンは見た目が変わったときだけ組み直す
+        # （タイトル・ロック等の変化はバー自身のポーリングが
+        # 署名照合で拾う。毎回 refresh するとボタン全件の
+        # sizeHint 計算と行詰めが1秒ごとに走っていた）
+        if changed:
+            for bar in (getattr(self, "board_multi_bar", None),
+                        getattr(self, "thread_multi_bar", None),
+                        getattr(self, "thread_multi_bar_b", None)):
+                if bar is not None:
+                    bar.refresh()
