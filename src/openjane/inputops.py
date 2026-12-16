@@ -228,20 +228,31 @@ class InputOpsMixin:
         else:
             self.statusBar().showMessage(f"ジェスチャ {seq} は未割り当て")
 
-    def on_res_key(self, payload: str) -> None:
-        """レス表示欄の固定キー（JSから ojkey: で通知）。"""
+    def on_res_key(self, payload: str, thread=None, view=None) -> None:
+        """レス表示欄の固定キー（JSから ojkey: で通知）。
+
+        thread/view はクリック元ビューに束縛されたもの。分離
+        ウィンドウ・分割ビューの非アクティブ側・重複タブでは
+        current_thread が別スレを指すため、そちらを優先する。
+        """
+        if thread is None:
+            thread = self.current_thread
         if payload.startswith("jump:"):
-            self.jump_to_res(int(payload[5:]))
+            number = int(payload[5:])
+            if thread is not None:
+                # 折りたたみに隠れたジャンプ先は祖先を展開してから
+                self.reveal_collapsed_res(thread, number)
+            self.jump_to_res(number, view=view)
         elif payload.startswith("popup:"):
-            self.show_res_popup(int(payload[6:]))
+            self.show_res_popup(int(payload[6:]), thread=thread)
         elif payload.startswith("refs:"):
-            if self.current_thread is not None:
-                self.show_refs_popup(self.current_thread,
+            if thread is not None:
+                self.show_refs_popup(thread,
                                      int(payload[5:]), announce=True)
         elif payload.startswith("reftree:"):
-            self.toggle_ref_tree(int(payload[8:]))
+            self.toggle_ref_tree(int(payload[8:]), thread=thread)
         elif payload.startswith("treetoggle:"):
-            self.toggle_tree_collapse(int(payload[11:]))
+            self.toggle_tree_collapse(int(payload[11:]), thread=thread)
 
     def edit_gestures(self) -> None:
         dialog = GestureDialog(self, self.gestures)
