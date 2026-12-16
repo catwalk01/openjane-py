@@ -169,10 +169,13 @@ def test_popup_and_search_dialog_font_wiring():
 
 
 def test_notice_tabs_rerendered_on_settings():
-    # 理由表示（notice のみ）タブが全タブ再描画から漏れない
-    for file in ("viewops.py", "app.py"):
-        text = (ROOT / file).read_text(encoding="utf-8")
-        assert "thread.res_list or thread.notice" in text, file
+    # 理由表示（notice のみ）タブが全タブ再描画から漏れない。
+    # app.py（スキン反映）は _rerender_all_tabs 経由で同じ対象判定
+    viewops = (ROOT / "viewops.py").read_text(encoding="utf-8")
+    assert "thread.res_list or thread.notice" in viewops
+    app = (ROOT / "app.py").read_text(encoding="utf-8")
+    reload_skin = app[app.index("def reload_skin"):]
+    assert "self._rerender_all_tabs()" in reload_skin
 
 
 def test_settings_spin_syncs_mirrored_area_size():
