@@ -321,6 +321,12 @@ class ThreadView(QTextBrowser):
 
     def _on_anchor(self, url: QUrl) -> None:
         text = url.toString()
+        if text.startswith("treetoggle:"):
+            try:
+                self.on_res_key(f"treetoggle:{int(text[11:])}")
+            except ValueError:
+                pass
+            return
         if text.startswith("resnum:"):
             # レス番号左クリック: アンカー元のレス表示
             try:
