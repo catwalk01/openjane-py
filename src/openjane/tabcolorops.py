@@ -71,8 +71,13 @@ class TabColorOpsMixin:
         cache = getattr(self, "_important_cache", None)
         if cache is None:
             cache = self._important_cache = {}
+        if len(cache) > 512:
+            cache.clear()  # 開いたスレ数ぶん溜め続けない
         key = (thread.board_url, thread.dat_name)
-        stamp = (len(thread.res_list), read,
+        # レス数が同じまま中身が差し替わる経路（416→全取得・
+        # あぼーんでの作り直し・重複タブのコピー）でも拾えるよう、
+        # リスト自体の同一性も材料に入れる
+        stamp = (id(thread.res_list), len(thread.res_list), read,
                  self.settings.popular_threshold)
         hit = cache.get(key)
         if hit is not None and hit[0] == stamp:
@@ -126,12 +131,18 @@ class TabColorOpsMixin:
                       getattr(self, "tabs", {}).values())),
             current0.url if current0 is not None else "",
             id(board_threads0), len(board_threads0),
+            # 一覧行の同期で board_threads のレス数だけが
+            # 書き換わる経路もあるので中身も材料に入れる
+            tuple((getattr(t, "dat_name", ""), t.res_count or 0)
+                  for t in board_threads0),
             id(unread_map),
         )
         if signature[0] is not None and signature == getattr(
                 self, "_board_unread_signature", None):
             return
-        self._board_unread_signature = signature
+        # 署名は計算が成功してから保存する。先に保存すると
+        # 計算中の例外で「材料は同じ」と誤判定し続け、
+        # 点灯が古いまま固定される
         # 開いているスレタブ（分割・分離ウィンドウ含む。tabs に
         # 残っているもの）の未読がある板
         open_unread: set[str] = set()
@@ -169,6 +180,7 @@ class TabColorOpsMixin:
         # 材料の無い板でも、開いているタブの未読では点ける
         for board_url in open_unread:
             unread_map[board_url] = True
+        self._board_unread_signature = signature
 
     def _board_tab_state(self, board) -> str:
         loading = board.url in getattr(self, "_loading_boards", set())
@@ -309,18 +321,45 @@ class TabColorOpsMixin:
                 bar._applied_tab_appearances = applied
             except Exception:  # noqa: BLE001
                 applied = None
-        if applied is not None and applied.get(index) == appearance:
-            return False
+        # 適用済みは index だけでなくタブのウィジェット自体と
+        # 組で覚える。index だけだと、タブを閉じて詰まった先の
+        # タブや、分割移動・分離から戻して addTab し直した
+        # タブ（色・●を引き継がない）が、前任者と同じ見た目
+        # というだけで省略されて古い色・無色のまま残る。
+        # ウィジェットは弱参照で持ち、閉じたタブの文書を
+        # 保持し続けない
+        import weakref
+        widget = tabs.widget(index) \
+            if hasattr(tabs, "widget") else None
+        try:
+            widget_key = ("weak", weakref.ref(widget)) \
+                if widget is not None else None
+        except TypeError:
+            # 弱参照できない型は id で代用する（省略自体は
+            # 維持し、同一性判定だけ少し弱くなる）
+            widget_key = ("id", id(widget))
+        if applied is not None:
+            # 閉じたタブの分は省略時にも捨てる（残すと
+            # 同じ index へ追加された別タブが誤って省略される）
+            for stale in [i for i in applied if i >= tabs.count()]:
+                del applied[stale]
+            previous = applied.get(index)
+            if previous is not None \
+                    and previous[1] == appearance \
+                    and widget is not None \
+                    and previous[0] is not None:
+                kind, value = previous[0]
+                same_widget = value() is widget \
+                    if kind == "weak" else value == id(widget)
+                if same_widget:
+                    return False
         text_color, mark_color, _label = appearance
         from PySide6.QtGui import QColor, QIcon
         bar.setTabTextColor(index, QColor(text_color))
         bar.setTabIcon(index, self._mark_icon(mark_color)
                        if mark_color else QIcon())
         if applied is not None:
-            applied[index] = appearance
-            # 閉じたタブの分を溜めない
-            for stale in [i for i in applied if i >= tabs.count()]:
-                del applied[stale]
+            applied[index] = (widget_key, appearance)
         return True
 
     def refresh_tab_colors(self) -> None:
