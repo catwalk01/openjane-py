@@ -123,7 +123,7 @@ def test_apply_wiring():
     # 起動時と設定保存時の両方で即反映
     assert app.count("self.apply_area_styles()") >= 2
     # スレビュー背景上書きとヒント優先
-    assert "thread_view_background" in app
+    assert "thread_view_background" in _source("threadops.py")
     viewops = _source("viewops.py")
     assert "def apply_area_styles" in viewops
     # 既存文字サイズを基準にしてから上書きする
@@ -230,7 +230,8 @@ def test_thread_table_row_color_wiring():
     app = _source("app.py")
     assert "self.thread_table.setShowGrid(True)" in app
     # Sキーソート後も当て直す
-    skey = app[app.index("sortItems(1, order)"):]
+    inputops = _source("inputops.py")
+    skey = inputops[inputops.index("sortItems(1, order)"):]
     assert "_refresh_thread_row_colors" in skey[:200]
     viewops = _source("viewops.py")
     assert "apply_thread_table_style" in viewops
