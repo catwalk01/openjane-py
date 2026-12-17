@@ -19,6 +19,10 @@ from .skin import (Skin, count_ids, find_child_dir, has_res_html,
 
 class ThreadOpsMixin:
     def on_thread_tab_changed(self, _index: int) -> None:
+        # 選択中タブの変化をセッションへ（デバウンス保存）
+        schedule = getattr(self, "_schedule_session_save", None)
+        if schedule is not None:
+            schedule()
         thread = self.current_thread
         if thread is not None:
             self.url_edit.setText(thread.thread_url)
@@ -64,11 +68,15 @@ class ThreadOpsMixin:
                 return thread
         return None
 
-    def open_tab(self, thread: Thread) -> "ThreadView":
+    def open_tab(self, thread: Thread,
+                 activate: bool = True) -> "ThreadView":
+        # activate=False は再描画用。既存タブを前面化しない
+        # （起動時復元・全タブ新着チェックで取得完了のたびに
+        # 選択中タブが奪われないように）
         for existing, view in self.tabs.values():
             if existing is thread:
                 group = self._group_of(view)
-                if group is not None:
+                if group is not None and activate:
                     group.setCurrentWidget(view)
                     self.active_group = group
                 return view
@@ -99,7 +107,7 @@ class ThreadOpsMixin:
             else:
                 thread.last_modified = existing.last_modified
             group = self._group_of(view)
-            if group is not None:
+            if group is not None and activate:
                 group.setCurrentWidget(view)
                 self.active_group = group
             return view
@@ -120,12 +128,19 @@ class ThreadOpsMixin:
             view, thread, pos)
         view.on_gesture = self.on_gesture
         view.on_external = self.open_external
+        view.on_scroll_position = lambda anchor, t=thread: \
+            self._note_view_position(t, anchor)
+        # 新規タブの初回描画で前回見ていた位置へジャンプする
+        # （既に開いているタブへの移動では仕込まない）
+        self._arm_view_position_restore(thread, view)
         self.tabs[key] = (thread, view)
         index = self.active_group.addTab(
             view, thread.title[:24] or "スレッド")
         self.active_group.setTabToolTip(index, thread.title)
-        self.active_group.setCurrentIndex(index)
+        if activate:
+            self.active_group.setCurrentIndex(index)
         self.refresh_tab_colors()
+        self._schedule_session_save()
         return view
 
     def close_tab(self, index: int,
@@ -137,6 +152,17 @@ class ThreadOpsMixin:
             return False
         for key, (thread, tab_view) in list(self.tabs.items()):
             if tab_view is view:
+                # 閉じる直前の閲覧位置を記録（開き直したとき・
+                # 次回起動時にその位置へ戻れるように）
+                if view.isVisible() and hasattr(
+                        view, "capture_scroll_anchor"):
+                    anchor = view.capture_scroll_anchor()
+                else:
+                    anchor = getattr(
+                        view, "_pending_scroll_anchor", None) \
+                        or getattr(view, "_scroll_snapshot", None)
+                if anchor is not None:
+                    self._note_view_position(thread, anchor)
                 self.recent_closed.add(thread.board_url, thread.dat_name,
                                        thread.title)
                 self.recent_closed.save(
@@ -152,6 +178,7 @@ class ThreadOpsMixin:
                     on_closed(thread)
         group.removeTab(index)
         self.refresh_tab_colors()
+        self._schedule_session_save()
         return True
 
     def restore_closed_tab(self) -> None:
@@ -311,10 +338,13 @@ class ThreadOpsMixin:
                       dat_name="", title=item.text())
 
     def load_thread(self, thread: Thread,
-                    follow_latest: bool = False) -> None:
+                    follow_latest: bool = False,
+                    activate: bool = True) -> None:
+        # activate=False は全タブチェック・起動時復元用
+        # （取得開始のたびに選択中タブを奪わない）
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
         try:
-            self.open_tab(thread)
+            self.open_tab(thread, activate=activate)
             self._step_log("open_tab ok")
         except Exception as e:  # noqa: BLE001
             import traceback
@@ -483,6 +513,23 @@ class ThreadOpsMixin:
                   on_error=lambda m: self._thread_refresh_failed(
                       thread, m))
 
+    def _is_current_thread(self, thread: Thread) -> bool:
+        """そのスレが操作対象グループで表示中か。"""
+        current = self.current_thread
+        return current is not None and (
+            current is thread or (
+                current.board_url == thread.board_url
+                and current.dat_name == thread.dat_name))
+
+    def _restore_note_for(self, thread: Thread) -> str:
+        """閲覧位置復元の理由（レス減少・新着）を一度だけ返す。"""
+        for tab_thread, view in self.tabs.values():
+            if tab_thread is thread:
+                note = getattr(view, "_restore_position_note", "")
+                view._restore_position_note = ""
+                return note
+        return ""
+
     def on_dat(self, thread: Thread, payload,
                follow_latest: bool = False,
                prev_count: int | None = None) -> None:
@@ -600,12 +647,21 @@ class ThreadOpsMixin:
         self.recent_read.save(self.log_dir / "RecentlyRead.dat")
         self._refresh_history_menu()
         self._play_sound("new" if new_from else "no")
-        self.setWindowTitle(f"{thread.title} — OpenJane-Py")
         unread_note = (f"（新着 {thread.res_count - prev_read}）"
                        if new_from else "")
         self._finish_thread_refresh(thread)
-        self.statusBar().showMessage(
-            fail_note or f"{thread.res_count} レス{unread_note}")
+        # 非表示タブの取得完了（起動時復元・全タブチェック）で
+        # 表示中スレのタイトル・ステータスを上書きしない
+        if self._is_current_thread(thread):
+            self.setWindowTitle(f"{thread.title} — OpenJane-Py")
+            restore_note = self._restore_note_for(thread)
+            message = fail_note or \
+                f"{thread.res_count} レス{unread_note}"
+            if restore_note:
+                message = f"{message}／{restore_note}"
+            self.statusBar().showMessage(message)
+        else:
+            self._restore_note_for(thread)
 
     def _fetch_kako(self, thread: Thread):
         """過去ログ倉庫から dat を探す（.dat.gz → .dat の順）。"""
@@ -659,8 +715,14 @@ class ThreadOpsMixin:
         self.read_state.save(self.log_dir / "readstate.json")
         self._sync_thread_list_row(thread)
         self.refresh_tab_colors()
-        self.statusBar().showMessage(
-            f"過去ログから取得: {thread.res_count} レス")
+        if self._is_current_thread(thread):
+            restore_note = self._restore_note_for(thread)
+            message = f"過去ログから取得: {thread.res_count} レス"
+            if restore_note:
+                message = f"{message}／{restore_note}"
+            self.statusBar().showMessage(message)
+        else:
+            self._restore_note_for(thread)
 
     def _rerender_same_thread_tabs(self, thread: Thread) -> None:
         """同じスレ（板URL+キー）のタブを全部描き直す。
@@ -922,7 +984,7 @@ class ThreadOpsMixin:
         # ハイライトを当て直さない（描画後に当て直す）
         self._suppress_find_refresh = True
         try:
-            view = self.open_tab(thread)
+            view = self.open_tab(thread, activate=False)
         finally:
             self._suppress_find_refresh = False
         view._font_rerender_pending = False
@@ -1118,15 +1180,33 @@ class ThreadOpsMixin:
         # 新着が無い再描画でも位置は動かない
         scroll_anchor = view.capture_scroll_anchor()
         view.setHtml(html)
+        # 優先順位: 最新レス追従（新着チェック・再読み込みの
+        # follow_latest）＞ 前回閲覧位置（新規タブの初回描画）
+        # ＞ 現在位置の保持。抽出・返信ツリー・人気レス表示中は
+        # 前回位置を当てず、全表示に戻った描画まで保留する。
+        # 明示ジャンプ（検索・アンカー）は描画後に来て上書きする
+        filtered = ref_root is not None or extract_mode in (
+            "extract", "extract_tree") or bool(
+                getattr(self, "popular_only", False))
         if scroll_to_latest:
+            self._cancel_view_position_restore(view)
             # 最新レスへ移動して固定する（画像読み込み完了や
             # レイアウト確定で文書が伸びても末尾に張り付く）
             view.scroll_to_latest(defer_if_no_anchor=not visible)
         else:
-            # 抽出0件・人気レス0件など表示レスが無いときは位置を
-            # 当てず保留し、全表示に戻したときに引き継ぐ
-            view.restore_scroll_anchor(
-                scroll_anchor, defer_if_no_anchor=not visible)
+            restore_anchor, restore_note = \
+                self._take_view_position_restore(
+                    view, thread, filtered=filtered)
+            if restore_anchor is not None:
+                view.restore_scroll_anchor(
+                    restore_anchor, defer_if_no_anchor=not visible)
+                if restore_note and was_current:
+                    self.statusBar().showMessage(restore_note)
+            else:
+                # 抽出0件・人気レス0件など表示レスが無いときは位置を
+                # 当てず保留し、全表示に戻したときに引き継ぐ
+                view.restore_scroll_anchor(
+                    scroll_anchor, defer_if_no_anchor=not visible)
         # 実行済み検索だけを当て直す。検索バーに残っているだけの
         # 語を読み込み時に勝手に検索したり、setHtml 後も残る旧
         # ハイライトが無関係な文字列を光らせたりしない
