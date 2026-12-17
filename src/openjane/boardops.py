@@ -189,6 +189,9 @@ class BoardOpsMixin:
                 self, "_board_counts_version", 0) + 1
         self.board_tabs.removeTab(index)
         self.refresh_tab_colors()
+        schedule = getattr(self, "_schedule_session_save", None)
+        if schedule is not None:
+            schedule()
 
     def on_board_tab_changed(self, index: int) -> None:
         # アクティブ/非アクティブでタブ色が変わる
@@ -207,6 +210,10 @@ class BoardOpsMixin:
             self.statusBar().showMessage("先に板を開いてください")
 
     def load_board(self, board: Board) -> None:
+        # 開いている板・選択中板の変化をセッションへ
+        schedule = getattr(self, "_schedule_session_save", None)
+        if schedule is not None:
+            schedule()
         self.current_board = board
         self.url_edit.setText(board.url)
         self.setWindowTitle(f"OpenJane-Py [{board.name}]")
