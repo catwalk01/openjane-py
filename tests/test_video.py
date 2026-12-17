@@ -184,3 +184,11 @@ def test_video_close_button():
     assert "WindowCloseButtonHint" in src
     ops = open("src/openjane/videoops.py", encoding="utf-8").read()
     assert "on_close_requested" in ops
+    # 閉じるボタンにフォーカスを残さない（開き直して Space を
+    # 押したら再生/一時停止でなくまた閉じる、を防ぐ）。
+    # Enter で発火するダイアログ既定ボタンにもしない
+    assert "close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)" in src
+    assert "close_btn.setAutoDefault(False)" in src
+    # 終端まで見て閉じた動画を開き直したら頭から再生する
+    play_body = src.split("def play(self)")[1].split("def ")[0]
+    assert "setPosition(0)" in play_body
