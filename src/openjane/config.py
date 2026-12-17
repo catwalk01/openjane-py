@@ -38,7 +38,7 @@ class Settings:
     # （位置自体はオフでも記録し、オンに戻したとき最新位置へ飛ぶ）
     restore_view_position: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
-    embed_images: bool = True           # 画像サムネイル埋め込み
+    embed_images: bool = True           # 画像・動画サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス抽出の閾値
     # 被アンカー色分け（レス番号の色）。2段階目の閾値は
@@ -75,6 +75,10 @@ class Settings:
     image_fit: bool = True              # 画像を画面にフィット
     image_viewer_always_on_top: bool = False  # 画像ビューア最前面
     image_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
+    video_volume: float = 0.8           # 動画プレイヤーの音量（0〜1）
+    video_rate: float = 1.0             # 動画プレイヤーの再生速度（0.5〜2）
+    video_viewer_always_on_top: bool = False  # 動画プレイヤー最前面
+    video_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
     # 書き込み
     default_name: str = ""   # 全体固定ハンドル（名前）
     default_mail: str = ""   # 全体固定ハンドル（メール。sage可）
@@ -219,6 +223,13 @@ class Settings:
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         from .tabcolors import sanitize_tab_colors
         obj.tab_colors = sanitize_tab_colors(obj.tab_colors)
+        from .video import sanitize_rate, sanitize_volume
+        obj.video_volume = sanitize_volume(obj.video_volume)
+        obj.video_rate = sanitize_rate(obj.video_rate)
+        obj.video_viewer_always_on_top = \
+            obj.video_viewer_always_on_top is True
+        if not isinstance(obj.video_viewer_geometry, list):
+            obj.video_viewer_geometry = []
         return obj
 
     def _sanitize_res_colors(self, anchor_present: bool = True) -> None:
