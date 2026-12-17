@@ -330,6 +330,7 @@ class ThreadView(QTextBrowser):
             and hex_color.match(foreground) else ""
         if not background and not foreground:
             self.setStyleSheet("")
+            self._reapply_thread_font()
             return
         rules = []
         if background:
@@ -338,6 +339,8 @@ class ThreadView(QTextBrowser):
             rules.append(f"color:{foreground}")
         self.setStyleSheet(
             "QTextBrowser{" + ";".join(rules) + "}")
+        # QSS 適用でフォントが既定へ戻らないよう当て直す
+        self._reapply_thread_font()
         try:
             from PySide6.QtGui import QColor, QPalette
             palette = self.palette()
@@ -361,6 +364,8 @@ class ThreadView(QTextBrowser):
         基準サイズ・種類は設定が優先される（描画時の注入CSSと
         同じ値を渡すこと）。種類未指定はアプリフォントへ戻す。
         """
+        self._thread_font_family = family
+        self._thread_font_size = size
         from PySide6.QtGui import QFont
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
@@ -379,6 +384,13 @@ class ThreadView(QTextBrowser):
             self.document().setDefaultFont(font)
         except Exception:  # noqa: BLE001 - 描画は続ける
             pass
+
+    def _reapply_thread_font(self) -> None:
+        """set_skin_colors の QSS 適用後にフォントを当て直す。"""
+        family = getattr(self, "_thread_font_family", None)
+        size = getattr(self, "_thread_font_size", None)
+        if family is not None and size is not None:
+            self.set_thread_font(family, size)
 
     # --- スクロール位置の保持（レス番号アンカー基準） ---
     def _res_anchor_positions(self, target=None, upto_y=None):
