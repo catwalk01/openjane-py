@@ -141,6 +141,8 @@ def test_no_connect_to_nonexistent_qt_signals():
         "currentTextChanged",  # QComboBox（PySide6スタブで確認）
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
+        # QLabel.linkHovered/linkActivated(QString)（スタブで確認）
+        "linkHovered", "linkActivated",
         "returnPressed", "sectionPressed", "sortIndicatorChanged",
         "started", "tabBarDoubleClicked", "tabCloseRequested",
         "tabMoved",
