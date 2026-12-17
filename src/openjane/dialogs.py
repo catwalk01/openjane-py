@@ -242,6 +242,7 @@ class ThreadView(QTextBrowser):
         self.setOpenLinks(False)
         self.setMouseTracking(True)
         self.on_image = lambda url: None
+        self.on_video = lambda url: None
         self.on_url_exec = lambda url: False
         self.on_res_key = lambda payload: None
         self.on_font_size = lambda delta: None
@@ -750,7 +751,14 @@ class ThreadView(QTextBrowser):
             self.on_image(text)
             return
         if url.scheme() in ("http", "https"):
-            if not self.on_url_exec(text):
+            # URLExec の指定があればそちらを優先し、無ければ
+            # 動画リンクは内部プレイヤーで開く
+            if self.on_url_exec(text):
+                return
+            from .video import is_video_url
+            if is_video_url(text):
+                self.on_video(text)
+            else:
                 self.on_external(text)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
