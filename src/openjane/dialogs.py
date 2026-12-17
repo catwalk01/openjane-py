@@ -33,7 +33,8 @@ from .asyncutil import run_async
 from .ng import NGFilter
 from .scroll_anchor import (ScrollAnchor, is_at_bottom,
                             pick_scroll_anchor,
-                            resolve_scroll_anchor)
+                            resolve_scroll_anchor,
+                            scrollbar_range_broken)
 from .skin import resolve_skin_resource
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
@@ -241,6 +242,13 @@ class ThreadView(QTextBrowser):
         self.setOpenExternalLinks(False)
         self.setOpenLinks(False)
         self.setMouseTracking(True)
+        # スクロールバーは必要時のみ表示（既定だが明示する。
+        # 範囲が壊れたときの自己修復でポリシーを当て直す基準）
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._healing_scroll_range = False
         self.on_image = lambda url: None
         self.on_video = lambda url: None
         self.on_url_exec = lambda url: False
@@ -532,6 +540,60 @@ class ThreadView(QTextBrowser):
                          bottom=True),
             defer_if_no_anchor=defer_if_no_anchor)
 
+    def _ensure_scrollable(self) -> None:
+        """スクロール範囲が壊れていたら再計算させる（自己修復）。
+
+        非表示タブ・ペイン切替・分離の最中の再描画や
+        サムネイル一括挿入でレイアウトが変わると、範囲の
+        再計算が古い文書サイズ基準のまま残り、最大値0で
+        右のスクロールバーが消えホイールも効かなくなる
+        ことがある（実機報告。原因は推定）。表示・リサイズ・
+        文書サイズ確定・ホイールのたびに矛盾を検出し、
+        レイアウト確定＋documentSizeChanged 再送で Qt に
+        範囲を計算し直させる。それでも直らなければ
+        ポリシーを当て直す（これも範囲再計算のきっかけ）。
+        """
+        if getattr(self, "_healing_scroll_range", False):
+            return
+        if not self.isVisible():
+            return  # 表示時に showEvent から当てる
+        viewport = self.viewport()
+        if viewport is None or viewport.height() <= 0:
+            return
+        bar = self.verticalScrollBar()
+        # 正常時（範囲がある）は文書サイズを測らずに済ませる
+        # （ホイールのたびに全レイアウトを走らせない）
+        if bar.maximum() > 0 and bar.isVisible():
+            return
+        try:
+            layout = self.document().documentLayout()
+            size = layout.documentSize()  # レイアウトを確定させる
+        except Exception:  # noqa: BLE001 - 測れなければ何もしない
+            return
+        if not scrollbar_range_broken(
+                size.height(), viewport.height(),
+                bar.maximum(), bar.isVisible()):
+            return  # 文書が画面に収まっているだけ
+        self._healing_scroll_range = True
+        try:
+            # QTextEdit 内部の範囲再計算は documentSizeChanged と
+            # リサイズで走る。確定済みサイズで再送して計算し直す
+            layout.documentSizeChanged.emit(size)
+            if bar.maximum() <= 0 or not bar.isVisible():
+                self.setVerticalScrollBarPolicy(
+                    Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            if bar.maximum() <= 0:
+                # 最後の手段: 文書高さから範囲を直接当てる
+                # （次の通常の再計算で上書きされてよい）
+                bar.setRange(0, max(
+                    0, int(size.height()) - viewport.height()))
+                bar.setPageStep(viewport.height())
+                bar.show()
+        except Exception:  # noqa: BLE001 - 修復失敗でも表示は続ける
+            pass
+        finally:
+            self._healing_scroll_range = False
+
     def _on_scroll_range_changed(self, _min, _max) -> None:
         if getattr(self, "_pinned_latest", False) and self.isVisible():
             bar = self.verticalScrollBar()
@@ -539,6 +601,10 @@ class ThreadView(QTextBrowser):
                 bar.setValue(bar.maximum())
 
     def _on_document_size_changed(self, _size=None) -> None:
+        # サムネイル挿入等で文書が伸びたのに範囲が0のまま
+        # 残っていないか、次のイベントループで確かめる
+        # （このシグナルの最中に再送すると再帰するため遅らせる）
+        QTimer.singleShot(0, self, self._ensure_scrollable)
         if getattr(self, "_pinned_latest", False) and self.isVisible():
             # 文書が伸びた直後は maximum が追いついていない
             # ことがあるので、次のイベントループでも当て直す
@@ -632,6 +698,10 @@ class ThreadView(QTextBrowser):
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
+        # 高さだけの変更でも範囲再計算のきっかけにする
+        # （ペイン切替・分離・窓リサイズ直後にバーが消えたまま
+        # 残らないように）。レイアウト確定後に当てる
+        QTimer.singleShot(0, self, self._ensure_scrollable)
         # 幅が変わると折り返しが変わり、ピクセル位置のままでは
         # 見ていたレスがずれる（分割・分離・ペイン切替・窓リサイズ）。
         # 高さだけの変更では上端は動かないので何もしない
@@ -666,6 +736,9 @@ class ThreadView(QTextBrowser):
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
+        # 非表示中に再描画されたタブは、表示直後にスクロール
+        # 範囲が古いまま（最大値0・バー消失）残ることがある
+        QTimer.singleShot(0, self, self._ensure_scrollable)
         if getattr(self, "_pinned_latest", False):
             QTimer.singleShot(0, self, self._repin_latest)
         generation = getattr(self, "_scroll_restore_generation", None)
@@ -683,6 +756,9 @@ class ThreadView(QTextBrowser):
             self.on_font_size(delta)
             event.accept()
             return
+        # 範囲が壊れている（最大値0）とホイールが効かないので、
+        # このホイール自体が効くよう先に直す
+        self._ensure_scrollable()
         # ユーザーのスクロールを保留中の当て直しで引き戻さない
         self.cancel_pending_scroll_anchor()
         super().wheelEvent(event)
