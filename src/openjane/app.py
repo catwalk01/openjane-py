@@ -50,6 +50,7 @@ from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
 from .tabcolorops import TabColorOpsMixin
+from .videoops import VideoOpsMixin
 from .commands import CommandSet
 from .config import Settings
 from .dat import parse_dat
@@ -157,7 +158,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
                  FindOpsMixin, TabColorOpsMixin, SessionOpsMixin,
-                 QMainWindow):
+                 VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
         self.setWindowTitle("OpenJane-Py")
@@ -513,6 +514,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.viewer_dock.hide()
         self._image_viewer: ImageViewerWidget | None = None
         self._image_dialog: ImageViewerDialog | None = None
+        self._video_player = None
+        self._video_dialog = None
         self.apply_column_visibility()
         # 固定キー操作（板一覧・スレッド一覧）
         self.board_tree.installEventFilter(self)
