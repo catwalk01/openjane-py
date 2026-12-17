@@ -125,8 +125,8 @@ class ThreadOpsMixin:
         view.on_res_key = lambda payload, t=thread, v=view: \
             self.on_res_key(payload, thread=t, view=v)
         view.on_hover = lambda url: self.on_link_hovered(thread, url)
-        view.on_context_menu = lambda pos: self.thread_view_menu(
-            view, thread, pos)
+        view.on_context_menu = lambda pos, anchor="": \
+            self.thread_view_menu(view, thread, pos, anchor)
         view.on_gesture = self.on_gesture
         view.on_external = self.open_external
         view.on_scroll_position = lambda anchor, t=thread: \
@@ -277,11 +277,9 @@ class ThreadOpsMixin:
         if dialog.exec() == QDialog.DialogCode.Accepted:
             kind, pattern = dialog.rule()
             if pattern:
-                self.ng_filter.add(kind, pattern)
-                self.ng_filter.save(self.log_dir / "ng.json")
-                self.statusBar().showMessage(f"NG追加: {kind}「{pattern}」")
-                # NGは全タブ共通（非表示タブは表示時に描く）
-                self._rerender_all_tabs()
+                # 重複時はその旨を知らせ、保存・再描画は
+                # _add_ng_rule 側でまとめて行う
+                self._add_ng_rule(kind, pattern)
 
     # --- スレッド表示 ---
     def _existing_tab_thread(self, thread: Thread) -> Thread | None:
