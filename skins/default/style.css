@@ -62,7 +62,7 @@ body {
 .res-body a { color: var(--accent); text-decoration: none; }
 .res-body a:hover { text-decoration: underline; }
 .res-body a.anchor { font-weight: 600; }
-.res-body img.thumb {
+.res-body img.thumb, .res-body img.video-thumb {
   max-width: 320px;
   max-height: 240px;
   border: 1px solid var(--border);
