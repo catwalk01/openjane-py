@@ -78,6 +78,11 @@ class SettingsDialog(QDialog):
         self.restore_check = QCheckBox(
             "終了時に開いていたスレ・板を次回起動時に開く", self)
         self.restore_check.setChecked(settings.restore_session)
+        self.restore_position_check = QCheckBox(
+            "スレを開いたとき前回見ていたレス位置へジャンプする",
+            self)
+        self.restore_position_check.setChecked(
+            settings.restore_view_position)
         self.sound_check = QCheckBox("スレッド更新時に効果音を鳴らす", self)
         self.sound_check.setChecked(settings.sound_on_update)
         self.embed_check = QCheckBox("画像サムネイルを埋め込む", self)
@@ -87,7 +92,18 @@ class SettingsDialog(QDialog):
         self.theme_combo.setCurrentIndex(
             1 if settings.theme == "dark" else 0)
         add_page("基本", "一般", form_page([
-            ("", self.restore_check), ("", self.sound_check),
+            ("", self.restore_check),
+            ("", self.restore_position_check),
+            ("", QLabel(
+                "開いていた板・スレタブ・選択中タブと、スレごとの"
+                "見ていたレス位置は、終了時だけでなく操作のたびに"
+                "保存されます（クラッシュしても大きく戻りません）。"
+                "上のチェックは「次回開くか」「開いたとき位置へ"
+                "飛ぶか」だけを決めるので、オフの間に見ていた"
+                "状態も記録され、オンに戻すとそこから復元します。"
+                "新着チェックの最新レス追従や検索・アンカー"
+                "ジャンプが優先されます。", self)),
+            ("", self.sound_check),
             ("", self.embed_check), ("テーマ", self.theme_combo)]))
 
         # [基本] 書き込み
@@ -1015,6 +1031,8 @@ class SettingsDialog(QDialog):
 
     def apply_to(self, settings: Settings) -> None:
         settings.restore_session = self.restore_check.isChecked()
+        settings.restore_view_position = \
+            self.restore_position_check.isChecked()
         settings.sound_on_update = self.sound_check.isChecked()
         settings.embed_images = self.embed_check.isChecked()
         settings.theme = "dark" if self.theme_combo.currentIndex() else "light"
