@@ -30,7 +30,7 @@ from .dat import (
 from .favorites import Favorite
 from .list_order import has_fetched_unread, unread_first_order
 from .loglayout import BoardLog, board_folder
-from .model import Board, Thread
+from .model import Board, Thread, resolve_board
 from .net import fetch
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
@@ -118,11 +118,27 @@ class BoardOpsMixin:
         self._fill_board_tree(kept + boards)
         self.statusBar().showMessage(f"板 {len(boards)} 件")
 
+    def _resolve_board(self, board: Board) -> Board:
+        """カテゴリ無しの仮Boardで既知の板を上書きしない。
+
+        お気に入り・アドレスバー・ドロップ・スタートアップ
+        経由でも、登録済み／開いている板のカテゴリ・正式名を
+        保つ（ログフォルダが外部板側へずれないように）。
+        """
+        return resolve_board(board, [
+            self.board_registry.get(board.url),
+            *getattr(self, "open_boards", []),
+            self.current_board])
+
     def board_log(self, board_url: str) -> BoardLog:
         board = self.board_registry.get(board_url)
-        if board is None and self.current_board \
-                and self.current_board.url == board_url:
-            board = self.current_board
+        if board is None or not board.category:
+            # 登録側がカテゴリ無しの仮Boardでも、開いている
+            # 板タブ側にカテゴリがあればそちらでフォルダを決める
+            board = resolve_board(
+                board or Board(name="", url=board_url),
+                [*getattr(self, "open_boards", []),
+                 self.current_board])
         category = board.category if board else ""
         name = board.name if board else ""
         folder = board_folder(self.log_dir, category, name, board_url)
@@ -152,8 +168,18 @@ class BoardOpsMixin:
             self.show_pane_right_side("list")
             self.load_board(data)
         elif isinstance(data, Favorite):
-            board = Board(name=data.name, url=data.board_url)
+            # スレお気に入りでは data.name はスレタイ。板名として
+            # 使うとログフォルダ・セッションの板名がスレタイに
+            # 化けるので、既知の板（カテゴリ・正式名）へ寄せる
+            board = self._resolve_board(Board(
+                name=data.name if data.kind == "board" else "",
+                url=data.board_url))
+            if not board.name:
+                board = Board(
+                    name=data.board_url.rstrip("/").rsplit("/", 1)[-1],
+                    url=data.board_url, category=board.category)
             self.current_board = board
+            self.board_registry[board.url] = board
             if data.kind == "thread":
                 self.show_pane_right_side("review")
                 self.load_thread(Thread(board_url=data.board_url,
@@ -214,13 +240,23 @@ class BoardOpsMixin:
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
             schedule()
+        # アドレスバー・お気に入り・スタートアップ等の仮Boardで
+        # カテゴリ・正式名を落とさない（全入口でここを通る）
+        board = self._resolve_board(board)
         self.current_board = board
         self.url_edit.setText(board.url)
         self.setWindowTitle(f"OpenJane-Py [{board.name}]")
         # 板タブ（開いた板をタブで保持）
         urls = [b.url for b in self.open_boards]
         if board.url in urls:
-            self.board_tabs.setCurrentIndex(urls.index(board.url))
+            index = urls.index(board.url)
+            # 開いている側が仮Boardだったら正式な板へ差し替える
+            # （セッション保存・ログフォルダがそちらを見るため）
+            self.open_boards[index] = board
+            self.board_tabs.setTabText(index, board.name)
+            self.board_tabs.setTabToolTip(
+                index, f"{board.name}\n{board.url}")
+            self.board_tabs.setCurrentIndex(index)
         else:
             self.open_boards.append(board)
             index = self.board_tabs.addTab(QWidget(), board.name)
