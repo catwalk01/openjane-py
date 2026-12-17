@@ -100,8 +100,8 @@ def test_thumbnail_fetch_uses_vwcache_and_reports_failure():
     assert "_fetch_image_cached" in body
     assert "run_async(" in body
     # 失敗は理由付きプレースホルダ＋ステータスバー（無言にしない）
-    assert "_thumbnail_failure_pixmap(reason)" in body
-    assert "画像を取得できません" in body
+    assert "_thumbnail_failure_pixmap(reason, label)" in body
+    assert "を取得できません" in body
     assert "画像として読めませんでした" in body
     # 成功時はキャッシュ保存、壊れたキャッシュは捨てて取り直す
     assert "_save_image_cache(url, result.body, cache_dir)" in body
