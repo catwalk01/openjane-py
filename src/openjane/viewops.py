@@ -582,15 +582,26 @@ class ViewOpsMixin:
         開く、2ペインでスレビューを再表示する等。そのままでは
         旧サイズの注入CSSが残る。表示中・登録済みのビューだけ
         対象にし、アクティブグループと表示中タブは戻す。
+        再描画が要らない場合も、表示された時点で検索ハイライト
+        を実行済み検索へ合わせる（重複タブの片方で検索して
+        消えたままの側を分離・再表示しても光らないままに
+        しない。再描画する場合は描画後の当て直しに任せる）。
         """
         if thread is None or view is None \
-                or not getattr(view, "_font_rerender_pending", False) \
                 or not view.isVisible() \
                 or not any(v is view for _t, v in
                            getattr(self, "tabs", {}).values()):
             return False
+        if not getattr(view, "_font_rerender_pending", False):
+            refresh = getattr(self, "_refresh_find_highlight", None)
+            if refresh is not None:
+                refresh(view, thread)
+            return False
         view._font_rerender_pending = False
         if not (thread.res_list or thread.notice):
+            refresh = getattr(self, "_refresh_find_highlight", None)
+            if refresh is not None:
+                refresh(view, thread)
             return False
         groups = [g for g in (getattr(self, "thread_tabs", None),
                               getattr(self, "thread_tabs_b", None))
