@@ -12,6 +12,9 @@ import html
 import re
 from html.entities import html5 as _HTML5_ENTITIES
 
+from .video import (classify_video_url, video_thumbnail_resource,
+                    video_title, youtube_thumbnail_url)
+
 _NCR_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);?")
 # 数値文字参照はセミコロン無し（&#127994）も5chのdatに現れる。
 # 名前付き実体参照（&quot; 等）はセミコロン付きだけを対象にする。
@@ -104,7 +107,10 @@ def body_to_html(body: str, embed_images: bool = False,
     """dat 本文（<br> 含む生テキスト）を表示用HTMLへ。
 
     embed_images=True のとき画像URLの下にサムネイルを埋め込む。
-    クリックで画像ビューアを開けるよう class="image-link" を付ける。
+    動画URL（.mp4等・YouTube）も同じ設定でサムネイルを埋め込み、
+    クリックで内部動画プレイヤーを開けるよう class="video-link"
+    を付ける（ポップアップ等の embed_images=False では埋め込まず、
+    リンクだけ残すので勝手に再生・取得はしない）。
     link_color はURLリンク色、anchor_link_color は >>N リンク色
     （空なら link_color、それも空ならスキン/既定のまま）。
     インライン style で付けるのでスキンのCSSより優先される。
@@ -145,6 +151,22 @@ def body_to_html(body: str, embed_images: bool = False,
                     f"{link_style}>{url}</a><br>"
                     f'<a class="image-link" href="{href}">'
                     f'<img class="thumb" src="{href}" loading="lazy"></a>')
+        kind, video_id = classify_video_url(href)
+        if kind:
+            if not embed_images:
+                return (f'<a class="video-link" href="{href}"'
+                        f"{link_style}>{url}</a>")
+            # YouTube は公式サムネイル画像、動画ファイルは
+            # フレーム取得済みピクスマップを当てる専用資源キー
+            thumb_src = youtube_thumbnail_url(video_id) \
+                if kind == "youtube" \
+                else video_thumbnail_resource(href)
+            return (f'<a class="video-link" href="{href}"'
+                    f"{link_style}>{url}</a><br>"
+                    f'<a class="video-link" href="{href}">'
+                    f'<img class="thumb video-thumb" src="{thumb_src}" '
+                    f'alt="{video_title(href)}" '
+                    f'title="クリックで再生: {href}"></a>')
         cls = "image-link" if _IMAGE_URL_RE.fullmatch(url) else "url"
         return f'<a class="{cls}" href="{href}"{link_style}>{url}</a>'
     text = _URL_RE.sub(url_repl, text)
