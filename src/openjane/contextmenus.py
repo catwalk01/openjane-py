@@ -200,14 +200,19 @@ class ContextMenuMixin:
         if group.widget(index) in self.locked_views:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
             return
+        # 先に閉じる（閉じる直前の位置記録は止める）。消してから
+        # 閉じると close_tab の位置記録で閲覧位置が復活する。
+        # 重複タブが残っていても定期保存で復活しないよう抑制する
+        if not self.close_tab(index, group, record_position=False):
+            return
         if thread is not None:
+            self._suppress_position_recording(thread)
             # mark_read(0) は巻き戻らないので専用の消去を使う
             self.read_state.clear_read(thread.board_url,
                                        thread.dat_name)
             self.read_state.save(self.log_dir / "readstate.json")
             # 未取得に戻ったので一覧の取得・新着と上位表示も戻す
             self._sync_thread_list_row(thread)
-        self.close_tab(index, group)
 
     def _close_other_thread_tabs(self, group, keep: int) -> None:
         for i in range(group.count() - 1, -1, -1):
@@ -251,7 +256,10 @@ class ContextMenuMixin:
                      log.idx_path(thread.dat_name)):
             path.unlink(missing_ok=True)
         # ログを消したら既読・閲覧位置も消す（開き直したときに
-        # 消したはずの途中位置へ飛ばないように）
+        # 消したはずの途中位置へ飛ばないように）。開いたままの
+        # タブの定期保存・閉じる直前の記録で復活しないよう、
+        # 取得し直すまで位置記録も止める
+        self._suppress_position_recording(thread)
         self.read_state.clear_read(thread.board_url, thread.dat_name)
         self.read_state.save(self.log_dir / "readstate.json")
         self._sync_thread_list_row(thread)
@@ -299,9 +307,42 @@ class ContextMenuMixin:
         menu.exec(self.thread_table.viewport().mapToGlobal(pos))
 
     def _open_thread_window(self, thread: Thread) -> None:
-        self.load_thread(thread)
-        group = self.active_group
-        self._detach_tab_at(group, group.currentIndex())
+        # 既に開いているスレはそのタブを分離する。load_thread
+        # 経由だと分離中タブのときに現在タブ（別スレ）を
+        # 分離してしまう
+        existing = self._existing_tab_thread(thread)
+        if existing is None:
+            self.load_thread(thread)
+            existing = self._existing_tab_thread(thread)
+        view = next((v for t, v in self.tabs.values()
+                     if t is existing), None)
+        group = self._group_of(view) if view is not None else None
+        if group is None:
+            self.statusBar().showMessage(
+                "既に別ウィンドウで開いています"
+                if view is not None else
+                "スレッドを開けなかったため別ウィンドウにできません")
+            return
+        self._detach_tab_at(group, group.indexOf(view))
+
+    def _close_thread_view(self, view) -> None:
+        """右クリックしたビューのタブを閉じる（現在タブではない）。
+
+        分割の非アクティブ側・分離ウィンドウから押しても、
+        操作対象グループの現在タブ（別スレ）を閉じない。
+        """
+        group = self._group_of(view)
+        if group is not None:
+            self.close_tab(group.indexOf(view), group)
+            return
+        for window in list(self.detached_windows):
+            if getattr(window, "view", None) is view:
+                window.close()  # タブに戻る
+                group = self._group_of(view)
+                if group is not None:
+                    self.close_tab(group.indexOf(view), group)
+                return
+        self.statusBar().showMessage("閉じるタブが見つかりません")
 
     def thread_view_menu(self, view, thread: Thread, pos) -> None:
         """スレッド表示欄の右クリックメニュー。"""
@@ -331,19 +372,25 @@ class ContextMenuMixin:
         menu.addAction("この板を開く(&B)",
                        lambda: self._open_thread_board(thread))
         menu.addAction("このタブを閉じる(&C)",
-                       lambda: self.close_tab(
-                           self.active_group.currentIndex()))
+                       lambda: self._close_thread_view(view))
         menu.exec(view.mapToGlobal(pos))
 
 
     def open_thread_new_tab(self, thread: Thread) -> None:
         """同じスレを新しいタブでも開く（重複タブ）。"""
         self.show_pane_right_side("review")
+        # 一覧・起動時復元から作ると thread は取得済み内容を
+        # 持たない別オブジェクト。既に開いている同じスレの
+        # タブがあればそちらの内容を引き継ぐ（取得中なら
+        # 取得完了時に _sync_duplicate_thread_tabs が写す）
+        source = self._duplicate_source_thread(thread) or thread
         dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
-                     title=thread.title, res_list=list(thread.res_list),
-                     res_count=thread.res_count, notice=thread.notice,
-                     dat_dropped=thread.dat_dropped,
-                     log_broken=thread.log_broken)
+                     title=source.title or thread.title,
+                     res_list=list(source.res_list),
+                     res_count=source.res_count, notice=source.notice,
+                     dat_dropped=source.dat_dropped,
+                     log_broken=source.log_broken,
+                     last_modified=source.last_modified)
         view = ThreadView(self)
         view._thread_ref = dup
         view.on_image = self.open_image_viewer
