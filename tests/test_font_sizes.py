@@ -249,3 +249,48 @@ def test_font_reapplied_after_qss_and_startup():
     dialogs = (ROOT / "dialogs.py").read_text(encoding="utf-8")
     assert "_reapply_thread_font" in dialogs
     assert "_thread_font_size" in dialogs
+
+
+def test_font_qss_order_adjacent_surfaces():
+    # 起動時当て直しの隣接点検（2026-12-18）: 後から生成・表示
+    # される面でも「setFont の後に setStyleSheet」だと polish で
+    # 既定へ戻る経路が残るため、順序を QSS→フォントに揃える
+    # レス/IDポップアップ（表示のたびに QSS を当て直す）
+    popup = _method_source("popupops.py", "PopupOpsMixin",
+                           "_show_popup")
+    assert popup.rindex("self.popup.setStyleSheet(") < \
+        popup.index("self.popup.setFont(font)")
+    # フォント確定後に大きさを測る（adjustSize が先だと切れる）
+    assert popup.index("self.popup.setFont(font)") < \
+        popup.index("self.popup.adjustSize()")
+    # ログ検索の結果項目ラベル（検索のたびに生成される）
+    search = _method_source("dialogs.py", "SearchDialog",
+                            "_run_search")
+    assert search.index("label.setStyleSheet(") < \
+        search.index("label.setFont(self.results.font())") < \
+        search.index("label.sizeHint()")
+    # 設定画面のスレ一覧行プレビュー（縦線・見出し色 QSS の後段）
+    settings = (ROOT / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    preview = settings[settings.index("def refresh_row_preview"):]
+    preview = preview[:preview.index("def show(field")]
+    assert preview.index("effective_font = _QFont(") < \
+        preview.index("preview_table.setStyleSheet(")
+    assert preview.index("horizontalHeader().setStyleSheet(") < \
+        preview.index("preview_table.setFont(effective_font)")
+    assert "preview_table.viewport().setFont(effective_font)" \
+        in preview
+    assert "horizontalHeader().viewport().setFont(" in preview
+    # 表示中ポップアップへの領域適用は _show_popup と同じ解決
+    # （ヒント未指定分はスレビューの実効フォント。アプリ既定へ
+    # 戻すとテーマ切替・設定保存で表示中だけ小さくなる）
+    area = _method_source("viewops.py", "ViewOpsMixin",
+                          "apply_area_styles")
+    assert "popup_family, popup_size = thread_view_font(" in area
+    assert 'popup_family = hint["font_family"]' in area
+    assert 'popup_size = hint["font_size"]' in area
+    assert "set_widget_font(popup, popup_family, popup_size)" \
+        in area
+    # 画像プレビュー文字は従来通りヒント指定時のみ
+    assert "set_widget_font(image_popup, hint[\"font_family\"]," \
+        in area
