@@ -92,6 +92,16 @@ class VideoOpsMixin:
         ドックに、そうでなければプレイヤー窓にタブ追加する
         （画像ビューアと同じ置き方）。"""
         player = self._ensure_video_player()
+
+        def close_player():
+            dialog = getattr(self, "_video_dialog", None)
+            if self.viewer_dock.isVisible() and \
+                    player.parent() is self.viewer_dock:
+                self.viewer_dock.hide()
+            elif dialog is not None:
+                dialog.close()
+
+        player.on_close_requested = close_player
         if self.viewer_dock.isVisible():
             if player.parent() is not self.viewer_dock:
                 self.viewer_dock.setWidget(player)
