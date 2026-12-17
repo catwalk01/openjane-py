@@ -29,6 +29,9 @@ def save_with_backup(path: str | Path, text: str) -> None:
 class Settings:
     # 基本
     restore_session: bool = True        # 終了時に開いていたスレ・板を次回開く
+    # スレを開いたとき前回見ていたレス位置へジャンプする
+    # （位置自体はオフでも記録し、オンに戻したとき最新位置へ飛ぶ）
+    restore_view_position: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
@@ -156,6 +159,11 @@ class Settings:
         # 既定はオン。明示的に False のときだけオフにする
         obj.follow_latest_on_update = \
             obj.follow_latest_on_update is not False
+        # 起動時復元・閲覧位置ジャンプも既定オン。明示的に
+        # False のときだけオフ（手編集の文字列等で勝手に切れない）
+        obj.restore_session = obj.restore_session is not False
+        obj.restore_view_position = \
+            obj.restore_view_position is not False
         # レス表示モードは互換のため normal/outline/tree のまま。
         # 未知の値は通常表示へ寄せる（メニューでどれも選択されて
         # いない状態にしない）
