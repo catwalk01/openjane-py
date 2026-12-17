@@ -123,3 +123,26 @@ def resolve_scroll_anchor(
     if value is None:
         value = float(anchor.pixel)
     return int(round(min(max(value, 0.0), limit)))
+
+
+def scrollbar_range_broken(document_height: float,
+                           viewport_height: float,
+                           bar_maximum: float,
+                           bar_visible: bool) -> bool:
+    """文書が画面より高いのにスクロールできない状態か。
+
+    非表示タブ・ペイン切替・分離の最中に再描画（setHtml）や
+    サムネイル挿入でレイアウトが変わると、Qt 側のスクロール
+    範囲の再計算が古い（小さい）文書サイズや表示前の
+    ビューポート寸法を基準にしたまま残り、範囲が0になって
+    右のスクロールバーが消え、ホイールも効かなくなることが
+    ある（実機報告。原因は推定）。文書がビューポートより
+    明らかに高いのに最大値が0、またはバーが隠れている場合を
+    「壊れている」とみなして再計算のきっかけにする。
+    文書が画面に収まる場合は正常（バーが無くて正しい）。
+    """
+    if viewport_height <= 0:
+        return False  # 表示前は寸法が確定していない
+    if document_height <= viewport_height + 1:
+        return False  # 収まっているならスクロール不要
+    return bar_maximum <= 0 or not bar_visible
