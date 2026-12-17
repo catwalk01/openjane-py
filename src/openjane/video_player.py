@@ -408,9 +408,16 @@ class VideoPlayerWidget(QWidget):
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.stack.addWidget(self.empty_label)
 
+        self.close_btn = QPushButton("閉じる", self)
+        self.close_btn.setToolTip("プレイヤーを閉じる")
+        self.close_btn.clicked.connect(self.request_close)
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(0, 0, 0, 0)
+        tab_row.addWidget(self.tabs, 1)
+        tab_row.addWidget(self.close_btn)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.tabs)
+        layout.addLayout(tab_row)
         layout.addWidget(self.stack, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -475,6 +482,17 @@ class VideoPlayerWidget(QWidget):
         index = self.tabs.currentIndex()
         return self.pages[index] if 0 <= index < len(self.pages) \
             else None
+
+    def request_close(self) -> None:
+        """閉じるボタン: 再生を止めて窓を閉じる／ドックを隠す。"""
+        self.pause_all()
+        callback = getattr(self, "on_close_requested", None)
+        if callback is not None:
+            callback()
+            return
+        window = self.window()
+        if window is not self:
+            window.close()
 
     def pause_all(self) -> None:
         for page in self.pages:
@@ -547,7 +565,8 @@ class VideoPlayerDialog(QDialog):
         self.setWindowFlags(
             self.windowFlags()
             | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint)
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint)
         self.setWindowTitle("動画プレイヤー")
         self.resize(880, 620)
         self.viewer = viewer
