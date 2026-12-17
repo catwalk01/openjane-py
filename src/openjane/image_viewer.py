@@ -492,7 +492,8 @@ class ImageViewerDialog(QDialog):
         self.setWindowFlags(
             self.windowFlags()
             | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint)
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint)
         self.setWindowTitle("画像ビューア")
         self.resize(900, 700)
         # decode は旧来 (body) 形式も受ける
