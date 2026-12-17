@@ -71,5 +71,5 @@ def test_reopening_open_thread_syncs_notice_and_fresh_res():
 
 def test_duplicate_tab_keeps_notice():
     menus = _src("contextmenus.py")
-    assert "notice=thread.notice" in menus
+    assert "notice=source.notice" in menus
     assert "if dup.res_list or dup.notice:" in menus
