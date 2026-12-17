@@ -171,6 +171,41 @@ def widget_qss(selector: str, style: dict,
     return qss
 
 
+def _set_font_recursive(widget, font) -> None:
+    """ウィジェットと viewport 等の子へ同じフォントを当てる。"""
+    from PySide6.QtGui import QFont
+    widget.setFont(QFont(font))
+    for getter_name in ("viewport", "lineEdit", "view"):
+        getter = getattr(widget, getter_name, None)
+        if callable(getter):
+            try:
+                child = getter()
+                if child is not None:
+                    child.setFont(QFont(font))
+            except Exception:  # noqa: BLE001 - 無い形もある
+                pass
+
+
+def _font_after_qss(widget, style: dict, captured):
+    """QSS 適用後の実効フォント（領域指定＞適用前のフォント）。
+
+    setStyleSheet は polish の過程でウィジェットのフォントを
+    スタイルシート／アプリ既定へ戻すことがある。起動時は
+    apply_font_sizes（setFont）の後に領域 QSS やタブサイズ QSS
+    を当てる順序のため、設定保存直後は効いていた文字サイズが
+    再起動後に既定へ戻って見えた。QSS の後で必ず setFont し直す。
+    サイズ未指定の領域では適用前のサイズ（既存の文字サイズ
+    設定）を、種類未指定では適用前の種類を維持する。
+    """
+    from PySide6.QtGui import QFont
+    font = QFont(captured)
+    if style.get("font_family"):
+        font.setFamily(style["font_family"])
+    if style.get("font_size"):
+        font.setPixelSize(max(6, min(72, int(style["font_size"]))))
+    return font
+
+
 def apply_style_to_widget(widget, style: dict, selector: str,
                           extra_selectors: tuple = (),
                           theme: str = "light") -> None:
@@ -179,12 +214,14 @@ def apply_style_to_widget(widget, style: dict, selector: str,
     フォントは setFont でも当てる（QSS の font-family は
     アイテム描画等で効かないことがあるため）。サイズ未指定時は
     現在のフォントサイズ（既存の文字サイズ設定）を維持する。
+    QSS 適用でフォントが既定へ戻らないよう、適用前のフォントを
+    基準に領域指定を重ねて当て直す。
     """
+    from PySide6.QtGui import QFont
+    captured = QFont(widget.font())
     widget.setStyleSheet(
         widget_qss(selector, style, extra_selectors, theme))
-    if style.get("font_family") or style.get("font_size"):
-        set_widget_font(widget, style.get("font_family", ""),
-                        style.get("font_size", 0))
+    _set_font_recursive(widget, _font_after_qss(widget, style, captured))
 
 
 def set_widget_font(widget, family: str = "", size: int = 0) -> None:
@@ -380,6 +417,8 @@ def apply_thread_table_style(widget, style: dict,
     常に有効にする。表示順基準の偶奇はセル背景でも当てるので、
     呼び出し側で _refresh_thread_row_colors を呼ぶこと。
     """
+    from PySide6.QtGui import QFont as _QFont
+    captured_font = _QFont(widget.font())
     widget.setShowGrid(True)
     # 偶奇は表示順基準でセル背景に確定色を塗るので、物理行
     # 基準の alternate 色分けは切る（二重管理で縞が潰れる）
@@ -408,9 +447,9 @@ def apply_thread_table_style(widget, style: dict,
             viewport.setPalette(palette)
     except Exception:  # noqa: BLE001 - QSS 側だけでも効く
         pass
-    if style.get("font_family") or style.get("font_size"):
-        set_widget_font(widget, style.get("font_family", ""),
-                        style.get("font_size", 0))
+    # QSS 適用で既存の文字サイズ設定へ戻らないよう当て直す
+    _set_font_recursive(
+        widget, _font_after_qss(widget, style, captured_font))
 
 
 def thread_view_background(styles: dict) -> str:
