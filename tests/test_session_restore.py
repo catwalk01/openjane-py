@@ -208,9 +208,10 @@ def test_restore_wiring():
     # 取得完了で選択中タブを奪わない
     assert "activate: bool = True" in threadops
     assert "self.open_tab(thread, activate=False)" in render
-    # 非表示タブの保留位置を上書きしない
+    # 保留中の当て直し先をcaptureで上書きしない
+    # （非表示タブ・表示直後の再描画とも）
     capture = dialogs[dialogs.index("def capture_scroll_anchor"):]
-    assert "not self.isVisible()" in capture[:800]
+    assert "if pending is not None:" in capture[:800]
     # 分割復元は現在タブを勝手に移さない
     assert "move_current=False" in ops
     assert "move_current: bool = True" in _src("windowops.py")
