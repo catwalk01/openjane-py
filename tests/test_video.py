@@ -175,3 +175,12 @@ def test_wiring_source():
     assert "PySide6.QtMultimedia" in spec
     assert '"PySide6.QtMultimedia",' not in spec.split("EXCLUDES")[1] \
         .split("]")[0]
+
+
+def test_video_close_button():
+    src = open("src/openjane/video_player.py", encoding="utf-8").read()
+    assert 'QPushButton("閉じる"' in src
+    assert "def request_close" in src
+    assert "WindowCloseButtonHint" in src
+    ops = open("src/openjane/videoops.py", encoding="utf-8").read()
+    assert "on_close_requested" in ops
