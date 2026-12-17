@@ -256,7 +256,7 @@ class ThreadView(QTextBrowser):
         self.on_url_exec = lambda url: False
         self.on_res_key = lambda payload: None
         self.on_font_size = lambda delta: None
-        self.on_context_menu = lambda pos: None
+        self.on_context_menu = lambda pos, anchor="": None
         self.on_gesture = lambda seq: None
         self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
         # 見ていた位置が確定したときの通知（閲覧位置の記録用）。
@@ -782,15 +782,11 @@ class ThreadView(QTextBrowser):
         if getattr(self, "_gesture_done", False):
             self._gesture_done = False
             return
-        # レス番号上の右クリックは返信ツリー表示（それ以外は通常メニュー）
+        # レス番号・ID上の右クリックもメニューにする（返信ツリー
+        # 表示／NGネーム・NGID追加をメニューから選ぶ）。アンカー
+        # 文字列を渡し、対象レスの特定はメニュー側で行う
         anchor = self.anchorAt(event.pos())
-        if anchor.startswith("resnum:"):
-            try:
-                self.on_res_key(f"reftree:{int(anchor[7:])}")
-                return
-            except ValueError:
-                pass
-        self.on_context_menu(event.pos())
+        self.on_context_menu(event.pos(), anchor)
 
     def loadResource(self, resource_type, url):  # noqa: N802
         # スキンフォルダ配下のローカル画像/CSSだけ読む
