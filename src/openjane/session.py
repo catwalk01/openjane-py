@@ -12,19 +12,46 @@ from pathlib import Path
 from .config import save_with_backup
 
 
+def _clean_index(value, count: int, default: int = -1) -> int:
+    """選択中インデックスを範囲内へ寄せる（壊れた値は default）。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    if count <= 0:
+        return -1
+    return max(0, min(value, count - 1))
+
+
 @dataclass
 class Session:
-    """終了時に開いていた板とスレッドタブ。"""
+    """終了時に開いていた板タブとスレッドタブ。
+
+    boards: [{url, name}]（板タブの並び順）、active_board は
+    その選択中。tabs: [{board_url, dat_name, title, group}]
+    （group は 0=メイン、1=分割ビュー、-1=分離ウィンドウ。
+    分離は起動時にタブとして戻す）。active_tabs はグループごとの
+    選択中タブ（tabs 内のインデックス、無ければ -1）、
+    active_group は操作対象だったグループ。
+    board_url/board_name/active_tab は旧形式との互換用に残す。
+    skipped は読み込み時に壊れていて捨てた件数（保存はしない）。
+    """
 
     board_url: str = ""
     board_name: str = ""
-    tabs: list[dict] = field(default_factory=list)  # {board_url, dat_name, title}
+    tabs: list[dict] = field(default_factory=list)
     active_tab: int = 0
+    boards: list[dict] = field(default_factory=list)
+    active_board: int = -1
+    active_tabs: list[int] = field(default_factory=list)
+    active_group: int = 0
+    skipped: int = field(default=0, repr=False, compare=False)
 
     def save(self, path: str | Path) -> None:
         save_with_backup(path, json.dumps(
             {"board_url": self.board_url, "board_name": self.board_name,
-             "tabs": self.tabs, "active_tab": self.active_tab},
+             "tabs": self.tabs, "active_tab": self.active_tab,
+             "boards": self.boards, "active_board": self.active_board,
+             "active_tabs": self.active_tabs,
+             "active_group": self.active_group},
             ensure_ascii=False, indent=2))
 
     @classmethod
@@ -34,12 +61,94 @@ class Session:
             return cls()
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             return cls()
-        return cls(board_url=data.get("board_url", ""),
-                   board_name=data.get("board_name", ""),
-                   tabs=data.get("tabs", []),
-                   active_tab=data.get("active_tab", 0))
+        if not isinstance(data, dict):
+            return cls()
+        skipped = 0
+        # 板タブ（旧形式は board_url/board_name の1件だけ）
+        boards: list[dict] = []
+        seen_urls: set[str] = set()
+        raw_boards = data.get("boards")
+        if isinstance(raw_boards, list):
+            for item in raw_boards:
+                if not isinstance(item, dict) \
+                        or not isinstance(item.get("url"), str) \
+                        or not item["url"]:
+                    skipped += 1
+                    continue
+                if item["url"] in seen_urls:
+                    continue
+                seen_urls.add(item["url"])
+                name = item.get("name")
+                boards.append({"url": item["url"],
+                               "name": name if isinstance(name, str)
+                               and name else item["url"]})
+        board_url = data.get("board_url")
+        board_url = board_url if isinstance(board_url, str) else ""
+        board_name = data.get("board_name")
+        board_name = board_name if isinstance(board_name, str) else ""
+        if board_url and board_url not in seen_urls:
+            boards.append({"url": board_url,
+                           "name": board_name or board_url})
+            seen_urls.add(board_url)
+        active_board = _clean_index(data.get("active_board"),
+                                    len(boards))
+        if active_board < 0 and board_url:
+            active_board = next(
+                (i for i, b in enumerate(boards)
+                 if b["url"] == board_url), -1)
+        if boards and active_board < 0:
+            active_board = 0
+        # スレッドタブ（重複タブは同じ板+キーでも残す）
+        tabs: list[dict] = []
+        raw_tabs = data.get("tabs")
+        if isinstance(raw_tabs, list):
+            for item in raw_tabs:
+                if not isinstance(item, dict) \
+                        or not isinstance(item.get("board_url"), str) \
+                        or not item["board_url"] \
+                        or not isinstance(item.get("dat_name"), str) \
+                        or not item["dat_name"]:
+                    skipped += 1
+                    continue
+                title = item.get("title")
+                group = item.get("group", 0)
+                if isinstance(group, bool) \
+                        or group not in (0, 1, -1):
+                    group = 0
+                tabs.append({
+                    "board_url": item["board_url"],
+                    "dat_name": item["dat_name"],
+                    "title": title if isinstance(title, str) else "",
+                    "group": group})
+        elif raw_tabs is not None:
+            skipped += 1
+        # 選択中タブ（旧形式は active_tab のみ）
+        raw_active = data.get("active_tabs")
+        active_tabs: list[int] = []
+        if isinstance(raw_active, list):
+            for value in raw_active[:2]:
+                active_tabs.append(
+                    _clean_index(value, len(tabs)))
+        active_tab = _clean_index(data.get("active_tab"), len(tabs))
+        if not active_tabs:
+            active_tabs = [active_tab]
+        active_group = data.get("active_group", 0)
+        if isinstance(active_group, bool) \
+                or active_group not in (0, 1):
+            active_group = 0
+        if active_group >= len(active_tabs) \
+                or active_tabs[active_group] < 0:
+            # 選択中が無いグループを操作対象にしない
+            active_group = 0
+        if 0 <= active_group < len(active_tabs):
+            active_tab = active_tabs[active_group]
+        return cls(board_url=board_url, board_name=board_name,
+                   tabs=tabs, active_tab=active_tab,
+                   boards=boards, active_board=active_board,
+                   active_tabs=active_tabs,
+                   active_group=active_group, skipped=skipped)
 
 
 class TextList:
