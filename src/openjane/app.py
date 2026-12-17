@@ -71,7 +71,8 @@ from .readstate import ReadState
 from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
-from .session import RecentList, Session, TextList
+from .session import RecentList, TextList
+from .sessionops import SessionOpsMixin
 from .skin import Skin, resolve_skin_dir
 from .susie import SusieLoader
 
@@ -155,7 +156,7 @@ def install_crash_log(log_dir: Path) -> None:
 class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
-                 FindOpsMixin, TabColorOpsMixin,
+                 FindOpsMixin, TabColorOpsMixin, SessionOpsMixin,
                  QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
@@ -567,6 +568,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self._tab_color_timer = QTimer(self)
         self._tab_color_timer.timeout.connect(self.refresh_tab_colors)
         self._tab_color_timer.start(1000)
+        self._init_session_restore()
         self._restore_session()
         self._open_startup_favorites()
 
@@ -635,6 +637,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # ジャンプ先から引き戻さない
         if hasattr(view, "cancel_pending_scroll_anchor"):
             view.cancel_pending_scroll_anchor()
+        # 明示ジャンプ（検索・アンカー・数字キー）は前回位置
+        # への復元より優先する
+        self._cancel_view_position_restore(view)
         view.scrollToAnchor(f"res{number}")
         if hasattr(view, "note_scroll_position"):
             view.note_scroll_position()
@@ -677,25 +682,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.statusBar().showMessage("新着のあるスレッドはありません")
 
 
-    def _restore_session(self) -> None:
-        session = Session.load(self.log_dir / "session.dat")
-        if session.board_url:
-            self.load_board(Board(name=session.board_name or session.board_url,
-                                  url=session.board_url))
-        for tab in session.tabs:
-            self.load_thread(Thread(board_url=tab["board_url"],
-                                    dat_name=tab["dat_name"],
-                                    title=tab.get("title", "")))
-
     def closeEvent(self, event) -> None:
-        if self.settings.restore_session:
-            session = Session(
-                board_url=self.current_board.url if self.current_board else "",
-                board_name=self.current_board.name if self.current_board else "",
-                tabs=[{"board_url": t.board_url, "dat_name": t.dat_name,
-                       "title": t.title} for t, _v in self.tabs.values()],
-                active_tab=self.active_group.currentIndex())
-            session.save(self.log_dir / "session.dat")
+        # 開いている板/スレタブ・選択中・閲覧位置を保存する。
+        # 次回開くかどうかは設定 restore_session が決める
+        # （オフでも記録しておくと、オンに戻したとき最新の
+        # 状態から復元できる）。保存失敗でも終了は止めない
+        try:
+            self._capture_all_view_positions()
+            self._save_session_state(force=True)
+        except Exception:  # noqa: BLE001 - 終了を妨げない
+            pass
         # 縦3列等でドラッグしたペイン幅を設定へ取り込んでから保存
         self._capture_pane_sizes()
         self.settings.save(self.log_dir / "config.json")
