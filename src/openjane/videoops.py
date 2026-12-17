@@ -1,0 +1,344 @@
+"""動画プレイヤー起動と動画サムネイル取得（MainWindowミックスイン）。
+
+サムネイル:
+- YouTube は公式サムネイル画像を画像サムネイルと同じ経路
+  （非同期・VwCache・上限）で取る（popupops 側）。
+- 動画ファイルは QMediaPlayer をミュート（音量0＋ミュート）で
+  使い、最初のフレームだけ取って止める。表示中のレス分だけ・
+  同時2件まで・全体で待ち行列上限あり。取得できなければ
+  理由付きプレースホルダを出す（空白にしない）。
+  フレームは VwCache に PNG で残し、次回は取得しない。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QPainter, QPixmap, QPolygon
+
+from .image_viewer import clamp_geometry, image_cache_path
+from .video import video_thumbnail_resource, video_title
+from .video_player import (VideoPlayerDialog, VideoPlayerWidget,
+                           apply_media_proxy)
+
+# 1回の描画でフレーム取得を試みる動画ファイル数の上限
+MAX_VIDEO_THUMBS = 8
+# 同時に走らせるフレーム取得（プレイヤー生成）の上限
+MAX_CAPTURE_ACTIVE = 2
+# 待ち行列の上限（超えた分はプレースホルダ表示）
+MAX_CAPTURE_QUEUE = 24
+CAPTURE_TIMEOUT_MS = 10000
+
+
+def draw_play_badge(pixmap: QPixmap) -> QPixmap:
+    """サムネイル中央に再生ボタン（▶）を重ねる。"""
+    if pixmap.isNull():
+        return pixmap
+    result = QPixmap(pixmap)
+    painter = QPainter(result)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    cx, cy = result.width() // 2, result.height() // 2
+    radius = max(14, min(30, min(result.width(),
+                                 result.height()) // 5))
+    painter.setBrush(QColor(0, 0, 0, 140))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(cx - radius, cy - radius,
+                        radius * 2, radius * 2)
+    painter.setBrush(QColor(255, 255, 255, 235))
+    painter.drawPolygon(QPolygon([
+        QPoint(cx - radius // 3, cy - radius // 2),
+        QPoint(cx - radius // 3, cy + radius // 2),
+        QPoint(cx + radius * 2 // 3, cy),
+    ]))
+    painter.end()
+    return result
+
+
+class VideoOpsMixin:
+    # --- プレイヤー起動 ------------------------------------------------
+
+    def _ensure_video_player(self) -> VideoPlayerWidget:
+        player = getattr(self, "_video_player", None)
+        if player is None:
+            player = self._video_player = VideoPlayerWidget(
+                self,
+                proxy=self.settings.proxy_url,
+                cache_dir=self._image_cache_dir(),
+                open_external=self.open_external,
+                volume=self.settings.video_volume,
+                rate=self.settings.video_rate,
+                on_settings_changed=self._save_video_settings,
+                notify=lambda msg: self.statusBar().showMessage(msg))
+        return player
+
+    def _save_video_settings(self, volume: float,
+                             rate: float) -> None:
+        self.settings.video_volume = volume
+        self.settings.video_rate = rate
+        # 音量スライダーのドラッグで config を書き続けない
+        timer = getattr(self, "_video_settings_timer", None)
+        if timer is None:
+            timer = self._video_settings_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(500)
+            timer.timeout.connect(
+                lambda: self.settings.save(
+                    self.log_dir / "config.json"))
+        timer.start()
+
+    def open_video_player(self, url: str) -> None:
+        """動画を内部プレイヤーで開く。ビューアドック表示中は
+        ドックに、そうでなければプレイヤー窓にタブ追加する
+        （画像ビューアと同じ置き方）。"""
+        player = self._ensure_video_player()
+        if self.viewer_dock.isVisible():
+            if player.parent() is not self.viewer_dock:
+                self.viewer_dock.setWidget(player)
+            dialog = getattr(self, "_video_dialog", None)
+            if dialog is not None:
+                dialog.hide()
+            player.open_video(url)
+            player.setFocus()
+            return
+        dialog = getattr(self, "_video_dialog", None)
+        if dialog is None:
+            dialog = self._video_dialog = VideoPlayerDialog(
+                self, viewer=player)
+            from PySide6.QtGui import QGuiApplication
+            screens = [(scr.availableGeometry().x(),
+                        scr.availableGeometry().y(),
+                        scr.availableGeometry().width(),
+                        scr.availableGeometry().height())
+                       for scr in QGuiApplication.screens()]
+            geometry = clamp_geometry(
+                self.settings.video_viewer_geometry, screens)
+            if geometry is not None:
+                dialog.setGeometry(*geometry)
+            if self.settings.video_viewer_always_on_top:
+                dialog.set_always_on_top(True)
+
+            def save_geometry(values):
+                self.settings.video_viewer_geometry = values
+                self.settings.save(self.log_dir / "config.json")
+
+            def save_top(on):
+                self.settings.video_viewer_always_on_top = on
+                self.settings.save(self.log_dir / "config.json")
+
+            dialog._on_geometry_changed = save_geometry
+            dialog._on_always_on_top_changed = save_top
+        elif player.parent() is not dialog:
+            dialog.viewer = player
+            dialog.layout().addWidget(player)
+        dialog.open_video(url)
+
+    # --- 動画ファイルのフレームサムネイル ------------------------------
+
+    @staticmethod
+    def _video_placeholder_pixmap(url: str,
+                                  reason: str = "") -> QPixmap:
+        """フレーム取得前・失敗時のプレースホルダ（▶付き）。"""
+        pixmap = QPixmap(320, 180)
+        pixmap.fill(QColor("#20242b"))
+        painter = QPainter(pixmap)
+        painter.setPen(QColor("#cfd6df"))
+        title = video_title(url, limit=36)
+        painter.drawText(10, 160, title)
+        if reason:
+            painter.setPen(QColor("#ffab91"))
+            text = f"サムネイル取得失敗（{reason}）"
+            if len(text) > 34:
+                text = text[:33] + "…"
+            painter.drawText(10, 24, text)
+        painter.end()
+        return draw_play_badge(pixmap)
+
+    def _video_thumb_cache(self):
+        cache = getattr(self, "_video_pixmap_cache", None)
+        if cache is None:
+            from .perfcache import BoundedCache
+            cache = self._video_pixmap_cache = BoundedCache(60)
+        return cache
+
+    def _load_video_thumbnails(self, view, urls: list[str]) -> None:
+        """表示中レスの動画ファイル分、フレーム取得を仕込む。
+
+        まずプレースホルダ（またはキャッシュ済みフレーム）を
+        即表示し、取得できたら差し替える。上限を超えた分は
+        プレースホルダのまま理由を出す。
+        """
+        cache_dir = self._image_cache_dir()
+        for i, url in enumerate(urls):
+            key = video_thumbnail_resource(url)
+            pixmap = self._video_thumb_cache().get(url)
+            if pixmap is not None:
+                self._queue_thumbnail(view, key, pixmap)
+                continue
+            if cache_dir is not None:
+                cached = QPixmap(str(image_cache_path(
+                    cache_dir, url + "#video-thumb")))
+                if not cached.isNull():
+                    cached = draw_play_badge(cached)
+                    self._video_thumb_cache().put(url, cached)
+                    self._queue_thumbnail(view, key, cached)
+                    continue
+            if i >= MAX_VIDEO_THUMBS:
+                self._queue_thumbnail(
+                    view, key, self._video_placeholder_pixmap(
+                        url, "上限のため省略"))
+                continue
+            self._queue_thumbnail(
+                view, key, self._video_placeholder_pixmap(url))
+            self._enqueue_frame_capture(view, url, cache_dir)
+
+    def _enqueue_frame_capture(self, view, url: str,
+                               cache_dir: Path | None) -> None:
+        queue = getattr(self, "_video_capture_queue", None)
+        if queue is None:
+            queue = self._video_capture_queue = []
+            self._video_capture_active = 0
+            self._video_capture_keys = set()
+        if url in self._video_capture_keys:
+            # 同じ動画を二重に取りに行かず、結果を待つビューへ配る
+            waiters = getattr(self, "_video_capture_waiters", None)
+            if waiters is None:
+                waiters = self._video_capture_waiters = {}
+            waiters.setdefault(url, []).append(view)
+            return
+        if len(queue) >= MAX_CAPTURE_QUEUE:
+            self._queue_thumbnail(
+                view, video_thumbnail_resource(url),
+                self._video_placeholder_pixmap(url, "待ち行列上限"))
+            return
+        self._video_capture_keys.add(url)
+        queue.append((view, url, cache_dir))
+        self._pump_frame_captures()
+
+    def _pump_frame_captures(self) -> None:
+        queue = getattr(self, "_video_capture_queue", None) or []
+        while queue and self._video_capture_active < MAX_CAPTURE_ACTIVE:
+            view, url, cache_dir = queue.pop(0)
+            # 待ちの間にタブを閉じていたら取得しない
+            tabs = getattr(self, "tabs", None)
+            if tabs is not None and not any(
+                    v is view for _t, v in list(tabs.values())):
+                # 同じ動画を待つ別ビューがいればそちらで取る
+                waiters = getattr(
+                    self, "_video_capture_waiters", {}).get(url, [])
+                alive = [v for v in waiters if any(
+                    v is t for _th, t in list(tabs.values()))]
+                if not alive:
+                    self._finish_frame_capture(
+                        view, url, None, "タブを閉じたため省略",
+                        cache_dir, announce=False)
+                    continue
+                view = alive[0]
+            self._video_capture_active += 1
+            self._capture_video_frame(view, url, cache_dir)
+
+    def _capture_video_frame(self, view, url: str,
+                             cache_dir: Path | None) -> None:
+        """ミュートで最初のフレームだけ取って止める。"""
+        try:
+            from PySide6.QtMultimedia import (QAudioOutput,
+                                              QMediaPlayer,
+                                              QVideoSink)
+        except Exception as e:  # noqa: BLE001
+            self._finish_frame_capture(
+                view, url, None, f"QtMultimedia不可: {e}")
+            return
+        apply_media_proxy(self.settings.proxy_url)
+        player = QMediaPlayer(self)
+        audio = QAudioOutput(player)
+        audio.setMuted(True)
+        audio.setVolume(0.0)  # 音が勝手に出ないよう二重に切る
+        player.setAudioOutput(audio)
+        sink = QVideoSink(player)
+        player.setVideoSink(sink)
+        state = {"done": False}
+
+        def finish(pixmap, reason=""):
+            if state["done"]:
+                return
+            state["done"] = True
+            try:
+                player.stop()
+                player.setSource(QUrl())
+            except RuntimeError:
+                pass
+            player.deleteLater()
+            self._finish_frame_capture(view, url, pixmap, reason,
+                                       cache_dir)
+
+        def on_frame(frame):
+            try:
+                image = frame.toImage()
+            except Exception:  # noqa: BLE001
+                return
+            if image.isNull():
+                return
+            pixmap = QPixmap.fromImage(image)
+            if pixmap.width() > 320 or pixmap.height() > 240:
+                pixmap = pixmap.scaled(
+                    320, 240, Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation)
+            finish(pixmap)
+
+        def on_error(_error, message):
+            finish(None, message or "再生できません")
+
+        def on_status(status):
+            # 読み込めたら少し進めた位置のフレームを狙う
+            if status == QMediaPlayer.MediaStatus.LoadedMedia:
+                duration = player.duration()
+                if duration > 2000:
+                    player.setPosition(min(1000, duration // 10))
+                player.play()  # ミュート済み。フレーム取得用
+            elif status == QMediaPlayer.MediaStatus.InvalidMedia:
+                finish(None, "形式未対応か取得失敗")
+
+        sink.videoFrameChanged.connect(on_frame)
+        player.errorOccurred.connect(on_error)
+        player.mediaStatusChanged.connect(on_status)
+        QTimer.singleShot(
+            CAPTURE_TIMEOUT_MS,
+            lambda: finish(None, "タイムアウト"))
+        player.setSource(QUrl(url))
+
+    def _finish_frame_capture(self, view, url: str, pixmap,
+                              reason: str = "",
+                              cache_dir: Path | None = None,
+                              announce: bool = True) -> None:
+        # pump 側で省略した分は active に数えていない
+        if announce:
+            self._video_capture_active = max(
+                0, getattr(self, "_video_capture_active", 1) - 1)
+        keys = getattr(self, "_video_capture_keys", None)
+        if keys is not None:
+            keys.discard(url)
+        waiters = getattr(self, "_video_capture_waiters", {}) \
+            .pop(url, [])
+        views = [view] + [v for v in waiters if v is not view]
+        key = video_thumbnail_resource(url)
+        if pixmap is not None and not pixmap.isNull():
+            if cache_dir is not None:
+                try:
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    pixmap.save(str(image_cache_path(
+                        cache_dir, url + "#video-thumb")), "PNG")
+                except Exception:  # noqa: BLE001 - 保存失敗は表示優先
+                    pass
+            badged = draw_play_badge(pixmap)
+            self._video_thumb_cache().put(url, badged)
+            for target in views:
+                self._queue_thumbnail(target, key, badged)
+        else:
+            for target in views:
+                self._queue_thumbnail(
+                    target, key,
+                    self._video_placeholder_pixmap(url, reason))
+            if announce:
+                self.statusBar().showMessage(
+                    f"動画サムネイルを取得できません（{reason}）: {url}")
+        self._pump_frame_captures()
