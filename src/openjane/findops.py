@@ -507,6 +507,10 @@ class FindOpsMixin:
         # 検索ジャンプ先から引き戻さない
         if hasattr(view, "cancel_pending_scroll_anchor"):
             view.cancel_pending_scroll_anchor()
+        # 検索ジャンプは前回閲覧位置への復元より優先する
+        cancel = getattr(self, "_cancel_view_position_restore", None)
+        if cancel is not None:
+            cancel(view)
         view.ensureCursorVisible()
         if hasattr(view, "note_scroll_position"):
             view.note_scroll_position()
