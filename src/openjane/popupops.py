@@ -97,7 +97,6 @@ class PopupOpsMixin:
             font.setFamily(family)
         if size:
             font.setPixelSize(size)
-        self.popup.setFont(font)
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
@@ -107,6 +106,10 @@ class PopupOpsMixin:
         else:
             self.popup.setStyleSheet(
                 skin.popup_stylesheet() if skin else "")
+        # QSS 適用の polish で setFont 済みのサイズが既定へ
+        # 戻る経路に備え、フォントは QSS の後で当てる
+        # （タブバー・領域 QSS と同じ順序。adjustSize より前）
+        self.popup.setFont(font)
         # PopupRes.html の <font face=/size=> はラベルの setFont を
         # 上書きするので、設定フォントが優先されるよう外す
         # （color 等は残す）
