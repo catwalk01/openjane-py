@@ -199,13 +199,15 @@ class SearchDialog(QDialog):
             label = QLabel(_html.escape(text), self.results)
             # 項目ウィジェットは一覧の QSS ::item が効かないので
             # フォントと文字色を直接当てる（抽出領域の指定に追随。
-            # 文字色未指定はテーマ前景色）
-            label.setFont(self.results.font())
+            # 文字色未指定はテーマ前景色）。フォントは QSS の
+            # 後で当てる（polish で既定へ戻る経路に備える。
+            # sizeHint を取る前に当てること）
             from .colors import table_theme_defaults
             foreground = getattr(self, "_extract_font_color", "") \
                 or table_theme_defaults(
                     getattr(self, "_extract_theme", "light"))["foreground"]
             label.setStyleSheet(f"color:{foreground}")
+            label.setFont(self.results.font())
             label.setWordWrap(True)
             for term in terms:
                 label.setText(_re.sub(
