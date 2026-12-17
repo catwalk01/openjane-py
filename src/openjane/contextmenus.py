@@ -350,9 +350,30 @@ class ContextMenuMixin:
                   "regex": "NG正規表現", "thread": "NGThread",
                   "ex": "NGEx"}
 
+    def _hide_ng_popup(self) -> None:
+        """表示中のレス/IDポップアップを閉じる。
+
+        NG登録前にホバーで出ていたポップアップが残ると、
+        あぼーんしたはずのレスがそのまま見え続ける。ホバー
+        キーも消し、同じリンクへ戻ったら作り直させる。
+        """
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
+        else:
+            popup = getattr(self, "popup", None)
+            if popup is not None:
+                popup.hide()
+            self._popup_hover_key = None
+
     def _add_ng_rule(self, kind: str, pattern: str) -> bool:
-        """NGを1件追加して保存・即時再描画する。重複は知らせる。"""
-        pattern = (pattern or "").strip()
+        """NGを1件追加して保存・即時再描画する。重複は知らせる。
+
+        共通名の確認はここに集約し、右クリック以外（NG追加
+        ダイアログ）から名前を登録しても確認をすり抜けない。
+        """
+        from .ng import is_generic_ng_name, normalize_ng_pattern
+        pattern = normalize_ng_pattern(kind, pattern)
         label = self._NG_LABELS.get(kind, "NG")
         if not pattern:
             self.statusBar().showMessage(
@@ -362,26 +383,11 @@ class ContextMenuMixin:
             self.statusBar().showMessage(
                 f"既に{label}登録済み: 「{pattern}」")
             return False
-        self.ng_filter.add(kind, pattern)
-        self.ng_filter.save(self.log_dir / "ng.json")
-        self.statusBar().showMessage(f"{label}に追加: 「{pattern}」")
-        # NGは全タブ共通（非表示タブは表示時に描く）
-        self._rerender_all_tabs()
-        return True
-
-    def _add_ng_name(self, name: str) -> None:
-        from .ng import is_generic_ng_name
-        name = (name or "").strip()
-        if not name or name == "あぼーん":
-            self.statusBar().showMessage(
-                "NGネームに追加できません（名前がありません）")
-            return
-        if is_generic_ng_name(name) and \
-                not self.ng_filter.has("name", name):
+        if kind == "name" and is_generic_ng_name(pattern):
             from PySide6.QtWidgets import QMessageBox
             answer = QMessageBox.question(
                 self, "NGネームに追加",
-                f"「{name}」は名無し等の共通名です。登録すると"
+                f"「{pattern}」は名無し等の共通名です。登録すると"
                 "多くのレスがあぼーんされます。登録しますか？",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -389,7 +395,35 @@ class ContextMenuMixin:
             if answer != QMessageBox.StandardButton.Yes:
                 self.statusBar().showMessage(
                     "NGネームへの追加をやめました")
-                return
+                return False
+        self.ng_filter.add(kind, pattern)
+        try:
+            self.ng_filter.save(self.log_dir / "ng.json")
+        except OSError as e:
+            # 保存できないのにメモリだけ登録済みにすると、
+            # 再起動で消えるNGが効いているように見える。
+            # 追加を取り消して理由を知らせる
+            self.ng_filter.rules = [
+                r for r in self.ng_filter.rules
+                if not (r.kind == kind and r.pattern == pattern)]
+            self.statusBar().showMessage(
+                f"{label}を保存できませんでした: {e}")
+            return False
+        self._hide_ng_popup()
+        # NGは全タブ共通（非表示タブは表示時に描く）。完了
+        # メッセージは再描画の後に出す（抽出注記等で上書き
+        # されて「追加されたか分からない」にならないように）
+        self._rerender_all_tabs()
+        self.statusBar().showMessage(f"{label}に追加: 「{pattern}」")
+        return True
+
+    def _add_ng_name(self, name: str) -> None:
+        from .ng import clean_ng_name
+        name = clean_ng_name(name)
+        if not name or name == "あぼーん":
+            self.statusBar().showMessage(
+                "NGネームに追加できません（名前がありません）")
+            return
         self._add_ng_rule("name", name)
 
     def _ng_menu_items(self, menu, view, thread: Thread,
@@ -402,8 +436,8 @@ class ContextMenuMixin:
         """
         from urllib.parse import unquote
 
-        from .ng import (is_generic_ng_name, ng_id_from_selection,
-                         normalize_ng_word)
+        from .ng import (clean_ng_name, is_generic_ng_name,
+                         ng_id_from_selection, normalize_ng_word)
         from .skin import extract_id
 
         def short(text: str) -> str:
@@ -432,7 +466,9 @@ class ContextMenuMixin:
                         self.toggle_ref_tree(n, thread=t))
                 added = True
         if res is not None:
-            name = (res.name or "").strip()
+            # <b>名前</b> のタグは表示側と揃えて除く（メニュー
+            # 表示・共通名判定・登録パターンのすべてで）
+            name = clean_ng_name(res.name)
             if not name or name == "あぼーん":
                 act = menu.addAction(
                     "NGネームに追加（名前がありません）")
