@@ -32,6 +32,11 @@ class SessionOpsMixin:
     # --- 初期化・保存スケジューリング ---
     def _init_session_restore(self) -> None:
         self._position_dirty = False
+        # 「未読として閉じる」・ログ削除で消した閲覧位置が、
+        # 開いたままのタブ（重複含む）の定期保存・閉じる直前の
+        # 記録で復活しないよう、次に開き直す／取得し直すまで
+        # 記録を止めるスレ（板URL+キー）
+        self._position_suppressed: set[tuple[str, str]] = set()
         self._session_signature = None
         self._session_save_timer = QTimer(self)
         self._session_save_timer.setSingleShot(True)
@@ -52,7 +57,7 @@ class SessionOpsMixin:
         # 表示中ビューの位置を取りこぼさない（スクロール直後の
         # クラッシュでも5秒以内に寄る）。非表示タブは隠れた
         # 時点で記録済みなので触らない
-        for thread, view in list(getattr(self, "tabs", {}).values()):
+        for thread, view in self._position_capture_targets():
             if view.isVisible():
                 anchor = view.capture_scroll_anchor() \
                     if hasattr(view, "capture_scroll_anchor") else None
@@ -83,15 +88,23 @@ class SessionOpsMixin:
     @staticmethod
     def _session_signature_of(session: Session) -> tuple:
         return (
-            tuple((b["url"], b["name"]) for b in session.boards),
+            tuple((b["url"], b["name"], b.get("category", ""))
+                  for b in session.boards),
             session.active_board,
             tuple((t["board_url"], t["dat_name"], t["title"],
                    t["group"]) for t in session.tabs),
             tuple(session.active_tabs), session.active_group)
 
     def _build_session(self) -> Session:
-        boards = [{"url": b.url, "name": b.name}
-                  for b in getattr(self, "open_boards", [])]
+        boards = []
+        for b in getattr(self, "open_boards", []):
+            # category はログフォルダ（カテゴリ/板名）を決める。
+            # 落として復元すると外部板フォルダ側を見に行って
+            # ローカルログ・subjectキャッシュを見失う
+            item = {"url": b.url, "name": b.name}
+            if getattr(b, "category", ""):
+                item["category"] = b.category
+            boards.append(item)
         active_board = -1
         board_tabs = getattr(self, "board_tabs", None)
         if board_tabs is not None and boards:
@@ -127,6 +140,11 @@ class SessionOpsMixin:
             # どのグループにも無い＝分離ウィンドウ（起動時は
             # タブとして戻す）
             entries.append((thread, view, -1))
+        # ログ検索結果の local:// タブは取得先が無く復元できない
+        # （復元すると取得失敗の理由表示タブになる）ので残さない。
+        # 選択中インデックスは残したタブ基準へ寄せ直す
+        entries = [(t, v, g) for t, v, g in entries
+                   if not t.board_url.startswith("local://")]
         tabs = [{"board_url": t.board_url, "dat_name": t.dat_name,
                  "title": t.title, "group": group}
                 for t, _view, group in entries]
@@ -145,6 +163,12 @@ class SessionOpsMixin:
         if active_tabs[active_group] < 0:
             active_group = 0
         current_board = self.current_board
+        # 板タブとして開いていない板（閉じた板・お気に入りスレの
+        # 板）は board_url に残さない。残すと旧形式互換の補完で
+        # 次回起動時に閉じたはずの板タブが復活する
+        if current_board is not None and current_board.url not in {
+                b["url"] for b in boards}:
+            current_board = None
         return Session(
             board_url=current_board.url if current_board else "",
             board_name=current_board.name if current_board else "",
@@ -163,7 +187,23 @@ class SessionOpsMixin:
         """
         if thread is None or anchor is None:
             return
+        if thread.board_url.startswith("local://"):
+            # ログ検索結果タブの位置は板が特定できず、同名板の
+            # 別カテゴリと衝突するので記録しない
+            return
+        if (thread.board_url, thread.dat_name) in getattr(
+                self, "_position_suppressed", ()):
+            # 未読として閉じる／ログ削除で消した位置を、開いた
+            # ままの重複タブや定期保存で復活させない
+            return
         number = getattr(anchor, "number", None)
+        if number is None and not getattr(anchor, "bottom", False) \
+                and not getattr(anchor, "pixel", 0):
+            # レスの無い文書（DAT落ち理由表示・取得中）の
+            # 「位置情報なし」を記録すると、保存済みの閲覧位置を
+            # 消してしまう（定期保存・終了時保存でも同じ）。
+            # 先頭表示はレス番号1として取れるのでここには来ない
+            return
         if getattr(anchor, "bottom", False) and number is None \
                 and thread.res_count:
             # 末尾にいたことは「その時点の最新レス」として覚える。
@@ -180,14 +220,47 @@ class SessionOpsMixin:
             self._position_dirty = True
             self._schedule_session_save(2000)
 
+    def _position_capture_targets(self) -> list:
+        """位置記録の対象をスレごとに1タブへ絞って返す。
+
+        重複タブは閲覧位置の保存先（板+キー）が共通なので、
+        全タブを順に記録すると最後に処理したタブ（非表示の
+        古い位置かもしれない）が勝ってしまう。操作対象タブ＞
+        表示中＞非表示の順に優先し、優先度の高いものを
+        後で記録する。
+        """
+        current = None
+        group = getattr(self, "active_group", None)
+        if group is not None:
+            try:
+                current = group.currentWidget()
+            except Exception:  # noqa: BLE001 - 判定できなければ無し
+                current = None
+
+        def rank(pair):
+            _thread, view = pair
+            # 表示中が非表示より優先（分離ウィンドウで読んで
+            # いる重複タブが、隠れたペインの操作対象タブの
+            # 古い位置に負けない）。表示中同士は操作対象が勝つ
+            return (bool(view.isVisible()), view is current)
+
+        best: dict[tuple[str, str], tuple] = {}
+        for pair in list(getattr(self, "tabs", {}).values()):
+            thread = pair[0]
+            key = (thread.board_url, thread.dat_name)
+            if key not in best or rank(pair) >= rank(best[key]):
+                best[key] = pair
+        return sorted(best.values(), key=rank)
+
     def _capture_all_view_positions(self) -> None:
         """全タブの位置を取り込む（終了時・保存前）。
 
         非表示タブは現在のスクロール値が当てにならないので、
         隠れる直前に控えたスナップショット／保留中の当て直し
-        先を使う（古い位置を先頭で上書きしない）。
+        先を使う（古い位置を先頭で上書きしない）。重複タブは
+        _position_capture_targets で1タブに絞る。
         """
-        for thread, view in list(getattr(self, "tabs", {}).values()):
+        for thread, view in self._position_capture_targets():
             if view.isVisible() and hasattr(
                     view, "capture_scroll_anchor"):
                 anchor = view.capture_scroll_anchor()
@@ -227,21 +300,75 @@ class SessionOpsMixin:
         動かさない）。明示ジャンプ（検索・アンカー）や最新レス
         追従が先に来たらそちらが優先される。
         """
+        # 新規タブで開き直した＝読み直し始めたので、未読／
+        # ログ削除で止めていた位置記録を再開する（消した位置
+        # 自体は保存側に無いので古い場所へは飛ばない）
+        self._allow_position_recording(thread)
         anchor, _note = self._saved_view_anchor(thread)
         view._restore_position_pending = anchor
 
+    def _duplicate_source_thread(self, thread: Thread):
+        """同じスレ（板+キー）で既に開いているタブの Thread。
+
+        一覧・起動時復元から重複タブを作ると Thread は別
+        オブジェクトになるので、同一性でなく板+キーで探す。
+        表示中のタブを優先する。
+        """
+        candidates = [t for t, v in
+                      getattr(self, "tabs", {}).values()
+                      if t is not thread
+                      and t.board_url == thread.board_url
+                      and t.dat_name == thread.dat_name]
+        if not candidates:
+            return None
+        return max(candidates, key=lambda t: bool(
+            next((v.isVisible() for tt, v in self.tabs.values()
+                  if tt is t), False)))
+
     def _inherit_view_position(self, thread: Thread, view) -> None:
         """重複タブは元タブで見ていた位置から開く。"""
-        source = next(
-            (v for t, v in self.tabs.values()
-             if t is thread and v is not view), None)
+        sources = [v for t, v in getattr(self, "tabs", {}).values()
+                   if v is not view
+                   and t.board_url == thread.board_url
+                   and t.dat_name == thread.dat_name]
+        sources.sort(key=lambda v: bool(v.isVisible()))
         anchor = None
-        if source is not None and hasattr(
-                source, "capture_scroll_anchor"):
-            anchor = source.capture_scroll_anchor()
+        if sources and hasattr(sources[-1],
+                               "capture_scroll_anchor"):
+            anchor = sources[-1].capture_scroll_anchor()
+        if anchor is not None and anchor.number is None \
+                and not anchor.bottom and not anchor.pixel:
+            anchor = None  # 位置情報なしは保存位置へ寄せる
         if anchor is None:
             anchor, _note = self._saved_view_anchor(thread)
         view._restore_position_pending = anchor
+
+    def _sync_duplicate_thread_tabs(self, thread: Thread) -> None:
+        """取得結果を同じスレの重複タブへも反映して描き直す。
+
+        重複タブは取得中に作られると（起動時復元の重複タブ
+        含む）取得ガードに弾かれて真っ白のまま残る。取得が
+        終わった側からレス・理由表示を写して描く。各タブの
+        見ていた位置は描画側の位置保持／初回復元が守る。
+        """
+        for tab_thread, view in list(
+                getattr(self, "tabs", {}).values()):
+            if tab_thread is thread \
+                    or tab_thread.board_url != thread.board_url \
+                    or tab_thread.dat_name != thread.dat_name:
+                continue
+            tab_thread.res_list = list(thread.res_list)
+            tab_thread.res_count = thread.res_count
+            tab_thread.notice = thread.notice
+            tab_thread.dat_dropped = thread.dat_dropped
+            tab_thread.log_broken = thread.log_broken
+            tab_thread.last_modified = thread.last_modified
+            if thread.title:
+                tab_thread.title = thread.title
+            try:
+                self.render_thread_tab(tab_thread)
+            except Exception:  # noqa: BLE001 - 表示時に描き直す
+                view._font_rerender_pending = True
 
     def _take_view_position_restore(self, view, thread: Thread,
                                     filtered: bool = False):
@@ -258,8 +385,13 @@ class SessionOpsMixin:
             # 仕込んだ後に設定をオフにしたら飛ばない
             view._restore_position_pending = None
             return None, ""
-        view._restore_position_pending = None
         res_count = max(thread.res_count or 0, len(thread.res_list))
+        if res_count <= 0:
+            # レスがまだ無い描画（取得中・DAT落ち理由表示の
+            # 挟み込み等）で復元位置を消費しない。レスが
+            # 戻った描画で当てる
+            return None, ""
+        view._restore_position_pending = None
         note = ""
         if anchor.bottom and anchor.number is not None \
                 and res_count > anchor.number:
@@ -285,6 +417,55 @@ class SessionOpsMixin:
         """明示ジャンプが来たら前回位置への復元はやめる。"""
         if view is not None:
             view._restore_position_pending = None
+
+    def _suppress_position_recording(self, thread: Thread) -> None:
+        """消した閲覧位置が開いたままのタブから復活しないようにする。
+
+        「未読として閉じる」・ログ削除用。同じスレの全タブ
+        （重複・分割・分離）の保留中復元も取り消し、次に
+        新規タブで開き直す／取得し直すまで位置を記録しない。
+        """
+        if thread is None:
+            return
+        suppressed = getattr(self, "_position_suppressed", None)
+        if suppressed is None:
+            suppressed = self._position_suppressed = set()
+        suppressed.add((thread.board_url, thread.dat_name))
+        for tab_thread, view in list(
+                getattr(self, "tabs", {}).values()):
+            if tab_thread.board_url == thread.board_url \
+                    and tab_thread.dat_name == thread.dat_name:
+                view._restore_position_pending = None
+
+    def _allow_position_recording(self, thread: Thread) -> None:
+        """開き直し・取得し直しで位置記録を再開する。"""
+        if thread is not None:
+            getattr(self, "_position_suppressed", set()).discard(
+                (thread.board_url, thread.dat_name))
+
+    def _sync_thread_tab_title(self, thread: Thread, view) -> None:
+        """取得で分かったスレタイをタブ／分離窓の表示へ反映する。
+
+        ドロップ・アドレス指定等でタイトル無しに開いたタブは
+        「スレッド」のまま残り、重複タブ・分離窓も古い名前の
+        ままになるため、描画のたびに実タイトルへ寄せる。
+        """
+        if thread is None or view is None or not thread.title:
+            return
+        group_of = getattr(self, "_group_of", None)
+        group = group_of(view) if group_of is not None else None
+        if group is not None:
+            index = group.indexOf(view)
+            if index >= 0:
+                if group.tabText(index) != thread.title[:24]:
+                    group.setTabText(index, thread.title[:24])
+                group.setTabToolTip(index, thread.title)
+            return
+        for window in getattr(self, "detached_windows", []):
+            if getattr(window, "view", None) is view:
+                window.title = thread.title[:24]
+                window.setWindowTitle(thread.title)
+                return
 
     # --- 起動時復元 ---
     def _restore_session(self) -> None:
@@ -332,8 +513,21 @@ class SessionOpsMixin:
         self.board_tabs.blockSignals(True)
         try:
             for i, item in enumerate(session.boards):
-                board = Board(name=item["name"], url=item["url"])
-                self.board_registry[board.url] = board
+                # 板一覧キャッシュ側の Board（カテゴリ付き）を
+                # カテゴリ無しの新規 Board で上書きしない。
+                # 上書きするとログフォルダが外部板側へずれ、
+                # ローカルログ・subjectキャッシュを見失う。
+                # 既に開いている板・登録済みの板をそのまま使う
+                board = next(
+                    (b for b in self.open_boards
+                     if b.url == item["url"]), None)
+                if board is None:
+                    board = self.board_registry.get(item["url"])
+                if board is None:
+                    board = Board(
+                        name=item["name"], url=item["url"],
+                        category=item.get("category", ""))
+                    self.board_registry[board.url] = board
                 if i == session.active_board:
                     active = board
                 if board.url in [b.url for b in self.open_boards]:
