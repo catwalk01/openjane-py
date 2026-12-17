@@ -258,11 +258,11 @@ def test_font_qss_order_adjacent_surfaces():
     # レス/IDポップアップ（表示のたびに QSS を当て直す）
     popup = _method_source("popupops.py", "PopupOpsMixin",
                            "_show_popup")
-    assert popup.rindex("self.popup.setStyleSheet(") < \
-        popup.index("self.popup.setFont(font)")
+    assert popup.rindex("widget.setStyleSheet(") < \
+        popup.index("widget.setFont(font)")
     # フォント確定後に大きさを測る（adjustSize が先だと切れる）
-    assert popup.index("self.popup.setFont(font)") < \
-        popup.index("self.popup.adjustSize()")
+    assert popup.index("widget.setFont(font)") < \
+        popup.index("widget.adjustSize()")
     # ログ検索の結果項目ラベル（検索のたびに生成される）
     search = _method_source("dialogs.py", "SearchDialog",
                             "_run_search")
