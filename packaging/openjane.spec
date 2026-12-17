@@ -22,6 +22,10 @@ EXCLUDES = [
     "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DRender",
     "PySide6.QtBluetooth", "PySide6.QtCharts", "PySide6.QtDataVisualization",
     # QtWebEngine は QtQuick/Qml/Multimedia に依存するので除外しない
+    # QtMultimedia / QtMultimediaWidgets は内部動画プレイヤーで
+    # 使うので除外しない（FFmpegメディアプラグインと
+    # libavcodec 等は PyInstaller の PySide6 フック
+    # hook-PySide6.QtMultimedia が同梱する）
     "PySide6.QtNfc", "PySide6.QtPositioning",
     "PySide6.QtRemoteObjects",
     "PySide6.QtScxml", "PySide6.QtSensors", "PySide6.QtSerialPort",
@@ -35,7 +39,10 @@ a = Analysis(
     binaries=[],
     datas=[(str(ROOT / "skins"), "skins"),
            (str(ROOT / "THIRD_PARTY_NOTICES.md"), ".")],
-    hiddenimports=[],
+    # 動画プレイヤーは遅延import（無い環境でも起動させるため）
+    # なので、フックが確実に走るよう明示する
+    hiddenimports=["PySide6.QtMultimedia",
+                   "PySide6.QtMultimediaWidgets"],
     hookspath=[],
     runtime_hooks=[],
     excludes=EXCLUDES,
