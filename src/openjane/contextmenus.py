@@ -394,6 +394,7 @@ class ContextMenuMixin:
         view = ThreadView(self)
         view._thread_ref = dup
         view.on_image = self.open_image_viewer
+        view.on_video = self.open_video_player
         view.on_font_size = lambda delta, t=dup: \
             self.change_thread_font(delta, thread=t)
         view.on_url_exec = self.commands.run_url_exec
