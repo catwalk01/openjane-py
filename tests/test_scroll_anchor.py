@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.scroll_anchor import (  # noqa: E402
     ScrollAnchor, is_at_bottom, pick_scroll_anchor,
-    resolve_scroll_anchor)
+    resolve_scroll_anchor, scrollbar_range_broken)
 
 
 def _src(name):
@@ -288,3 +288,50 @@ def test_manual_scroll_to_bottom_repins():
     note = view[view.index("def note_scroll_position"):]
     note = note[:note.index("def keyPressEvent")]
     assert "_pinned_latest = bool(anchor.bottom)" in note
+
+
+def test_scrollbar_range_broken_detection():
+    # 文書が画面より高いのに最大値0＝バー消失・ホイール無効
+    assert scrollbar_range_broken(5000, 800, 0, False)
+    assert scrollbar_range_broken(5000, 800, 0, True)
+    # 範囲があってもバーが隠れていれば壊れている
+    assert scrollbar_range_broken(5000, 800, 4200, False)
+    # 正常: 範囲がありバーが見えている
+    assert not scrollbar_range_broken(5000, 800, 4200, True)
+    # 文書が画面に収まるならバーが無くて正しい
+    assert not scrollbar_range_broken(700, 800, 0, False)
+    assert not scrollbar_range_broken(801, 800, 0, False)
+    # 表示前（ビューポート寸法未確定）は判定しない
+    assert not scrollbar_range_broken(5000, 0, 0, False)
+
+
+def test_scrollbar_self_heal_wiring():
+    # たまに右のスクロールバーが消えてホイールが効かなくなる
+    # 報告への自己修復: ポリシー明示＋表示/リサイズ/文書確定/
+    # ホイールでの矛盾検出と範囲再計算
+    dialogs = _src("dialogs.py")
+    view = dialogs[dialogs.index("class ThreadView"):]
+    assert "setVerticalScrollBarPolicy" in view
+    assert "ScrollBarAsNeeded" in view
+    assert "def _ensure_scrollable" in view
+    heal = view[view.index("def _ensure_scrollable"):]
+    heal = heal[:heal.index("def _on_scroll_range_changed")]
+    assert "scrollbar_range_broken" in heal
+    assert "documentSizeChanged.emit" in heal
+    # 正常時は文書サイズを測らない（ホイールごとの全レイアウト回避）
+    assert "bar.maximum() > 0 and bar.isVisible()" in heal
+    # 再帰防止
+    assert "_healing_scroll_range" in heal
+    # きっかけ: 表示・リサイズ・文書サイズ確定・ホイール
+    show = view[view.index("def showEvent"):]
+    assert "_ensure_scrollable" in show[:show.index("def wheelEvent")]
+    resize = view[view.index("def resizeEvent"):]
+    assert "_ensure_scrollable" in resize[:resize.index("def hideEvent")]
+    wheel = view[view.index("def wheelEvent"):]
+    wheel = wheel[:wheel.index("def contextMenuEvent")]
+    # このホイール自体が効くよう、スクロール前に直す
+    assert wheel.index("_ensure_scrollable") \
+        < wheel.index("super().wheelEvent")
+    doc_changed = view[view.index("def _on_document_size_changed"):]
+    assert "_ensure_scrollable" in doc_changed[
+        :doc_changed.index("def _repin_latest")]
