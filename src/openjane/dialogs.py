@@ -248,6 +248,11 @@ class ThreadView(QTextBrowser):
         self.on_context_menu = lambda pos: None
         self.on_gesture = lambda seq: None
         self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
+        # 見ていた位置が確定したときの通知（閲覧位置の記録用）。
+        # スクロールが止まってから・意図的ジャンプ後に呼ばれる
+        self.on_scroll_position = lambda anchor: None
+        # 新規タブの初回描画で当てる前回閲覧位置（sessionops）
+        self._restore_position_pending = None
         self._gesture_points: list = []
         self.on_hover = lambda url: None
         self._digit_buffer = ""
@@ -417,6 +422,11 @@ class ThreadView(QTextBrowser):
         とき・取得し直したときに先頭へ飛ばないように）。
         """
         pending = getattr(self, "_pending_scroll_anchor", None)
+        if pending is not None and not self.isVisible():
+            # 非表示タブのスクロール値は当てにならない。保留中の
+            # 当て直し先（前回位置の復元含む）を先頭等で上書き
+            # しない（表示されたときに当てる）
+            return pending
         if getattr(self, "_pinned_latest", False):
             # 末尾固定中は再描画・画像挿入でも末尾を基準にする
             return ScrollAnchor(
@@ -602,6 +612,7 @@ class ThreadView(QTextBrowser):
         if anchor is not None and (anchor.number is not None
                                    or anchor.bottom):
             self._scroll_snapshot = anchor
+            self.on_scroll_position(anchor)
             # ホイール・スクロールバーで自分で末尾まで行ったら
             # 末尾固定に戻す（画像読み込みで文書が伸びても
             # 最新レスからずれない）。末尾でなければ固定しない
@@ -636,6 +647,9 @@ class ThreadView(QTextBrowser):
             if anchor is not None and (anchor.number is not None
                                        or anchor.bottom):
                 self._scroll_snapshot = anchor
+                # タブ切替直後（スナップショット確定前）でも
+                # 見ていた位置を記録しておく
+                self.on_scroll_position(anchor)
         super().hideEvent(event)
 
     def showEvent(self, event):  # noqa: N802
@@ -772,6 +786,7 @@ class ThreadView(QTextBrowser):
         if anchor is not None and (anchor.number is not None
                                    or anchor.bottom):
             self._scroll_snapshot = anchor
+            self.on_scroll_position(anchor)
             # ジャンプ・キー移動で末尾に着いたら末尾固定にする
             self._pinned_latest = bool(anchor.bottom)
 
