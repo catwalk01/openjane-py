@@ -219,3 +219,33 @@ def test_font_pending_rendered_on_detach_and_pane_show():
     windowops = (ROOT / "windowops.py").read_text(encoding="utf-8")
     # 分離とペイン再表示の2経路
     assert windowops.count("_render_font_pending(thread, view)") >= 2
+
+
+def test_font_reapplied_after_qss_and_startup():
+    # 「保存直後は効くのに再起動すると数字はそのままなのに
+    # 反映されない」対策: QSS適用・初回表示polish・復元後生成
+    # の各経路でフォントを当て直す配線があること
+    colors = (ROOT / "colors.py").read_text(encoding="utf-8")
+    # 領域QSS・スレ一覧QSSの後で適用前フォント基準に当て直す
+    assert "_font_after_qss" in colors
+    assert colors.count("_set_font_recursive(") >= 3
+    viewops = (ROOT / "viewops.py").read_text(encoding="utf-8")
+    # タブバーはQSSの後で実効フォント（領域＞表示サイズ）
+    assert "def _apply_tab_bar_font" in viewops
+    assert viewops.count("_apply_tab_bar_font(") >= 4
+    assert "style[\"font_size\"] or spin" in viewops
+    # 起動後（復元完了・表示直後）の当て直し
+    assert "def reapply_fonts_after_startup" in viewops
+    init = _method_source("app.py", "MainWindow", "__init__")
+    assert init.index("_restore_session()") < \
+        init.index("reapply_fonts_after_startup()")
+    assert "QTimer.singleShot(0, self.reapply_fonts_after_startup)" \
+        in init
+    # 多段ボタンは生成時・状態色QSS後・refresh時にバーの
+    # フォントへ揃える（後から作られたボタンが既定で残らない）
+    tabbar = (ROOT / "tabbar.py").read_text(encoding="utf-8")
+    assert tabbar.count("button.setFont(self.font())") >= 3
+    # スレビューは背景色QSSの後にフォントを当て直す
+    dialogs = (ROOT / "dialogs.py").read_text(encoding="utf-8")
+    assert "_reapply_thread_font" in dialogs
+    assert "_thread_font_size" in dialogs
