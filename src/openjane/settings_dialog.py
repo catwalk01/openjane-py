@@ -597,8 +597,10 @@ class SettingsDialog(QDialog):
             # でも見える）。選択行は4行目に固定して見せる
             apply_thread_table_style(
                 preview_table, style, self._selected_theme())
-            preview_table.horizontalHeader().setFont(
-                preview_table.font())
+            # 後段の QSS（縦線・見出し色）で実効フォントが
+            # 既定へ戻らないよう、適用前の値を控えて後で当てる
+            from PySide6.QtGui import QFont as _QFont
+            effective_font = _QFont(preview_table.font())
             if not style["gridline_color"]:
                 # 未指定のグリッド線も選択中テーマ既定で見せる
                 preview_table.setStyleSheet(
@@ -612,6 +614,11 @@ class SettingsDialog(QDialog):
             preview_table.horizontalHeader().setStyleSheet(
                 "QHeaderView::section{"
                 f"background-color:{header_bg};color:{header_fg}" + "}")
+            preview_table.setFont(effective_font)
+            preview_table.viewport().setFont(effective_font)
+            preview_table.horizontalHeader().setFont(effective_font)
+            preview_table.horizontalHeader().viewport().setFont(
+                effective_font)
             filter_bg, filter_fg = list_filter_match_colors(
                 style, theme)
             for r in range(preview_table.rowCount()):
