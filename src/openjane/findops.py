@@ -264,17 +264,20 @@ class FindOpsMixin:
         self._cancel_find_debounce()
         if mode not in ("none", "extract", "extract_tree"):
             mode = "none"
+        failed = False
         if mode != "none":
             query = self.find_edit.currentText().strip()
             if not query:
                 self.statusBar().showMessage(
                     "抽出する検索語を入力してください")
                 mode = "none"
+                failed = True
             else:
                 matcher = self._find_matcher(query)
                 if matcher.error:
                     self.statusBar().showMessage(matcher.error)
                     mode = "none"
+                    failed = True
                 else:
                     self._record_search_history(query)
         prev_mode = getattr(self, "find_extract_mode", "none")
@@ -283,6 +286,11 @@ class FindOpsMixin:
             # 抽出は全タブ共通の実行済み検索として扱う
             self._set_active_find(
                 self.find_edit.currentText(), global_scope=True)
+        elif failed:
+            # 空・不正な語で抽出できなかったら、前の抽出検索を
+            # 現在スレのハイライトとして引き継がない（Enter失敗
+            # 時と同じく実行済み検索ごと捨てる）
+            self._clear_active_find()
         elif prev_mode != "none" and getattr(
                 self, "_active_find", None) is not None \
                 and self._active_find[0] == \
@@ -307,7 +315,8 @@ class FindOpsMixin:
             # 他タブが旧表示のまま残り、そちらで▼▶を押した
             # ときに抽出文脈の折りたたみへ突然切り替わる
             self._rerender_all_tabs()
-        if mode == "none" and prev_mode != "none" and rerender:
+        if mode == "none" and prev_mode != "none" and rerender \
+                and not failed:
             # 空・不正な語で抽出できなかったときの理由表示を
             # 「解除しました」で上書きしない
             self.statusBar().showMessage("抽出を解除しました（全レス表示）")
@@ -360,17 +369,10 @@ class FindOpsMixin:
         self._apply_find_to_thread(debounce_extract=True)
 
     def _apply_find_to_thread(self, debounce_extract: bool = False) -> None:
-        view = self.active_group.currentWidget()
-        if view is None:
-            return
-        active = getattr(self, "_active_find", None)
-        if getattr(self, "find_extract_mode", "none") == "none" \
-                and active is None:
-            # 実行していない検索語では検索しない
-            view.setExtraSelections([])
-            return
-        query = active[0] if active is not None else ""
         if getattr(self, "find_extract_mode", "none") != "none":
+            # 抽出は全タブ共通で現在のタブを必要としない。全タブ
+            # 分離中（現在のタブなし）でも、入力・オプション変更・
+            # 語の消去を分離側の抽出表示へ反映する
             if debounce_extract:
                 # 入力のたびに全再描画しないよう少し待つ
                 timer = getattr(self, "_find_debounce", None)
@@ -383,6 +385,15 @@ class FindOpsMixin:
             else:
                 self._rerender_for_extract()
             return
+        view = self.active_group.currentWidget()
+        if view is None:
+            return
+        active = getattr(self, "_active_find", None)
+        if active is None:
+            # 実行していない検索語では検索しない
+            view.setExtraSelections([])
+            return
+        query = active[0]
         # 別スレへ移った後の当て直しでは検索を引き継がない
         _query, key = active
         thread = getattr(self, "current_thread", None)
@@ -423,7 +434,8 @@ class FindOpsMixin:
                  if not self.find_bar.isHidden()
                  else self.search_edit.currentText().strip())
         view = self.active_group.currentWidget()
-        if view is None:
+        extract = getattr(self, "find_extract_mode", "none") != "none"
+        if view is None and not extract:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
@@ -435,7 +447,8 @@ class FindOpsMixin:
         if matcher.error:
             self._fail_find_in_thread(matcher.error)
             return
-        self.show_pane_right_side("review")
+        if view is not None:
+            self.show_pane_right_side("review")
         self._record_search_history(query)
         # Enter/次へ/前へ/F3 は実行。抽出中は全タブ共通、
         # それ以外はこのスレだけに紐付ける（別スレの読み込みで
@@ -446,10 +459,15 @@ class FindOpsMixin:
             self._set_active_find(
                 query, thread=getattr(self, "current_thread", None))
         if getattr(self, "find_extract_mode", "none") != "none":
-            # 抽出中は現在の検索語で抽出し直してから移動する
+            # 抽出中は現在の検索語で抽出し直してから移動する。
+            # 全タブ分離中は移動先が無いだけで、抽出自体は
+            # 全タブ共通の実行として分離側へ反映する
             self._rerender_for_extract()
             view = self.active_group.currentWidget()
             if view is None:
+                self.statusBar().showMessage(
+                    f"抽出「{query}」を反映しました"
+                    "（現在のタブがないため移動しません）")
                 return
         text = view.document().toPlainText()
         # カーソル位置はUTF-16単位。Python文字列基準のままだと
