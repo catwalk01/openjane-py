@@ -153,6 +153,11 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QAbstractSlider.rangeChanged(int,int)／
         # QAbstractTextDocumentLayout.documentSizeChanged(QSizeF)
         "rangeChanged", "documentSizeChanged",
+        # QAbstractSlider.sliderPressed/sliderReleased（スタブで確認）
+        "sliderPressed", "sliderReleased",
+        # QMediaPlayer/QVideoSink（QtMultimediaスタブで確認）
+        "positionChanged", "durationChanged", "playbackStateChanged",
+        "errorOccurred", "mediaStatusChanged", "videoFrameChanged",
         # asyncutil.Workerの自前Signal
         "done", "failed",
     }
