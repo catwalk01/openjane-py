@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import gzip
 import http.client
+import os
+from pathlib import Path
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -76,3 +78,49 @@ def merge_diff(old: bytes, diff_body: bytes) -> bytes | None:
     if old[-1:] != diff_body[:1]:
         return None
     return old + diff_body[1:]
+
+
+@dataclass
+class DownloadResult:
+    status: int
+    size: int = 0       # 書き込んだバイト数
+    error: str = ""
+
+
+def download(url: str, dest: str | Path, *, timeout: float = 60.0,
+             proxy: str = "") -> DownloadResult:
+    """ファイルをストリーミングで保存する（動画保存用）。
+
+    fetch() と違い全体をメモリへ読まない。一時ファイルへ書いて
+    から置き換えるので、途中で失敗しても壊れたファイルや
+    既存ファイルを残さない。ワーカースレッドから呼ぶ想定。
+    """
+    req = urllib.request.Request(url)
+    req.add_header("User-Agent", USER_AGENT)
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    else:
+        opener = urllib.request.build_opener()
+    dest = Path(dest)
+    tmp = Path(f"{dest}.part")
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200) or 200
+            size = 0
+            with open(tmp, "wb") as f:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    size += len(chunk)
+        os.replace(tmp, dest)
+        return DownloadResult(status=status, size=size)
+    except urllib.error.HTTPError as e:
+        tmp.unlink(missing_ok=True)
+        return DownloadResult(status=e.code, error=str(e))
+    except (urllib.error.URLError, OSError, EOFError,
+            http.client.HTTPException) as e:
+        tmp.unlink(missing_ok=True)
+        return DownloadResult(status=0, error=str(e))
