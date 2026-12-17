@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,9 +150,15 @@ class ReadState:
         self.version += 1
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(
+        # 取得完了・スクロール停止のたびに書くので世代バック
+        # アップは回さないが、書き込み途中のクラッシュで
+        # 既読・閲覧位置が全部消えないよう原子的に置き換える
+        p = Path(path)
+        tmp = Path(f"{p}.tmp")
+        tmp.write_text(
             json.dumps(self.entries, ensure_ascii=False, indent=2),
             encoding="utf-8")
+        os.replace(tmp, p)
 
     @classmethod
     def load(cls, path: str | Path) -> "ReadState":
