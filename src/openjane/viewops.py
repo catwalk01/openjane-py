@@ -799,12 +799,25 @@ class ViewOpsMixin:
         # _show_popup がスキンと合成するので、ここではフォント。
         # 画像プレビューの「読み込み中…」等の文字も同じ扱い）
         hint = area_style(styles, "hint")
+        # レスポップアップはヒント未指定分をスレビューの実効
+        # フォントで補う（_show_popup と同じ解決。ここで
+        # アプリ既定へ戻すと、表示中ポップアップがテーマ切替・
+        # 設定保存で小さくなり、次回表示まで戻らない）
+        from .colors import thread_view_font
+        popup_family, popup_size = thread_view_font(
+            styles, self.settings.font_size)
+        if hint["font_family"]:
+            popup_family = hint["font_family"]
+        if hint["font_size"]:
+            popup_size = hint["font_size"]
+        popup = getattr(self, "popup", None)
+        if popup is not None:
+            set_widget_font(popup, popup_family, popup_size)
         if hint["font_family"] or hint["font_size"]:
-            for popup in (getattr(self, "popup", None),
-                          getattr(self, "image_popup", None)):
-                if popup is not None:
-                    set_widget_font(popup, hint["font_family"],
-                                    hint["font_size"])
+            image_popup = getattr(self, "image_popup", None)
+            if image_popup is not None:
+                set_widget_font(image_popup, hint["font_family"],
+                                hint["font_size"])
         # その他（アドレスバー・検索欄・板タブ・ステータスバー）
         apply(getattr(self, "url_edit", None), "other", "QLineEdit")
         apply(getattr(self, "find_edit", None), "other", "QComboBox")
