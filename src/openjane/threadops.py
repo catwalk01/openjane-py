@@ -114,6 +114,7 @@ class ThreadOpsMixin:
         view = ThreadView(self)
         view._thread_ref = thread
         view.on_image = self.open_image_viewer
+        view.on_video = self.open_video_player
         view.on_font_size = lambda delta, t=thread: \
             self.change_thread_font(delta, thread=t)
         view.on_url_exec = self.commands.run_url_exec
@@ -1241,4 +1242,7 @@ class ThreadOpsMixin:
         if extract_note and was_current:
             self.statusBar().showMessage(extract_note)
         if self.settings.embed_images:
-            self._load_inline_thumbnails(view, thread)
+            # 表示中レス分だけ（NG・抽出で隠れた分は取らない）
+            self._load_inline_thumbnails(
+                view, thread,
+                visible_numbers={r.number for r in visible})
