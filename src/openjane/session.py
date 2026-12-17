@@ -25,7 +25,9 @@ def _clean_index(value, count: int, default: int = -1) -> int:
 class Session:
     """終了時に開いていた板タブとスレッドタブ。
 
-    boards: [{url, name}]（板タブの並び順）、active_board は
+    boards: [{url, name, category?}]（板タブの並び順。category は
+    ログフォルダ決定に使うので落とさない。無い旧形式も読める）、
+    active_board は
     その選択中。tabs: [{board_url, dat_name, title, group}]
     （group は 0=メイン、1=分割ビュー、-1=分離ウィンドウ。
     分離は起動時にタブとして戻す）。active_tabs はグループごとの
@@ -62,9 +64,11 @@ class Session:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError, OSError):
-            return cls()
+            # ファイル自体が壊れていることも件数として知らせる
+            # （無言で「前回何も開いていなかった」扱いにしない）
+            return cls(skipped=1)
         if not isinstance(data, dict):
-            return cls()
+            return cls(skipped=1)
         skipped = 0
         # 板タブ（旧形式は board_url/board_name の1件だけ）
         boards: list[dict] = []
@@ -81,14 +85,22 @@ class Session:
                     continue
                 seen_urls.add(item["url"])
                 name = item.get("name")
-                boards.append({"url": item["url"],
-                               "name": name if isinstance(name, str)
-                               and name else item["url"]})
+                board = {"url": item["url"],
+                         "name": name if isinstance(name, str)
+                         and name else item["url"]}
+                category = item.get("category")
+                if isinstance(category, str) and category:
+                    board["category"] = category
+                boards.append(board)
         board_url = data.get("board_url")
         board_url = board_url if isinstance(board_url, str) else ""
         board_name = data.get("board_name")
         board_name = board_name if isinstance(board_name, str) else ""
-        if board_url and board_url not in seen_urls:
+        # board_url からの補完は旧形式（boards キーが無い）だけ。
+        # 新形式で boards=[] は「板タブを全部閉じて終了した」
+        # ことなので、current_board の名残で閉じた板を復活させない
+        if board_url and board_url not in seen_urls \
+                and not isinstance(raw_boards, list):
             boards.append({"url": board_url,
                            "name": board_name or board_url})
             seen_urls.add(board_url)
@@ -224,11 +236,29 @@ class RecentList:
             return cls(limit=limit)
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             return cls(limit=limit)
-        return cls(entries=[RecentEntry(d["board_url"], d["dat_name"],
-                                        d["title"], d.get("when", 0))
-                            for d in data], limit=limit)
+        if not isinstance(data, list):
+            return cls(limit=limit)
+        entries = []
+        for d in data:
+            # 壊れた履歴1件で起動が落ちないようにする
+            # （Ctrl+Shift+T の復元元でもある）
+            if not isinstance(d, dict) \
+                    or not isinstance(d.get("board_url"), str) \
+                    or not d["board_url"] \
+                    or not isinstance(d.get("dat_name"), str) \
+                    or not d["dat_name"]:
+                continue
+            title = d.get("title")
+            when = d.get("when", 0)
+            if isinstance(when, bool) \
+                    or not isinstance(when, (int, float)):
+                when = 0
+            entries.append(RecentEntry(
+                d["board_url"], d["dat_name"],
+                title if isinstance(title, str) else "", int(when)))
+        return cls(entries=entries[:limit], limit=limit)
 
 
 def append_kakikomi(path: str | Path, board_url: str, dat_name: str,
