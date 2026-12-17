@@ -167,8 +167,9 @@ def test_wiring_source():
     assert "view.on_video = self.open_video_player" in contextmenus
     assert "VideoOpsMixin" in app
     assert "self.on_video" in dialogs
-    # ホバーでは再生・取得しない
-    assert "動画リンクのホバーでは何も再生・取得しない" in popup
+    # ホバーでは再生しない（YouTubeは公式サムネイルのみ、
+    # 動画ファイル自体は取得も再生もしない）
+    assert "動画ファイル自体はホバーで取得・再生しない" in popup
     # spec: QtMultimedia を除外せず hiddenimports でフックを走らせる
     spec = (ROOT / "packaging" / "openjane.spec").read_text(
         encoding="utf-8")
