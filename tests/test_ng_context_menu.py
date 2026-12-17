@@ -5,8 +5,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from openjane.model import Res
-from openjane.ng import (NGFilter, is_generic_ng_name,
-                         ng_id_from_selection, normalize_ng_word)
+from openjane.ng import (NGFilter, NGRule, clean_ng_name,
+                         is_generic_ng_name, ng_id_from_selection,
+                         normalize_ng_word)
 
 SRC = Path(__file__).parent.parent / "src" / "openjane"
 
@@ -81,3 +82,132 @@ def test_wiring():
     # 分離・重複タブでもアンカー付きでメニューを開く
     assert 'lambda pos, anchor=""' in threadops
     assert 'lambda pos, anchor=""' in menus
+
+
+def _res(number=1, name="コテハン", date_id="2026/01/01 ID:abcd1234",
+         body="本文"):
+    return Res(number=number, name=name, mail="", date_id=date_id,
+               body=body)
+
+
+def test_tagged_name_generic_and_matching():
+    # dat の <b>名前</b> 形式でも共通名確認をすり抜けない
+    assert is_generic_ng_name("<b>名無しさん@転載禁止</b>")
+    assert is_generic_ng_name("風吹けば名無し")
+    assert clean_ng_name("<b>コテハン ◆AbCd</b>") == "コテハン ◆AbCd"
+    assert clean_ng_name("<b></b>") == ""
+    ng = NGFilter()
+    assert ng.add("name", "<b>コテハン</b>")
+    # 登録パターンにタグは残らず、タグ有無どちらの名前にも当たる
+    assert ng.rules[0].pattern == "コテハン"
+    assert ng.matches(_res(name="コテハン"))
+    assert ng.matches(_res(name="<b>コテハン</b>"))
+    assert ng.has("name", "<b>コテハン</b>")
+    # 旧ルールのタグ付きパターンもタグ無し名前に当たる
+    assert NGRule("name", "<b>コテハン</b>").matches(_res())
+
+
+def test_ng_id_exact_match():
+    ng = NGFilter()
+    ng.add("id", "abcd")
+    # 接頭辞が同じだけの別ID・ID中に含むだけのIDには当たらない
+    assert not ng.matches(_res())
+    assert not ng.matches(_res(date_id="2026 ID:xabcdy"))
+    assert ng.matches(_res(date_id="2026 ID:abcd"))
+    # ID: 付きで登録・取り込んでも素のIDとして当たる
+    ng2 = NGFilter()
+    ng2.add("id", "ID:abcd1234")
+    assert ng2.rules[0].pattern == "abcd1234"
+    assert ng2.matches(_res())
+    assert ng2.has("id", "abcd1234")
+    # IDなしには当たらない
+    assert not ng2.matches(_res(date_id="2026 ID:???"))
+
+
+def test_ng_id_from_selection_boundaries():
+    # 後ろの日本語・括弧・句読点をIDに含めない
+    assert ng_id_from_selection("ID:abcd1234です") == ("abcd1234", "")
+    assert ng_id_from_selection("「ID:abcd1234」") == ("abcd1234", "")
+    assert ng_id_from_selection("ID:abcd1234。") == ("abcd1234", "")
+    assert ng_id_from_selection("(ID:abcd1234)") == ("abcd1234", "")
+    ident, error = ng_id_from_selection("ID:???です")
+    assert ident == "" and "IDなし" in error
+    # 通常ワード・日付・数字だけは素のIDと誤認しない
+    assert ng_id_from_selection("password") == ("", "")
+    assert ng_id_from_selection("2026/12/18") == ("", "")
+    assert ng_id_from_selection("12345678") == ("", "")
+    assert ng_id_from_selection("abcd1234") == ("abcd1234", "")
+
+
+def test_ng_word_whitespace_matching():
+    # 表示側で空白が潰れた選択でも元の本文に当たる
+    assert normalize_ng_word("荒らし\u00a0行為") == ("荒らし 行為", "")
+    ng = NGFilter()
+    ng.add("word", "荒らし 行為")
+    assert ng.matches(_res(body="荒らし  行為です"))
+    assert ng.matches(_res(body="荒らし\u00a0行為です"))
+    assert not ng.matches(_res(body="荒らしな行為"))
+
+
+def test_apply_does_not_inflate_hits():
+    ng = NGFilter()
+    ng.add("word", "荒らし")
+    for _ in range(3):  # 全タブ再描画・重複タブ相当
+        out = ng.apply([_res(body="荒らし行為")])
+        assert out[0].name == "あぼーん"
+    assert ng.rules[0].hits == 0
+
+
+def test_export_empty_clears_old_and_import_cp932(tmp_path):
+    (tmp_path / "NGwords.txt").write_text("旧ワード\n",
+                                          encoding="utf-8")
+    NGFilter().export_jane_txt(tmp_path)
+    # 削除したNGが旧ファイルから復活しない
+    assert (tmp_path / "NGwords.txt").read_text(
+        encoding="utf-8") == ""
+    ng = NGFilter()
+    assert ng.import_jane_txt(tmp_path) == 0
+    # Jane 由来の Shift_JIS ファイルも読める
+    (tmp_path / "NGnames.txt").write_bytes(
+        "コテハン\n".encode("cp932"))
+    (tmp_path / "NGid.txt").write_text("ID:abcd1234\n",
+                                       encoding="utf-8")
+    assert ng.import_jane_txt(tmp_path) == 2
+    assert ng.has("name", "コテハン")
+    assert ng.has("id", "abcd1234")
+
+
+def test_load_corrupt_and_save_atomic(tmp_path):
+    path = tmp_path / "ng.json"
+    path.write_text("{broken", encoding="utf-8")
+    assert NGFilter.load(path).rules == []  # 起動を落とさない
+    path.write_text(
+        '{"rules": [{"kind": "word"}, "x",'
+        ' {"kind": "word", "pattern": "荒らし", "hits": "多"}]}',
+        encoding="utf-8")
+    loaded = NGFilter.load(path)
+    assert [r.pattern for r in loaded.rules] == ["荒らし"]
+    assert loaded.rules[0].hits == 0
+    loaded.save(path)
+    assert NGFilter.load(path).rules[0].pattern == "荒らし"
+    assert not (tmp_path / "ng.json.tmp").exists()
+
+
+def test_adjacent_wiring():
+    menus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    # 保存失敗時は追加を取り消して知らせる
+    assert "を保存できませんでした" in menus
+    # 登録後は表示中ポップアップを閉じる（あぼーん漏れ防止）
+    assert "_hide_ng_popup" in menus
+    # 共通名確認は _add_ng_rule 集約（NG追加ダイアログ経由でも効く）
+    add_rule = menus[menus.index("def _add_ng_rule"):
+                     menus.index("def _add_ng_name")]
+    assert "is_generic_ng_name" in add_rule
+    assert "clean_ng_name(res.name)" in menus
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    # NG管理の削除は表示文字列でなく実パターン（UserRole）で引く
+    assert "Qt.ItemDataRole.UserRole, rule.pattern" in dialogs
+    assert "既に登録済みです" in dialogs
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    manage = app[app.index("def manage_ng"):app.index("def log_path")]
+    assert "OSError" in manage and "_hide_ng_popup" in manage
