@@ -226,7 +226,11 @@ def test_global_display_changes_rerender_all_tabs():
     assert "self._rerender_all_tabs()" in manage
     add_ng = _body("threadops.py", "def add_ng",
                    "# --- スレッド表示 ---")
-    assert "self._rerender_all_tabs()" in add_ng
+    # NG追加は _add_ng_rule に集約され、そちらで全タブ再描画
+    assert "self._add_ng_rule(kind, pattern)" in add_ng
+    add_rule = _body("contextmenus.py", "def _add_ng_rule",
+                     "def _add_ng_name")
+    assert "self._rerender_all_tabs()" in add_rule
     board_skin = _body("threadops.py", "def _set_board_skin",
                        "def _body_html_cached")
     assert "self._rerender_all_tabs()" in board_skin
