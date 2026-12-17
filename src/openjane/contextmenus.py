@@ -344,11 +344,165 @@ class ContextMenuMixin:
                 return
         self.statusBar().showMessage("閉じるタブが見つかりません")
 
-    def thread_view_menu(self, view, thread: Thread, pos) -> None:
-        """スレッド表示欄の右クリックメニュー。"""
+    # --- NG追加（レス番／ID／選択ワード右クリック） ---
+    _NG_LABELS = {"name": "NGネーム", "word": "NGワード",
+                  "id": "NGID", "mail": "NGメール",
+                  "regex": "NG正規表現", "thread": "NGThread",
+                  "ex": "NGEx"}
+
+    def _add_ng_rule(self, kind: str, pattern: str) -> bool:
+        """NGを1件追加して保存・即時再描画する。重複は知らせる。"""
+        pattern = (pattern or "").strip()
+        label = self._NG_LABELS.get(kind, "NG")
+        if not pattern:
+            self.statusBar().showMessage(
+                f"{label}に追加できません（対象が空です）")
+            return False
+        if self.ng_filter.has(kind, pattern):
+            self.statusBar().showMessage(
+                f"既に{label}登録済み: 「{pattern}」")
+            return False
+        self.ng_filter.add(kind, pattern)
+        self.ng_filter.save(self.log_dir / "ng.json")
+        self.statusBar().showMessage(f"{label}に追加: 「{pattern}」")
+        # NGは全タブ共通（非表示タブは表示時に描く）
+        self._rerender_all_tabs()
+        return True
+
+    def _add_ng_name(self, name: str) -> None:
+        from .ng import is_generic_ng_name
+        name = (name or "").strip()
+        if not name or name == "あぼーん":
+            self.statusBar().showMessage(
+                "NGネームに追加できません（名前がありません）")
+            return
+        if is_generic_ng_name(name) and \
+                not self.ng_filter.has("name", name):
+            from PySide6.QtWidgets import QMessageBox
+            answer = QMessageBox.question(
+                self, "NGネームに追加",
+                f"「{name}」は名無し等の共通名です。登録すると"
+                "多くのレスがあぼーんされます。登録しますか？",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage(
+                    "NGネームへの追加をやめました")
+                return
+        self._add_ng_rule("name", name)
+
+    def _ng_menu_items(self, menu, view, thread: Thread,
+                       anchor: str, selected: str) -> bool:
+        """NG関連項目をメニュー先頭へ足す。足したら True。
+
+        対象レスは表示絞り込み（抽出・ツリー・NG適用）前の
+        thread.res_list から番号で引くので、抽出・返信ツリー
+        表示中やポップアップ表示中でも正しいレスを指す。
+        """
+        from urllib.parse import unquote
+
+        from .ng import (is_generic_ng_name, ng_id_from_selection,
+                         normalize_ng_word)
+        from .skin import extract_id
+
+        def short(text: str) -> str:
+            return text if len(text) <= 30 else text[:30] + "…"
+
+        added = False
+        res = None
+        if anchor.startswith("resnum:"):
+            try:
+                number = int(anchor[7:])
+            except ValueError:
+                number = None
+            if number is not None:
+                res = next((r for r in thread.res_list
+                            if r.number == number), None)
+                key = (thread.board_url, thread.dat_name, number)
+                if getattr(self, "_ref_tree", None) == key:
+                    menu.addAction(
+                        "返信ツリー表示を解除",
+                        lambda n=number, t=thread:
+                        self.toggle_ref_tree(n, thread=t))
+                else:
+                    menu.addAction(
+                        f">>{number} の返信ツリー表示",
+                        lambda n=number, t=thread:
+                        self.toggle_ref_tree(n, thread=t))
+                added = True
+        if res is not None:
+            name = (res.name or "").strip()
+            if not name or name == "あぼーん":
+                act = menu.addAction(
+                    "NGネームに追加（名前がありません）")
+                act.setEnabled(False)
+            else:
+                suffix = "（共通名・確認あり）" \
+                    if is_generic_ng_name(name) else ""
+                menu.addAction(
+                    f"NGネームに追加「{short(name)}」{suffix}",
+                    lambda n=name: self._add_ng_name(n))
+            ident = extract_id(res.date_id)
+            if ident:
+                menu.addAction(
+                    f"NGIDに追加「ID:{short(ident)}」",
+                    lambda i=ident: self._add_ng_rule("id", i))
+            else:
+                reason = "IDなし（ID:???）" \
+                    if "ID:" in (res.date_id or "") else "IDなし"
+                act = menu.addAction(f"NGIDに追加（{reason}）")
+                act.setEnabled(False)
+            added = True
+        elif anchor.startswith("id:"):
+            ident = unquote(anchor[3:]).strip()
+            if ident and set(ident) != {"?"}:
+                menu.addAction(
+                    f"NGIDに追加「ID:{short(ident)}」",
+                    lambda i=ident: self._add_ng_rule("id", i))
+            else:
+                act = menu.addAction(
+                    "NGIDに追加（IDなし（ID:???））")
+                act.setEnabled(False)
+            added = True
+        if selected:
+            pattern, error = normalize_ng_word(selected)
+            if error:
+                act = menu.addAction(f"NGワードに追加（{error}）")
+                act.setEnabled(False)
+            else:
+                menu.addAction(
+                    f"NGワードに追加「{short(pattern)}」",
+                    lambda w=pattern: self._add_ng_rule("word", w))
+            added = True
+            # ID文字列の選択でも NGID にできる（レス番・ID上の
+            # 右クリックで既に項目がある場合は重ねない）
+            if res is None and not anchor.startswith("id:"):
+                ident, id_error = ng_id_from_selection(selected)
+                if ident:
+                    menu.addAction(
+                        f"NGIDに追加「ID:{short(ident)}」",
+                        lambda i=ident: self._add_ng_rule("id", i))
+                elif id_error:
+                    act = menu.addAction(
+                        f"NGIDに追加（{id_error}）")
+                    act.setEnabled(False)
+        return added
+
+    def thread_view_menu(self, view, thread: Thread, pos,
+                         anchor: str = "") -> None:
+        """スレッド表示欄の右クリックメニュー。
+
+        anchor は右クリック位置のリンク（resnum:N / id:xxxx 等）。
+        レス番号上では返信ツリー表示とNGネーム／NGID追加、
+        ID上ではNGID追加、文字列選択中はNGワード／NGID追加を
+        先頭に出す（選択が無ければNGワード項目は出さない）。
+        """
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         selected = view.textCursor().selectedText()
+        if self._ng_menu_items(menu, view, thread, anchor, selected):
+            menu.addSeparator()
         if selected:
             menu.addAction("コピー(&C)", view.copy)
             menu.addSeparator()
@@ -403,8 +557,8 @@ class ContextMenuMixin:
         view.on_res_key = lambda payload, t=dup, v=view: \
             self.on_res_key(payload, thread=t, view=v)
         view.on_hover = lambda url: self.on_link_hovered(dup, url)
-        view.on_context_menu = lambda pos: self.thread_view_menu(
-            view, dup, pos)
+        view.on_context_menu = lambda pos, anchor="": \
+            self.thread_view_menu(view, dup, pos, anchor)
         view.on_gesture = self.on_gesture
         view.on_external = self.open_external
         view.on_scroll_position = lambda anchor, t=dup: \
