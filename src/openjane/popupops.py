@@ -1,7 +1,15 @@
-"""レス/ID/画像ポップアップと画像ビューア・サムネイル（MainWindowミックスイン）。"""
+"""レス/ID/画像ポップアップと画像ビューア・サムネイル（MainWindowミックスイン）。
+
+ポップアップは Jane のように重ねられる。スレ表示のリンク
+ホバーで1段目、その中の >>N / ID / 画像・動画リンクのホバーで
+子ポップアップを重ねる（最大 MAX_POPUP_DEPTH 段、同じ対象への
+循環は開かない）。親から子へマウスを移す途中で閉じないよう、
+閉じる判定は猶予タイマー＋カーソル位置で行う。
+"""
 
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -12,14 +20,146 @@ from .dialogs import ImageViewerDialog, ImageViewerWidget, ThreadView
 from .image_viewer import clamp_geometry, image_cache_path
 from .model import Thread
 from .net import FetchResult, fetch
+from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
+                          levels_to_close, popup_chain_allows)
+from .popup_widget import HoverPopupLabel
 from .render import be_icon_urls, body_to_html, image_urls
-from .video import (classify_video_url, is_youtube_thumbnail_url,
-                    video_urls, youtube_thumbnail_url)
+from .video import (classify_video_url, is_video_url,
+                    is_youtube_thumbnail_url, video_urls,
+                    youtube_thumbnail_url)
 from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
                    id_popup_html)
 
+_IMAGE_POPUP_STYLE = (
+    "background:#ffffff;border:1px solid #d8dce3;"
+    "border-radius:10px;padding:6px;")
+
 
 class PopupOpsMixin:
+    # --- 重ねポップアップの段管理 -----------------------------------
+
+    def _popup_stack_list(self) -> list:
+        stack = getattr(self, "_popup_stack", None)
+        if stack is None:
+            stack = self._popup_stack = []
+        return stack
+
+    def _wire_popup_widget(self, widget, level: int) -> None:
+        """段ごとのホバー・クリック・出入りを配線する（1回だけ）。"""
+        if getattr(widget, "_popup_wired_level", None) == level:
+            return
+        widget._popup_wired_level = level
+        widget.linkHovered.connect(
+            lambda url, lv=level: self._popup_link_hovered(lv, url))
+        widget.linkActivated.connect(
+            lambda url, lv=level: self._popup_link_clicked(lv, url))
+        widget.on_plain_click = \
+            lambda lv=level: self._popup_plain_clicked(lv)
+        widget.on_enter = lambda lv=level: self._popup_entered(lv)
+        widget.on_leave = lambda lv=level: self._popup_left(lv)
+
+    def _popup_widget(self, level: int, kind: str):
+        """level 段目のポップアップウィジェット（段ごとに再利用）。"""
+        if level == 0:
+            widget = self.image_popup if kind == "image" else self.popup
+            # 1段目のもう一方（文字/画像）が残っていたら消す
+            other = self.popup if kind == "image" else self.image_popup
+            other.hide()
+        else:
+            pool = getattr(self, "_popup_pool", None)
+            if pool is None:
+                pool = self._popup_pool = {}
+            widget = pool.get(level)
+            if widget is None:
+                widget = pool[level] = HoverPopupLabel(self)
+                widget.hide()
+        self._wire_popup_widget(widget, level)
+        return widget
+
+    def _set_popup_entry(self, level: int, widget, thread, key,
+                         kind: str, url: str = "") -> None:
+        stack = self._popup_stack_list()
+        self._close_popups_from(level + 1)
+        entry = {"widget": widget, "thread": thread, "key": key,
+                 "kind": kind, "url": url}
+        if level < len(stack):
+            stack[level] = entry
+        else:
+            stack.append(entry)
+        if level == 0:
+            self._popup_hover_key = key
+            self._popup_image_url = url if kind == "image" else ""
+
+    def _close_popups_from(self, level: int) -> None:
+        stack = self._popup_stack_list()
+        for entry in stack[level:]:
+            entry["widget"].hide()
+        del stack[level:]
+        if level == 0:
+            self._popup_hover_key = None
+            self._popup_image_url = ""
+
+    def close_popups(self) -> None:
+        """全段のポップアップを閉じる（NG登録時・クリック後等）。"""
+        timer = getattr(self, "_popup_close_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._close_popups_from(0)
+        # 段管理の外で表示された分（旧経路）も残さない
+        self.popup.hide()
+        self.image_popup.hide()
+
+    def _schedule_popup_close(self) -> None:
+        """猶予後にカーソル位置で閉じる段を決める。
+
+        親から子へ移る途中・リンクからポップアップへ移る途中で
+        閉じないための猶予。満了時にカーソルが入っている段は
+        残し、それより深い段だけ閉じる。どこにも無ければ全段。
+        """
+        if not self._popup_stack_list():
+            return
+        timer = getattr(self, "_popup_close_timer", None)
+        if timer is None:
+            timer = self._popup_close_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._popup_close_timeout)
+        timer.start(POPUP_CLOSE_GRACE_MS)
+
+    def _popup_close_timeout(self) -> None:
+        stack = self._popup_stack_list()
+        geometries = []
+        for entry in stack:
+            widget = entry["widget"]
+            if widget.isVisible():
+                geo = widget.geometry()
+                geometries.append(
+                    (geo.x(), geo.y(), geo.width(), geo.height()))
+            else:
+                geometries.append(None)
+        pos = QCursor.pos()
+        self._close_popups_from(
+            levels_to_close(geometries, (pos.x(), pos.y())))
+
+    def _popup_entered(self, level: int) -> None:
+        timer = getattr(self, "_popup_close_timer", None)
+        if timer is not None:
+            timer.stop()
+        # 親へ戻ったら、子は猶予後に閉じる（子へ入り直せば
+        # enter で取り消される）
+        if len(self._popup_stack_list()) > level + 1:
+            self._schedule_popup_close()
+
+    def _popup_left(self, level: int) -> None:
+        self._schedule_popup_close()
+
+    def _popup_entry_thread(self, level: int):
+        stack = self._popup_stack_list()
+        if 0 <= level < len(stack):
+            return stack[level]["thread"]
+        return None
+
+    # --- 各種ポップアップ表示 ---------------------------------------
+
     def show_res_popup(self, number: int, thread=None) -> None:
         """数字キー（Ctrl+数字）のレスポップアップ。
 
@@ -31,27 +171,51 @@ class PopupOpsMixin:
             thread = self.current_thread
         if thread is None:
             return
+        key = (id(thread), f"reskey:{number}", len(thread.res_list))
+        if self._show_res_popup_at(thread, number, 0, key):
+            QTimer.singleShot(
+                4000, lambda k=key: self._expire_res_popup(k))
+
+    def _expire_res_popup(self, key) -> None:
+        stack = self._popup_stack_list()
+        if not stack or stack[0]["key"] != key:
+            return
+        # 中を見ている間は閉じない（子ポップアップ含む）
+        pos = QCursor.pos()
+        geometries = []
+        for entry in stack:
+            geo = entry["widget"].geometry()
+            geometries.append(
+                (geo.x(), geo.y(), geo.width(), geo.height()))
+        if levels_to_close(geometries, (pos.x(), pos.y())) == 0:
+            self.close_popups()
+        else:
+            QTimer.singleShot(
+                4000, lambda k=key: self._expire_res_popup(k))
+
+    def _show_res_popup_at(self, thread: Thread, number: int,
+                           level: int, key) -> bool:
+        res = next((r for r in thread.res_list
+                    if r.number == number), None)
+        if res is None:
+            self._close_popups_from(level)
+            return False
         skin = self._skin_for_thread(thread)
-        for res in thread.res_list:
-            if res.number == number:
-                if self.ng_filter.matches(res):
-                    text = skin.popup_wrap(
-                        f"<b>{res.number}</b> あぼーん")
-                else:
-                    text = skin.render_popup(
-                        res, body_to_html(
-                            res.body,
-                            link_color=self.settings.link_color,
-                            anchor_link_color=(
-                                self.settings.anchor_link_color)),
-                        id_color_rules=self._id_color_rules(),
-                        id_counts=count_ids(thread.res_list),
-                        id_ordinals=id_ordinals(thread.res_list),
-                        **self._res_color_kwargs(thread))
-                self._popup_hover_key = None
-                self._show_popup(text, 560, skin=skin)
-                QTimer.singleShot(4000, self.popup.hide)
-                return
+        if self.ng_filter.matches(res):
+            text = skin.popup_wrap(f"<b>{number}</b> あぼーん")
+        else:
+            text = skin.render_popup(
+                res, body_to_html(
+                    res.body,
+                    link_color=self.settings.link_color,
+                    anchor_link_color=self.settings.anchor_link_color),
+                id_color_rules=self._id_color_rules(),
+                id_counts=count_ids(thread.res_list),
+                id_ordinals=id_ordinals(thread.res_list),
+                **self._res_color_kwargs(thread))
+        self._show_popup(text, 560, skin=skin, level=level,
+                         thread=thread, key=key)
+        return True
 
     @staticmethod
     def _id_ordinals(thread: Thread) -> dict[int, int]:
@@ -65,8 +229,21 @@ class PopupOpsMixin:
             or QGuiApplication.primaryScreen()
         return screen.availableGeometry() if screen else None
 
+    def _move_popup_on_screen(self, widget) -> None:
+        avail = self._popup_avail()
+        cursor = QCursor.pos()
+        if avail is not None:
+            x, y = clamp_popup_pos(
+                cursor.x(), cursor.y(),
+                widget.width(), widget.height(),
+                avail.x(), avail.y(), avail.width(), avail.height())
+            widget.move(x, y)
+        else:
+            widget.move(cursor.x() + 12, cursor.y() + 16)
+
     def _show_popup(self, text: str, max_width: int,
-                    skin: Skin | None = None) -> None:
+                    skin: Skin | None = None, level: int = 0,
+                    thread=None, key=None):
         """ポップアップを画面内に収めて表示する。
 
         最大幅は表示のたびに設定し直す（IDポップアップの720が
@@ -75,9 +252,11 @@ class PopupOpsMixin:
         暗い背景スキンで白地に白文字等にならないようにする
         （本文側の popup_wrap と二重に効いても問題ない）。
         色が無いスキンではスタイルシートを外して既定に戻す。
+        level 段目に表示し、それより深い段は閉じる。
         """
         from .colors import (area_style, qss_rules,
                              strip_skin_font_attrs, thread_view_font)
+        widget = self._popup_widget(level, "text")
         hint = area_style(self.settings.area_styles, "hint")
         # フォントはヒント指定が無ければスレビューの実効フォント
         # （種類・サイズ）に合わせる。表示のたびに当てるので、
@@ -92,7 +271,7 @@ class PopupOpsMixin:
             size = hint["font_size"]
         app = QApplication.instance()
         font = QFont(app.font()) if app is not None \
-            else QFont(self.popup.font())
+            else QFont(widget.font())
         if family:
             font.setFamily(family)
         if size:
@@ -102,38 +281,39 @@ class PopupOpsMixin:
                                "font_size": 0})
             rules.append("border:1px solid #888888")
             rules.append("padding:6px")
-            self.popup.setStyleSheet(";".join(rules) + ";")
+            widget.setStyleSheet(";".join(rules) + ";")
         else:
-            self.popup.setStyleSheet(
-                skin.popup_stylesheet() if skin else "")
+            # フレームレス窓なので、スキン色が無くても境界が
+            # 分かるよう枠と余白だけ付ける（背景はテーマ任せ）
+            widget.setStyleSheet(
+                (skin.popup_stylesheet() if skin else "")
+                or "border:1px solid #888888;padding:6px;")
         # QSS 適用の polish で setFont 済みのサイズが既定へ
         # 戻る経路に備え、フォントは QSS の後で当てる
         # （タブバー・領域 QSS と同じ順序。adjustSize より前）
-        self.popup.setFont(font)
+        widget.setFont(font)
         # PopupRes.html の <font face=/size=> はラベルの setFont を
         # 上書きするので、設定フォントが優先されるよう外す
         # （color 等は残す）
         text = strip_skin_font_attrs(
             text, strip_family=bool(family),
             strip_size=bool(size))
-        self.popup.setMaximumWidth(max_width)
+        widget.clear()
+        widget.setWordWrap(True)
+        widget.setMaximumWidth(max_width)
         avail = self._popup_avail()
         if avail is not None:
-            self.popup.setMaximumHeight(avail.height())
-        self.popup.setText(text)
-        self.popup.adjustSize()
-        cursor = QCursor.pos()
-        if avail is not None:
-            x, y = clamp_popup_pos(
-                cursor.x(), cursor.y(),
-                self.popup.width(), self.popup.height(),
-                avail.x(), avail.y(), avail.width(), avail.height())
-            self.popup.move(x, y)
-        else:
-            self.popup.move(cursor.x() + 12, cursor.y() + 16)
-        self.popup.show()
+            widget.setMaximumHeight(avail.height())
+        widget.setText(text)
+        widget.adjustSize()
+        self._set_popup_entry(level, widget, thread, key, "text")
+        self._move_popup_on_screen(widget)
+        widget.show()
+        widget.raise_()
+        return widget
 
-    def show_id_popup(self, thread: Thread, ident: str) -> None:
+    def show_id_popup(self, thread: Thread, ident: str,
+                      level: int = 0, key=None) -> bool:
         """IDホバーでそのIDのレス一覧をポップアップする。
 
         各レスはそのスレのスキン（板別含む）の PopupRes.html で
@@ -152,15 +332,19 @@ class PopupOpsMixin:
                 anchor_link_color=self.settings.anchor_link_color,
                 **self._res_color_kwargs(thread))
             if text is None:
-                self.popup.hide()
-                return
-            self._show_popup(text, 720, skin=skin)
-            if avail is None or self.popup.height() <= avail.height() \
+                self._close_popups_from(level)
+                return False
+            widget = self._show_popup(
+                text, 720, skin=skin, level=level,
+                thread=thread, key=key)
+            if avail is None or widget.height() <= avail.height() \
                     or limit == 1:
                 break
+        return True
 
     def show_refs_popup(self, thread: Thread, number: int,
-                        announce: bool = False) -> None:
+                        announce: bool = False,
+                        level: int = 0, key=None) -> bool:
         """被アンカーされたレス番号のアンカー元をポップアップする。
 
         ホバーと左クリック共通。NGは伏せ、件数は画面に収まる
@@ -170,11 +354,11 @@ class PopupOpsMixin:
         from .tree import anchor_sources
         source_numbers = anchor_sources(thread.res_list).get(number, [])
         if not source_numbers:
-            self.popup.hide()
+            self._close_popups_from(level)
             if announce:
                 self.statusBar().showMessage(
                     f">>{number} へのアンカーはありません")
-            return
+            return False
         by_number = {r.number: r for r in thread.res_list}
         skin = self._skin_for_thread(thread)
         avail = self._popup_avail()
@@ -199,103 +383,215 @@ class PopupOpsMixin:
             if len(source_numbers) > limit:
                 parts.append(
                     f"…他 {len(source_numbers) - limit} 件")
-            self._show_popup(skin.popup_wrap("<br>".join(parts)),
-                             720, skin=skin)
-            if avail is None or self.popup.height() <= avail.height() \
+            widget = self._show_popup(
+                skin.popup_wrap("<br>".join(parts)),
+                720, skin=skin, level=level, thread=thread, key=key)
+            if avail is None or widget.height() <= avail.height() \
                     or limit == 1:
                 break
+        return True
+
+    # --- ホバー（スレ表示から1段目、ポップアップ内から子段） --------
 
     def on_link_hovered(self, thread: Thread, url) -> None:
         """アンカー >>N はレス、IDはそのIDのレス一覧、
-        画像リンクは画像をポップアップ表示。"""
+        画像・動画リンクはサムネイルをポップアップ表示。"""
         url_text = url.toString() if hasattr(url, "toString") else str(url)
-        from .video import is_video_url
+        self._hover_link(thread, url_text, 0)
+
+    def _popup_link_hovered(self, level: int, url_text: str) -> None:
+        """ポップアップ内のリンクホバーで子ポップアップを重ねる。"""
+        if not url_text:
+            # リンクから外れただけ。親の中に居る間は親を残し、
+            # 子は猶予タイマー（カーソル位置判定）で閉じる
+            self._schedule_popup_close()
+            return
+        thread = self._popup_entry_thread(level)
+        if thread is None:
+            return
+        self._hover_link(thread, url_text, level + 1)
+
+    def _hover_link(self, thread: Thread, url_text: str,
+                    level: int) -> None:
+        if not url_text:
+            # スレ表示でリンクから外れた。ポップアップへ移る
+            # 途中かもしれないので即閉じず猶予で判定する
+            self._schedule_popup_close()
+            return
+        if level >= MAX_POPUP_DEPTH:
+            return
+        key = (id(thread), url_text, len(thread.res_list))
+        stack = self._popup_stack_list()
+        if level < len(stack) and stack[level]["key"] == key \
+                and stack[level]["widget"].isVisible():
+            # mouseMove / linkHovered のたびに作り直さない
+            # （IDポップアップは最大20レス分の再生成になる）
+            timer = getattr(self, "_popup_close_timer", None)
+            if timer is not None:
+                timer.stop()
+            return
+        chain_keys = [entry["key"] for entry in stack]
+        if not popup_chain_allows(chain_keys, key, level):
+            return  # 循環（同じ対象が祖先に既にある）
         if is_video_url(url_text):
-            # 動画リンクのホバーでは何も再生・取得しない
-            self.popup.hide()
-            self.image_popup.hide()
-            self._popup_hover_key = None
-            self._popup_image_url = ""
+            kind, video_id = classify_video_url(url_text)
+            if kind == "youtube":
+                # 公式サムネイルだけ取る（再生・抽出はしない）
+                self.show_image_popup(
+                    youtube_thumbnail_url(video_id),
+                    level=level, key=key, thread=thread,
+                    click_url=url_text)
+            else:
+                # 動画ファイル自体はホバーで取得・再生しない
+                skin = self._skin_for_thread(thread)
+                self._show_popup(
+                    skin.popup_wrap(
+                        "動画（クリックで再生）<br>"
+                        f'<a href="{html.escape(url_text, quote=True)}">'
+                        f"{html.escape(url_text)}</a>"),
+                    560, skin=skin, level=level,
+                    thread=thread, key=key)
             return
         if url_text.lower().split("?")[0].endswith(
                 ThreadView.IMAGE_EXTS):
-            self.popup.hide()
-            self._popup_hover_key = None
-            self.show_image_popup(url_text)
-            return
-        self.image_popup.hide()
-        self._popup_image_url = ""
-        # mouseMove のたびに呼ばれるので、同じリンク上では
-        # 作り直さない（IDポップアップは最大20レス分の再生成になる）
-        key = (id(thread), url_text, len(thread.res_list))
-        if key == self._popup_hover_key and self.popup.isVisible():
+            self.show_image_popup(url_text, level=level, key=key,
+                                  thread=thread)
             return
         if url_text.startswith("resnum:"):
             # レス番号ホバー: アンカー元ポップアップ
             # （被アンカー無しなら何も出さない）
-            self._popup_hover_key = key
             try:
-                self.show_refs_popup(thread, int(url_text[7:]))
+                self.show_refs_popup(thread, int(url_text[7:]),
+                                     level=level, key=key)
             except ValueError:
-                self.popup.hide()
+                self._close_popups_from(level)
             return
         if url_text.startswith("id:"):
-            self._popup_hover_key = key
-            self.show_id_popup(thread, url_text[3:])
+            self.show_id_popup(thread, url_text[3:],
+                               level=level, key=key)
             return
-        fragment = url.fragment() if hasattr(url, "fragment") else ""
-        if not fragment.startswith("res"):
-            self.popup.hide()
-            self._popup_hover_key = None
+        fragment = url_text.rsplit("#", 1)[-1] \
+            if "#" in url_text else ""
+        if fragment.startswith("res"):
+            try:
+                number = int(fragment[3:])
+            except ValueError:
+                self._close_popups_from(level)
+                return
+            self._show_res_popup_at(thread, number, level, key)
             return
-        try:
-            number = int(fragment[3:])
-        except ValueError:
-            self.popup.hide()
-            self._popup_hover_key = None
-            return
-        res = next((r for r in thread.res_list if r.number == number), None)
-        if res is None:
-            self.popup.hide()
-            self._popup_hover_key = None
-            return
-        self._popup_hover_key = key
-        # そのスレのスキン（板別含む）の PopupRes.html で描く。
-        # 名前のエスケープ・ID色分け・[何回目/総数] は
-        # テンプレート描画側で行う（数はスレ全体で数える）
-        skin = self._skin_for_thread(thread)
-        if self.ng_filter.matches(res):
-            self._show_popup(
-                skin.popup_wrap(f"<b>{number}</b> あぼーん"),
-                560, skin=skin)
-            return
-        self._show_popup(
-            skin.render_popup(
-                res, body_to_html(
-                    res.body,
-                    link_color=self.settings.link_color,
-                    anchor_link_color=self.settings.anchor_link_color),
-                id_color_rules=self._id_color_rules(),
-                id_counts=count_ids(thread.res_list),
-                id_ordinals=id_ordinals(thread.res_list),
-                **self._res_color_kwargs(thread)),
-            560, skin=skin)
+        # 外部リンク等はポップアップ対象外。この段に開いていた
+        # 子ポップアップだけ閉じ、親は残す（1段目なら猶予で閉じる）
+        if level == 0:
+            self._schedule_popup_close()
+        else:
+            self._close_popups_from(level)
 
-    def show_image_popup(self, url: str) -> None:
-        """画像リンクのホバーでポップアップビューアを表示する。"""
-        if url == self._popup_image_url and self.image_popup.isVisible():
+    # --- ポップアップ内リンクのクリック ------------------------------
+
+    def _popup_link_clicked(self, level: int, url_text: str) -> None:
+        thread = self._popup_entry_thread(level)
+        if url_text.startswith("resnum:"):
+            if thread is not None:
+                try:
+                    number = int(url_text[7:])
+                except ValueError:
+                    return
+                key = (id(thread), url_text, len(thread.res_list))
+                chain = [e["key"] for e in self._popup_stack_list()]
+                if popup_chain_allows(chain, key, level + 1):
+                    self.show_refs_popup(
+                        thread, number, announce=True,
+                        level=level + 1, key=key)
             return
-        self._popup_image_url = url
-        self.image_popup.setText("読み込み中…")
-        self.image_popup.adjustSize()
-        self.image_popup.move(QCursor.pos() + self._popup_offset())
-        self.image_popup.show()
+        if url_text.startswith("id:"):
+            if thread is not None:
+                key = (id(thread), url_text, len(thread.res_list))
+                chain = [e["key"] for e in self._popup_stack_list()]
+                if popup_chain_allows(chain, key, level + 1):
+                    self.show_id_popup(thread, url_text[3:],
+                                       level=level + 1, key=key)
+            return
+        fragment = url_text.rsplit("#", 1)[-1] \
+            if "#" in url_text else ""
+        if fragment.startswith("res"):
+            try:
+                number = int(fragment[3:])
+            except ValueError:
+                return
+            view = None
+            for tab_thread, tab_view in list(
+                    getattr(self, "tabs", {}).values()):
+                if tab_thread is thread:
+                    view = tab_view
+                    break
+            self.close_popups()
+            self.on_res_key(f"jump:{number}", thread=thread,
+                            view=view)
+            return
+        if url_text.lower().split("?")[0].endswith(
+                ThreadView.IMAGE_EXTS):
+            self.close_popups()
+            self.open_image_viewer(url_text)
+            return
+        if url_text.startswith(("http://", "https://")):
+            self.close_popups()
+            if self.commands.run_url_exec(url_text):
+                return
+            if is_video_url(url_text):
+                self.open_video_player(url_text)
+            else:
+                self.open_external(url_text)
+
+    def _popup_plain_clicked(self, level: int) -> None:
+        """画像ポップアップ自体のクリックでビューア／再生を開く。"""
+        stack = self._popup_stack_list()
+        if not 0 <= level < len(stack):
+            return
+        entry = stack[level]
+        if entry["kind"] != "image" or not entry["url"]:
+            return
+        click_url = entry.get("click_url") or entry["url"]
+        self.close_popups()
+        if is_video_url(click_url):
+            if not self.commands.run_url_exec(click_url):
+                self.open_video_player(click_url)
+        else:
+            self.open_image_viewer(click_url)
+
+    # --- 画像ポップアップ（段対応） ----------------------------------
+
+    def show_image_popup(self, url: str, level: int = 0, key=None,
+                         thread=None, click_url: str = "") -> None:
+        """画像リンクのホバーでポップアップビューアを表示する。
+
+        click_url は YouTube サムネイル用で、表示する画像URLと
+        クリック先（動画URL）が違う場合に使う。
+        """
+        stack = self._popup_stack_list()
+        if level < len(stack) and stack[level]["kind"] == "image" \
+                and stack[level]["url"] == url \
+                and stack[level]["widget"].isVisible():
+            return
+        widget = self._popup_widget(level, "image")
+        widget.clear()
+        widget.setStyleSheet(_IMAGE_POPUP_STYLE)
+        widget.setText("読み込み中…")
+        widget.adjustSize()
+        self._set_popup_entry(level, widget, thread, key,
+                              "image", url)
+        if click_url:
+            self._popup_stack_list()[level]["click_url"] = click_url
+        self._move_popup_on_screen(widget)
+        widget.show()
+        widget.raise_()
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         run_async(
             self,
             lambda: self._fetch_image_cached(url, cache_dir, proxy),
-            lambda r: self._on_popup_image(url, r, cache_dir))
+            lambda r: self._on_popup_image(
+                url, r, cache_dir, widget, level))
 
     @staticmethod
     def _popup_offset():
@@ -303,9 +599,15 @@ class PopupOpsMixin:
         return QPoint(16, 16)
 
     def _on_popup_image(self, url: str, packed,
-                        cache_dir=None) -> None:
-        if url != self._popup_image_url:
-            return  # 既に別のリンクへ移動済み
+                        cache_dir=None, widget=None,
+                        level: int = 0) -> None:
+        stack = self._popup_stack_list()
+        if widget is None:
+            widget = self.image_popup
+        if level >= len(stack) \
+                or stack[level]["widget"] is not widget \
+                or stack[level]["url"] != url:
+            return  # 既に別のリンクへ移動済み／閉じられている
         result, from_cache = packed
         pixmap = self.decode_image(url, result.body) \
             if result.status == 200 else None
@@ -318,21 +620,33 @@ class PopupOpsMixin:
                     self,
                     lambda: self._fetch_image_cached(
                         url, None, proxy),
-                    lambda r: self._on_popup_image(url, r, cache_dir))
+                    lambda r: self._on_popup_image(
+                        url, r, cache_dir, widget, level))
                 return
             reason = _fail_reason(result) \
                 if result.status != 200 else "画像として読めません"
-            self.image_popup.setText(f"取得に失敗（{reason}）")
+            widget.setText(f"取得に失敗（{reason}）")
         else:
             if not from_cache:
                 self._save_image_cache(url, result.body, cache_dir)
             scaled = pixmap.scaled(
                 480, 360, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
-            self.image_popup.setPixmap(scaled)
-        self.image_popup.adjustSize()
-        self.image_popup.move(QCursor.pos() + self._popup_offset())
-        self.image_popup.show()
+            if is_youtube_thumbnail_url(url):
+                from .videoops import draw_play_badge
+                scaled = draw_play_badge(scaled)
+            widget.setPixmap(scaled)
+        widget.adjustSize()
+        # カーソルが既に中にあるときは動かさない（出入りが
+        # 繰り返して閉じ判定と競合しないように）
+        pos = QCursor.pos()
+        geo = widget.geometry()
+        if not (geo.x() - 4 <= pos.x() < geo.x() + geo.width() + 4
+                and geo.y() - 4 <= pos.y()
+                < geo.y() + geo.height() + 4):
+            self._move_popup_on_screen(widget)
+        widget.show()
+        widget.raise_()
 
     def decode_image(self, url: str, body: bytes) -> QPixmap | None:
         """Qtで読めなければSusieプラグインでデコードする。"""
