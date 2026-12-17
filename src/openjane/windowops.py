@@ -303,8 +303,13 @@ class WindowOpsMixin:
                 return group
         return None
 
-    def split_view(self, orientation) -> None:
-        """スレッド表示を左右／上下に分割し、現在のタブを反対側へ。"""
+    def split_view(self, orientation,
+                   move_current: bool = True) -> None:
+        """スレッド表示を左右／上下に分割し、現在のタブを反対側へ。
+
+        move_current=False は起動時のセッション復元用（分割側の
+        タブは復元側が移すので、現在タブを勝手に移さない）。
+        """
         if self.thread_tabs_b is not None:
             self.thread_splitter.setOrientation(orientation)
             return
@@ -338,7 +343,8 @@ class WindowOpsMixin:
         self.thread_splitter.addWidget(container)
         self.apply_multi_row_tabs()
         self.apply_tab_size()
-        self.move_tab_other()
+        if move_current:
+            self.move_tab_other()
         sizes = self.thread_splitter.sizes()
         total = sum(sizes) or 800
         self.thread_splitter.setSizes([total // 2, total // 2])
@@ -366,6 +372,7 @@ class WindowOpsMixin:
         # addTab し直したタブは文字色・●マークを引き継がないので
         # 即当て直す（定期タイマー任せだと最大1秒無色になる）
         self.refresh_tab_colors()
+        self._schedule_session_save()
 
     def move_tab_other(self) -> None:
         if self.thread_tabs_b is None:
@@ -388,6 +395,7 @@ class WindowOpsMixin:
         # current_thread 経由で active_group を見るため。addTab
         # し直したタブの文字色・●マークもここで付く）
         self.refresh_tab_colors()
+        self._schedule_session_save()
 
     def reattach_all(self) -> None:
         """分離したドックとスレッドウィンドウをすべて戻す。"""
@@ -421,6 +429,7 @@ class WindowOpsMixin:
         self.detached_windows.append(window)
         # 保留中のフォント再描画があれば分離先で当てる
         self._render_font_pending(thread, view)
+        self._schedule_session_save()
 
     def reattach_view(self, view, title: str) -> None:
         idx = self.active_group.addTab(view, title)
@@ -428,6 +437,7 @@ class WindowOpsMixin:
         self.active_group.setCurrentWidget(view)
         # addTab し直したタブへ文字色・●マークを即当てる
         self.refresh_tab_colors()
+        self._schedule_session_save()
 
     def arrange_windows(self, mode: str) -> None:
         """別ウィンドウのスレッドを重ねて/並べて/最大化表示。"""
