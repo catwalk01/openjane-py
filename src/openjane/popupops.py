@@ -13,6 +13,8 @@ from .image_viewer import clamp_geometry, image_cache_path
 from .model import Thread
 from .net import FetchResult, fetch
 from .render import be_icon_urls, body_to_html, image_urls
+from .video import (classify_video_url, is_youtube_thumbnail_url,
+                    video_urls, youtube_thumbnail_url)
 from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
                    id_popup_html)
 
@@ -204,6 +206,14 @@ class PopupOpsMixin:
         """アンカー >>N はレス、IDはそのIDのレス一覧、
         画像リンクは画像をポップアップ表示。"""
         url_text = url.toString() if hasattr(url, "toString") else str(url)
+        from .video import is_video_url
+        if is_video_url(url_text):
+            # 動画リンクのホバーでは何も再生・取得しない
+            self.popup.hide()
+            self.image_popup.hide()
+            self._popup_hover_key = None
+            self._popup_image_url = ""
+            return
         if url_text.lower().split("?")[0].endswith(
                 ThreadView.IMAGE_EXTS):
             self.popup.hide()
@@ -451,18 +461,28 @@ class PopupOpsMixin:
         except OSError:
             pass
 
-    def _load_inline_thumbnails(self, view, thread: Thread) -> None:
-        """画像サムネイルと BE アイコンを非同期取得して表示する。
+    def _load_inline_thumbnails(self, view, thread: Thread,
+                                visible_numbers=None) -> None:
+        """画像・動画サムネイルと BE アイコンを非同期取得する。
 
         BE アイコン（sssp:// → https 読み替え済み）は小さいので
         通常画像より優先し、上限も別枠にする（アイコンが多い
         スレで通常画像の枠を食わない／その逆も防ぐ）。
         取得は VwCache 経由で、同じアイコンは再取得しない。
+        visible_numbers があれば表示中レス分だけ取る
+        （NGあぼーん・抽出で隠れたレスの画像・動画を取りに
+        行かない／勝手に再生しない）。
+        YouTube は公式サムネイル画像を通常画像と同じ経路で、
+        動画ファイルはフレーム取得（videoops）で取る。
         """
         icons: list[str] = []
         urls: list[str] = []
+        videos: list[str] = []
         seen: set[str] = set()
         for res in thread.res_list:
+            if visible_numbers is not None \
+                    and res.number not in visible_numbers:
+                continue
             for url in be_icon_urls(res.body):
                 if url not in seen:
                     seen.add(url)
@@ -471,6 +491,20 @@ class PopupOpsMixin:
                 if url not in seen:
                     seen.add(url)
                     urls.append(url)
+            for url in video_urls(res.body):
+                if url in seen:
+                    continue
+                seen.add(url)
+                kind, video_id = classify_video_url(url)
+                if kind == "youtube":
+                    thumb = youtube_thumbnail_url(video_id)
+                    if thumb not in seen:
+                        seen.add(thumb)
+                        urls.append(thumb)
+                elif kind == "file":
+                    videos.append(url)
+        if videos:
+            self._load_video_thumbnails(view, videos)
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         for url in icons[:60] + urls[:30]:
@@ -544,10 +578,11 @@ class PopupOpsMixin:
             pass  # ビューが既に閉じられている
 
     @staticmethod
-    def _thumbnail_failure_pixmap(reason: str) -> QPixmap:
+    def _thumbnail_failure_pixmap(reason: str,
+                                  label: str = "画像") -> QPixmap:
         """取得失敗を理由付きで見せるプレースホルダ画像。"""
         from PySide6.QtGui import QColor, QPainter
-        text = f"画像取得失敗（{reason}）"
+        text = f"{label}取得失敗（{reason}）"
         if len(text) > 28:
             text = text[:27] + "…"
         pixmap = QPixmap(240, 28)
@@ -570,9 +605,11 @@ class PopupOpsMixin:
 
         if result.status != 200:
             reason = _fail_reason(result)
-            show(self._thumbnail_failure_pixmap(reason))
+            label = "動画サムネイル" \
+                if is_youtube_thumbnail_url(url) else "画像"
+            show(self._thumbnail_failure_pixmap(reason, label))
             self.statusBar().showMessage(
-                f"画像を取得できません（{reason}）: {url}")
+                f"{label}を取得できません（{reason}）: {url}")
             return
         pixmap = self.decode_image(url, result.body)
         if pixmap is None:
@@ -601,5 +638,9 @@ class PopupOpsMixin:
             pixmap = pixmap.scaled(
                 320, 720, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
+        if is_youtube_thumbnail_url(url):
+            # クリックで再生できることが分かるよう▶を重ねる
+            from .videoops import draw_play_badge
+            pixmap = draw_play_badge(pixmap)
         self._thumbnail_pixmap_cache().put(url, pixmap)
         show(pixmap)
