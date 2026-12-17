@@ -176,10 +176,10 @@ class InputOpsMixin:
             return True
         if key == Qt.Key.Key_Delete:
             if thread is not None:
-                path = self.log_path(thread)
-                if path.exists():
-                    path.unlink()
-                    self.statusBar().showMessage("ログを削除しました")
+                # 右クリックの「このログ削除」と同じ経路にする
+                # （datだけ消すと idx・既読・閲覧位置が残り、
+                # 開き直したときに消したはずの位置へ飛ぶ）
+                self._delete_thread_log(thread)
             return True
         if key == Qt.Key.Key_Escape:
             self.thread_table.clearSelection()
