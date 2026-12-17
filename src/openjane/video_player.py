@@ -269,6 +269,12 @@ class _VideoPage(QWidget):
                 or self.player.source().isEmpty():
             self.status.setText("読み込み中…")
             self.player.setSource(QUrl(self.url))
+        elif self.player.duration() > 0 and \
+                self.player.position() >= self.player.duration():
+            # 終端まで見て閉じた動画を開き直したら頭から
+            # （toggle_play と同じ扱い。終端のまま play しても
+            # バックエンド次第で再生が始まらないことがある）
+            self.player.setPosition(0)
         self.player.play()
 
     def toggle_play(self) -> None:
@@ -410,6 +416,13 @@ class VideoPlayerWidget(QWidget):
 
         self.close_btn = QPushButton("閉じる", self)
         self.close_btn.setToolTip("プレイヤーを閉じる")
+        # フォーカスを持たせない: 閉じた後に開き直したとき
+        # フォーカスがこのボタンに残っていると、Space（再生/
+        # 一時停止のつもり）でプレイヤーがまた閉じてしまう。
+        # ダイアログの既定ボタン（Enterで発火）にもしない
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_btn.setAutoDefault(False)
+        self.close_btn.setDefault(False)
         self.close_btn.clicked.connect(self.request_close)
         tab_row = QHBoxLayout()
         tab_row.setContentsMargins(0, 0, 0, 0)
