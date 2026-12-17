@@ -813,6 +813,11 @@ class ViewOpsMixin:
         popup = getattr(self, "popup", None)
         if popup is not None:
             set_widget_font(popup, popup_family, popup_size)
+        # 重ねポップアップの子段にも同じフォントを当てる
+        for entry in getattr(self, "_popup_stack", None) or []:
+            if entry.get("kind") == "text":
+                set_widget_font(entry["widget"],
+                                popup_family, popup_size)
         if hint["font_family"] or hint["font_size"]:
             image_popup = getattr(self, "image_popup", None)
             if image_popup is not None:
