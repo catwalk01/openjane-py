@@ -230,6 +230,7 @@ class ContextMenuMixin:
         # 非表示タブの分離ではタブ切替が起きないので、
         # Ctrl+ホイールで保留中のフォント再描画をここで当てる
         self._render_font_pending(thread, view)
+        self._schedule_session_save()
 
     def _add_thread_favorite(self, thread: Thread) -> None:
         self.favorites.add_thread(thread.title, thread.board_url,
@@ -249,6 +250,11 @@ class ContextMenuMixin:
         for path in (log.dat_path(thread.dat_name),
                      log.idx_path(thread.dat_name)):
             path.unlink(missing_ok=True)
+        # ログを消したら既読・閲覧位置も消す（開き直したときに
+        # 消したはずの途中位置へ飛ばないように）
+        self.read_state.clear_read(thread.board_url, thread.dat_name)
+        self.read_state.save(self.log_dir / "readstate.json")
+        self._sync_thread_list_row(thread)
         self.statusBar().showMessage(f"ログを削除: {thread.title}")
 
     def _thread_list_menu(self, pos) -> None:
@@ -353,6 +359,10 @@ class ContextMenuMixin:
             view, dup, pos)
         view.on_gesture = self.on_gesture
         view.on_external = self.open_external
+        view.on_scroll_position = lambda anchor, t=dup: \
+            self._note_view_position(t, anchor)
+        # 重複タブは元タブで見ていた位置から開く
+        self._inherit_view_position(thread, view)
         key = (dup.board_url, dup.dat_name, id(view))
         self.tabs[key] = (dup, view)
         index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
@@ -362,6 +372,8 @@ class ContextMenuMixin:
             self.render_thread_tab(dup)
         else:
             self.load_thread(dup)
+        self._schedule_session_save()
+        return view
 
     def close_duplicate_tabs(self) -> None:
         """同じスレの重複タブを閉じて1つだけ残す。"""
@@ -388,5 +400,6 @@ class ContextMenuMixin:
         for thread, _view in list(self.tabs.values()):
             self.load_thread(
                 thread,
-                follow_latest=self.settings.follow_latest_on_update)
+                follow_latest=self.settings.follow_latest_on_update,
+                activate=False)
 
