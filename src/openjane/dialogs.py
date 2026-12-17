@@ -422,10 +422,13 @@ class ThreadView(QTextBrowser):
         とき・取得し直したときに先頭へ飛ばないように）。
         """
         pending = getattr(self, "_pending_scroll_anchor", None)
-        if pending is not None and not self.isVisible():
-            # 非表示タブのスクロール値は当てにならない。保留中の
-            # 当て直し先（前回位置の復元含む）を先頭等で上書き
-            # しない（表示されたときに当てる）
+        if pending is not None:
+            # 保留中の当て直し先（前回位置の復元含む）がまだ
+            # 当て切れていない。非表示タブだけでなく、表示直後
+            # （showEventの当て直し前）にフォント再描画等が
+            # 走った場合も、現在のスクロール値（先頭等）で
+            # 上書きしない。ユーザーが自分で動いたら
+            # cancel_pending_scroll_anchor で保留ごと消える
             return pending
         if getattr(self, "_pinned_latest", False):
             # 末尾固定中は再描画・画像挿入でも末尾を基準にする
@@ -505,6 +508,14 @@ class ThreadView(QTextBrowser):
         self._pinned_latest = False
         self._scroll_restore_generation = getattr(
             self, "_scroll_restore_generation", 0) + 1
+        # レスが表示されている文書で自分で動いたら、保留中の
+        # 前回位置復元（抽出中など）も取り消す。全表示へ
+        # 戻したときに古い位置へ引き戻さないため。取得中・
+        # DAT落ち理由表示（レス番号アンカー無し）での
+        # スクロールでは取り消さない（過去ログ取得時に当てる）
+        if getattr(self, "_restore_position_pending", None) \
+                is not None and self._res_anchor_positions():
+            self._restore_position_pending = None
 
     def scroll_to_latest(self,
                          defer_if_no_anchor: bool = False) -> None:
@@ -798,6 +809,9 @@ class ThreadView(QTextBrowser):
             self.note_scroll_position()
             return
         if key == Qt.Key.Key_End:
+            # 末尾へ意図的に移動したら前回位置復元はやめる
+            # （抽出解除・過去ログ取得で引き戻さない）
+            self._restore_position_pending = None
             self.scroll_to_latest()
             return
         text = event.text()
@@ -1008,8 +1022,12 @@ class DetachedThreadWindow(QMainWindow):
         view.show()
         menu = self.menuBar().addMenu("ウィンドウ(&W)")
         menu.addAction("タブに戻す(&T)", self.reattach)
-        menu.addAction("新着チェック(&N)",
-                       lambda: main.check_new_only())
+        # 分離窓のスレを対象にする（無指定だとメイン側で
+        # 表示中の別スレをチェックしてしまう）
+        menu.addAction(
+            "新着チェック(&N)",
+            lambda: main.check_new_only(
+                main._thread_for_view(self.view)))
         self._on_top = menu.addAction("最前面に固定")
         self._on_top.setCheckable(True)
         self._on_top.triggered.connect(self._toggle_on_top)
