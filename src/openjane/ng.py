@@ -88,9 +88,18 @@ class NGFilter:
                                body="あぼーん", title=res.title))
         return out
 
-    def add(self, kind: str, pattern: str) -> None:
-        if pattern and NGRule(kind, pattern) not in self.rules:
-            self.rules.append(NGRule(kind, pattern))
+    def has(self, kind: str, pattern: str) -> bool:
+        pattern = (pattern or "").strip()
+        return any(r.kind == kind and r.pattern == pattern
+                   for r in self.rules)
+
+    def add(self, kind: str, pattern: str) -> bool:
+        """追加したら True。重複（ヒット数違い含む）は追加しない。"""
+        pattern = (pattern or "").strip()
+        if not pattern or self.has(kind, pattern):
+            return False
+        self.rules.append(NGRule(kind, pattern))
+        return True
 
     def save(self, path: str | Path) -> None:
         data = {"transparent": self.transparent,
@@ -138,3 +147,64 @@ class NGFilter:
                     self.add(kind, line)
                     added += len(self.rules) - before
         return added
+
+
+NG_WORD_MAX = 100
+
+# 名無し等の共通名（登録すると多くのレスが消える）
+_GENERIC_NAME_PREFIXES = (
+    "名無し", "名なし", "以下、名無し", "以下、名なし",
+    "名無しさん", "名なしさん", "774", "あぼーん",
+)
+
+
+def is_generic_ng_name(name: str) -> bool:
+    """名無し等の共通名か。トリップ付きは個別扱い（False）。"""
+    text = (name or "").strip()
+    if not text:
+        return True
+    if "◆" in text or "★" in text:
+        return False
+    compact = re.sub(r"\s+", "", text)
+    return compact.startswith(_GENERIC_NAME_PREFIXES)
+
+
+def normalize_ng_word(selected: str) -> tuple[str, str]:
+    """選択文字列を NGワード用に整理する。(pattern, error) を返す。
+
+    前後空白を除去し、改行を含む選択は最初の非空行だけ使う
+    （NGwords.txt は1行1件のため）。長すぎる選択は error。
+    """
+    text = (selected or "").replace("\u2029", "\n") \
+        .replace("\u2028", "\n")
+    lines = [line.strip() for line in text.splitlines()
+             if line.strip()]
+    if not lines:
+        return "", "選択が空白のみ"
+    pattern = lines[0]
+    if len(pattern) > NG_WORD_MAX:
+        return "", f"選択が長すぎます（{NG_WORD_MAX}文字まで）"
+    return pattern, ""
+
+
+_ID_SELECTION_RE = re.compile(r"ID:([^\s\[\](){}<>,]+)")
+_BARE_ID_RE = re.compile(r"^[A-Za-z0-9+/._-]{6,}$")
+
+
+def ng_id_from_selection(selected: str) -> tuple[str, str]:
+    """選択文字列から NGID を取り出す。(ident, error) を返す。
+
+    「ID:xxxx」形式（[1/2] 等が続いても可）と、IDらしい
+    文字列だけの選択を受ける。ID:??? は IDなしとして error。
+    IDらしくない選択は ("", "")（項目自体を出さない）。
+    """
+    text = (selected or "").strip()
+    m = _ID_SELECTION_RE.search(text)
+    if m:
+        ident = m.group(1).rstrip(")]}>,")
+        if not ident or set(ident) == {"?"}:
+            return "", "IDなし（ID:???）"
+        return ident, ""
+    if _BARE_ID_RE.match(text) and not set(text) == {"?"}:
+        return text, ""
+    return "", ""
