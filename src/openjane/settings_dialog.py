@@ -85,7 +85,8 @@ class SettingsDialog(QDialog):
             settings.restore_view_position)
         self.sound_check = QCheckBox("スレッド更新時に効果音を鳴らす", self)
         self.sound_check.setChecked(settings.sound_on_update)
-        self.embed_check = QCheckBox("画像サムネイルを埋め込む", self)
+        self.embed_check = QCheckBox(
+            "画像・動画サムネイルを埋め込む", self)
         self.embed_check.setChecked(settings.embed_images)
         self.theme_combo = QComboBox(self)
         self.theme_combo.addItems(["ライト", "ダーク"])
@@ -272,7 +273,8 @@ class SettingsDialog(QDialog):
         add_page("外観", "タブ色", self._build_tab_color_page(settings))
 
         # [ビューア] キャッシュ
-        self.cache_check = QCheckBox("画像ビューアのキャッシュを使う", self)
+        self.cache_check = QCheckBox(
+            "画像・動画ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
         self.image_two_page_check = QCheckBox(
             "見開き（二画面）で開く", self)
