@@ -1,4 +1,4 @@
-"""レス番号ホバー/左クリック=アンカー元、右クリック=返信ツリー。"""
+"""レス番号ホバー/左クリック=アンカー元、右クリック=メニュー（返信ツリー／NG追加）。"""
 from pathlib import Path
 
 from openjane.model import Res, Thread
@@ -38,9 +38,11 @@ def test_wiring():
     assert "あぼーん" in popup.split("def show_refs_popup")[1]
     dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
     assert 'f"refs:{int(text[7:])}"' in dialogs
-    assert 'f"reftree:{int(anchor[7:])}"' in dialogs
-    # 右クリックはレス番号上だけツリー、それ以外は通常メニュー
-    assert "self.on_context_menu(event.pos())" in dialogs
+    # レス番号右クリックはメニュー（返信ツリー／NG追加）。
+    # アンカー文字列をメニュー側へ渡す
+    assert "self.on_context_menu(event.pos(), anchor)" in dialogs
+    menus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    assert "返信ツリー表示" in menus and "toggle_ref_tree" in menus
     inp = (SRC / "inputops.py").read_text(encoding="utf-8")
     assert 'payload.startswith("refs:")' in inp
     assert 'payload.startswith("reftree:")' in inp
