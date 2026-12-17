@@ -574,6 +574,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self._init_session_restore()
         self._restore_session()
         self._open_startup_favorites()
+        # 復元で作られたタブ・分割グループ・多段ボタンへも
+        # フォント設定を当てる。さらに初回表示の polish で
+        # setFont が既定へ戻る経路に備え、表示直後にも
+        # もう一度当て直す（保存直後は効くのに再起動で
+        # 戻って見える問題への対処）
+        self.reapply_fonts_after_startup()
+        QTimer.singleShot(0, self.reapply_fonts_after_startup)
 
 
     # --- ショートカット系ハンドラ ---
