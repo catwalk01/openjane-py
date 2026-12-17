@@ -1,0 +1,177 @@
+"""動画サムネイル・内部プレイヤーのテスト。
+
+QtWidgets/QtMultimedia はこのVMで起動確認できない（libEGLなし）
+ため、純粋ロジックは直接、配線はソース検査で確認する。
+"""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src" / "openjane"
+sys.path.insert(0, str(ROOT / "src"))
+
+from openjane.render import body_to_html
+from openjane.video import (classify_video_url, format_time,
+                            is_video_url, sanitize_rate,
+                            sanitize_volume, save_filename,
+                            video_thumbnail_resource, video_urls,
+                            youtube_thumbnail_url, youtube_video_id)
+
+
+def test_youtube_id_forms():
+    vid = "dQw4w9WgXcQ"
+    for url in (
+            f"https://www.youtube.com/watch?v={vid}",
+            f"https://www.youtube.com/watch?v={vid}&t=42s",
+            f"https://youtube.com/watch?list=PLx&v={vid}",
+            f"https://m.youtube.com/watch?v={vid}",
+            f"https://www.youtube.com/shorts/{vid}",
+            f"https://www.youtube.com/live/{vid}?si=abc",
+            f"https://www.youtube.com/embed/{vid}",
+            f"https://youtu.be/{vid}",
+            f"https://youtu.be/{vid}?t=10",
+            f"https://www.youtube-nocookie.com/embed/{vid}"):
+        assert youtube_video_id(url) == vid, url
+        assert classify_video_url(url) == ("youtube", vid), url
+    for url in ("https://www.youtube.com/watch",
+                "https://www.youtube.com/@somechannel",
+                "https://example.com/watch?v=dQw4w9WgXcQ",
+                "https://youtu.be/",
+                "https://www.youtube.com/shorts/!!bad!!"):
+        assert youtube_video_id(url) == "", url
+
+
+def test_video_file_urls():
+    for url in ("https://example.com/a.mp4",
+                "https://example.com/a.MP4?token=1",
+                "https://example.com/a.webm",
+                "https://example.com/a.mov",
+                "https://example.com/a.m4v",
+                "https://example.com/a.ogv"):
+        assert classify_video_url(url) == ("file", ""), url
+    for url in ("https://example.com/a.mp4.html",
+                "https://example.com/page?file=a.mp4",
+                "https://example.com/a.jpg",
+                "ftp://example.com/a.mp4"):
+        assert not is_video_url(url), url
+    body = ("見て https://example.com/a.mp4 と "
+            "https://youtu.be/dQw4w9WgXcQ と https://example.com/p.jpg")
+    assert video_urls(body) == [
+        "https://example.com/a.mp4",
+        "https://youtu.be/dQw4w9WgXcQ"]
+
+
+def test_thumbnail_urls_and_helpers():
+    assert youtube_thumbnail_url("dQw4w9WgXcQ") == \
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    key = video_thumbnail_resource("https://example.com/a b.mp4")
+    assert key.startswith("ojvideo-thumb:")
+    assert " " not in key
+    assert format_time(0) == "0:00"
+    assert format_time(65_000) == "1:05"
+    assert format_time(3_661_000) == "1:01:01"
+    assert format_time(-5) == "0:00"
+    assert sanitize_rate(2.0) == 2.0
+    assert sanitize_rate(99) == 2.0
+    assert sanitize_rate(0.1) == 0.5
+    assert sanitize_rate("x") == 1.0
+    assert sanitize_volume(0.5) == 0.5
+    assert sanitize_volume(2) == 1.0
+    assert sanitize_volume("x") == 0.8
+    assert save_filename("https://example.com/a%20b.mp4?x=1") == \
+        "a b.mp4"
+    assert save_filename("https://example.com/") == "video.mp4"
+
+
+def test_embed_html():
+    body = ("https://example.com/a.mp4 "
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ")
+    html = body_to_html(body, embed_images=True)
+    assert 'class="video-link" href="https://example.com/a.mp4"' in html
+    assert 'class="thumb video-thumb"' in html
+    assert "ojvideo-thumb:" in html
+    assert 'src="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"' \
+        in html
+    # 埋め込みオフ（ポップアップ含む）はサムネイルを出さず
+    # リンクだけ。勝手に取得・再生しない
+    plain = body_to_html(body)
+    assert "<img" not in plain
+    assert 'class="video-link"' in plain
+
+
+def test_config_roundtrip_and_sanitize(tmp_path):
+    from openjane.config import Settings
+    settings = Settings()
+    assert settings.video_volume == 0.8
+    assert settings.video_rate == 1.0
+    settings.video_volume = 0.3
+    settings.video_rate = 1.75
+    path = tmp_path / "config.json"
+    settings.save(path)
+    loaded = Settings.load(path)
+    assert loaded.video_volume == 0.3
+    assert loaded.video_rate == 1.75
+    path.write_text(
+        '{"video_volume": "大", "video_rate": 99,'
+        ' "video_viewer_geometry": "x"}', encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.video_volume == 0.8
+    assert loaded.video_rate == 2.0
+    assert loaded.video_viewer_geometry == []
+
+
+def test_download_streaming(tmp_path):
+    from openjane.net import download
+    src = tmp_path / "src.mp4"
+    src.write_bytes(b"x" * 700_000)
+    dest = tmp_path / "out" / "a.mp4"
+    dest.parent.mkdir()
+    result = download(src.as_uri(), dest)
+    assert result.status == 200
+    assert result.size == 700_000
+    assert dest.read_bytes() == b"x" * 700_000
+    assert not Path(f"{dest}.part").exists()
+    # 失敗時は既存ファイルを壊さない
+    result = download((tmp_path / "none.mp4").as_uri(), dest)
+    assert result.status != 200
+    assert dest.read_bytes() == b"x" * 700_000
+
+
+def test_wiring_source():
+    player = (SRC / "video_player.py").read_text(encoding="utf-8")
+    ops = (SRC / "videoops.py").read_text(encoding="utf-8")
+    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    # プレイヤー: 速度0.5〜2・音量・保存・シーク・外部フォールバック
+    for label in ("一時停止", "保存", "外部ブラウザで再生",
+                  "YouTube は内部再生できません",
+                  "setPlaybackRate", "setVolume", "setPosition",
+                  "errorOccurred.connect", "pause_all"):
+        assert label in player, label
+    # QtMultimedia は遅延import（無い環境でも起動を壊さない）
+    assert "except Exception" in player
+    # フレーム取得はミュート・上限・タイムアウト・理由表示
+    assert "setMuted(True)" in ops
+    assert "MAX_VIDEO_THUMBS" in ops
+    assert "CAPTURE_TIMEOUT_MS" in ops
+    assert "サムネイル取得失敗" in ops
+    # 表示中レスだけ取得（NG・抽出で隠れた分は取らない）
+    assert "visible_numbers" in popup
+    threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
+    assert "visible_numbers={r.number for r in visible}" in threadops
+    # クリック配線（通常タブ・重複タブ・ミックスイン）
+    assert "view.on_video = self.open_video_player" in threadops
+    contextmenus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    assert "view.on_video = self.open_video_player" in contextmenus
+    assert "VideoOpsMixin" in app
+    assert "self.on_video" in dialogs
+    # ホバーでは再生・取得しない
+    assert "動画リンクのホバーでは何も再生・取得しない" in popup
+    # spec: QtMultimedia を除外せず hiddenimports でフックを走らせる
+    spec = (ROOT / "packaging" / "openjane.spec").read_text(
+        encoding="utf-8")
+    assert "PySide6.QtMultimedia" in spec
+    assert '"PySide6.QtMultimedia",' not in spec.split("EXCLUDES")[1] \
+        .split("]")[0]
