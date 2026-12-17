@@ -85,6 +85,11 @@ class MultiRowTabBar(QWidget):
             else:
                 from PySide6.QtGui import QIcon
                 button.setIcon(QIcon())
+        # ボタン自身の QSS（状態色）適用でフォントがアプリ
+        # 既定へ戻らないよう、バーの実効フォントを当て直す。
+        # 起動時はボタン生成がフォント適用より後になるため、
+        # ここで当てないと多段タブだけ既定サイズで残る
+        button.setFont(self.font())
         # 適用済みは当て終わってから記録する（途中の例外で
         # 「適用済み」と誤判定して古い色が固定されないように）
         self._appearances[index] = appearance
@@ -183,6 +188,9 @@ class MultiRowTabBar(QWidget):
 
     def _make_button(self, index: int) -> QPushButton:
         button = QPushButton(self._button_text(index), self)
+        # 後から作られたボタンへもバーの実効フォントを当てる
+        # （親からの継承だけに頼らない）
+        button.setFont(self.font())
         button.setCheckable(True)
         button.setChecked(index == self.tabs.currentIndex())
         button.setToolTip(self.tabs.tabToolTip(index))
@@ -278,6 +286,11 @@ class MultiRowTabBar(QWidget):
             self._apply_appearance(index, button)
         del self._appearances[count:]
         for button in self.buttons:
+            # 明示フォントを持つボタンは親バーのフォント変更を
+            # 継承しないので、現在の実効フォントへ揃える
+            # （行詰めの sizeHint 計算より前に当てる）
+            if button.font() != self.font():
+                button.setFont(self.font())
             self._apply_button_size(button)
         self._relayout()
         self._ensure_polling()
