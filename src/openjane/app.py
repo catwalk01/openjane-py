@@ -46,6 +46,7 @@ from .viewops import ViewOpsMixin
 from .windowops import WindowOpsMixin
 from .inputops import InputOpsMixin
 from .popupops import PopupOpsMixin
+from .popup_widget import HoverPopupLabel
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
@@ -340,8 +341,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.search_results.setVisible(False)
         self.search_results.itemDoubleClicked.connect(self.on_hit_chosen)
         # アンカーポップアップ
-        self.popup = QLabel(self, Qt.WindowType.ToolTip)
-        self.image_popup = QLabel(self, Qt.WindowType.ToolTip)
+        # 中のリンクもホバーできるカスタムポップアップ
+        # （Jane のように子ポップアップを重ねるため）
+        self.popup = HoverPopupLabel(self)
+        self.image_popup = HoverPopupLabel(self)
         self.image_popup.setStyleSheet(
             "background:#ffffff;border:1px solid #d8dce3;"
             "border-radius:10px;padding:6px;")
@@ -809,10 +812,19 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def manage_ng(self) -> None:
         dialog = NGManagerDialog(self, self.ng_filter, self.log_dir)
         dialog.exec()
-        self.ng_filter.save(self.log_dir / "ng.json")
+        save_error = ""
+        try:
+            self.ng_filter.save(self.log_dir / "ng.json")
+        except OSError as e:
+            # 保存失敗で落とさず、メモリ上の変更は反映した上で
+            # 再起動で消えることを知らせる
+            save_error = f"NGを保存できませんでした: {e}"
+        self._hide_ng_popup()
         # NGは全タブ共通。現在タブだけ描くと他タブに
         # あぼーん前の表示が残る（非表示は表示時に描く）
         self._rerender_all_tabs()
+        if save_error:
+            self.statusBar().showMessage(save_error)
 
 
     def log_path(self, thread: Thread) -> Path:
