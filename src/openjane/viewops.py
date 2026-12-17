@@ -180,6 +180,25 @@ class ViewOpsMixin:
         return ("QTabBar::tab{" + ";".join(rules) + "}"
                 if rules else "")
 
+    def _apply_tab_bar_font(self, widget, area_key: str,
+                            kind: str) -> None:
+        """タブバーへ実効フォント（領域指定＞表示サイズ）を当てる。
+
+        タブバー QSS（タブサイズ・領域色）を setStyleSheet した
+        後で呼ぶこと。QSS 適用の polish で setFont 済みの
+        文字サイズがアプリ既定へ戻ることがあり、起動時は
+        apply_font_sizes の後に apply_tab_size が QSS を当てる
+        ため、再起動後にタブ文字だけ既定サイズへ戻って見えた。
+        領域で種類だけ指定した場合は表示サイズを維持する。
+        """
+        from .colors import area_style, set_widget_font
+        style = area_style(
+            getattr(self.settings, "area_styles", {}), area_key)
+        spin = getattr(self.settings,
+                       f"font_size_{kind}_tab", 13)
+        set_widget_font(widget, style["font_family"],
+                        style["font_size"] or spin)
+
     def _board_tabs_height(self) -> int:
         """板タブ容器の最大高さ（明示高さ＞領域フォント＞表示設定）。"""
         from .colors import area_style, board_tab_container_height
@@ -214,11 +233,15 @@ class ViewOpsMixin:
         # 消えていた）ので、常に合成して当てる
         self.board_tabs.tabBar().setStyleSheet(
             self._tab_bar_qss("board", "other"))
+        self._apply_tab_bar_font(self.board_tabs.tabBar(),
+                                 "other", "board")
         for tabs in (self.thread_tabs,
                      getattr(self, "thread_tabs_b", None)):
             if tabs is not None:
                 tabs.tabBar().setStyleSheet(
                     self._tab_bar_qss("thread", "thread_title"))
+                self._apply_tab_bar_font(tabs.tabBar(),
+                                         "thread_title", "thread")
         # 高さを明示したらそちらを正とし、明示が無ければ
         # 実効フォントサイズに追随させる（固定40pxへ戻すと
         # 板タブ文字を大きくしたときに見切れる。起動時は
@@ -623,6 +646,24 @@ class ViewOpsMixin:
                 self.active_group = active
         return True
 
+    def reapply_fonts_after_startup(self) -> None:
+        """起動直後にフォント設定を当て直す。
+
+        起動時はウィジェット生成・セッション復元・多段ボタン
+        生成・初回表示の polish が apply_font_sizes の後に
+        起きる。polish や後から当てる QSS で setFont 済みの
+        サイズがアプリ既定へ戻ったり、復元で作られた
+        ウィジェットへ未適用のまま残ったりするため、復元完了後
+        と表示直後（QTimer.singleShot(0)）にもう一度当てる。
+        設定保存直後は既に表示済みでこの経路を通らない分、
+        「保存直後は効くのに再起動すると戻る」に見えていた。
+        """
+        if getattr(self, "thread_table", None) is None:
+            return
+        self.apply_tab_size()
+        self.apply_area_styles()
+        self.refresh_tab_colors()
+
     def apply_theme(self, theme: str) -> None:
         from .theme import THEMES
         self.settings.theme = theme if theme in THEMES else "light"
@@ -738,12 +779,11 @@ class ViewOpsMixin:
         # 背景色・フォントは従来通り効く）
         def apply_tab_bar(widget, key, kind):
             if widget is not None:
-                # タブサイズQSSと合成する（一方で上書きしない）
+                # タブサイズQSSと合成する（一方で上書きしない）。
+                # QSS の後で実効フォントを必ず当て直す（領域
+                # フォント未指定でも表示サイズが既定へ戻らない）
                 widget.setStyleSheet(self._tab_bar_qss(kind, key))
-                style = area_style(styles, key)
-                if style["font_family"] or style["font_size"]:
-                    set_widget_font(widget, style["font_family"],
-                                    style["font_size"])
+                self._apply_tab_bar_font(widget, key, kind)
 
         thread_tabs = getattr(self, "thread_tabs", None)
         if thread_tabs is not None:
@@ -796,12 +836,13 @@ class ViewOpsMixin:
         family, size = thread_view_font(
             styles, self.settings.font_size)
         for thread, view in list(getattr(self, "tabs", {}).values()):
+            skin = getattr(view, "skin", None) or getattr(
+                self, "skin", None)
+            if skin is not None:
+                skin_bg, skin_fg = skin.base_colors()
+                view.set_skin_colors(background or skin_bg, skin_fg)
+            # set_skin_colors の QSS 適用でフォントが既定へ
+            # 戻らないよう、フォントはその後に当てる
             set_font = getattr(view, "set_thread_font", None)
             if callable(set_font):
                 set_font(family, size)
-            skin = getattr(view, "skin", None) or getattr(
-                self, "skin", None)
-            if skin is None:
-                continue
-            skin_bg, skin_fg = skin.base_colors()
-            view.set_skin_colors(background or skin_bg, skin_fg)
