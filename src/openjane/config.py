@@ -7,6 +7,7 @@ JSON で保存し、保存時に .bak / .bak2 / .bak3 の世代バックアッ�
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -22,7 +23,11 @@ def save_with_backup(path: str | Path, text: str) -> None:
             if src.exists():
                 shutil.copyfile(src, dst)
         shutil.copyfile(p, Path(f"{p}.bak"))
-    p.write_text(text, encoding="utf-8")
+    # 書き込み途中のクラッシュで本体が切り詰められたJSONに
+    # ならないよう、一時ファイルへ書いてから置き換える
+    tmp = Path(f"{p}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, p)
 
 
 @dataclass
