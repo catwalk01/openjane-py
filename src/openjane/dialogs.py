@@ -1044,32 +1044,67 @@ class NGManagerDialog(QDialog):
                 label = rule.pattern
                 if rule.hits:
                     label += f"  （あぼーん {rule.hits}回）"
-                self.list_widget.addItem(label)
+                item = QListWidgetItem(label)
+                # 削除対象は表示文字列の解析でなく実パターンで
+                # 持つ（パターン自体に「  （」が含まれると
+                # 表示からの切り出しでは消せなくなる）
+                item.setData(Qt.ItemDataRole.UserRole, rule.pattern)
+                self.list_widget.addItem(item)
 
     def add_rule(self) -> None:
-        pattern = self.pattern_edit.text().strip()
-        if pattern:
-            self.ng_filter.add(self._kind(), pattern)
-            self.pattern_edit.clear()
-            self.refresh()
+        from .ng import is_generic_ng_name, normalize_ng_pattern
+        kind = self._kind()
+        pattern = normalize_ng_pattern(
+            kind, self.pattern_edit.text())
+        if not pattern:
+            return
+        if self.ng_filter.has(kind, pattern):
+            QMessageBox.information(
+                self, "NG追加", f"既に登録済みです: 「{pattern}」")
+            return
+        if kind == "name" and is_generic_ng_name(pattern):
+            answer = QMessageBox.question(
+                self, "NGネームに追加",
+                f"「{pattern}」は名無し等の共通名です。登録すると"
+                "多くのレスがあぼーんされます。登録しますか？",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.ng_filter.add(kind, pattern)
+        self.pattern_edit.clear()
+        self.refresh()
 
     def delete_rule(self) -> None:
         item = self.list_widget.currentItem()
         if item is None:
             return
-        pattern = item.text().split("  （")[0]
+        pattern = item.data(Qt.ItemDataRole.UserRole)
+        if pattern is None:
+            pattern = item.text().split("  （")[0]
         self.ng_filter.rules = [
             r for r in self.ng_filter.rules
             if not (r.kind == self._kind() and r.pattern == pattern)]
         self.refresh()
 
     def import_txt(self) -> None:
-        added = self.ng_filter.import_jane_txt(self.log_dir)
+        try:
+            added = self.ng_filter.import_jane_txt(self.log_dir)
+        except OSError as e:
+            QMessageBox.warning(
+                self, "NG取り込み", f"取り込めませんでした: {e}")
+            return
         QMessageBox.information(self, "NG取り込み", f"{added} 件取り込みました")
         self.refresh()
 
     def export_txt(self) -> None:
-        self.ng_filter.export_jane_txt(self.log_dir)
+        try:
+            self.ng_filter.export_jane_txt(self.log_dir)
+        except OSError as e:
+            QMessageBox.warning(
+                self, "NG書き出し", f"書き出せませんでした: {e}")
+            return
         QMessageBox.information(self, "NG書き出し",
                                 "NGnames.txt 等に書き出しました")
 
