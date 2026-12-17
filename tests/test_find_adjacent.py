@@ -57,17 +57,24 @@ def test_spans_cap_is_document_order_for_multiword():
 
 
 class _FakeView:
-    def __init__(self):
+    def __init__(self, visible=True):
         self.selections = ["stale"]
+        self._visible = visible
+        self._font_rerender_pending = False
 
     def setExtraSelections(self, selections):
         self.selections = selections
+
+    def isVisible(self):
+        return self._visible
 
 
 class _FakeThread:
     def __init__(self, dat_name):
         self.board_url = "https://example.test/board/"
         self.dat_name = dat_name
+        self.res_list = [object()]
+        self.notice = ""
 
 
 class _FakeTimer:
@@ -253,3 +260,153 @@ def test_find_wiring_adjacent_paths():
     assert 'prev_mode != "none"' in extract
     assert "_cancel_find_debounce" in extract
     assert findops.count("_cancel_find_debounce") >= 3
+
+
+def _status_recorder(ops):
+    messages = []
+    ops.statusBar = lambda: types.SimpleNamespace(
+        showMessage=messages.append)
+    return messages
+
+
+def test_extract_apply_without_current_tab_still_rerenders():
+    # 全タブ分離中は現在のタブが無い。抽出は全タブ共通なので、
+    # 入力・オプション変更・語の消去が分離側へ反映されなければ
+    # 旧クエリの抽出表示が残る
+    ops = _fake_find_ops()
+    ops.find_extract_mode = "extract"
+    ops.active_group = types.SimpleNamespace(
+        currentWidget=lambda: None)
+    events = []
+    ops._rerender_for_extract = lambda: events.append("rerender")
+    ops._apply_find_to_thread()
+    assert events == ["rerender"]
+    # デバウンス経路（インクリメンタル入力）も同じ
+    started = []
+    ops._find_debounce = types.SimpleNamespace(
+        start=started.append, stop=lambda: None)
+    ops._apply_find_to_thread(debounce_extract=True)
+    assert started == [250]
+    # 非抽出では現在のタブが無ければ何もしない（従来通り）
+    ops.find_extract_mode = "none"
+    ops._apply_find_to_thread()
+    assert events == ["rerender"]
+
+
+def test_find_enter_in_extract_without_current_tab_executes():
+    # インクリメンタルOFF・全タブ分離中でEnterしても、抽出は
+    # 全タブ共通の実行として反映される（移動だけしない）
+    ops = _fake_find_ops()
+    ops.settings = types.SimpleNamespace(
+        find_mode="normal", find_multiword="and",
+        find_incremental=False, find_width_insensitive=False)
+    ops.find_extract_mode = "extract"
+    ops.find_bar = types.SimpleNamespace(isHidden=lambda: False)
+    ops.find_edit = types.SimpleNamespace(
+        currentText=lambda: "はじめ")
+    ops.active_group = types.SimpleNamespace(
+        currentWidget=lambda: None)
+    ops._record_search_history = lambda query: None
+    events = []
+    ops._rerender_for_extract = lambda: events.append("rerender")
+    messages = _status_recorder(ops)
+    ops.find_in_thread(forward=True)
+    assert ops._active_find == ("はじめ", None)
+    assert events == ["rerender"]
+    assert "反映しました" in messages[-1]
+    # 非抽出では現在のタブが無ければ実行しない（従来通り）
+    ops.find_extract_mode = "none"
+    ops._active_find = None
+    ops.find_in_thread(forward=True)
+    assert ops._active_find is None
+    assert messages[-1] == "開いているスレッドタブはありません"
+
+
+def test_failed_extract_keeps_reason_and_drops_active():
+    # 抽出中に空・不正な語で抽出を押し直すと、理由表示が
+    # 「解除しました」で上書きされ、前の抽出検索も現在スレの
+    # ハイライトとして引き継がれてしまっていた
+    for query, reason in (("", "抽出する検索語を入力してください"),
+                          ("(", "正規表現が不正です")):
+        ops = _fake_find_ops()
+        ops.settings = types.SimpleNamespace(
+            find_mode="regex", find_multiword="and",
+            find_incremental=True, find_width_insensitive=False)
+        ops.find_extract_mode = "extract"
+        ops.find_edit = types.SimpleNamespace(
+            currentText=lambda q=query: q)
+        ops.current_thread = _FakeThread("1.dat")
+        ops._set_active_find("はじめ", global_scope=True)
+        ops._rerender_all_tabs = lambda: None
+        messages = _status_recorder(ops)
+        ops.set_find_extract("extract_tree")
+        assert ops.find_extract_mode == "none"
+        assert ops._active_find is None
+        assert messages[-1].startswith(reason), messages
+    # 明示的に解除したときは従来通り解除メッセージが出る
+    ops = _fake_find_ops()
+    ops.find_extract_mode = "extract"
+    ops.find_edit = types.SimpleNamespace(
+        currentText=lambda: "はじめ")
+    ops.current_thread = _FakeThread("1.dat")
+    ops._set_active_find("はじめ", global_scope=True)
+    ops._rerender_all_tabs = lambda: None
+    messages = _status_recorder(ops)
+    ops.set_find_extract("none")
+    assert messages[-1].startswith("抽出を解除しました")
+
+
+def _fake_view_ops():
+    saved = {k: sys.modules.get(k) for k in
+             ("PySide6", "PySide6.QtWidgets", "openjane.dialogs",
+              "openjane.viewops")}
+    qtwidgets = types.ModuleType("PySide6.QtWidgets")
+    for name in ("QApplication", "QDialog", "QMessageBox",
+                 "QTreeWidgetItem"):
+        setattr(qtwidgets, name, object)
+    dialogs = types.ModuleType("openjane.dialogs")
+    dialogs.ExternalBoardDialog = object
+    dialogs.set_window_on_top = lambda window, on: None
+    sys.modules["PySide6"] = types.ModuleType("PySide6")
+    sys.modules["PySide6.QtWidgets"] = qtwidgets
+    sys.modules["openjane.dialogs"] = dialogs
+    sys.modules.pop("openjane.viewops", None)
+    try:
+        from openjane.viewops import ViewOpsMixin
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+    return object.__new__(ViewOpsMixin)
+
+
+def test_detach_or_pane_show_syncs_find_highlight():
+    # 重複タブの片方で検索すると他方は消えたままになる。その側を
+    # 分離・ペイン再表示してもタブ切替が起きず、再描画保留も
+    # 無ければハイライトが付かないままだった
+    ops = _fake_view_ops()
+    thread = _FakeThread("1.dat")
+    view = _FakeView()
+    ops.tabs = {("b", "1.dat"): (thread, view)}
+    refreshed = []
+    ops._refresh_find_highlight = (
+        lambda v, t: refreshed.append((v, t)))
+    assert ops._render_font_pending(thread, view) is False
+    assert refreshed == [(view, thread)]
+    # 非表示・未登録ビューには当てない
+    hidden = _FakeView(visible=False)
+    ops.tabs = {("b", "1.dat"): (thread, hidden)}
+    assert ops._render_font_pending(thread, hidden) is False
+    assert refreshed == [(view, thread)]
+    # 再描画保留があるときは描画後の当て直しに任せる（二重にしない）
+    view._font_rerender_pending = True
+    ops.tabs = {("b", "1.dat"): (thread, view)}
+    ops.thread_tabs = ops.thread_tabs_b = None
+    ops.active_group = None
+    rendered = []
+    ops.render_thread_tab = rendered.append
+    assert ops._render_font_pending(thread, view) is True
+    assert rendered == [thread]
+    assert refreshed == [(view, thread)]
