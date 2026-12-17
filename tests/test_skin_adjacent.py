@@ -369,8 +369,10 @@ def test_app_and_dialogs_wiring():
         encoding="utf-8")
     threadops = (ROOT / "src/openjane/threadops.py").read_text(
         encoding="utf-8")
-    # ポップアップ3経路とも PopupRes 描画＋そのスレのスキン
-    assert popupops.count("skin.render_popup(") >= 2  # アンカー/数字キー
+    # ポップアップ経路は PopupRes 描画＋そのスレのスキン
+    # （アンカー/数字キー/重ね子段は _show_res_popup_at 共通）
+    assert "def _show_res_popup_at" in popupops
+    assert popupops.count("skin.render_popup(") >= 1
     assert "skin=skin" in popupops  # IDポップアップ・_show_popup
     assert "self._skin_for_thread(thread)" in popupops
     assert "view.skin = skin" in threadops
