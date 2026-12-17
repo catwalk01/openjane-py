@@ -144,7 +144,8 @@ class ThreadOpsMixin:
         return view
 
     def close_tab(self, index: int,
-                  group: QTabWidget | None = None) -> bool:
+                  group: QTabWidget | None = None,
+                  record_position: bool = True) -> bool:
         group = group or self.active_group
         view = group.widget(index)
         if view in self.locked_views:
@@ -161,13 +162,17 @@ class ThreadOpsMixin:
                     anchor = getattr(
                         view, "_pending_scroll_anchor", None) \
                         or getattr(view, "_scroll_snapshot", None)
-                if anchor is not None:
+                if anchor is not None and record_position:
                     self._note_view_position(thread, anchor)
-                self.recent_closed.add(thread.board_url, thread.dat_name,
-                                       thread.title)
-                self.recent_closed.save(
-                    self.log_dir / "RecentlyClosed.dat")
-                self._refresh_history_menu()
+                # ログ検索結果の local:// タブは取得先が無く
+                # 「直前に閉じたスレ」から戻せないので履歴に入れない
+                if not thread.board_url.startswith("local://"):
+                    self.recent_closed.add(
+                        thread.board_url, thread.dat_name,
+                        thread.title)
+                    self.recent_closed.save(
+                        self.log_dir / "RecentlyClosed.dat")
+                    self._refresh_history_menu()
                 del self.tabs[key]
                 # そのスレに紐付いた実行済み検索はタブと一緒に
                 # 捨てる（開き直したときに復活させない。重複
@@ -597,6 +602,7 @@ class ThreadOpsMixin:
                 f"スレッドを取得できませんでした（{_fail_reason(result)}）"
             self._finish_thread_refresh(thread)
             self.render_thread_tab(thread)
+            self._sync_duplicate_thread_tabs(thread)
             self.statusBar().showMessage(thread.notice)
             return
         else:
@@ -611,6 +617,7 @@ class ThreadOpsMixin:
             thread.notice = "レスが見つかりませんでした"
             self._finish_thread_refresh(thread)
             self.render_thread_tab(thread)
+            self._sync_duplicate_thread_tabs(thread)
             self.statusBar().showMessage(thread.notice)
             return
         thread.notice = ""
@@ -638,9 +645,15 @@ class ThreadOpsMixin:
         self.render_thread_tab(
             thread, new_from=new_from,
             scroll_to_latest=bool(follow_latest))
+        # 取得し直した＝読み直し始めたので、未読／ログ削除で
+        # 止めていた位置記録を再開する
+        self._allow_position_recording(thread)
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
+        # 取得中に作られた重複タブ（起動時復元含む）を
+        # 真っ白のまま残さない
+        self._sync_duplicate_thread_tabs(thread)
         # 一覧の取得・新着と上位表示を再読み込みなしで最新にする
         self._sync_thread_list_row(thread)
         self.recent_read.add(thread.board_url, thread.dat_name, thread.title)
@@ -691,6 +704,7 @@ class ThreadOpsMixin:
             thread.notice = ("DAT落ちスレッド — "
                              "過去ログ倉庫にも見つかりませんでした")
             self.render_thread_tab(thread)
+            self._sync_duplicate_thread_tabs(thread)
             self.statusBar().showMessage(
                 "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
             return
@@ -710,9 +724,13 @@ class ThreadOpsMixin:
             thread, scroll_to_latest=bool(follow_latest))
         # 過去ログで読んだ分も既読に数える（通常取得と同じ扱い。
         # でないと次回一覧で未取得／新着ありの判定が古いままになる）
+        # 取得し直した＝読み直し始めたので、未読／ログ削除で
+        # 止めていた位置記録を再開する
+        self._allow_position_recording(thread)
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
+        self._sync_duplicate_thread_tabs(thread)
         self._sync_thread_list_row(thread)
         self.refresh_tab_colors()
         if self._is_current_thread(thread):
@@ -988,6 +1006,11 @@ class ThreadOpsMixin:
         finally:
             self._suppress_find_refresh = False
         view._font_rerender_pending = False
+        # 取得で分かったタイトルをタブ／分離窓へ反映する
+        # （タイトル無しで開いたタブが「スレッド」のまま残らない）
+        sync_title = getattr(self, "_sync_thread_tab_title", None)
+        if sync_title is not None:
+            sync_title(thread, view)
         if not thread.res_list and thread.notice:
             view.skin = self.skin
             view.set_skin_dirs([self.skin.folder, self.skin_dir])
