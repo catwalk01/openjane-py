@@ -78,6 +78,32 @@ class Board:
         return f"{self.url}subject.txt"
 
 
+def resolve_board(incoming: Board, candidates) -> Board:
+    """同じURLの既知の板（カテゴリ・正式名付き）を優先して返す。
+
+    お気に入り・アドレスバー・ドロップ・スタートアップからは
+    カテゴリ無し／名前がURLや板キーのままの Board が来る。
+    それで登録済みの板を上書きすると、ログフォルダ
+    （カテゴリ/板名）が外部板側へずれてローカルログと
+    subjectキャッシュを見失う。カテゴリ付きの候補があれば
+    そちらを正とし、名前だけが仮のもの（空・URL・板キー）でも
+    既知の板名を保つ。外部板のようにカテゴリを明示した
+    incoming はそのまま使う。
+    """
+    same = [b for b in candidates
+            if b is not None and b.url == incoming.url]
+    if not incoming.category:
+        for board in same:
+            if board.category:
+                return board
+    key = incoming.url.rstrip("/").rsplit("/", 1)[-1]
+    if incoming.name in ("", incoming.url, key):
+        for board in same:
+            if board.name and board.name not in (board.url, key):
+                return board
+    return incoming
+
+
 @dataclass
 class SubjectEntry:
     """subject.txt の1行。"""
