@@ -158,8 +158,9 @@ def test_pane_adjacent_wiring_static():
     assert combined.count('show_pane_right_side("review")') >= 6
     boardops = (ROOT / "src/openjane/boardops.py").read_text(
         encoding="utf-8")
-    # アドレスバー・スレ一覧更新でも一覧側へ寄る
-    assert boardops.count('show_pane_right_side("list")') >= 4
+    # アドレスバー等で板を開くときは一覧側へ寄る
+    # （スレ一覧の更新だけでは寄せない。下の回帰テスト参照）
+    assert boardops.count('show_pane_right_side("list")') >= 3
     contextmenus = (ROOT / "src/openjane/contextmenus.py").read_text(
         encoding="utf-8")
     assert 'show_pane_right_side("list")' in contextmenus
