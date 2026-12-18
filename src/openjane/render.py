@@ -13,7 +13,7 @@ import re
 from html.entities import html5 as _HTML5_ENTITIES
 
 from .video import (classify_video_url, video_thumbnail_resource,
-                    video_title, youtube_thumbnail_url)
+                    video_title, video_urls, youtube_thumbnail_url)
 
 _NCR_RE = re.compile(r"&#(x[0-9a-fA-F]+|\d+);?")
 # 数値文字参照はセミコロン無し（&#127994）も5chのdatに現れる。
@@ -50,6 +50,20 @@ def image_urls(body: str) -> list[str]:
     """
     return [https_url(u)
             for u in _IMAGE_URL_RE.findall(decode_entities(body))]
+
+
+def has_image_or_video(body: str) -> bool:
+    """本文に画像・動画URLを含むか（画像・動画レス抽出用）。
+
+    画像はサムネイル表示と同じ拡張子（jpg/png/gif/webp）で判定
+    するので、抽出されたレスではサムネイル経路がそのまま効く。
+    BEアイコン（sssp://）はほぼ全レスに付きうるので対象外。
+    動画はファイル直リンクとYouTube（video_urls と同じ判定）。
+    """
+    for url in _IMAGE_URL_RE.findall(decode_entities(body)):
+        if not is_be_icon_url(url):
+            return True
+    return bool(video_urls(body))
 
 
 def be_icon_urls(body: str) -> list[str]:
