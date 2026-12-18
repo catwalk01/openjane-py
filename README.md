@@ -108,6 +108,11 @@ Project Open Jane、Jane Style、Jane Xeno、5ch とは無関係です。
   出る。書き込み画面・下書き／メモ欄では Shift+Enter が書き込み
   実行（本文欄の Enter は改行のまま、IME変換中は発火しない。
   keyconf.ini の `post_submit` で変更・無効化できる）。
+  誤爆防止として、投稿先が現在表示中のスレと違う場合
+  （スレ立ては表示中の板と違う板の場合）は、投稿先と
+  表示中のスレを示して確認する（既定は中止、分割・分離で
+  表示中のスレは対象に含む）。設定→基本→書き込みで
+  オフにもできる。
 - **スキン対応**: Jane Style 系スキン（Header/Res/NewRes/PopupRes/
   BookMark/NewMark、`</head>` の無い Header、MYPOST/REPLY/MARK/
   NOMARK マーカー、`<SA i=N>`、`<font =...>`、`attrib.ini` の
