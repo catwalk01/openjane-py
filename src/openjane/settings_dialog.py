@@ -28,7 +28,8 @@ from .config import Settings
 from .scrollspeed import (MAX_WHEEL_SCROLL_MULTIPLIER,
                           MIN_WHEEL_SCROLL_MULTIPLIER,
                           sanitize_wheel_scroll_multiplier)
-from .dialogutil import (make_dialog_resizable, resize_dialog_clamped,
+from .dialogutil import (ensure_dialog_on_screen,
+                         make_dialog_resizable, resize_dialog_clamped,
                          resolve_captured_geometry,
                          sanitize_dialog_size,
                          sanitize_splitter_width, scrollable_page)
@@ -49,7 +50,8 @@ class SettingsDialog(QDialog):
 
     def __init__(self, parent, settings: Settings, window=None):
         super().__init__(parent)
-        self.window = window
+        # QWidget.window() を隠さないよう別名で持つ
+        self._owner_window = window
         self.setWindowTitle("設定")
         # リサイズ可能（最大化・最小化・サイズグリップ付き）。
         # 前回の大きさで開き、画面より大きくはしない
@@ -303,6 +305,19 @@ class SettingsDialog(QDialog):
                 getattr(settings, "wheel_scroll_multiplier", 1.0))
         self.wheel_scroll_multiplier.setValue(
             self._initial_wheel_scroll_multiplier)
+        # 触ったかどうかは丸め値の比較でなく変更通知で見る
+        # （0.95等の .x5 値は Qt と Python で丸め先が食い違い、
+        # 比較方式だと触らずOKでも値が変わる。丸め先の値を
+        # 明示入力した場合も変更として扱う）
+        self._wheel_scroll_multiplier_dirty = False
+
+        def _mark_multiplier_dirty(*_args) -> None:
+            self._wheel_scroll_multiplier_dirty = True
+
+        self.wheel_scroll_multiplier.valueChanged.connect(
+            _mark_multiplier_dirty)
+        self.wheel_scroll_multiplier.lineEdit().textEdited.connect(
+            _mark_multiplier_dirty)
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default=従来通り。スキンフォルダ内／実行ファイル直下"
@@ -354,6 +369,11 @@ class SettingsDialog(QDialog):
         self.theme_combo.currentIndexChanged.connect(
             lambda _i: self._refresh_theme_previews())
         self.tree.itemClicked.connect(self._on_tree_clicked)
+        # 矢印キーで項目を移ってもページを切り替える
+        # （currentItemChanged は QTreeWidget の実在シグナル）
+        self.tree.currentItemChanged.connect(
+            lambda item, _prev: self._on_tree_clicked(item, 0)
+            if item is not None else None)
         first = self.tree.topLevelItem(0).child(0)
         self.tree.setCurrentItem(first)
         self.pages.setCurrentIndex(0)
@@ -1115,6 +1135,9 @@ class SettingsDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        # 画面外に出て「開かない」ように見えるのを防ぐ
+        # （保存サイズ・モニタ構成変化・最前面の親の裏など）
+        ensure_dialog_on_screen(self)
         if self._shown_size is not None:
             return
         # レイアウト確定後（スプリッタの実配分が決まってから）に
@@ -1212,8 +1235,8 @@ class SettingsDialog(QDialog):
         spin_value = self.wheel_scroll_multiplier.value()
         initial = getattr(
             self, "_initial_wheel_scroll_multiplier", None)
-        if initial is not None and \
-                abs(spin_value - round(initial, 1)) < 1e-9:
+        if initial is not None and not getattr(
+                self, "_wheel_scroll_multiplier_dirty", False):
             # スピンを触っていない（表示丸め分だけ）なら
             # 手編集値をそのまま残す
             spin_value = initial
