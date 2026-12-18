@@ -101,7 +101,13 @@ Project Open Jane、Jane Style、Jane Xeno、5ch とは無関係です。
   キー割り当てでも開閉できる。境界をドラッグした高さと
   下書き一覧の幅、最後に開いた種類は覚える。閉じても内容は
   自動保存済みの下書きとして残り、投稿先（保存された板・スレ）は
-  パネル上部に表示される。
+  パネル上部に表示される。下書き／メモ欄の「そのまま書き込む」
+  （スレ立ては「そのままスレ立て」）で書き込み画面を立ち上げずに
+  直接投稿でき、成功すると下書きは消え、失敗時は理由を表示して
+  下書きが残る。確認画面（同意文）が要る場合だけ書き込み画面が
+  出る。書き込み画面・下書き／メモ欄では Shift+Enter が書き込み
+  実行（本文欄の Enter は改行のまま、IME変換中は発火しない。
+  keyconf.ini の `post_submit` で変更・無効化できる）。
 - **スキン対応**: Jane Style 系スキン（Header/Res/NewRes/PopupRes/
   BookMark/NewMark、`</head>` の無い Header、MYPOST/REPLY/MARK/
   NOMARK マーカー、`<SA i=N>`、`<font =...>`、`attrib.ini` の
