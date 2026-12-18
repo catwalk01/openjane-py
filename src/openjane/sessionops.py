@@ -93,7 +93,9 @@ class SessionOpsMixin:
             session.active_board,
             tuple((t["board_url"], t["dat_name"], t["title"],
                    t["group"]) for t in session.tabs),
-            tuple(session.active_tabs), session.active_group)
+            tuple(session.active_tabs), session.active_group,
+            session.split_orientation,
+            round(session.split_ratio, 3))
 
     def _build_session(self) -> Session:
         boards = []
@@ -174,6 +176,19 @@ class SessionOpsMixin:
         if current_board is not None and current_board.url not in {
                 b["url"] for b in boards}:
             current_board = None
+        # 分割の向きと境界比率。未分割なら既定値のままにして
+        # 署名が無駄に変わらないようにする
+        split_orientation = "horizontal"
+        split_ratio = 0.5
+        splitter = getattr(self, "thread_splitter", None)
+        if groups[1] is not None and splitter is not None:
+            from PySide6.QtCore import Qt
+            if splitter.orientation() == Qt.Orientation.Vertical:
+                split_orientation = "vertical"
+            sizes = splitter.sizes()
+            if len(sizes) == 2 and sum(sizes) > 0:
+                split_ratio = round(
+                    max(0.02, min(0.98, sizes[0] / sum(sizes))), 3)
         return Session(
             board_url=current_board.url if current_board else "",
             board_name=current_board.name if current_board else "",
@@ -181,7 +196,9 @@ class SessionOpsMixin:
             active_tab=active_tabs[active_group]
             if active_tabs else -1,
             boards=boards, active_board=active_board,
-            active_tabs=active_tabs, active_group=active_group)
+            active_tabs=active_tabs, active_group=active_group,
+            split_orientation=split_orientation,
+            split_ratio=split_ratio)
 
     # --- 閲覧位置の記録・復元 ---
     def _note_view_position(self, thread: Thread, anchor) -> None:
@@ -576,8 +593,13 @@ class SessionOpsMixin:
                   if item["group"] == 1 and views[i] is not None]
         if group1 and getattr(self, "thread_tabs_b", None) is None:
             from PySide6.QtCore import Qt
-            self.split_view(Qt.Orientation.Horizontal,
-                            move_current=False)
+            # 保存された向きで復元する（上下分割が左右に
+            # 戻らないように）。ペインは動かさない約束どおり
+            # move_current=False のまま
+            orientation = Qt.Orientation.Vertical \
+                if session.split_orientation == "vertical" \
+                else Qt.Orientation.Horizontal
+            self.split_view(orientation, move_current=False)
         if group1 and self.thread_tabs_b is not None:
             for i in group1:
                 view = views[i]
@@ -589,8 +611,9 @@ class SessionOpsMixin:
                 index = self.thread_tabs_b.addTab(view, title)
                 self.thread_tabs_b.setTabToolTip(
                     index, session.tabs[i]["title"] or title)
-        # 選択中タブと操作対象グループを戻す（load_thread の
-        # 前面化で最後に開いたタブが選択中になっているため）
+        # 選択中タブを戻す（load_thread の前面化で最後に開いた
+        # タブが選択中になっているため）。空側の畳み込みより
+        # 先に当てることで、畳んでも選択が保たれる
         groups = [self.thread_tabs, self.thread_tabs_b]
         for group_index, group in enumerate(groups):
             if group is None or group.count() == 0:
@@ -600,8 +623,38 @@ class SessionOpsMixin:
             if 0 <= active < len(views) and views[active] is not None \
                     and group.indexOf(views[active]) >= 0:
                 group.setCurrentWidget(views[active])
+        # 操作対象も先に寄せる（畳み込み時の選択保持が
+        # 操作対象側の現在タブを見るため）
+        restored_active = groups[session.active_group] \
+            if session.active_group < len(groups) else None
+        if restored_active is not None and restored_active.count():
+            self.active_group = restored_active
+        # 全タブが分割側だった等の旧セッションでは片側が空の
+        # まま残るので畳む（ペイン配置は動かさない）
+        collapse = getattr(self, "_collapse_empty_split", None)
+        if collapse is not None:
+            collapse()
+        if getattr(self, "thread_tabs_b", None) is not None:
+            # 境界比率を当てる。レイアウト確定前は sizes が
+            # 仮の値なので、イベントループへ回してから当てる
+            def _apply_split_ratio(ratio=session.split_ratio):
+                if getattr(self, "thread_tabs_b", None) is None:
+                    return
+                sizes = self.thread_splitter.sizes()
+                total = sum(sizes)
+                if len(sizes) == 2 and total > 0:
+                    first = max(1, min(total - 1,
+                                       round(total * ratio)))
+                    self.thread_splitter.setSizes(
+                        [first, total - first])
+            QTimer.singleShot(0, _apply_split_ratio)
+        groups = [self.thread_tabs, self.thread_tabs_b]
         active_group = groups[session.active_group] \
             if session.active_group < len(groups) else None
+        if active_group is None or not active_group.count():
+            # 畳み込みで分割側が消えた場合はメイン側が対象
+            active_group = self.thread_tabs \
+                if self.thread_tabs.count() else None
         if active_group is not None and active_group.count():
             self.active_group = active_group
             self.on_thread_tab_changed(active_group.currentIndex())
