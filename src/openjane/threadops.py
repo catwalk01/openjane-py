@@ -127,6 +127,8 @@ class ThreadOpsMixin:
                 self.active_group = group
             return view
         view = ThreadView(self)
+        view.setAcceptDrops(True)
+        view.installEventFilter(self)
         view.set_wheel_scroll_multiplier(
             self.settings.wheel_scroll_multiplier)
         view._thread_ref = thread
@@ -218,6 +220,12 @@ class ThreadOpsMixin:
                     on_closed(thread)
         group.removeTab(index)
         self.refresh_tab_colors()
+        # 分割の片側が空になったら畳んで全幅に戻す
+        # （一括クローズ途中でも安全なよう遅延判定）
+        schedule_collapse = getattr(
+            self, "_schedule_split_collapse", None)
+        if schedule_collapse is not None:
+            schedule_collapse()
         self._schedule_session_save()
         return True
 
