@@ -318,6 +318,27 @@ class SettingsDialog(QDialog):
             _mark_multiplier_dirty)
         self.wheel_scroll_multiplier.lineEdit().textEdited.connect(
             _mark_multiplier_dirty)
+        # スレタブ分割・ドラッグ移動
+        self.split_tab_drag_check = QCheckBox(
+            "スレタブをドラッグして反対側へ移動・並べ替え", self)
+        self.split_tab_drag_check.setChecked(
+            getattr(settings, "split_tab_drag", True) is not False)
+        self.split_drop_to_split_check = QCheckBox(
+            "未分割時に右端／下端へドロップしたら分割する", self)
+        self.split_drop_to_split_check.setChecked(
+            getattr(settings, "split_drop_to_split", True)
+            is not False)
+        self.split_remember_ratio_check = QCheckBox(
+            "分割の比率を覚える（次に分割したとき同じ比率）", self)
+        self.split_remember_ratio_check.setChecked(
+            getattr(settings, "split_remember_ratio", True)
+            is not False)
+        from .splitdrag import sanitize_ratio_percent
+        self.split_default_ratio = QSpinBox(self)
+        self.split_default_ratio.setRange(20, 80)
+        self.split_default_ratio.setSuffix(" %")
+        self.split_default_ratio.setValue(sanitize_ratio_percent(
+            getattr(settings, "split_default_ratio_percent", 50)))
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default=従来通り。スキンフォルダ内／実行ファイル直下"
@@ -334,6 +355,15 @@ class SettingsDialog(QDialog):
                 "1.0倍が従来通り。スレ欄・スレ一覧・板一覧／"
                 "お気に入りのホイールに効きます"
                 "（Ctrl+ホイールの文字サイズ変更は除く）", self)),
+            ("", self.split_tab_drag_check),
+            ("", self.split_drop_to_split_check),
+            ("", self.split_remember_ratio_check),
+            ("分割時の左／上側の割合（比率を覚えないとき）",
+             self.split_default_ratio),
+            ("", QLabel(
+                "スレタブをドラッグして分割の反対側へ移せます。"
+                "未分割のときはスレ表示の右端／下端へドロップ"
+                "すると分割します", self)),
             ("スキン名", self.skin_name)]))
 
         # [外観] 色・フォント（Jane Style「色・フォント」相当）
@@ -1244,6 +1274,15 @@ class SettingsDialog(QDialog):
             spin_value = initial
         settings.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(spin_value)
+        settings.split_tab_drag = \
+            self.split_tab_drag_check.isChecked()
+        settings.split_drop_to_split = \
+            self.split_drop_to_split_check.isChecked()
+        settings.split_remember_ratio = \
+            self.split_remember_ratio_check.isChecked()
+        from .splitdrag import sanitize_ratio_percent as _srp
+        settings.split_default_ratio_percent = _srp(
+            self.split_default_ratio.value())
         settings.skin_name = self.skin_name.text().strip() or "default"
         settings.image_cache = self.cache_check.isChecked()
         settings.image_two_page = self.image_two_page_check.isChecked()
