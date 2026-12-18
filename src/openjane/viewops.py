@@ -20,6 +20,19 @@ class ViewOpsMixin:
             f"人気レス抽出: {self.settings.popular_threshold}アンカー以上"
             if checked else "人気レス抽出: OFF")
 
+    def toggle_popular_action(self) -> None:
+        """人気レス抽出の切替（ジェスチャ／keyconf用）。
+
+        メニューのチェック状態も実状態に合わせる。直接
+        toggle_popular を接続すると QAction.triggered の
+        checked=False が渡って常時OFFになるため分ける。
+        """
+        checked = not getattr(self, "popular_only", False)
+        action = getattr(self, "popular_action", None)
+        if action is not None:
+            action.setChecked(checked)
+        self.toggle_popular(checked)
+
     def set_popular_threshold(self) -> None:
         from PySide6.QtWidgets import QInputDialog
         value, ok = QInputDialog.getInt(
@@ -279,6 +292,10 @@ class ViewOpsMixin:
             and self.settings.multi_row_thread_tabs)
         self.settings.save(self.log_dir / "config.json")
         self.apply_multi_row_tabs()
+        label = {"board": "多段タブ（スレ一覧）",
+                 "thread": "多段タブ（スレ欄）"}.get(kind, "多段タブ")
+        self.statusBar().showMessage(
+            f"{label}: " + ("ON" if on else "OFF"))
 
     def apply_multi_row_tabs(self) -> None:
         self.board_multi_bar.on_context_menu = \
@@ -370,6 +387,10 @@ class ViewOpsMixin:
         # 現在のタブだけ描き直すと、他タブ（分割・分離・重複含む）
         # が旧モードのまま残ってメニュー表示と食い違う
         self._rerender_all_tabs()
+        label = {"normal": "通常表示",
+                 "outline": "アウトライン表示（返信インデント）",
+                 "tree": "ツリー表示（返信関係・折りたたみ）"}[mode]
+        self.statusBar().showMessage(f"レス表示: {label}")
 
     def toggle_search_bar(self) -> None:
         """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
@@ -689,6 +710,28 @@ class ViewOpsMixin:
         # おまかせのタブ色はテーマ既定なので切替に追随させる
         if getattr(self, "thread_tabs", None) is not None:
             self.refresh_tab_colors()
+
+    def set_theme_action(self, theme: str) -> None:
+        self.apply_theme(theme)
+        self.settings.save(self.log_dir / "config.json")
+        self.statusBar().showMessage(
+            "テーマ: " + ("ダーク" if self.settings.theme == "dark"
+                          else "ライト"))
+
+    def toggle_theme_action(self) -> None:
+        self.set_theme_action(
+            "light" if self.settings.theme == "dark" else "dark")
+
+    def toggle_always_on_top_action(self) -> None:
+        from PySide6.QtCore import Qt
+        on = not bool(self.windowFlags()
+                      & Qt.WindowType.WindowStaysOnTopHint)
+        self.set_always_on_top(self, on)
+        action = getattr(self, "always_on_top_action", None)
+        if action is not None:
+            action.setChecked(on)
+        self.statusBar().showMessage(
+            "最前面に固定: " + ("ON" if on else "OFF"))
 
     def apply_area_styles(self) -> None:
         """色・フォント設定を各領域へ当てる（保存で即反映）。
