@@ -257,6 +257,7 @@ class ThreadView(QTextBrowser):
         self.on_res_key = lambda payload: None
         self.on_font_size = lambda delta: None
         self.on_context_menu = lambda pos, anchor="": None
+        self.on_escape = lambda: None
         self.on_gesture = lambda seq: None
         self.on_external = lambda url: QDesktopServices.openUrl(QUrl(url))
         # 見ていた位置が確定したときの通知（閲覧位置の記録用）。
@@ -827,16 +828,20 @@ class ThreadView(QTextBrowser):
             except ValueError:
                 pass
             return
-        if url.fragment().startswith("res"):
-            try:
-                self.on_res_key(f"jump:{int(url.fragment()[3:])}")
-            except ValueError:
-                pass
+        # 外部URLの断片 #res123 をスレ内アンカーと誤認しない
+        from .popup_chain import internal_res_number
+        number = internal_res_number(text)
+        if number is not None:
+            self.on_res_key(f"jump:{number}")
             return
-        if url.path().lower().endswith(self.IMAGE_EXTS):
+        if url.scheme().lower() in ("http", "https") \
+                and url.path().lower().endswith(self.IMAGE_EXTS):
             self.on_image(text)
             return
-        if url.scheme() in ("http", "https"):
+        if url.scheme().lower() == "mailto":
+            self.on_external(text)
+            return
+        if url.scheme().lower() in ("http", "https"):
             # URLExec の指定があればそちらを優先し、無ければ
             # 動画リンクは内部プレイヤーで開く
             if self.on_url_exec(text):
@@ -897,6 +902,11 @@ class ThreadView(QTextBrowser):
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
+        if key == Qt.Key.Key_Escape:
+            # 重ねポップアップを閉じる（ポップアップ自体は
+            # フォーカスを奪わないのでキー入力はここへ来る）
+            self.on_escape()
+            return
         if key == Qt.Key.Key_Home:
             self.cancel_pending_scroll_anchor()
             self.verticalScrollBar().setValue(0)
@@ -1052,20 +1062,27 @@ class NGManagerDialog(QDialog):
                 self.list_widget.addItem(item)
 
     def add_rule(self) -> None:
-        from .ng import is_generic_ng_name, normalize_ng_pattern
+        from .ng import (is_generic_ng_name, ng_pattern_broad,
+                         ng_pattern_error, normalize_ng_pattern)
         kind = self._kind()
         pattern = normalize_ng_pattern(
             kind, self.pattern_edit.text())
-        if not pattern:
+        error = ng_pattern_error(kind, pattern)
+        if error:
+            QMessageBox.information(
+                self, "NG追加", f"追加できません（{error}）")
             return
         if self.ng_filter.has(kind, pattern):
             QMessageBox.information(
                 self, "NG追加", f"既に登録済みです: 「{pattern}」")
             return
-        if kind == "name" and is_generic_ng_name(pattern):
+        if (kind == "name" and is_generic_ng_name(pattern)) \
+                or ng_pattern_broad(kind, pattern):
+            reason = "名無し等の共通名です" if kind == "name" \
+                else "短い／広く当たるパターンです"
             answer = QMessageBox.question(
-                self, "NGネームに追加",
-                f"「{pattern}」は名無し等の共通名です。登録すると"
+                self, "NG追加",
+                f"「{pattern}」は{reason}。登録すると"
                 "多くのレスがあぼーんされます。登録しますか？",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -1105,8 +1122,15 @@ class NGManagerDialog(QDialog):
             QMessageBox.warning(
                 self, "NG書き出し", f"書き出せませんでした: {e}")
             return
-        QMessageBox.information(self, "NG書き出し",
-                                "NGnames.txt 等に書き出しました")
+        # 正規表現はJane形式に対応ファイルが無く書き出されない。
+        # 移行したつもりで失わないよう件数を明示する
+        regex_count = sum(
+            1 for r in self.ng_filter.rules if r.kind == "regex")
+        note = (f"（正規表現{regex_count}件は書き出されません）"
+                if regex_count else "")
+        QMessageBox.information(
+            self, "NG書き出し",
+            f"NGnames.txt 等に書き出しました{note}")
 
 
 def set_window_on_top(window, on: bool) -> None:
