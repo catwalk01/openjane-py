@@ -24,10 +24,67 @@ _ANCHOR_RE = re.compile(r"&gt;&gt;(\d+(?:-\d+)?)")
 # sssp:// は BE アイコン用スキーム（例 sssp://img.5ch.io/ico/4ou.gif）。
 # 実体は https で取れるので、リンク先・取得先は https に読み替える。
 _URL_RE = re.compile(r"(?:https?|sssp)://[^\s<>\"]+", re.IGNORECASE)
-_IMAGE_URL_RE = re.compile(
-    r"(?:https?|sssp)://[^\s<>\"]+\.(?:jpe?g|png|gif|webp)"
-    r"(?:\?[^\s<>\"]*)?",
-    re.IGNORECASE)
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
+# URLの直後に付く文中の句読点・閉じ括弧（URLの一部ではない）
+_URL_TRAILING_PUNCT = "。、・…！？）】」』〉》"
+_URL_TRAILING_ASCII = ".,;:!?'\""
+
+
+def split_url_trailing_punct(url: str) -> tuple[str, str]:
+    """URL末尾の文中の句読点を切り分ける（本体, 句読点）。
+
+    「https://…/a.jpg。」「（https://…/movie.mp4）」の
+    ような貼り付けで、句読点までURLに含めて判定・取得
+    しないため。ASCIIの閉じ括弧は開きと釣り合っていない
+    ときだけ外す（Wikipedia等の括弧入りURLを壊さない）。
+    """
+    suffix = ""
+    while url:
+        ch = url[-1]
+        if ch in _URL_TRAILING_PUNCT or ch in _URL_TRAILING_ASCII:
+            suffix = ch + suffix
+            url = url[:-1]
+            continue
+        pairs = {")": "(", "]": "[", "}": "{"}
+        if ch in pairs and url.count(ch) > url.count(pairs[ch]):
+            suffix = ch + suffix
+            url = url[:-1]
+            continue
+        break
+    return url, suffix
+
+
+def is_image_url(url: str) -> bool:
+    """画像ファイル直リンクか（パス末尾の拡張子で判定）。
+
+    クエリ内の .jpg（page.html?x=a.jpg）や .jpg.html の
+    ような中間一致は画像ではない。動画判定
+    （video.is_video_file_url）と同じ数え方に揃える。
+    """
+    from urllib.parse import urlparse
+    core, _suffix = split_url_trailing_punct(url)
+    try:
+        parsed = urlparse(core)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https", "sssp"):
+        return False
+    return (parsed.path or "").lower().endswith(IMAGE_EXTS)
+
+
+def body_url_text(body: str) -> str:
+    """URL抽出用の本文テキスト（表示側と同じ前処理）。
+
+    dat内の <a href="…a.jpg">リンク</a> は表示ではタグが
+    消えてURLも残らないので、抽出・取得でも href 内のURLを
+    拾わない。タグ除去は実体参照をほどく前に行う
+    （&lt;a …&gt; は表示でもテキストとして残るため）。
+    """
+    text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', body,
+                  flags=re.IGNORECASE)
+    text = text.replace("<br>", " ")
+    text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
+    return decode_entities(text)
 
 
 def https_url(url: str) -> str:
@@ -39,8 +96,16 @@ def https_url(url: str) -> str:
 
 def is_be_icon_url(url: str) -> bool:
     """BE アイコン（sssp:// の画像URL）かどうか。"""
-    return url.lower().startswith("sssp://") and \
-        _IMAGE_URL_RE.fullmatch(url) is not None
+    return url.lower().startswith("sssp://") and is_image_url(url)
+
+
+def _body_image_urls(body: str) -> list[str]:
+    urls = []
+    for token in _URL_RE.findall(body_url_text(body)):
+        core, _suffix = split_url_trailing_punct(token)
+        if is_image_url(core):
+            urls.append(core)
+    return urls
 
 
 def image_urls(body: str) -> list[str]:
@@ -48,8 +113,7 @@ def image_urls(body: str) -> list[str]:
 
     BE アイコンの sssp:// は取得できる https:// に読み替えて返す。
     """
-    return [https_url(u)
-            for u in _IMAGE_URL_RE.findall(decode_entities(body))]
+    return [https_url(u) for u in _body_image_urls(body)]
 
 
 def has_image_or_video(body: str) -> bool:
@@ -60,7 +124,7 @@ def has_image_or_video(body: str) -> bool:
     BEアイコン（sssp://）はほぼ全レスに付きうるので対象外。
     動画はファイル直リンクとYouTube（video_urls と同じ判定）。
     """
-    for url in _IMAGE_URL_RE.findall(decode_entities(body)):
+    for url in _body_image_urls(body):
         if not is_be_icon_url(url):
             return True
     return bool(video_urls(body))
@@ -68,8 +132,7 @@ def has_image_or_video(body: str) -> bool:
 
 def be_icon_urls(body: str) -> list[str]:
     """本文中の BE アイコンURL（https 読み替え済み）を抜き出す。"""
-    return [https_url(u)
-            for u in _IMAGE_URL_RE.findall(decode_entities(body))
+    return [https_url(u) for u in _body_image_urls(body)
             if is_be_icon_url(u)]
 
 
@@ -153,36 +216,39 @@ def body_to_html(body: str, embed_images: bool = False,
     # 長いURL文字列の代わりにアイコン画像そのものを出す
     # （alt に元の sssp:// を残すのでコピー・失敗時も辿れる）。
     def url_repl(m: re.Match) -> str:
-        url = m.group(0)
+        # 末尾の文中の句読点はリンクに含めない（抽出・取得の
+        # 判定と揃える。a.jpg。でもサムネイルが付く）
+        url, suffix = split_url_trailing_punct(m.group(0))
         href = https_url(url)
         if embed_images and is_be_icon_url(url):
             return (f'<a class="image-link be-icon-link" href="{href}"'
                     f"{link_style}>"
                     f'<img class="be-icon" src="{href}" alt="{url}" '
-                    f'title="{url}"></a>')
-        if embed_images and _IMAGE_URL_RE.fullmatch(url):
+                    f'title="{url}"></a>{suffix}')
+        if embed_images and is_image_url(url):
             return (f'<a class="image-link" href="{href}"'
-                    f"{link_style}>{url}</a><br>"
+                    f"{link_style}>{url}</a>{suffix}<br>"
                     f'<a class="image-link" href="{href}">'
                     f'<img class="thumb" src="{href}" loading="lazy"></a>')
         kind, video_id = classify_video_url(href)
         if kind:
             if not embed_images:
                 return (f'<a class="video-link" href="{href}"'
-                        f"{link_style}>{url}</a>")
+                        f"{link_style}>{url}</a>{suffix}")
             # YouTube は公式サムネイル画像、動画ファイルは
             # フレーム取得済みピクスマップを当てる専用資源キー
             thumb_src = youtube_thumbnail_url(video_id) \
                 if kind == "youtube" \
                 else video_thumbnail_resource(href)
             return (f'<a class="video-link" href="{href}"'
-                    f"{link_style}>{url}</a><br>"
+                    f"{link_style}>{url}</a>{suffix}<br>"
                     f'<a class="video-link" href="{href}">'
                     f'<img class="thumb video-thumb" src="{thumb_src}" '
                     f'alt="{video_title(href)}" '
                     f'title="クリックで再生: {href}"></a>')
-        cls = "image-link" if _IMAGE_URL_RE.fullmatch(url) else "url"
-        return f'<a class="{cls}" href="{href}"{link_style}>{url}</a>'
+        cls = "image-link" if is_image_url(url) else "url"
+        return (f'<a class="{cls}" href="{href}"{link_style}>'
+                f"{url}</a>{suffix}")
     text = _URL_RE.sub(url_repl, text)
     return text
 
