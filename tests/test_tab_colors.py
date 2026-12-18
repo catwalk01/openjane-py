@@ -373,4 +373,7 @@ def test_settings_cancel_does_not_touch_stored_colors():
     assert "self._tab_colors = sanitize_tab_colors(settings.tab_colors)" \
         in dialog
     app = _src("app.py")
-    assert "if dialog.exec() == QDialog.DialogCode.Accepted:" in app
+    # キャンセル時は大きさだけ覚え、apply_to は呼ばない
+    assert "accepted = dialog.exec() == QDialog.DialogCode.Accepted" \
+        in app
+    assert "if accepted:" in app
