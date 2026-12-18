@@ -39,6 +39,29 @@ class Favorites:
             return True
         return False
 
+    def existing(self, favs: list[Favorite]) -> list[Favorite]:
+        """favs のうち実在する分を、重複も件数分だけ返す。
+
+        favorites.json に同一項目が重複して入っている場合、
+        両方の行を選択して削除したら両方消えるべきで、
+        等値で潰すと1件残って「削除したのに復活した」ように
+        見える。逆に実在しない分は対象にしない。
+        """
+        remaining = list(self.items)
+        targets: list[Favorite] = []
+        for fav in favs:
+            if fav in remaining:
+                remaining.remove(fav)
+                targets.append(fav)
+        return targets
+
+    def remove_many(self, favs: list[Favorite]) -> list[Favorite]:
+        """existing() の分だけ取り除き、実際に消えた分を返す。"""
+        targets = self.existing(favs)
+        for fav in targets:
+            self.items.remove(fav)
+        return targets
+
     def save(self, path: str | Path) -> None:
         data = [{"kind": f.kind, "name": f.name, "board_url": f.board_url,
                  "dat_name": f.dat_name} for f in self.items]
