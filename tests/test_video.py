@@ -182,7 +182,8 @@ def test_video_close_button():
     src = open("src/openjane/video_player.py", encoding="utf-8").read()
     assert 'QPushButton("閉じる"' in src
     assert "def request_close" in src
-    assert "WindowCloseButtonHint" in src
+    # 窓の×・最大化・最小化はdialogutil共通化
+    assert "make_dialog_resizable(self, size_grip=False)" in src
     ops = open("src/openjane/videoops.py", encoding="utf-8").read()
     assert "on_close_requested" in ops
     # 閉じるボタンにフォーカスを残さない（開き直して Space を
