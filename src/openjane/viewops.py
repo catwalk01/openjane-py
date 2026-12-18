@@ -45,19 +45,23 @@ class ViewOpsMixin:
         # 検索抽出併用時に実表示と食い違う。ジェスチャ元が
         # 分離・分割の反対側なら、そのスレの注記を出す
         context = getattr(self, "_gesture_context", None) or {}
-        gesture_thread = context.get("thread")
-        if gesture_thread is not None:
-            for tab_thread, view in list(
-                    getattr(self, "tabs", {}).values()):
-                if tab_thread is gesture_thread or (
-                        tab_thread.board_url
-                        == gesture_thread.board_url
-                        and tab_thread.dat_name
-                        == gesture_thread.dat_name):
-                    note = getattr(view, "_filter_note", "")
-                    if note:
-                        self.statusBar().showMessage(note)
-                        return
+        # ジェスチャ元ビュー自身の注記が正（重複タブの片方は
+        # 非表示で再描画が保留され、古い注記が残っているため、
+        # 同じスレの先頭タブを拾うと件数が食い違う）
+        gesture_view = context.get("view")
+        if gesture_view is not None:
+            note = getattr(gesture_view, "_filter_note", "")
+            if note:
+                self.statusBar().showMessage(note)
+                return
+            gesture_thread = context.get("thread")
+            if gesture_thread is not None and (
+                    not gesture_thread.res_list
+                    or gesture_thread.notice):
+                self.statusBar().showMessage(
+                    "画像・動画レス抽出: ON"
+                    "（スレを開くと絞り込みます）")
+                return
         thread = self.current_thread
         if thread is None or not thread.res_list or thread.notice:
             self.statusBar().showMessage(
@@ -450,6 +454,7 @@ class ViewOpsMixin:
         self.search_edit.lineEdit().selectAll()
 
     def refresh_favorites_tree(self) -> None:
+        self.fav_tree._wheel_scroll_remainder = 0.0
         self.fav_tree.clear()
         for fav in self.favorites.items:
             label = fav.name if fav.kind == "board" else f"★ {fav.name}"
