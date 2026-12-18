@@ -160,6 +160,12 @@ class SettingsDialog(QDialog):
             self)
         self.memo_panel_check.setChecked(
             getattr(settings, "memo_panel_enabled", False) is True)
+        self.post_target_confirm_check = QCheckBox(
+            "表示中のスレと違うスレへ書き込む前に確認する"
+            "（誤爆防止）", self)
+        self.post_target_confirm_check.setChecked(
+            getattr(settings, "post_target_confirm", True)
+            is not False)
         self.wait_adjust = QSpinBox(self)
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
@@ -167,6 +173,14 @@ class SettingsDialog(QDialog):
             ("固定ハンドル（全体）名前", self.default_name),
             ("固定ハンドル（全体）メール", self.default_mail),
             ("", self.kakikomi_check),
+            ("", self.post_target_confirm_check),
+            ("", QLabel(
+                "下書き／メモ欄からそのまま書き込むときなど、"
+                "投稿先が現在表示中のスレと違う場合に、投稿先と"
+                "表示中のスレを示して確認します（既定は中止）。"
+                "スレ立て下書きは表示中の板と違う板のときに"
+                "確認します。同じスレ・同じ板では確認しません。",
+                self)),
             ("", self.memo_panel_check),
             ("", QLabel(
                 "オンにすると下書きはダイアログではなく、"
@@ -1262,6 +1276,8 @@ class SettingsDialog(QDialog):
         settings.record_kakikomi = self.kakikomi_check.isChecked()
         settings.memo_panel_enabled = \
             self.memo_panel_check.isChecked()
+        settings.post_target_confirm = \
+            self.post_target_confirm_check.isChecked()
         settings.write_wait_adjust = self.wait_adjust.value()
         settings.account_id = self.account_id.text()
         settings.account_password = self.account_password.text()
