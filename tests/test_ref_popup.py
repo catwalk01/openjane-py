@@ -48,4 +48,7 @@ def test_wiring():
     assert 'payload.startswith("reftree:")' in inp
     threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
     assert "def toggle_ref_tree" in threadops
-    assert "extract_numbers(visible, {ref_root}, tree=True)" in threadops
+    assert "extract_numbers(" in threadops
+    assert "visible, {ref_root}, tree=True" in threadops
+    # 起点が透明あぼーんで消えたら返信ツリーを解除する
+    assert "self._ref_tree = None" in threadops
