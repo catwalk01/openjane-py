@@ -59,6 +59,16 @@ class WriteDialog(QDialog):
         custom = window.board_customize.for_board(board.url) \
             if window else None
         form = QFormLayout()
+        # 宛先URLを常時表示する（確認画面で立ち上がった場合も、
+        # 外部板宛てのはずが5ch宛てになっていないか分かるように）
+        from PySide6.QtWidgets import QLabel
+        target_text = f"{board.name}（{board.url}）" \
+            if board.name else board.url
+        if thread is not None:
+            target_text += f" / {thread.title or thread.dat_name}"
+        self.target_label = QLabel(target_text, self)
+        self.target_label.setWordWrap(True)
+        form.addRow("宛先", self.target_label)
         self.subject_edit = QLineEdit(self)
         if thread is None:
             form.addRow("タイトル", self.subject_edit)
