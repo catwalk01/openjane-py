@@ -291,6 +291,16 @@ def test_font_qss_order_adjacent_surfaces():
     assert 'popup_size = hint["font_size"]' in area
     assert "set_widget_font(popup, popup_family, popup_size)" \
         in area
-    # 画像プレビュー文字は従来通りヒント指定時のみ
-    assert "set_widget_font(image_popup, hint[\"font_family\"]," \
+    # 画像プレビュー文字（読み込み中・失敗文）も文字段と同じ
+    # 実効フォントで、再適用後は大きさを収め直す
+    assert "set_widget_font(image_popup, popup_family, popup_size)" \
         in area
+    assert "_refit_popup_widget" in area
+
+
+def test_thread_view_strips_skin_font_for_settings():
+    # 設定フォント指定時、スキンの <font face> が通常レスだけに
+    # 残って新着レスと食い違わないよう描画時に外す配線
+    threadops = (ROOT / "threadops.py").read_text(encoding="utf-8")
+    assert "strip_skin_font_attrs(" in threadops
+    assert "strip_family=bool(family), strip_size=True" in threadops
