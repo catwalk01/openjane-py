@@ -143,6 +143,7 @@ class MenuMixin:
             "drafts_thread": lambda: self.open_drafts("thread"),
             # triggered(bool) の bool を受け取らない
             "memo_panel_toggle": lambda: self.toggle_memo_panel(),
+            "post_submit": self.post_submit_action,
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
             "save_session_now": self.save_session_now_action,
@@ -152,7 +153,9 @@ class MenuMixin:
             action = QAction(self.keyconf.captions[name], self)
             action.triggered.connect(handler)
             key = self.keyconf.keys.get(name, "")
-            if key:
+            # post_submit は書き込み欄・下書きの中だけで効かせる。
+            # 全体に張ると検索バーの Shift+Enter（前へ）を奪う
+            if key and name != "post_submit":
                 action.setShortcut(key)
             self.actions[name] = action
             self.addAction(action)  # ウィンドウ全体で効かせる
