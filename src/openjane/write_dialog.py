@@ -394,6 +394,9 @@ class WriteDialog(QDialog):
         layout = QVBoxLayout(dialog)
         layout.addWidget(list_widget, 1)
         close_button = QPushButton("閉じる", dialog)
+        # 一覧でEnterを押しただけで閉じない（選択はダブルクリック）
+        close_button.setAutoDefault(False)
+        close_button.setDefault(False)
         close_button.clicked.connect(dialog.reject)
         layout.addWidget(close_button)
 
