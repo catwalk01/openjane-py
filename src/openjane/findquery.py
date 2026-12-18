@@ -43,9 +43,72 @@ def sanitize_find_options(mode, multiword, incremental,
         width_insensitive=width_insensitive is True)
 
 
+def fold_kana(text: str) -> str:
+    """カタカナをひらがなへ寄せる（長音符はそのまま）。"""
+    return "".join(
+        chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch
+        for ch in text)
+
+
 def normalize_width(text: str) -> str:
-    """全半角・大文字小文字の揺れを吸収する正規化。"""
-    return unicodedata.normalize("NFKC", text).casefold()
+    """全半角・大文字小文字・かな種別の揺れを吸収する正規化。
+
+    正規表現＋全半角一致では対象側をこれで正規化し、パターン
+    側にも fold_kana を掛ける。NFKC+casefold だけだと
+    「かたかな」が「カタカナ」に当たらず、全半角一致の説明
+    （ひらがな/カタカナの揺れを吸収）と食い違っていた。
+    """
+    return fold_kana(unicodedata.normalize("NFKC", text).casefold())
+
+
+def normalize_regex_pattern(pattern: str) -> str:
+    r"""正規表現の選択（|）まわりの入力揺れを吸収する。
+
+    - 全角の「｜」を選択として扱う（日本語入力のまま打つと
+      全角になり、文字そのものとして検索されて当たらない）
+    - 選択の前後の空白（半角・全角・タブ）を無視する
+      （「猫 | 犬」は空白込みの文字列を探しに行って当たらない。
+      空白自体を選びたい場合は \s\|\s や [ ]\|[ ] と書く）
+    エスケープされた \| / \｜ と文字クラス内の |・空白は
+    そのまま残す。
+    """
+    out: list[str] = []
+    i = 0
+    in_class = False
+    class_first = False  # [ の直後（] が文字そのものになる位置）
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < len(pattern):
+            out.append(pattern[i:i + 2])
+            i += 2
+            class_first = False
+            continue
+        if in_class:
+            out.append(ch)
+            if ch == "]" and not class_first:
+                in_class = False
+            elif ch != "^" or not class_first:
+                class_first = False
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            class_first = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch in "|｜":
+            # 直前に積んだ空白を取り除き、後ろの空白も読み飛ばす
+            while out and out[-1] in " \t　":
+                out.pop()
+            out.append("|")
+            i += 1
+            while i < len(pattern) and pattern[i] in " \t　":
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _is_cluster_continuation(ch: str) -> bool:
@@ -369,11 +432,16 @@ class FindMatcher:
             return
         if options.mode == "regex":
             self.terms = [self.query]
-            pattern = self.query
+            # マルチワード分割はしない（クエリ全体が1パターン）。
+            # | の前後の空白と全角｜だけ入力揺れとして吸収する
+            pattern = normalize_regex_pattern(self.query)
             if options.width_insensitive:
                 # 全角で書かれたパターンを半角へ寄せる。\W 等の
-                # 意味が変わる casefold はパターン側には掛けない
-                pattern = unicodedata.normalize("NFKC", pattern)
+                # 意味が変わる casefold はパターン側には掛けない。
+                # かな種別は対象側の正規化（normalize_width）と
+                # 揃えてひらがなへ寄せる
+                pattern = fold_kana(
+                    unicodedata.normalize("NFKC", pattern))
             try:
                 self.patterns = [re.compile(pattern, re.IGNORECASE)]
             except re.error as exc:
