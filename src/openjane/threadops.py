@@ -12,7 +12,7 @@ from .dat import parse_dat
 from .dialogs import NGDialog, ThreadView
 from .model import Board, Thread
 from .net import fetch, merge_diff
-from .render import body_to_html, body_to_text
+from .render import body_to_html, body_to_text, has_image_or_video
 from .skin import (Skin, count_ids, find_child_dir, has_res_html,
                    inject_style_block, skin_for_thread)
 
@@ -133,7 +133,11 @@ class ThreadOpsMixin:
         view.on_context_menu = lambda pos, anchor="": \
             self.thread_view_menu(view, thread, pos, anchor)
         view.on_escape = self.close_popups
-        view.on_gesture = self.on_gesture
+        # ジェスチャもクリック元ビュー／スレに束縛する
+        # （分離・分割の反対側で描いてもメイン側の別タブに
+        # ログ削除・NG追加等が効かないように）
+        view.on_gesture = lambda seq, t=thread, v=view: \
+            self.on_gesture(seq, view=v, thread=t, source="thread")
         view.on_external = self.open_external
         view.on_scroll_position = lambda anchor, t=thread: \
             self._note_view_position(t, anchor)
@@ -177,8 +181,14 @@ class ThreadOpsMixin:
                 if anchor is not None and record_position:
                     self._note_view_position(thread, anchor)
                 # ログ検索結果の local:// タブは取得先が無く
-                # 「直前に閉じたスレ」から戻せないので履歴に入れない
-                if not thread.board_url.startswith("local://"):
+                # 「直前に閉じたスレ」から戻せないので履歴に入れない。
+                # ログ削除済みのスレも入れない（Ctrl+Shift+T で
+                # 開き直して消したはずのログが復活しないように。
+                # 手動で取り直せば印が外れて通常どおり入る）
+                if not thread.board_url.startswith("local://") \
+                        and (thread.board_url, thread.dat_name) \
+                        not in getattr(self, "_log_deleted_keys",
+                                       set()):
                     self.recent_closed.add(
                         thread.board_url, thread.dat_name,
                         thread.title)
@@ -360,6 +370,28 @@ class ThreadOpsMixin:
                     activate: bool = True) -> None:
         # activate=False は全タブチェック・起動時復元用
         # （取得開始のたびに選択中タブを奪わない）
+        if thread.board_url.startswith("local://"):
+            # ログ検索結果は取得先が無い。取りに行くと失敗して
+            # 表示中の検索結果（res_list）が消えてしまうので、
+            # タブを開いて理由だけ出す
+            try:
+                self.open_tab(thread, activate=activate)
+            except Exception:  # noqa: BLE001
+                pass
+            if not thread.res_list and not thread.notice:
+                thread.notice = \
+                    "ログ検索結果のため取得できません" \
+                    "（元の板から開き直してください）"
+                self.render_thread_tab(thread)
+            self.statusBar().showMessage(
+                "ログ検索結果は更新できません"
+                "（元の板から開き直してください）")
+            return
+        # 手動で開く／取得するのは削除済みログの取り直し意思
+        # 表示なので、削除済み印を外す（オートリロードは
+        # check_new_only 側で印を見て静かに止める）
+        getattr(self, "_log_deleted_keys", set()).discard(
+            (thread.board_url, thread.dat_name))
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
         try:
             self.open_tab(thread, activate=activate)
@@ -492,7 +524,20 @@ class ThreadOpsMixin:
             self.statusBar().showMessage(
                 "このスレは更新できません（板URL/キーがありません）")
             return
+        if thread.board_url.startswith("local://"):
+            if notify_busy:
+                self.statusBar().showMessage(
+                    "ログ検索結果は更新できません"
+                    "（元の板から開き直してください）")
+            return
         key = (thread.board_url, thread.dat_name)
+        deleted = getattr(self, "_log_deleted_keys", set())
+        if key in deleted and not notify_busy:
+            # オートリロードで削除済みログを取り直さない。
+            # 手動チェック（notify_busy=True）は取り直す意思
+            # 表示として印を外して進む
+            return
+        deleted.discard(key)
         if key in self._refreshing_threads:
             if notify_busy:
                 self.statusBar().showMessage(
@@ -846,10 +891,11 @@ class ThreadOpsMixin:
         返信ツリーの一致レスを隠すことはない。
         """
         from .tree import PLAIN_CONTEXT
+        media = bool(getattr(self, "media_only", False))
         ref_tree = getattr(self, "_ref_tree", None)
         if ref_tree is not None and ref_tree[:2] == \
                 (thread.board_url, thread.dat_name):
-            return ("ref", ref_tree[2]), "tree"
+            return ("ref", ref_tree[2], media), "tree"
         extract_mode = getattr(self, "find_extract_mode", "none")
         popular = self.settings.popular_threshold \
             if getattr(self, "popular_only", False) else None
@@ -872,11 +918,12 @@ class ThreadOpsMixin:
                 options.mode if options is not None else "normal",
                 options.multiword if options is not None else "and",
                 options.width_insensitive
-                if options is not None else False)
+                if options is not None else False,
+                media=media)
             view_mode = "tree" if extract_mode == "extract_tree" \
                 else self.settings.res_view_mode
-        elif popular is not None:
-            context = ("popular", popular)
+        elif popular is not None or media:
+            context = ("popular", popular, media)
             view_mode = self.settings.res_view_mode
         else:
             context = PLAIN_CONTEXT
@@ -1088,6 +1135,14 @@ class ThreadOpsMixin:
             threshold = self.settings.popular_threshold
             visible = [r for r in visible
                        if counts.get(r.number, 0) >= threshold]
+        # 画像・動画レス抽出。人気レス・返信ツリー・検索抽出と
+        # AND で併用でき、NGで隠れたレスは復活しない
+        media_only = bool(getattr(self, "media_only", False))
+        media_count = 0
+        if media_only:
+            visible = [r for r in visible
+                       if has_image_or_video(r.body)]
+            media_count = len(visible)
         # 検索抽出（抽出／抽出＋ツリー）。NG・人気レス抽出と併用でき、
         # NGで隠れたレスは抽出でも復活しない
         extract_mode = getattr(self, "find_extract_mode", "none")
@@ -1138,6 +1193,13 @@ class ThreadOpsMixin:
                     f"／表示{displayed_count()}レス"
                     + ("（一致なし。抽出ボタンをもう一度押すと"
                        "全表示に戻ります）" if not matched else ""))
+        if media_only:
+            media_note = (f"画像・動画レス抽出: {media_count}レス"
+                          if media_count else
+                          "画像・動画レス抽出: 画像・動画を含む"
+                          "レスはありません")
+            extract_note = (f"{extract_note}／{media_note}"
+                            if extract_note else media_note)
         # ジャンプ先が抽出・NG等で表示対象外なら理由を出せるよう
         # このビューの表示レス番号を覚える
         view._visible_res_numbers = {r.number for r in visible}
@@ -1204,7 +1266,8 @@ class ThreadOpsMixin:
         # 人気レスの理由表示は、それが空の原因のときだけ
         # （返信ツリー・抽出で空なのに人気レスのせいにしない）
         if getattr(self, "popular_only", False) and not visible \
-                and ref_root is None and not extract_note:
+                and ref_root is None and not extract_note \
+                and not media_only:
             html = html.replace(
                 "</body></html>",
                 f'<div class="res-body">人気レス抽出: '
@@ -1253,7 +1316,7 @@ class ThreadOpsMixin:
         # 明示ジャンプ（検索・アンカー）は描画後に来て上書きする
         filtered = ref_root is not None or extract_mode in (
             "extract", "extract_tree") or bool(
-                getattr(self, "popular_only", False))
+                getattr(self, "popular_only", False)) or media_only
         if scroll_to_latest:
             self._cancel_view_position_restore(view)
             # 最新レスへ移動して固定する（画像読み込み完了や
