@@ -41,7 +41,8 @@ def test_open_draft_posts_to_saved_board_and_thread():
 
 
 def test_draft_dialog_typing_with_no_drafts_autocreates():
-    dialogs = _src("dialogs.py")
+    # 編集はダイアログ／メモ欄共通の draft_editor.py 側
+    dialogs = _src("draft_editor.py")
     body = dialogs[dialogs.index("def _autosave"):]
     assert "下書き0件の画面で直接打ち始めても" in body
 
@@ -154,6 +155,9 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QTableWidget.itemSelectionChanged（スタブで確認）
         "itemSelectionChanged",
         "textChanged", "valueChanged", "visibilityChanged",
+        # QSplitter.splitterMoved(int,int)／QShortcut.activated()
+        # （PySide6スタブで確認）
+        "splitterMoved", "activated",
         "timeout", "toggled", "triggered",
         # QAbstractSlider.actionTriggered(int)（スタブで確認）
         "actionTriggered",
