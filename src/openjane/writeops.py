@@ -48,6 +48,7 @@ class WriteOpsMixin:
         editor = DraftEditorWidget(
             dock, self, kind,
             on_post=self._post_from_memo_panel,
+            on_direct_post=self.post_draft_direct,
             on_close=self.hide_memo_panel,
             show_kind_switch=True, close_on_escape=True,
             list_width=getattr(
@@ -246,17 +247,20 @@ class WriteOpsMixin:
         from .dialogs import DraftDialog
         DraftDialog(self, self, kind).exec()
 
-    def open_draft(self, draft) -> None:
-        # 下書きに保存された板が正。開いている板へ流用すると
-        # 別の板・別のスレに誤投稿しかねない
+    def _resolve_draft_target(self, draft):
+        """下書きの投稿先（板, スレ）を決める。無ければ理由付きで None。
+
+        下書きに保存された板・スレが正。開いている別スレへ
+        流用すると誤投稿しかねないため、保存先が無い場合だけ
+        現在の板・スレを使う（従来の open_draft と同じ判定）。
+        """
         if draft.board_url:
             board = self.board_registry.get(draft.board_url) or Board(
                 name=draft.board_name, url=draft.board_url)
         else:
             board = self.current_board
         if board is None:
-            QMessageBox.information(self, "下書き", "先に板を開いてください")
-            return
+            return None, None, "先に板を開いてください"
         thread = None
         if draft.kind == "reply":
             if draft.dat_name:
@@ -274,9 +278,74 @@ class WriteOpsMixin:
                         thread.board_url != draft.board_url:
                     thread = None
             if thread is None:
-                QMessageBox.information(
-                    self, "下書き", "先にスレッドを開いてください")
-                return
+                return None, None, "先にスレッドを開いてください"
+        return board, thread, ""
+
+    def post_draft_direct(self, draft, on_done) -> None:
+        """下書きから書き込み画面を立ち上げずにそのまま投稿する。
+
+        投稿先は下書き保存先。BE確認・チェックアウト、sage、
+        固定ハンドル、名前/メール履歴、確認画面（同意文）は
+        WriteDialog の既存経路をそのまま使う（画面は確認画面が
+        要るときだけ出る）。成功で下書き削除、失敗は保持。
+        """
+        if getattr(self, "_direct_posting_draft", None) is not None:
+            on_done(False, "送信中です")
+            return
+        board, thread, reason = self._resolve_draft_target(draft)
+        if board is None:
+            on_done(False, reason)
+            return
+        if draft.kind == "reply" and thread is not None and (
+                not thread.board_url
+                or thread.board_url.startswith("local://")):
+            on_done(False, "このスレには書き込めません"
+                    "（元の板から開き直してください）")
+            return
+        self._direct_posting_draft = draft
+        dialog = WriteDialog(self, self.poster, board, thread,
+                             time_value=self.server_now(), window=self,
+                             draft=draft)
+
+        def done(ok: bool, message: str) -> None:
+            self._direct_posting_draft = None
+            if ok:
+                self.draft_store.remove(draft)
+                if draft.kind == "thread":
+                    self.load_board(board)
+                elif thread is not None:
+                    self.load_thread(
+                        thread,
+                        follow_latest=self.settings
+                        .follow_latest_on_update)
+                self.statusBar().showMessage(message)
+            else:
+                self.statusBar().showMessage(message)
+            on_done(ok, message)
+
+        dialog.post_direct(done)
+
+    def post_submit_action(self) -> None:
+        """ジェスチャ／キー割り当て用の書き込み実行。
+
+        メモ欄が開いているときだけその下書きを直接投稿する。
+        書き込みダイアログ内は Shift+Enter が直接効くので、
+        ここでは対象が無い理由を出す（無言の無反応にしない）。
+        """
+        dock = getattr(self, "memo_dock", None)
+        editor = getattr(self, "memo_editor", None)
+        if dock is not None and dock.isVisible() and editor is not None:
+            editor._direct_post()
+        else:
+            self.statusBar().showMessage(
+                "書き込み実行は書き込み欄・下書き／メモ欄の中で"
+                "Shift+Enterを押してください")
+
+    def open_draft(self, draft) -> None:
+        board, thread, reason = self._resolve_draft_target(draft)
+        if board is None:
+            QMessageBox.information(self, "下書き", reason)
+            return
         dialog = WriteDialog(self, self.poster, board, thread,
                              time_value=self.server_now(), window=self,
                              draft=draft)
