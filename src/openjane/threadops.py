@@ -288,11 +288,21 @@ class ThreadOpsMixin:
         }
 
     def add_favorite(self) -> None:
-        if self.current_thread is not None and self.current_board is not None:
-            self.favorites.add_thread(self.current_thread.title,
-                                      self.current_board.url,
-                                      self.current_thread.dat_name)
-            label = self.current_thread.title
+        # 対象はジェスチャ元スレ（分離・分割の反対側含む）。
+        # 板URLはスレ自身のものを使う（一覧側で別板を開いた
+        # 状態で実行すると、別板＋このスレのキーという壊れた
+        # お気に入りが保存されていた）
+        context = getattr(self, "_gesture_context", None) or {}
+        thread = context.get("thread")
+        if thread is None and context.get("source") != "board":
+            thread = self.current_thread
+        if thread is not None and thread.board_url \
+                and not thread.board_url.startswith("local://") \
+                and thread.dat_name:
+            self.favorites.add_thread(thread.title,
+                                      thread.board_url,
+                                      thread.dat_name)
+            label = thread.title
         elif self.current_board is not None:
             self.favorites.add_board(self.current_board.name,
                                      self.current_board.url)
@@ -1014,7 +1024,7 @@ class ThreadOpsMixin:
         self._rerender_same_thread_tabs(thread)
 
     def reveal_collapsed_res(self, thread: Thread,
-                             number: int) -> None:
+                             number: int, view=None) -> None:
         """ジャンプ先が折りたたみに隠れていたら祖先だけ展開する。
 
         >>N アンカーや数字キーで飛んでも、隠れたレスには
@@ -1030,11 +1040,21 @@ class ThreadOpsMixin:
             return
         numbers = collapsed_for(store, thread.board_url,
                                 thread.dat_name, context)
-        # 描画と同じくNG適用後の親関係で辿る（NGで親が欠けると
-        # 返信先が次のアンカーへ繰り上がるため）
+        # 描画と同じ絞り込み後集合の親関係で辿る。NGだけで
+        # なく人気・検索・メディア抽出で親が欠けても返信先が
+        # 次のアンカーへ繰り上がるため、抽出前の全レスで辿ると
+        # 折りたたみ中の実際の親が展開されず無反応になる。
+        # 絞り込み後集合は描画時にビューへ控えた表示レス番号
         visible = self.ng_filter.apply(thread.res_list) \
             if getattr(self, "ng_filter", None) is not None \
             else thread.res_list
+        if view is None:
+            view = next((v for t, v in
+                         getattr(self, "tabs", {}).values()
+                         if t is thread), None)
+        shown = getattr(view, "_visible_res_numbers", None)
+        if shown:
+            visible = [r for r in visible if r.number in shown]
         hidden_by = [n for n in ancestors_of(visible, number)
                      if n in numbers]
         if not hidden_by:
@@ -1123,6 +1143,9 @@ class ThreadOpsMixin:
             sync_title(thread, view)
         if not thread.res_list and thread.notice:
             view._visible_res_numbers = set()
+            # 理由表示では抽出注記も消す（残すと抽出OFF後の
+            # タブ切替で古い件数が復活する）
+            view._filter_note = ""
             view.skin = self.skin
             view.set_skin_dirs([self.skin.folder, self.skin_dir])
             from .colors import (thread_font_style_block,
@@ -1223,11 +1246,19 @@ class ThreadOpsMixin:
             elif not matcher.usable:
                 extract_note = "抽出する検索語がありません"
             else:
-                matched = {
-                    r.number for r in visible
-                    if matcher.matches(
-                        f"{r.name} {r.mail} {r.date_id} "
-                        f"{body_to_text(r.body)}")}
+                # 本文は ReplaceStr 適用後で判定する（メディア
+                # 判定・表示と揃える。生本文だと伏せた語が
+                # 一致・件数に漏れ、補完後の語が一致しない）
+                replacer = getattr(self, "replacer", None)
+
+                def _search_text(r) -> str:
+                    body = replacer.apply(r.body) \
+                        if replacer is not None else r.body
+                    return (f"{r.name} {r.mail} {r.date_id} "
+                            f"{body_to_text(body)}")
+
+                matched = {r.number for r in visible
+                           if matcher.matches(_search_text(r))}
                 keep = extract_numbers(
                     visible, matched,
                     tree=extract_mode == "extract_tree")
@@ -1409,6 +1440,13 @@ class ThreadOpsMixin:
             self.statusBar().showMessage(extract_note)
             self._filter_note_shown = True
         if self.settings.embed_images:
-            # 表示中レス分だけ（NG・抽出で隠れた分は取らない）
+            # 表示中レス分だけ（NG・抽出・折りたたみで隠れた分は
+            # 取らない。隠れた分が取得上限を先に消費すると、
+            # 後方の表示中レスのサムネイルが欠ける）
+            thumb_res = visible
+            if view_mode == "tree" and collapsed_numbers:
+                from .tree import tree_rows
+                thumb_res = [row["res"] for row in
+                             tree_rows(visible, collapsed_numbers)]
             self._load_inline_thumbnails(
-                view, thread, visible_res=visible)
+                view, thread, visible_res=thumb_res)
