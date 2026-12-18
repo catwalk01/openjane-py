@@ -501,7 +501,9 @@ class ThreadOpsMixin:
         board = self.open_boards[index]
         was_current = self.current_board is not None and \
             self.current_board.url == board.url
-        self.show_pane_right_side("list")
+        # 更新だけでは2ペインの右側を一覧へ寄せない
+        # （スレを見ながら板タブをダブルクリックすると
+        # スレ欄が閉じてしまうため）
         # 別板のタブなら1回目のクリックの切替で取得が始まっている
         # ので二重に取得しない。表示中の板だけ明示的に更新する
         self.board_tabs.setCurrentIndex(index)
