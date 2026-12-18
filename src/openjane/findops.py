@@ -318,8 +318,16 @@ class FindOpsMixin:
         if mode == "none" and prev_mode != "none" and rerender \
                 and not failed:
             # 空・不正な語で抽出できなかったときの理由表示を
-            # 「解除しました」で上書きしない
-            self.statusBar().showMessage("抽出を解除しました（全レス表示）")
+            # 「解除しました」で上書きしない。他の絞り込み
+            # （メディア・人気・返信ツリー）が残っているときは
+            # 「全レス表示」と言わない（再描画の注記が正）
+            other_filter = bool(
+                getattr(self, "media_only", False)
+                or getattr(self, "popular_only", False)
+                or getattr(self, "_ref_tree", None))
+            self.statusBar().showMessage(
+                "検索抽出を解除しました" if other_filter
+                else "抽出を解除しました（全レス表示）")
 
     def toggle_find_extract_from_menu(self, mode: str) -> None:
         if getattr(self, "find_extract_mode", "none") == mode:
@@ -433,7 +441,14 @@ class FindOpsMixin:
         query = (self.find_edit.currentText().strip()
                  if not self.find_bar.isHidden()
                  else self.search_edit.currentText().strip())
-        view = self.active_group.currentWidget()
+        # ジェスチャ元ビューがあればそちらで移動する（分離・
+        # 分割の反対側で描いてもメイン側ビュー内をジャンプ
+        # しない。実行済み検索の紐付け先も同じスレにする）
+        context = getattr(self, "_gesture_context", None) or {}
+        view = context.get("view") \
+            or self.active_group.currentWidget()
+        target_thread = context.get("thread") \
+            or getattr(self, "current_thread", None)
         extract = getattr(self, "find_extract_mode", "none") != "none"
         if view is None and not extract:
             self.statusBar().showMessage(
@@ -447,7 +462,7 @@ class FindOpsMixin:
         if matcher.error:
             self._fail_find_in_thread(matcher.error)
             return
-        if view is not None:
+        if view is not None and self._group_of(view) is not None:
             self.show_pane_right_side("review")
         self._record_search_history(query)
         # Enter/次へ/前へ/F3 は実行。抽出中は全タブ共通、
@@ -456,14 +471,14 @@ class FindOpsMixin:
         if getattr(self, "find_extract_mode", "none") != "none":
             self._set_active_find(query, global_scope=True)
         else:
-            self._set_active_find(
-                query, thread=getattr(self, "current_thread", None))
+            self._set_active_find(query, thread=target_thread)
         if getattr(self, "find_extract_mode", "none") != "none":
             # 抽出中は現在の検索語で抽出し直してから移動する。
             # 全タブ分離中は移動先が無いだけで、抽出自体は
             # 全タブ共通の実行として分離側へ反映する
             self._rerender_for_extract()
-            view = self.active_group.currentWidget()
+            if view is None:
+                view = self.active_group.currentWidget()
             if view is None:
                 self.statusBar().showMessage(
                     f"抽出「{query}」を反映しました"
