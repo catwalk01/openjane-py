@@ -36,6 +36,8 @@ from .scroll_anchor import (ScrollAnchor, is_at_bottom,
                             pick_scroll_anchor,
                             resolve_scroll_anchor,
                             scrollbar_range_broken)
+from .scrollspeed import (apply_wheel_scroll,
+                          sanitize_wheel_scroll_multiplier)
 from .skin import resolve_skin_resource
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
@@ -265,6 +267,9 @@ class ThreadView(QTextBrowser):
         self.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._healing_scroll_range = False
+        # ホイールスクロール倍率（設定→外観→表示。1.0=従来通り）
+        self.wheel_scroll_multiplier = 1.0
+        self._wheel_scroll_remainder = 0.0
         self.on_image = lambda url: None
         self.on_video = lambda url: None
         self.on_url_exec = lambda url: False
@@ -778,6 +783,11 @@ class ThreadView(QTextBrowser):
                 lambda: self._apply_pending_scroll_anchor(
                     generation))
 
+    def set_wheel_scroll_multiplier(self, value) -> None:
+        self.wheel_scroll_multiplier = \
+            sanitize_wheel_scroll_multiplier(value)
+        self._wheel_scroll_remainder = 0.0
+
     def wheelEvent(self, event) -> None:
         # Ctrl+ホイールでスレ欄の文字サイズ変更
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -790,7 +800,13 @@ class ThreadView(QTextBrowser):
         self._ensure_scrollable()
         # ユーザーのスクロールを保留中の当て直しで引き戻さない
         self.cancel_pending_scroll_anchor()
-        super().wheelEvent(event)
+        handled, remainder = apply_wheel_scroll(
+            self, event,
+            getattr(self, "wheel_scroll_multiplier", 1.0),
+            getattr(self, "_wheel_scroll_remainder", 0.0))
+        self._wheel_scroll_remainder = remainder
+        if not handled:
+            super().wheelEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
         # ジェスチャ直後の右クリックメニューは出さない
