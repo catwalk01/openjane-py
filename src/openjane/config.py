@@ -101,6 +101,11 @@ class Settings:
     font_size_board_tab: int = 13        # 板タブ
     font_size_thread_tab: int = 13       # スレタブ
     theme: str = "light"  # light / dark
+    # 設定ダイアログの大きさと左ツリー幅（リサイズして閉じたら
+    # 次回もその大きさで開く。キャンセルでも大きさだけは覚える）
+    settings_dialog_size: list = field(
+        default_factory=lambda: [880, 600])
+    settings_dialog_tree_width: int = 180
     pane_layout: str = "normal"  # normal/two_pane/columns3/review_only
     pane_right_side: str = "list"  # 2ペイン時の右側 list/review
     # 縦3列の [板一覧幅, スレ一覧幅] と通常配置の [板一覧幅, スレ一覧高さ]
@@ -230,6 +235,12 @@ class Settings:
             obj.video_viewer_always_on_top is True
         if not isinstance(obj.video_viewer_geometry, list):
             obj.video_viewer_geometry = []
+        from .dialogutil import (sanitize_dialog_size,
+                                 sanitize_splitter_width)
+        obj.settings_dialog_size = sanitize_dialog_size(
+            obj.settings_dialog_size)
+        obj.settings_dialog_tree_width = sanitize_splitter_width(
+            obj.settings_dialog_tree_width)
         return obj
 
     def _sanitize_res_colors(self, anchor_present: bool = True) -> None:
