@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .asyncutil import run_async
+from .dialogutil import make_dialog_resizable, resize_dialog_clamped
 from .ng import NGFilter
 from .scroll_anchor import (ScrollAnchor, is_at_bottom,
                             pick_scroll_anchor,
@@ -64,7 +65,8 @@ class SearchDialog(QDialog):
         super().__init__(parent)
         self.window = window
         self.setWindowTitle("ログ検索（datフォルダ内）")
-        self.resize(860, 560)
+        make_dialog_resizable(self, minimum=(520, 360))
+        resize_dialog_clamped(self, [860, 560], minimum=(520, 360))
         self.query_edit = QComboBox(self)
         self.query_edit.setEditable(True)
         self.query_edit.addItems(window.search_history.items)
@@ -78,8 +80,9 @@ class SearchDialog(QDialog):
         self.count_label = QLabel("", self)
         self.results = QListWidget(self)
         self.results.itemDoubleClicked.connect(self._open_hit)
+        self.query_edit.setMinimumWidth(0)
         top = QHBoxLayout()
-        top.addWidget(self.query_edit)
+        top.addWidget(self.query_edit, 1)
         top.addWidget(self.scope_combo)
         top.addWidget(self.regex_check)
         top.addWidget(self.case_check)
@@ -106,7 +109,14 @@ class SearchDialog(QDialog):
         layout.addLayout(top)
         layout.addLayout(period_row)
         layout.addWidget(self.count_label)
-        layout.addWidget(self.results)
+        # 結果だけ伸縮させ、閉じるボタンは下部に固定する
+        layout.addWidget(self.results, 1)
+        close_button = QPushButton("閉じる", self)
+        close_button.clicked.connect(self.accept)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        bottom.addWidget(close_button)
+        layout.addLayout(bottom)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(120)
@@ -947,6 +957,7 @@ class ExternalBoardDialog(QDialog):
 
     def __init__(self, parent):
         super().__init__(parent)
+        make_dialog_resizable(self, minimum=(360, 160))
         self.setWindowTitle("外部板登録")
         self.name_edit = QLineEdit(self)
         self.name_edit.setPlaceholderText("例: したらば・なんでも実況")
@@ -962,7 +973,7 @@ class ExternalBoardDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        layout.addLayout(form, 1)
         layout.addWidget(buttons)
 
     def values(self) -> tuple[str, str]:
@@ -977,6 +988,7 @@ class NGDialog(QDialog):
 
     def __init__(self, parent):
         super().__init__(parent)
+        make_dialog_resizable(self, minimum=(360, 160))
         self.setWindowTitle("NG追加")
         self.kind_combo = QComboBox(self)
         for _kind, label in self.KINDS:
@@ -991,7 +1003,7 @@ class NGDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        layout.addLayout(form, 1)
         layout.addWidget(buttons)
 
     def rule(self) -> tuple[str, str]:
@@ -1010,7 +1022,8 @@ class NGManagerDialog(QDialog):
         self.ng_filter = ng_filter
         self.log_dir = log_dir
         self.setWindowTitle("NG管理")
-        self.resize(560, 520)
+        make_dialog_resizable(self, minimum=(420, 360))
+        resize_dialog_clamped(self, [560, 520], minimum=(420, 360))
         self.kind_combo = QComboBox(self)
         for _kind, label in self.KINDS:
             self.kind_combo.addItem(label)
@@ -1031,9 +1044,10 @@ class NGManagerDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.kind_combo)
-        layout.addWidget(self.list_widget)
+        # 一覧だけ伸縮させ、追加・削除・閉じるは下部に固定する
+        layout.addWidget(self.list_widget, 1)
         row = QHBoxLayout()
-        row.addWidget(self.pattern_edit)
+        row.addWidget(self.pattern_edit, 1)
         row.addWidget(add_button)
         row.addWidget(delete_button)
         layout.addLayout(row)
@@ -1215,7 +1229,8 @@ class DraftDialog(QDialog):
         self.store = window.draft_store
         self.setWindowTitle(
             "スレ立て下書き" if kind == "thread" else "レス下書き")
-        self.resize(640, 480)
+        make_dialog_resizable(self, minimum=(480, 360))
+        resize_dialog_clamped(self, [640, 480], minimum=(480, 360))
         from PySide6.QtWidgets import QListWidget
         self.list_widget = QListWidget(self)
         self.list_widget.currentRowChanged.connect(self._on_select)
@@ -1274,11 +1289,17 @@ class DraftDialog(QDialog):
         post_button.clicked.connect(self._post)
         close_button = QPushButton("閉じる", self)
         close_button.clicked.connect(self.accept)
-        left = QVBoxLayout()
+        # 一覧と編集欄はスプリッタで幅を調整できる
+        from PySide6.QtWidgets import QSplitter, QWidget
+        left_widget = QWidget(self)
+        left = QVBoxLayout(left_widget)
+        left.setContentsMargins(0, 0, 0, 0)
         left.addWidget(self.list_widget, 1)
         left.addWidget(new_button)
         left.addWidget(del_button)
-        right = QVBoxLayout()
+        right_widget = QWidget(self)
+        right = QVBoxLayout(right_widget)
+        right.setContentsMargins(0, 0, 0, 0)
         right.addWidget(self.subject_edit)
         right.addWidget(self.name_edit)
         mail_row = QHBoxLayout()
@@ -1286,11 +1307,17 @@ class DraftDialog(QDialog):
         mail_row.addWidget(self.sage_check)
         right.addLayout(mail_row)
         right.addWidget(self.message_edit, 1)
+        # 投稿・閉じるボタンは右下に固定（本文だけ伸縮する）
         right.addWidget(post_button)
         right.addWidget(close_button)
-        layout = QHBoxLayout(self)
-        layout.addLayout(left, 1)
-        layout.addLayout(right, 2)
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(left_widget)
+        splitter.addWidget(right_widget)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        layout = QVBoxLayout(self)
+        layout.addWidget(splitter, 1)
         # 色・フォント設定（メモ欄・下書き）
         settings = getattr(window, "settings", None)
         if settings is not None:
