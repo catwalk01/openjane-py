@@ -209,8 +209,10 @@ def test_adjacent2_wiring():
     assert threadops.count("_allow_position_recording(thread)") == 2
     # 板を開く全入口が load_board の解決を通る
     assert "board = self._resolve_board(board)" in boardops
-    # 一覧のDeleteキーも右クリックと同じログ削除経路
-    assert "_delete_thread_log(thread)" in inputops
+    # 一覧のDeleteキーもジェスチャ／右クリックと同じ
+    # ログ削除経路（複数選択・確認1回）
+    assert "_delete_selected_logs()" in inputops
+    assert "def _delete_selected_logs" in contextmenus
     # 右クリックしたビューのタブを閉じる（現在タブではない）
     assert "_close_thread_view(view)" in contextmenus
     assert "self.active_group.currentIndex()))" not in \
