@@ -185,3 +185,35 @@ def test_settings_reload_skin_wiring():
     dialog = (ROOT / "src" / "openjane"
               / "settings_dialog.py").read_text(encoding="utf-8")
     assert "再起動後に反映" not in dialog.split("skin_path")[1][:200]
+
+
+def test_new_res_message_font_unified_with_res(tmp_path):
+    # Res の本文だけ <font face> で包み NewRes は素、という
+    # Jane スキンで新着レスだけフォントが変わらないこと
+    from openjane.skin import unify_new_res_message_font
+    res = '<dd><font face="KleeAA" size="2"><MESSAGE/></font></dd>'
+    new = '<dd><MESSAGE/><br></dd>'
+    assert unify_new_res_message_font(res, new) == \
+        '<dd><font face="KleeAA" size="2"><MESSAGE/></font><br></dd>'
+    # NewRes 側の color は残し face/size だけ Res に揃える
+    new2 = '<dd><font color="red" face="Other"><MESSAGE/></font></dd>'
+    out = unify_new_res_message_font(res, new2)
+    assert 'color="red"' in out and 'face="KleeAA"' in out
+    assert 'Other' not in out
+    # Res が素なら NewRes だけの指定を外す
+    out = unify_new_res_message_font(
+        '<dd><MESSAGE/></dd>', new2)
+    assert 'face=' not in out and 'color="red"' in out
+    # 実スキン再現: NewRes が素の MESSAGE でも両方 KleeAA
+    folder = tmp_path / "plainnew"
+    folder.mkdir()
+    new_plain = RES_HTML.replace(
+        "<dt><NUMBER/>", "<dt><b><NUMBER/></b>").replace(
+        "<font =KleeAA><MESSAGE/></font>", "<MESSAGE/>")
+    (folder / "Res.html").write_bytes(RES_HTML.encode("cp932"))
+    (folder / "NewRes.html").write_bytes(new_plain.encode("cp932"))
+    (folder / "Header.html").write_bytes(HEADER_HTML.encode("cp932"))
+    skin = Skin(folder)
+    html = skin.render_thread(
+        _thread(), {1: "本文その1", 2: "本文その2"}, new_from=2)
+    assert html.count('<font face="KleeAA">') == 2
