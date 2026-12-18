@@ -229,9 +229,10 @@ PLAIN_CONTEXT = ("plain",)
 
 
 def extract_collapse_context(extract_mode: str, query: str,
-                             popular, find_mode: str,
-                             multiword: str,
-                             width_insensitive: bool) -> tuple:
+                             popular, find_mode: str = "normal",
+                             multiword: str = "and",
+                             width_insensitive: bool = False,
+                             media: bool = False) -> tuple:
     """検索抽出中の折りたたみ文脈キー。
 
     検索語だけでなく検索方法（通常/正規表現/migemo・AND/OR・
@@ -241,7 +242,7 @@ def extract_collapse_context(extract_mode: str, query: str,
     ので入れない。
     """
     return ("extract", extract_mode, query, popular, find_mode,
-            multiword, bool(width_insensitive))
+            multiword, bool(width_insensitive), bool(media))
 
 
 def collapsed_for(store: dict, board_url: str, dat_name: str,
