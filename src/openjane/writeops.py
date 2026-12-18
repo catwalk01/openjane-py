@@ -131,6 +131,17 @@ class WriteOpsMixin:
         kind = sanitize_memo_kind(
             kind if kind is not None
             else getattr(self.settings, "memo_panel_kind", "reply"))
+        editor = getattr(self, "memo_editor", None)
+        if editor is not None and getattr(
+                editor, "_direct_posting", False) \
+                and kind != editor.kind:
+            # 送信中は種類を切り替えられない（editor.set_kind が
+            # 弾く）。先に設定・タイトルだけ変えると表示と
+            # 食い違ったまま残るので、現在の種類で開き直すだけ
+            kind = editor.kind
+            self.statusBar().showMessage(
+                "送信中です（終わるまで下書きの種類は"
+                "切り替えられません）")
         self.settings.memo_panel_kind = kind
         dock.setWindowTitle(f"メモ欄（{MEMO_KIND_LABELS[kind]}）")
         height = sanitize_memo_panel_height(
@@ -254,9 +265,25 @@ class WriteOpsMixin:
         流用すると誤投稿しかねないため、保存先が無い場合だけ
         現在の板・スレを使う（従来の open_draft と同じ判定）。
         """
+        if draft.board_url and draft.board_url.startswith(
+                "local://"):
+            # ログ検索結果（local://）宛の下書きは投稿先が無い。
+            # 直接投稿だけでなく書き込み画面経由でも止める
+            return None, None, ("このスレには書き込めません"
+                                "（元の板から開き直してください）")
         if draft.board_url:
-            board = self.board_registry.get(draft.board_url) or Board(
-                name=draft.board_name, url=draft.board_url)
+            from .postguard import normalize_board_url
+            board = self.board_registry.get(draft.board_url)
+            if board is None:
+                # http/https・末尾スラッシュ違いの登録でも拾う
+                # （拾えないと別表記の板として重複タブが増える）
+                target = normalize_board_url(draft.board_url)
+                board = next(
+                    (b for b in self.board_registry.values()
+                     if normalize_board_url(b.url) == target), None)
+            if board is None:
+                board = Board(name=draft.board_name,
+                              url=draft.board_url)
         else:
             board = self.current_board
         if board is None:
@@ -264,19 +291,30 @@ class WriteOpsMixin:
         thread = None
         if draft.kind == "reply":
             if draft.dat_name:
+                from .postguard import thread_key
+                target_key = thread_key(board.url, draft.dat_name)
                 thread = next(
                     (t for t, _v in self.tabs.values()
-                     if t.board_url == board.url
-                     and t.dat_name == draft.dat_name), None)
+                     if thread_key(t.board_url, t.dat_name)
+                     == target_key), None)
                 if thread is None:
                     thread = Thread(board_url=board.url,
                                     dat_name=draft.dat_name,
                                     title=draft.thread_title)
             else:
                 thread = self.current_thread
-                if thread is not None and draft.board_url and \
-                        thread.board_url != draft.board_url:
-                    thread = None
+                if thread is not None:
+                    from .postguard import normalize_board_url
+                    # ログ検索結果（local://）や、宛先の板と
+                    # 違う板の表示中スレを流用しない（板だけ
+                    # 現在の板・datだけ表示中スレ、という
+                    # 混ざった宛先への誤投稿を防ぐ）
+                    if not thread.board_url or \
+                            thread.board_url.startswith("local://") \
+                            or normalize_board_url(
+                                thread.board_url) \
+                            != normalize_board_url(board.url):
+                        thread = None
             if thread is None:
                 return None, None, "先にスレッドを開いてください"
         return board, thread, ""
@@ -287,7 +325,10 @@ class WriteOpsMixin:
         分割の両側で表示中のタブと、分離ウィンドウで表示中の
         スレを含む。重複タブは同一スレとして1件に寄せる。
         非表示タブ（裏のタブ）は「開いて見ているスレ」では
-        ないので含めない。
+        ないので含めない。2ペインでスレ一覧側を出していて
+        スレビュー自体が隠れている場合や、分離窓が最小化
+        されている場合も、現在タブというだけで表示中扱いに
+        しない（確認が素通りして誤爆防止にならないため）。
         """
         from .postguard import thread_key
         views = []
@@ -295,12 +336,14 @@ class WriteOpsMixin:
                       getattr(self, "thread_tabs_b", None)):
             if group is not None and group.count():
                 view = group.currentWidget()
-                if view is not None:
+                if view is not None and view.isVisible():
                     views.append(view)
         for window in list(
                 getattr(self, "detached_windows", None) or []):
             view = getattr(window, "view", None)
-            if view is not None and window.isVisible():
+            if view is not None and window.isVisible() \
+                    and not window.isMinimized() \
+                    and view.isVisible():
                 views.append(view)
         threads = []
         seen = set()
@@ -399,27 +442,38 @@ class WriteOpsMixin:
                     "（元の板から開き直してください）")
             return
         self._direct_posting_draft = draft
-        dialog = WriteDialog(self, self.poster, board, thread,
-                             time_value=self.server_now(), window=self,
-                             draft=draft)
 
         def done(ok: bool, message: str) -> None:
             self._direct_posting_draft = None
-            if ok:
-                self.draft_store.remove(draft)
-                if draft.kind == "thread":
-                    self.load_board(board)
-                elif thread is not None:
-                    self.load_thread(
-                        thread,
-                        follow_latest=self.settings
-                        .follow_latest_on_update)
+            try:
+                if ok:
+                    self.draft_store.remove(draft)
+                    if draft.kind == "thread":
+                        self.load_board(board)
+                    elif thread is not None:
+                        self.load_thread(
+                            thread,
+                            follow_latest=self.settings
+                            .follow_latest_on_update)
                 self.statusBar().showMessage(message)
-            else:
-                self.statusBar().showMessage(message)
-            on_done(ok, message)
+            finally:
+                # 後始末（下書き削除・再取得）で例外が出ても
+                # 編集側が「送信中」のまま固まらないようにする
+                on_done(ok, message)
 
-        dialog.post_direct(done)
+        try:
+            dialog = WriteDialog(
+                self, self.poster, board, thread,
+                time_value=self.server_now(), window=self,
+                draft=draft)
+            dialog.post_direct(done)
+        except Exception as exc:  # noqa: BLE001
+            # 画面構築・送信開始で落ちても送信中フラグを残さない
+            # （残ると以後の直接投稿が全部「送信中です」になる）
+            if getattr(self, "_direct_posting_draft", None) is draft:
+                self._direct_posting_draft = None
+                on_done(False, f"エラー: {exc}"
+                        "（下書きは保持しています）")
 
     def post_submit_action(self) -> None:
         """ジェスチャ／キー割り当て用の書き込み実行。
