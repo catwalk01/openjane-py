@@ -233,3 +233,26 @@ def test_settings_dialog_opens_despite_broken_config(tmp_path):
     settings = _src("settings_dialog.py")
     assert "ensure_dialog_on_screen(self)" in settings
     assert "self.window = window" not in settings
+
+
+def test_no_findchildren_tuple_argument():
+    # PySide6 の findChildren/findChild は型タプルを受け付けず
+    # TypeError になる（設定画面が開かなくなった真因）。
+    # 型ごとに探して結合すること。全ソースを静的検査する。
+    import ast
+    offenders = []
+    for path in sorted((ROOT / "src" / "openjane").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if not (isinstance(func, ast.Attribute)
+                    and func.attr in ("findChildren", "findChild")):
+                continue
+            if node.args and isinstance(node.args[0], ast.Tuple):
+                offenders.append(f"{path.name}:{node.lineno}")
+    assert offenders == []
+    # 修正箇所は型ごとに探している
+    assert "findChildren(widget_type)" in _src("settings_dialog.py")
+    assert "findChildren(widget_type)" in _src("dialogutil.py")
