@@ -572,6 +572,11 @@ class PopupOpsMixin:
             timer = getattr(self, "_popup_close_timer", None)
             if timer is not None:
                 timer.stop()
+            # 親リンクへ戻ったら子段は閉じ、古いホバー対象も
+            # 消す（残すと子が古い位置に残り、素の面の右クリック
+            # で別レスのNGメニューが出る）
+            self._close_popups_from(level + 1)
+            stack[level]["widget"]._popup_hover_url = ""
             # 同じリンクが離れた場所にもある場合、ポップアップが
             # 1か所目の位置に残らないようカーソル側へ寄せ直す
             widget = stack[level]["widget"]
@@ -770,6 +775,8 @@ class PopupOpsMixin:
             timer = getattr(self, "_popup_close_timer", None)
             if timer is not None:
                 timer.stop()
+            self._close_popups_from(level + 1)
+            entry["widget"]._popup_hover_url = ""
             entry["widget"].raise_()
             return
         widget = self._popup_widget(level, "image")
@@ -941,6 +948,10 @@ class PopupOpsMixin:
                 self.settings.image_viewer_geometry, screens)
             if geometry is not None:
                 dialog.setGeometry(*geometry)
+            dialog._saved_geometry_values = \
+                list(self.settings.image_viewer_geometry or [])
+            dialog._shown_geometry_values = \
+                list(geometry) if geometry is not None else None
             if self.settings.image_viewer_always_on_top:
                 dialog.set_always_on_top(True)
 
