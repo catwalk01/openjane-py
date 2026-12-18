@@ -33,6 +33,8 @@ class Session:
     分離は起動時にタブとして戻す）。active_tabs はグループごとの
     選択中タブ（tabs 内のインデックス、無ければ -1）、
     active_group は操作対象だったグループ。
+    split_orientation/split_ratio は分割の向きと境界比率
+    （無い旧形式は左右・半々として読む）。
     board_url/board_name/active_tab は旧形式との互換用に残す。
     skipped は読み込み時に壊れていて捨てた件数（保存はしない）。
     """
@@ -45,6 +47,10 @@ class Session:
     active_board: int = -1
     active_tabs: list[int] = field(default_factory=list)
     active_group: int = 0
+    # 分割ビューの向きと境界位置（左/上側の比率）。
+    # 保存しないと上下分割が再起動で左右に戻ってしまう
+    split_orientation: str = "horizontal"
+    split_ratio: float = 0.5
     skipped: int = field(default=0, repr=False, compare=False)
 
     def save(self, path: str | Path) -> None:
@@ -53,7 +59,9 @@ class Session:
              "tabs": self.tabs, "active_tab": self.active_tab,
              "boards": self.boards, "active_board": self.active_board,
              "active_tabs": self.active_tabs,
-             "active_group": self.active_group},
+             "active_group": self.active_group,
+             "split_orientation": self.split_orientation,
+             "split_ratio": self.split_ratio},
             ensure_ascii=False, indent=2))
 
     @classmethod
@@ -156,11 +164,21 @@ class Session:
             active_group = 0
         if 0 <= active_group < len(active_tabs):
             active_tab = active_tabs[active_group]
+        split_orientation = data.get("split_orientation")
+        if split_orientation not in ("horizontal", "vertical"):
+            split_orientation = "horizontal"
+        split_ratio = data.get("split_ratio")
+        if isinstance(split_ratio, bool) \
+                or not isinstance(split_ratio, (int, float)):
+            split_ratio = 0.5
+        split_ratio = max(0.02, min(0.98, float(split_ratio)))
         return cls(board_url=board_url, board_name=board_name,
                    tabs=tabs, active_tab=active_tab,
                    boards=boards, active_board=active_board,
                    active_tabs=active_tabs,
-                   active_group=active_group, skipped=skipped)
+                   active_group=active_group,
+                   split_orientation=split_orientation,
+                   split_ratio=split_ratio, skipped=skipped)
 
 
 class TextList:
