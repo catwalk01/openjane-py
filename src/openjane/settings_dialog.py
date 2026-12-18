@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .config import Settings
 from .dialogutil import (make_dialog_resizable, resize_dialog_clamped,
+                         resolve_captured_geometry,
                          sanitize_dialog_size,
                          sanitize_splitter_width, scrollable_page)
 
@@ -55,6 +56,10 @@ class SettingsDialog(QDialog):
             self, self._initial_dialog_size, minimum=(520, 360))
         self._initial_tree_width = sanitize_splitter_width(
             getattr(settings, "settings_dialog_tree_width", None))
+        # 表示直後の実サイズ（画面クランプ後の値）。未変更で
+        # 閉じたら保存値を浸食しないよう capture_geometry で使う
+        self._shown_size = None
+        self._shown_tree_width = None
         from PySide6.QtWidgets import QStackedWidget
         self.tree = QTreeWidget(self)
         self.tree.setHeaderHidden(True)
@@ -351,6 +356,11 @@ class SettingsDialog(QDialog):
         # 本体だけ伸縮させ、OK/キャンセルは常に見える下部に固定
         layout.addWidget(self.splitter, 1)
         layout.addWidget(buttons)
+        # スクロールページをホイールで送る途中にスピン／コンボへ
+        # カーソルが乗っても値が変わらないようにする（フォーカス
+        # があるときだけホイールで変更できる）
+        for widget in self.findChildren((QComboBox, QSpinBox)):
+            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _selected_theme(self) -> str:
         """この画面で選択中のテーマ（保存前でもプレビューに使う）。"""
@@ -1077,11 +1087,38 @@ class SettingsDialog(QDialog):
         refresh()
         return page
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._shown_size is not None:
+            return
+        # レイアウト確定後（スプリッタの実配分が決まってから）に
+        # 表示直後の大きさを控える。最小化からの復帰等で
+        # 上書きしないよう初回だけ
+        from PySide6.QtCore import QTimer
+
+        def record() -> None:
+            if self._shown_size is not None:
+                return
+            from PySide6.QtCore import Qt
+            if self.windowState() & (
+                    Qt.WindowState.WindowMaximized
+                    | Qt.WindowState.WindowMinimized
+                    | Qt.WindowState.WindowFullScreen):
+                return  # 通常サイズで開いた時点だけを基準にする
+            self._shown_size = [self.width(), self.height()]
+            splitter = getattr(self, "splitter", None)
+            if splitter is not None and splitter.sizes():
+                self._shown_tree_width = splitter.sizes()[0]
+
+        QTimer.singleShot(0, record)
+
     def capture_geometry(self):
         """閉じた時点の大きさと左ツリー幅（次回も同じで開く）。
 
         最大化・最小化中は通常サイズを覚える（次回いきなり
-        最大化で開かないように）。
+        最大化で開かないように）。小さい画面でクランプされて
+        開いたまま未変更で閉じた場合は、元の保存値を
+        小さい画面の大きさへ浸食しない。
         """
         from PySide6.QtCore import Qt
         if self.windowState() & (
@@ -1092,12 +1129,14 @@ class SettingsDialog(QDialog):
             size = [rect.width(), rect.height()]
         else:
             size = [self.width(), self.height()]
-        size = sanitize_dialog_size(size)
         tree_width = self._initial_tree_width
         splitter = getattr(self, "splitter", None)
         if splitter is not None and splitter.sizes():
-            tree_width = sanitize_splitter_width(splitter.sizes()[0])
-        return size, tree_width
+            tree_width = splitter.sizes()[0]
+        return resolve_captured_geometry(
+            size, tree_width,
+            self._shown_size, self._shown_tree_width,
+            self._initial_dialog_size, self._initial_tree_width)
 
     def apply_to(self, settings: Settings) -> None:
         size, tree_width = self.capture_geometry()
