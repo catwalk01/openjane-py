@@ -63,7 +63,8 @@ class MenuMixin:
                 not self.main_toolbar.isVisible()),
             "toggle_address": lambda: self.address_toolbar.setVisible(
                 not self.address_toolbar.isVisible()),
-            "search_dialog": self.open_search_dialog,
+            # triggered(bool) の bool を query として受け取らない
+            "search_dialog": lambda: self.open_search_dialog(),
             "find_next": lambda: self.find_in_thread(True),
             "find_prev": lambda: self.find_in_thread(False),
             "reload": self.check_new_action,
@@ -217,7 +218,10 @@ class MenuMixin:
 
         update_menu = menu_bar.addMenu("更新(&U)")
         update_menu.addAction(a["check_new"])
-        update_menu.addAction("更新だけチェック", self.check_new_only)
+        # triggered(bool) の bool を thread として受け取らない
+        # （直接接続だと thread=False で AttributeError になる）
+        update_menu.addAction(
+            "更新だけチェック", lambda: self.check_new_only())
         self.follow_latest_action = update_menu.addAction(
             "新着があったら最新レスへ移動",
             self.toggle_follow_latest)
