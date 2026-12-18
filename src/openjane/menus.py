@@ -141,6 +141,8 @@ class MenuMixin:
             "gesture_edit": self.edit_gestures,
             "drafts_reply": lambda: self.open_drafts("reply"),
             "drafts_thread": lambda: self.open_drafts("thread"),
+            # triggered(bool) の bool を受け取らない
+            "memo_panel_toggle": lambda: self.toggle_memo_panel(),
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
             "save_session_now": self.save_session_now_action,
@@ -192,6 +194,9 @@ class MenuMixin:
 
         thread_menu = menu_bar.addMenu("スレ(&T)")
         thread_menu.addAction(a["write"])
+        thread_menu.addAction(a["drafts_reply"])
+        thread_menu.addAction(a["drafts_thread"])
+        thread_menu.addAction(a["memo_panel_toggle"])
         thread_menu.addAction(a["check_new"])
         thread_menu.addAction(a["close_tab"])
         thread_menu.addAction(a["restore_closed_tab"])
@@ -242,6 +247,10 @@ class MenuMixin:
         view_menu = menu_bar.addMenu("表示(&V)")
         self.view_menu = view_menu
         view_menu.addAction(a["toggle_viewer"])
+        self.memo_panel_action = a["memo_panel_toggle"]
+        self.memo_panel_action.setCheckable(True)
+        self.memo_panel_action.setChecked(False)
+        view_menu.addAction(self.memo_panel_action)
         # ペイン配置（Jane式）: プリセット選択＋2⇔3切替・右側切替
         from .pane_layout import PANE_LAYOUTS
         pane_menu = view_menu.addMenu("ペイン配置")
