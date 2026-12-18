@@ -7,6 +7,8 @@ Jane のようにポップアップの中の >>N / ID / 画像・動画リンク
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 # 親（スレ表示からの1段目）を含めた最大段数。これ以上は
 # ホバーしても開かない（循環と画面占有の防止）
 MAX_POPUP_DEPTH = 5
@@ -27,6 +29,65 @@ def popup_chain_allows(chain_keys, key, level: int) -> bool:
     if key is not None and key in list(chain_keys)[:level + 1]:
         return False
     return True
+
+
+def popup_key_identity(key):
+    """循環判定用の対象同一性。(thread id, 対象, レス数) 形式の
+    キーからレス数を落とし、数字キー表示（reskey:N）と
+    アンカー表示（#resN）を同じ対象として揃える。
+
+    レス数を含めたままだと、ポップアップ表示中にスレが更新
+    されただけで同じ ID・同じレスを子段に重ね直せてしまう。
+    """
+    if isinstance(key, tuple) and len(key) >= 2:
+        target = str(key[1])
+        if target.startswith("reskey:"):
+            target = f"#res{target[7:]}"
+        return (key[0], target)
+    return key
+
+
+def popup_ancestor_allows(chain_keys, key, level: int) -> bool:
+    """level 段目に開いてよいか（祖先との循環だけを見る）。
+
+    同じ段の差し替え（スレ更新後に同じリンクをホバーし直して
+    作り直す等）はここでは止めない。同じ段に同じものが表示中
+    かどうかの判定は呼び出し側が先に行う。
+    """
+    if level < 0 or level >= MAX_POPUP_DEPTH:
+        return False
+    identity = popup_key_identity(key)
+    return all(popup_key_identity(ancestor) != identity
+               for ancestor in list(chain_keys)[:level])
+
+
+def internal_res_number(url_text: str) -> int | None:
+    """スレ内アンカー（#resN）ならレス番号、違えば None。
+
+    外部URLの断片がたまたま #res42 でもスレ内ジャンプに
+    化けないよう、http/https/mailto 等のスキーム付きは除く。
+    """
+    if not url_text:
+        return None
+    try:
+        parsed = urlparse(url_text)
+    except ValueError:
+        return None
+    if parsed.scheme:
+        return None
+    fragment = parsed.fragment
+    if fragment.startswith("res") and fragment[3:].isdigit():
+        return int(fragment[3:])
+    return None
+
+
+def is_image_popup_url(url_text: str, exts) -> bool:
+    """画像直リンクか。クエリ・断片付き（a.jpg?x=1#y）も拾う。"""
+    try:
+        path = urlparse(url_text or "").path
+    except ValueError:
+        return False
+    return path.lower().endswith(tuple(exts))
 
 
 def deepest_level_at(geometries, pos, margin: int = 4) -> int:
