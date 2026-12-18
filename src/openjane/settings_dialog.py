@@ -295,9 +295,14 @@ class SettingsDialog(QDialog):
         self.wheel_scroll_multiplier.setDecimals(1)
         self.wheel_scroll_multiplier.setSingleStep(0.5)
         self.wheel_scroll_multiplier.setSuffix(" 倍")
-        self.wheel_scroll_multiplier.setValue(
+        # スピンは小数1桁表示なので、手編集した 2.37倍等は
+        # 表示上2.4に丸まる。触らずOKしたときに無言で値を
+        # 変えないよう初期値を控える（apply_to で使う）
+        self._initial_wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(
-                getattr(settings, "wheel_scroll_multiplier", 1.0)))
+                getattr(settings, "wheel_scroll_multiplier", 1.0))
+        self.wheel_scroll_multiplier.setValue(
+            self._initial_wheel_scroll_multiplier)
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default=従来通り。スキンフォルダ内／実行ファイル直下"
@@ -1204,9 +1209,16 @@ class SettingsDialog(QDialog):
         settings.font_size_list = self.font_size_list.value()
         settings.font_size_board_tab = self.font_size_board_tab.value()
         settings.font_size_thread_tab = self.font_size_thread_tab.value()
+        spin_value = self.wheel_scroll_multiplier.value()
+        initial = getattr(
+            self, "_initial_wheel_scroll_multiplier", None)
+        if initial is not None and \
+                abs(spin_value - round(initial, 1)) < 1e-9:
+            # スピンを触っていない（表示丸め分だけ）なら
+            # 手編集値をそのまま残す
+            spin_value = initial
         settings.wheel_scroll_multiplier = \
-            sanitize_wheel_scroll_multiplier(
-                self.wheel_scroll_multiplier.value())
+            sanitize_wheel_scroll_multiplier(spin_value)
         settings.skin_name = self.skin_name.text().strip() or "default"
         settings.image_cache = self.cache_check.isChecked()
         settings.image_two_page = self.image_two_page_check.isChecked()
