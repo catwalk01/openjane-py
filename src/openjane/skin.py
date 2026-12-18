@@ -215,19 +215,27 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   anchor_counts: dict | None = None,
                   anchor_color_rules: list | None = None,
                   link_color: str = "", anchor_link_color: str = "",
-                  id_base_color: str = "") -> str | None:
+                  id_base_color: str = "",
+                  body_html_of=None) -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
     伏せたものをポップアップで漏らさない）。件数・何回目かは
     表示絞り込み前の全レスで数える。skin が渡されれば各レスを
     PopupRes.html テンプレートで描き、スキンの背景色・基本文字色
-    （attrib.ini）を全体に付ける。
+    （attrib.ini）を全体に付ける。body_html_of があれば本文HTMLは
+    それで作る（ReplaceStr を本表示と揃えるため）。
     """
     posts = [r for r in res_list if extract_id(r.date_id) == ident]
     if not posts:
         return None
     from .render import body_to_html
+
+    def make_body(body: str) -> str:
+        if body_html_of is not None:
+            return body_html_of(body)
+        return body_to_html(body, link_color=link_color,
+                            anchor_link_color=anchor_link_color)
     counts = count_ids(res_list)
     ordinals = id_ordinals(res_list)
     parts = [f"<b>抽出ID:{html.escape(ident)} ({len(posts)}回)</b>"]
@@ -237,8 +245,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             continue
         if skin is not None:
             parts.append(skin.render_popup_res(
-                res, body_to_html(res.body, link_color=link_color,
-                                  anchor_link_color=anchor_link_color),
+                res, make_body(res.body),
                 id_color_rules=rules,
                 id_counts=counts, id_ordinals=ordinals,
                 anchor_counts=anchor_counts,
@@ -256,7 +263,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
         num_html = (f'<span style="{num_style}">{res.number}</span>'
                     if num_style else str(res.number))
         parts.append(f"<b>{num_html}</b> 名前:{name} {date}<br>"
-                     f"{body_to_html(res.body, link_color=link_color, anchor_link_color=anchor_link_color)}")
+                     f"{make_body(res.body)}")
     if len(posts) > limit:
         parts.append(f"…他 {len(posts) - limit} 件")
     text = "<br>".join(parts)
@@ -750,6 +757,73 @@ def apply_markers(text: str, *, my_post: bool = False,
     return _MARKER_PLAIN_RE.sub(repl, text)
 
 
+
+_MESSAGE_PLACEHOLDER_RE = re.compile(
+    r"<MESSAGE/>|<MESSAGENOBR/?>", re.IGNORECASE)
+_FONT_ATTR_RE = re.compile(
+    r"""([\w-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
+
+
+def _message_font_wrapper(tmpl: str):
+    """<MESSAGE/> 直前の <font ...> の (開始, 終了, 属性文字列)。
+
+    Jane スキンでは Res.html の本文だけ <font face="..."> で
+    包み、NewRes.html は素の <MESSAGE/> という作りが多い。
+    そのまま描くと通常レスと新着レスで本文フォントが変わる
+    （新着だけ Header のフォントになる）ため、揃える材料にする。
+    """
+    m = _MESSAGE_PLACEHOLDER_RE.search(tmpl or "")
+    if m is None:
+        return None
+    before = tmpl[:m.start()]
+    fm = re.search(r"<font\b([^>]*)>\s*$", before, re.IGNORECASE)
+    if fm is None:
+        return None
+    return fm.start(), fm.end(), fm.group(1)
+
+
+def _font_face_size(attrs: str) -> dict:
+    found = {}
+    for name, value in _FONT_ATTR_RE.findall(attrs or ""):
+        if name.lower() in ("face", "size"):
+            found[name.lower()] = value.strip("\"'")
+    return found
+
+
+def unify_new_res_message_font(res: str, new_res: str) -> str:
+    """NewRes の本文フォントを Res（通常レス）に揃える。
+
+    Res が <font face/size> で本文を包んでいて NewRes が素なら
+    同じ指定を足し、逆に NewRes だけ指定があれば外す。
+    color 等フォント以外の属性は NewRes 側のものを残す。
+    """
+    if not res or not new_res or res == new_res:
+        return new_res
+    res_wrap = _message_font_wrapper(res)
+    desired = _font_face_size(res_wrap[2]) if res_wrap else {}
+    new_wrap = _message_font_wrapper(new_res)
+    if new_wrap is not None:
+        start, end, attrs = new_wrap
+        kept = [f'{name}={value}'
+                for name, value in _FONT_ATTR_RE.findall(attrs)
+                if name.lower() not in ("face", "size")]
+        for name in ("face", "size"):
+            if name in desired:
+                kept.append(f'{name}="{desired[name]}"')
+        rebuilt = "<font" + (" " + " ".join(kept) if kept else "") + ">"
+        return new_res[:start] + rebuilt + new_res[end:]
+    if not desired:
+        return new_res
+    m = _MESSAGE_PLACEHOLDER_RE.search(new_res)
+    if m is None:
+        return new_res
+    attrs = " ".join(f'{name}="{desired[name]}"'
+                     for name in ("face", "size") if name in desired)
+    return (new_res[:m.start()] + f"<font {attrs}>"
+            + new_res[m.start():m.end()] + "</font>"
+            + new_res[m.end():])
+
+
 class Skin:
     def __init__(self, folder: str | Path):
         # 指定フォルダ直下に Res.html が無ければサブフォルダを探す
@@ -796,6 +870,9 @@ class Skin:
             setattr(self, attr,
                     normalize_template(getattr(self, attr),
                                        self.attribs))
+        # 新着レスだけ本文フォントが変わらないよう Res に揃える
+        self.new_res = unify_new_res_message_font(
+            self.res, self.new_res)
 
     def _read(self, name: str) -> str:
         # Res.html / res.html 等の大文字小文字の違いを吸収する
