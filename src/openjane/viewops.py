@@ -559,6 +559,19 @@ class ViewOpsMixin:
                 getattr(self, "thread_table", None) is not None:
             refresh()
 
+    def apply_wheel_scroll_multiplier(self) -> None:
+        """ホイールスクロール倍率を開いている全スレタブへ当てる。
+
+        分離・分割・重複タブも tabs に居るのでまとめて効く。
+        スレ一覧・板一覧／お気に入りは eventFilter 側が
+        settings をその場で読むため当て直しは要らない。
+        """
+        value = getattr(self.settings, "wheel_scroll_multiplier", 1.0)
+        for _thread, view in list(getattr(self, "tabs", {}).values()):
+            setter = getattr(view, "set_wheel_scroll_multiplier", None)
+            if callable(setter):
+                setter(value)
+
     def change_thread_font(self, delta: int, thread=None) -> None:
         """Ctrl+ホイールでスレ欄フォントサイズを変更する。
 
@@ -710,6 +723,7 @@ class ViewOpsMixin:
         """
         if getattr(self, "thread_table", None) is None:
             return
+        self.apply_wheel_scroll_multiplier()
         self.apply_tab_size()
         self.apply_area_styles()
         self.refresh_tab_colors()
