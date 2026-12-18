@@ -51,23 +51,73 @@ def test_media_extract_wiring():
         encoding="utf-8")
     assert "media_toggle = \n" in sample
     assert "media_toggle = 画像・動画レスのみ抽出の切替" in sample
-    # トグルは全タブ再描画＋件数表示
+    # トグルは全タブ再描画。件数は描画側注記（全条件適用後）が
+    # 正で、単独条件の数を数え直して上書きしない
     viewops = _src("viewops.py")
     body = viewops.split("def toggle_media(")[1].split("def ")[0]
     assert "self._rerender_all_tabs()" in body
-    assert "画像・動画レス抽出: {count}レス" in body
+    assert "has_image_or_video" not in body
+    assert "_filter_note" in body
     # 描画側: NG適用後の visible へANDで絞る（NGは復活しない）。
-    # 人気レスの後・検索抽出の前なので併用できる
+    # 人気レスの後・検索抽出の前なので併用できる。判定材料は
+    # ReplaceStr 適用後の本文（表示と揃える）
     threadops = _src("threadops.py")
     assert threadops.index("visible = self.ng_filter.apply") \
-        < threadops.index("has_image_or_video(r.body)")
-    assert threadops.index("has_image_or_video(r.body)") \
+        < threadops.index("has_image_or_video(")
+    assert threadops.index("has_image_or_video(") \
         < threadops.index("# 検索抽出（抽出／抽出＋ツリー）")
-    # 0件理由と件数注記
+    assert "replacer.apply(r.body)" in threadops
+    # 0件理由と件数注記は最終表示基準（併用時は誤帰属しない）
     assert "画像・動画を含む" in threadops
-    assert "media_note" in threadops
-    # サムネイルは表示中レス分だけ取る既存経路のまま
-    assert "visible_numbers={r.number for r in visible}" in threadops
+    assert "現在の条件に合う" in threadops
+    assert "shown = displayed_count()" in threadops
+    # タブ切替で前タブの件数が残らない
+    assert "view._filter_note = extract_note" in threadops
+    assert "note = view._filter_note" in threadops
+    # サムネイルは表示中レス実体分だけ取る
+    # （あぼーん化したレスの元本文を取得しない）
+    assert "visible_res=visible" in threadops
+    popupops = _src("popupops.py")
+    thumb = popupops.split("def _load_inline_thumbnails")[1] \
+        .split("def _thumbnail_pixmap_cache")[0]
+    assert "visible_res" in thumb
+    assert "replacer.apply(res.body)" in thumb
+
+
+def test_media_url_judgement_edges():
+    from openjane.render import (body_to_html, has_image_or_video,
+                                 image_urls)
+    from openjane.video import video_urls
+    # パス末尾でない .jpg は画像ではない（クエリ内・中間一致）
+    for body in ("https://example.com/a.jpg.html",
+                 "https://example.com/a.jpgbar",
+                 "https://example.com/page.html?x=a.jpg",
+                 "https://example.com/a.png.exe",
+                 "https://example.com/page?f=movie.mp4"):
+        assert not has_image_or_video(body), body
+        assert image_urls(body) == [], body
+    # タグ内のURLは表示でも消えるので抽出・取得でも拾わない
+    body = '<a href="https://example.com/a.jpg">リンク</a>'
+    assert not has_image_or_video(body)
+    assert image_urls(body) == []
+    # 末尾の文中の句読点は外して拾う（画像・動画・YouTube共通）
+    assert has_image_or_video("見て https://example.com/a.jpg。")
+    assert image_urls("（https://example.com/a.jpg）") == [
+        "https://example.com/a.jpg"]
+    assert has_image_or_video("https://example.com/movie.mp4。")
+    assert video_urls("（https://example.com/movie.mp4）") == [
+        "https://example.com/movie.mp4"]
+    assert has_image_or_video(
+        "https://www.youtube.com/watch?v=abcdefghijk。")
+    # 表示側も同じ判定（クエリ内 .jpg でサムネイルを付けず、
+    # a.jpg。では付ける）
+    html = body_to_html("https://example.com/page.html?x=a.jpg",
+                        embed_images=True)
+    assert '<img class="thumb"' not in html
+    html = body_to_html("見て https://example.com/a.jpg。",
+                        embed_images=True)
+    assert '<img class="thumb" src="https://example.com/a.jpg"' in html
+    assert "</a>。" in html
 
 
 def test_media_collapse_context():
