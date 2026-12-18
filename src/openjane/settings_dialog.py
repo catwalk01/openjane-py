@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -24,6 +25,9 @@ from PySide6.QtWidgets import (
 )
 
 from .config import Settings
+from .scrollspeed import (MAX_WHEEL_SCROLL_MULTIPLIER,
+                          MIN_WHEEL_SCROLL_MULTIPLIER,
+                          sanitize_wheel_scroll_multiplier)
 from .dialogutil import (make_dialog_resizable, resize_dialog_clamped,
                          resolve_captured_geometry,
                          sanitize_dialog_size,
@@ -284,6 +288,16 @@ class SettingsDialog(QDialog):
             "font_size_board_tab": settings.font_size_board_tab,
             "font_size_thread_tab": settings.font_size_thread_tab,
         }
+        self.wheel_scroll_multiplier = QDoubleSpinBox(self)
+        self.wheel_scroll_multiplier.setRange(
+            MIN_WHEEL_SCROLL_MULTIPLIER,
+            MAX_WHEEL_SCROLL_MULTIPLIER)
+        self.wheel_scroll_multiplier.setDecimals(1)
+        self.wheel_scroll_multiplier.setSingleStep(0.5)
+        self.wheel_scroll_multiplier.setSuffix(" 倍")
+        self.wheel_scroll_multiplier.setValue(
+            sanitize_wheel_scroll_multiplier(
+                getattr(settings, "wheel_scroll_multiplier", 1.0)))
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default=従来通り。スキンフォルダ内／実行ファイル直下"
@@ -294,6 +308,12 @@ class SettingsDialog(QDialog):
             ("スレ一覧フォントサイズ", self.font_size_list),
             ("板タブフォントサイズ", self.font_size_board_tab),
             ("スレタブフォントサイズ", self.font_size_thread_tab),
+            ("ホイールスクロール倍率（スレ欄・一覧）",
+             self.wheel_scroll_multiplier),
+            ("", QLabel(
+                "1.0倍が従来通り。スレ欄・スレ一覧・板一覧／"
+                "お気に入りのホイールに効きます"
+                "（Ctrl+ホイールの文字サイズ変更は除く）", self)),
             ("スキン名", self.skin_name)]))
 
         # [外観] 色・フォント（Jane Style「色・フォント」相当）
@@ -359,7 +379,8 @@ class SettingsDialog(QDialog):
         # スクロールページをホイールで送る途中にスピン／コンボへ
         # カーソルが乗っても値が変わらないようにする（フォーカス
         # があるときだけホイールで変更できる）
-        for widget in self.findChildren((QComboBox, QSpinBox)):
+        for widget in self.findChildren(
+                (QComboBox, QSpinBox, QDoubleSpinBox)):
             widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _selected_theme(self) -> str:
@@ -1183,6 +1204,9 @@ class SettingsDialog(QDialog):
         settings.font_size_list = self.font_size_list.value()
         settings.font_size_board_tab = self.font_size_board_tab.value()
         settings.font_size_thread_tab = self.font_size_thread_tab.value()
+        settings.wheel_scroll_multiplier = \
+            sanitize_wheel_scroll_multiplier(
+                self.wheel_scroll_multiplier.value())
         settings.skin_name = self.skin_name.text().strip() or "default"
         settings.image_cache = self.cache_check.isChecked()
         settings.image_two_page = self.image_two_page_check.isChecked()
