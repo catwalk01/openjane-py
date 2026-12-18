@@ -10,7 +10,10 @@
   name:単語        レスの名前内
   id:単語          レスのID内
   ext:dat          拡張子（ログファイル検索用）
-正規表現モードではクエリ全体を1つの正規表現として扱う。
+正規表現モードではクエリ全体を1つの正規表現として扱う
+（空白で分割しない。| は正規表現の選択で、演算子モードの
+OR とは別物。どちらも全角｜を受け付け、正規表現では
+| の前後の空白を無視する）。
 """
 
 from __future__ import annotations
@@ -18,6 +21,8 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass, field
+
+from .findquery import normalize_regex_pattern
 
 
 @dataclass
@@ -57,9 +62,10 @@ def parse_query(text: str, regex_mode: bool = False,
     text = text.strip()
     if regex_mode:
         flags = 0 if case_sensitive else re.IGNORECASE
-        return Query(regex=re.compile(text, flags))
+        return Query(regex=re.compile(
+            normalize_regex_pattern(text), flags))
     groups: list[list[Term]] = []
-    for or_part in text.split("|"):
+    for or_part in re.split(r"[|｜]", text):
         terms: list[Term] = []
         try:
             tokens = shlex.split(or_part)
