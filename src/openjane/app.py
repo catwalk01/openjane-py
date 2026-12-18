@@ -528,8 +528,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.board_tree.viewport().installEventFilter(self)
         self.thread_table.viewport().installEventFilter(self)
         # お気に入りもホイール倍率だけは同じに効かせる
-        # （ジェスチャ対象にはしない）
+        # （ジェスチャ対象にはしない。枠・スクロールバー上でも
+        # 効くよう本体とバーにも付ける）
+        self.fav_tree.installEventFilter(self)
         self.fav_tree.viewport().installEventFilter(self)
+        for widget in (self.board_tree, self.thread_table,
+                       self.fav_tree):
+            widget.verticalScrollBar().installEventFilter(self)
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
