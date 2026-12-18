@@ -321,7 +321,16 @@ class WindowOpsMixin:
 
         move_current=False は起動時のセッション復元用（分割側の
         タブは復元側が移すので、現在タブを勝手に移さない）。
+        ジェスチャ元が分離窓ならメイン側を勝手に分割しない。
         """
+        if move_current:
+            context = getattr(self, "_gesture_context", None) or {}
+            view = context.get("view")
+            if view is not None and self._group_of(view) is None:
+                self.statusBar().showMessage(
+                    "分離ウィンドウでは分割できません"
+                    "（タブに戻してから実行してください）")
+                return
         self._close_popups_for_layout()
         if self.thread_tabs_b is not None:
             self.thread_splitter.setOrientation(orientation)
@@ -393,10 +402,24 @@ class WindowOpsMixin:
             self.split_view(Qt.Orientation.Horizontal)
             return
         self._close_popups_for_layout()
-        src_group = self.active_group
+        # ジェスチャ元タブがあればそれを移す（分割の
+        # 非アクティブ側で描いてもアクティブ側の別タブが
+        # 移動しない。分離窓では理由表示）
+        context = getattr(self, "_gesture_context", None) or {}
+        gesture_view = context.get("view")
+        if gesture_view is not None:
+            src_group = self._group_of(gesture_view)
+            if src_group is None:
+                self.statusBar().showMessage(
+                    "分離ウィンドウのタブは反対側へ移動できません"
+                    "（タブに戻してから実行してください）")
+                return
+            index = src_group.indexOf(gesture_view)
+        else:
+            src_group = self.active_group
+            index = src_group.currentIndex()
         dst_group = self.thread_tabs_b \
             if src_group is self.thread_tabs else self.thread_tabs
-        index = src_group.currentIndex()
         if index < 0:
             return
         view = src_group.widget(index)
@@ -429,12 +452,29 @@ class WindowOpsMixin:
             window.close()  # closeEvent でタブに戻る
 
     def detach_tab(self) -> None:
-        """現在のタブを別ウィンドウで開く（閉じるとタブに戻る）。"""
-        self._close_popups_for_layout()
-        group = self.active_group
-        index = group.currentIndex()
+        """対象タブを別ウィンドウで開く（閉じるとタブに戻る）。
+
+        ジェスチャ元タブがあればそれを分離する（分割の
+        非アクティブ側で描いてもアクティブ側の別タブが
+        分離されない。分離窓では理由表示）。
+        """
+        context = getattr(self, "_gesture_context", None) or {}
+        gesture_view = context.get("view")
+        if gesture_view is not None:
+            group = self._group_of(gesture_view)
+            if group is None:
+                self.statusBar().showMessage(
+                    "既に別ウィンドウで開いています")
+                return
+            index = group.indexOf(gesture_view)
+        else:
+            group = self.active_group
+            index = group.currentIndex()
         if index < 0:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
             return
+        self._close_popups_for_layout()
         view = group.widget(index)
         title = group.tabText(index)
         thread = next((t for t, v in self.tabs.values()
