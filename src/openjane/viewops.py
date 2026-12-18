@@ -813,16 +813,22 @@ class ViewOpsMixin:
         popup = getattr(self, "popup", None)
         if popup is not None:
             set_widget_font(popup, popup_family, popup_size)
-        # 重ねポップアップの子段にも同じフォントを当てる
+        # 重ねポップアップの全段（画像段の読み込み中・失敗文
+        # 含む）にも同じフォントを当て、大きさと画面内位置を
+        # 収め直す（setFont だけだと大きくした分が切れる）
+        refit = getattr(self, "_refit_popup_widget", None)
         for entry in getattr(self, "_popup_stack", None) or []:
-            if entry.get("kind") == "text":
-                set_widget_font(entry["widget"],
-                                popup_family, popup_size)
-        if hint["font_family"] or hint["font_size"]:
-            image_popup = getattr(self, "image_popup", None)
-            if image_popup is not None:
-                set_widget_font(image_popup, hint["font_family"],
-                                hint["font_size"])
+            set_widget_font(entry["widget"],
+                            popup_family, popup_size)
+            if refit is not None:
+                refit(entry["widget"])
+        image_popup = getattr(self, "image_popup", None)
+        if image_popup is not None:
+            set_widget_font(image_popup, popup_family, popup_size)
+            if refit is not None:
+                refit(image_popup)
+        if popup is not None and refit is not None:
+            refit(popup)
         # その他（アドレスバー・検索欄・板タブ・ステータスバー）
         apply(getattr(self, "url_edit", None), "other", "QLineEdit")
         apply(getattr(self, "find_edit", None), "other", "QComboBox")
