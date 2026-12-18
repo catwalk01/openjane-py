@@ -160,6 +160,10 @@ class BoardOpsMixin:
             cat.addChild(item)
         self.refresh_favorites_tree()
         self.refresh_external_tree()
+        # 板一覧を作り直しても検索の絞り込みと件数を保つ
+        apply_search = getattr(self, "apply_board_search", None)
+        if apply_search is not None:
+            apply_search()
 
     def on_board_chosen(self, item: QTreeWidgetItem, _col: int) -> None:
         data = item.data(0, 0x0100)
