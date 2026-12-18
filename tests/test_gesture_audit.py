@@ -150,3 +150,47 @@ def test_toggle_and_misc_adjacent_paths():
     assert ctx.count("（1行目のみ）") >= 2
     # 右クリックしたビューの更新だけチェックはそのスレが対象
     assert "lambda: self.check_new_only(thread)" in ctx
+
+
+def test_delete_log_adjacent_round2():
+    ctx = _src("contextmenus.py")
+    threadops = _src("threadops.py")
+    sessionops = _src("sessionops.py")
+    # 板一覧上で描いた delete_log は表示中スレを消さない
+    delete = ctx.split("def delete_log_action")[1] \
+        .split("def close_tab_unread_action")[0]
+    assert 'source == "board"' in delete
+    assert "板一覧からはログを削除できません" in delete
+    # 絞り込みで隠れた現在行は対象にしない
+    assert "isRowHidden(row)" in delete
+    # dat成功・idx失敗の部分失敗を表示と実態で揃える
+    body = ctx.split("def _delete_thread_log")[1] \
+        .split("def _action_context")[0]
+    assert "dat_error" in body and "idx_error" in body
+    assert "idxは削除できませんでした" in body
+    # 履歴保存失敗を無言にしない
+    assert "履歴を保存できませんでした" in body
+    # 取得中に削除したら完了で保存・既読・履歴へ復活させない
+    assert "_log_deleted_during_fetch" in threadops
+    on_dat = threadops.split("def on_dat")[1].split("def _fetch_kako")[0]
+    assert on_dat.index("_log_deleted_during_fetch") \
+        < on_dat.index("save_dat")
+    on_kako = threadops.split("def on_kako")[1] \
+        .split("def _rerender_same_thread_tabs")[0]
+    assert on_kako.index("_log_deleted_during_fetch") \
+        < on_kako.index("save_dat")
+    # 再起動のセッション復元でも削除済みタブを復活させない
+    assert "_log_deleted_keys" in sessionops
+    # 全タブチェックは削除済み・更新中を外し件数も実態に合わせる
+    check_all = ctx.split("def check_all_tabs_new(self)")[1]
+    assert "key in deleted" in check_all
+    assert "key in refreshing" in check_all
+    # 分離窓のロック中タブはタブへ戻さず理由表示
+    close_view = ctx.split("def _close_thread_view")[1] \
+        .split("# --- NG追加")[0]
+    assert close_view.index("locked_views") \
+        < close_view.index("window.close()")
+    # オートリロードでは対象なし理由でステータスを上書きしない
+    check = threadops.split("def check_new_only")[1] \
+        .split("def _is_current_thread")[0]
+    assert check.count("if notify_busy:") >= 3
