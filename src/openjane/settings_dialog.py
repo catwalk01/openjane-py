@@ -404,9 +404,11 @@ class SettingsDialog(QDialog):
         # スクロールページをホイールで送る途中にスピン／コンボへ
         # カーソルが乗っても値が変わらないようにする（フォーカス
         # があるときだけホイールで変更できる）
-        for widget in self.findChildren(
-                (QComboBox, QSpinBox, QDoubleSpinBox)):
-            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        # PySide6 の findChildren は型タプルを受け付けない
+        # （TypeError）ので型ごとに探して結合する
+        for widget_type in (QComboBox, QSpinBox, QDoubleSpinBox):
+            for widget in self.findChildren(widget_type):
+                widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _selected_theme(self) -> str:
         """この画面で選択中のテーマ（保存前でもプレビューに使う）。"""
