@@ -83,3 +83,45 @@ def test_address_bar_wiring():
     assert "parse_url_input(text)" in inputops
     # 旧ドロップ判定（https+5chのみ）に戻っていない
     assert '"5ch.io" in url' not in inputops
+
+
+def test_thread_link_click_and_external_board():
+    root = Path(__file__).resolve().parents[1] / "src" / "openjane"
+    boardops = (root / "boardops.py").read_text(encoding="utf-8")
+    # クリックではスレURLだけ内部で開く（板の形は一般サイトと
+    # 区別が付かないため外部ブラウザへ任せる）
+    assert "def open_thread_link" in boardops
+    assert 'target.kind != "thread"' in boardops
+    dialogs = (root / "dialogs.py").read_text(encoding="utf-8")
+    assert "self.on_thread_link(text)" in dialogs
+    # URLExec が優先（従来の順序を変えない）
+    assert dialogs.index("self.on_url_exec(text)") < \
+        dialogs.index("self.on_thread_link(text)")
+    for fname in ("threadops.py", "contextmenus.py"):
+        src = (root / fname).read_text(encoding="utf-8")
+        assert "view.on_thread_link = self.open_thread_link" in src
+    popupops = (root / "popupops.py").read_text(encoding="utf-8")
+    assert "self.open_thread_link(url_text)" in popupops
+    assert popupops.index("run_url_exec(url_text)") < \
+        popupops.index("self.open_thread_link(url_text)")
+
+
+def test_external_board_registration_normalizes():
+    from openjane.external import ExternalBoards
+    ext = ExternalBoards()
+    # スレURLを貼ったらその板を登録する
+    board = ext.add("外部板", "http://kenmo.org/test/read.cgi/"
+                              "poverty/1797480090/")
+    assert board is not None
+    assert board.url == "http://kenmo.org/poverty/"
+    # index.html 付き・スキーム無しも板URLへ
+    board = ext.add("板2", "hayabusa9.5ch.io/news4vip/index.html")
+    assert board is not None
+    assert board.url == "https://hayabusa9.5ch.io/news4vip/"
+    # 深いパスの板は従来通り登録できる
+    board = ext.add("板3", "https://example.com/a/b/c/board/")
+    assert board is not None
+    assert board.url == "https://example.com/a/b/c/board/"
+    # 開けない入力は弾く
+    assert ext.add("板4", "ftp://example.com/board/") is None
+    assert ext.add("板5", "hello") is None
