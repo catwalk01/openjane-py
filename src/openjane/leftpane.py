@@ -86,7 +86,9 @@ class LeftPaneMixin:
                 if hit:
                     visible += 1
                     cat_visible += 1
-                    if first_visible is None:
+                    # 検索中だけ現在項目の寄せ先にする（非検索時は
+                    # 折りたたみカテゴリ配下の見えない板を指さない）
+                    if searching and first_visible is None:
                         first_visible = item
             # 子の無いカテゴリは名前が当たれば残す
             cat.setHidden(cat_visible == 0
@@ -101,6 +103,16 @@ class LeftPaneMixin:
                     if cat.text(0) in saved:
                         cat.setExpanded(saved[cat.text(0)])
                 self._board_search_saved = None
+                # 開閉を戻した結果、現在項目が折りたたみ配下に
+                # 入ったらカテゴリ自体へ寄せる（見えない板を
+                # Enter で開いてしまわないように）
+                current = tree.currentItem()
+                parent = current.parent() if current is not None \
+                    else None
+                if parent is not None and not parent.isExpanded():
+                    tree.clearSelection()
+                    parent.setSelected(True)
+                    tree.setCurrentItem(parent)
         self._fix_hidden_current(tree, first_visible)
         label = getattr(self, "board_search_count", None)
         if label is not None:
@@ -127,7 +139,7 @@ class LeftPaneMixin:
             item.setHidden(not hit)
             if hit:
                 visible += 1
-                if first_visible is None:
+                if query.strip() and first_visible is None:
                     first_visible = item
         self._fix_hidden_current(tree, first_visible)
         label = getattr(self, "fav_search_count", None)
@@ -136,21 +148,42 @@ class LeftPaneMixin:
                           else f"{total}件")
 
     @staticmethod
-    def _fix_hidden_current(tree, first_visible) -> None:
+    def _item_effectively_hidden(item) -> bool:
+        """絞り込みで隠れている、または折りたたみ配下か。"""
+        node = item
+        while node is not None:
+            if node.isHidden():
+                return True
+            parent = node.parent()
+            if parent is not None and not parent.isExpanded():
+                return True
+            node = parent
+        return False
+
+    @classmethod
+    def _fix_hidden_current(cls, tree, first_visible) -> None:
         """現在項目が絞り込みで隠れたら見える項目へ寄せる。
 
         隠れた項目が現在項目のままだと Delete 等が画面に無い
-        項目へ効いてしまう。選択も隠れた分は外す。
+        項目へ効いてしまう。選択も隠れた分は外す。寄せ先は
+        現在項目にするだけで選択はしない（setCurrentItem は
+        選択を変えない）。勝手に選択まで付けると、検索語を
+        打っただけで先頭一致が削除対象になってしまう。
         """
         for item in tree.selectedItems():
-            if item.isHidden():
+            if cls._item_effectively_hidden(item):
                 item.setSelected(False)
         current = tree.currentItem()
-        if current is not None and current.isHidden():
+        if current is None:
+            # 作り直し（板一覧更新・外部板・お気に入り追加/削除）
+            # で現在項目が消えた場合も、検索中は先頭一致へ寄せる
+            if first_visible is not None:
+                tree.setCurrentItem(first_visible)
+        elif cls._item_effectively_hidden(current):
             if first_visible is not None:
                 tree.setCurrentItem(first_visible)
             else:
-                # 一致ゼロ。現在項目は隠れたまま残るが、選択は
+                # 一致ゼロ等。現在項目は隠れたまま残るが、選択は
                 # 外し、Delete／Enter 側でも隠れた項目を対象に
                 # しない（_selected_favorites／キー判定）
                 tree.clearSelection()
@@ -174,22 +207,28 @@ class LeftPaneMixin:
                    | Qt.KeyboardModifier.ControlModifier
                    | Qt.KeyboardModifier.MetaModifier):
             return
+        if self._item_effectively_hidden(item):
+            return
         self.on_board_chosen(item, 0)
 
     # --- お気に入り削除 ---
     def _selected_favorites(self) -> list[Favorite]:
+        """削除対象は選択されている行だけ（重複行も件数分）。
+
+        現在項目へのフォールバックはしない。Esc や Ctrl+クリック
+        で選択を外した直後に Delete を押すと、外したはずの
+        現在項目が削除対象に復活してしまうため。検索窓から
+        ↓・Enter で移った行は inputops 側で選択も付ける。
+        """
         tree = getattr(self, "fav_tree", None)
         if tree is None:
             return []
-        items = [it for it in tree.selectedItems() if not it.isHidden()]
-        if not items:
-            current = tree.currentItem()
-            if current is not None and not current.isHidden():
-                items = [current]
         favs: list[Favorite] = []
-        for item in items:
+        for item in tree.selectedItems():
+            if self._item_effectively_hidden(item):
+                continue
             data = item.data(0, 0x0100)
-            if isinstance(data, Favorite) and data not in favs:
+            if isinstance(data, Favorite):
                 favs.append(data)
         return favs
 
@@ -198,8 +237,9 @@ class LeftPaneMixin:
 
     def _delete_favorites(self, favs: list[Favorite]) -> None:
         # 既に消えている分は除く（絞り込み・二重操作でずれても
-        # 別の項目を消さないよう、実体で照合する）
-        targets = [f for f in favs if f in self.favorites.items]
+        # 別の項目を消さないよう、実体で照合する）。同一項目が
+        # 重複している場合は選択した行数分だけ対象にする
+        targets = self.favorites.existing(favs)
         if not targets:
             self.statusBar().showMessage(
                 "削除するお気に入りを選択してください")
@@ -223,9 +263,19 @@ class LeftPaneMixin:
         current = tree.currentItem()
         index = (visible_items.index(current)
                  if current in visible_items else 0)
+        current_data = current.data(0, 0x0100) \
+            if current is not None else None
+        current_fav = current_data \
+            if isinstance(current_data, Favorite) else None
         original = list(self.favorites.items)
-        for fav in targets:
-            self.favorites.remove(fav)
+        # 確認ダイアログ中に一覧が変わっていても、実在する分
+        # だけ消す（件数表示も実際に消えた分に合わせる）
+        removed = self.favorites.remove_many(targets)
+        if not removed:
+            self.refresh_favorites_tree()
+            self.statusBar().showMessage(
+                "削除するお気に入りが既にありません")
+            return
         try:
             self.favorites.save(self.log_dir / "favorites.json")
         except OSError as e:
@@ -236,21 +286,74 @@ class LeftPaneMixin:
                 f"お気に入りを削除できませんでした（保存失敗）: {e}")
             return
         self.refresh_favorites_tree()
-        remaining = [tree.topLevelItem(i)
-                     for i in range(tree.topLevelItemCount())
-                     if not tree.topLevelItem(i).isHidden()]
-        if remaining:
-            tree.setCurrentItem(
-                remaining[min(index, len(remaining) - 1)])
+        # 現在項目が残っている場合は refresh 側の復元に任せる
+        # （位置で寄せると、現在項目より前を消したときに
+        # 別の項目が現在項目＋選択になってしまう）。現在項目
+        # 自体を消した場合だけ、同じ位置の次の項目へ寄せて
+        # 選択も付ける（見た目と Delete 対象を一致させる）
+        if current_fav is None \
+                or current_fav not in self.favorites.items:
+            remaining = [tree.topLevelItem(i)
+                         for i in range(tree.topLevelItemCount())
+                         if not tree.topLevelItem(i).isHidden()]
+            if remaining:
+                nxt = remaining[min(index, len(remaining) - 1)]
+                tree.clearSelection()
+                nxt.setSelected(True)
+                tree.setCurrentItem(nxt)
         self.statusBar().showMessage(
-            f"お気に入りから削除しました（{len(targets)}件）")
+            f"お気に入りから削除しました（{len(removed)}件）")
+
+    def _open_favorite(self, fav: Favorite) -> None:
+        """Favorite 実体から現在の行を探して開く。"""
+        tree = self.fav_tree
+        for i in range(tree.topLevelItemCount()):
+            item = tree.topLevelItem(i)
+            if item.data(0, 0x0100) == fav \
+                    and not self._item_effectively_hidden(item):
+                self.on_board_chosen(item, 0)
+                return
+        self.statusBar().showMessage(
+            "そのお気に入りは既にありません"
+            "（検索で絞り込まれている場合はクリアしてください）")
+
+    def _add_favorite_safely(self, add, label: str) -> bool:
+        """お気に入り追加＋保存。失敗したら戻して理由を出す。
+
+        追加経路（メニュー・右クリック・Aキー）で保存失敗を
+        素通しすると、メモリ上だけ増えて一覧と食い違い、
+        次の保存で突然現れたり再起動で消えたりする。
+        """
+        original = list(self.favorites.items)
+        add()
+        if self.favorites.items == original:
+            self.statusBar().showMessage(
+                f"既にお気に入りにあります: {label}")
+            return False
+        try:
+            self.favorites.save(self.log_dir / "favorites.json")
+        except OSError as e:
+            self.favorites.items = original
+            self.refresh_favorites_tree()
+            self.statusBar().showMessage(
+                f"お気に入りに追加できませんでした（保存失敗）: {e}")
+            return False
+        self.refresh_favorites_tree()
+        message = f"お気に入りに追加: {label}"
+        edit = getattr(self, "fav_search_edit", None)
+        added = self.favorites.items[-1]
+        if edit is not None and edit.text().strip() \
+                and not favorite_matches(edit.text(), added):
+            message += "（検索の絞り込み中は一覧に表示されません）"
+        self.statusBar().showMessage(message)
+        return True
 
     def _fav_tree_menu(self, pos) -> None:
         from PySide6.QtWidgets import QMenu
         tree = self.fav_tree
         item = tree.itemAt(pos)
         menu = QMenu(self)
-        if item is None or item.isHidden():
+        if item is None or self._item_effectively_hidden(item):
             act = menu.addAction("削除するお気に入りを選択してください")
             act.setEnabled(False)
         else:
@@ -261,9 +364,11 @@ class LeftPaneMixin:
                 tree.setCurrentItem(item)
             favs = self._selected_favorites()
             if len(favs) == 1:
+                # メニュー表示中に一覧が作り直されると item は
+                # 消えるので、Favorite 実体で開き直す
+                fav = favs[0]
                 menu.addAction(
-                    "開く(&O)",
-                    lambda: self.on_board_chosen(item, 0))
+                    "開く(&O)", lambda f=fav: self._open_favorite(f))
             label = ("お気に入りから削除(&D)" if len(favs) <= 1
                      else f"選択した{len(favs)}件をお気に入りから削除(&D)")
             act = menu.addAction(label, self.delete_selected_favorites)
