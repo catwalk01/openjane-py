@@ -190,11 +190,59 @@ class InputOpsMixin:
         if event.type() != QEvent.Type.KeyPress:
             return super().eventFilter(obj, event)
         key = event.key()
+        # 板一覧／お気に入りの検索窓: Escでクリア、
+        # ↓・Enterで一覧の先頭の一致へ移る（開きはしない）
+        for which in ("board", "fav"):
+            if obj is getattr(self, f"{which}_search_edit", None):
+                if key == Qt.Key.Key_Escape:
+                    self._clear_left_search(which)
+                    return True
+                if key in (Qt.Key.Key_Down, Qt.Key.Key_Return,
+                           Qt.Key.Key_Enter):
+                    tree = getattr(self, f"{which}_tree")
+                    for i in range(tree.topLevelItemCount()):
+                        top = tree.topLevelItem(i)
+                        target = None
+                        if which == "fav":
+                            if not top.isHidden():
+                                target = top
+                        else:
+                            for j in range(top.childCount()):
+                                if not top.child(j).isHidden():
+                                    target = top.child(j)
+                                    break
+                        if target is not None:
+                            tree.setCurrentItem(target)
+                            tree.setFocus()
+                            break
+                    else:
+                        self.statusBar().showMessage(
+                            "検索に一致する項目がありません")
+                    return True
+                break
         if obj is self.board_tree:
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 item = self.board_tree.currentItem()
-                if item is not None:
+                if item is not None and not item.isHidden():
                     self.on_board_chosen(item, 0)
+                return True
+        if obj is getattr(self, "fav_tree", None):
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                item = self.fav_tree.currentItem()
+                if item is not None and not item.isHidden():
+                    self.on_board_chosen(item, 0)
+                return True
+            if key == Qt.Key.Key_Delete:
+                # 右クリックメニューと同じ削除経路
+                # （確認あり・保存失敗時は戻す）
+                self.delete_selected_favorites()
+                return True
+            if key == Qt.Key.Key_Escape:
+                edit = getattr(self, "fav_search_edit", None)
+                if edit is not None and edit.text():
+                    self._clear_left_search("fav")
+                else:
+                    self.fav_tree.clearSelection()
                 return True
         if obj is self.thread_table:
             return self._thread_table_key(event)
