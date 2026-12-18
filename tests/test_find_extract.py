@@ -308,3 +308,68 @@ def test_find_wiring_no_auto_search_on_load():
     assert "_clear_active_find" in toggle
     # ハイライト/ジャンプ位置はUTF-16基準へ変換する
     assert findops.count("to_utf16_spans") >= 2
+
+
+def test_regex_haji_hajime_and_mode_change_applies(tmp_path):
+    # 「はじ|はじめ」がスレ欄検索で効かない報告の回帰。
+    # 真因は検索エンジンではなく、モード変更が設定へ反映されて
+    # いなかったこと: lambda接続では QObject.sender() が None に
+    # なり（PySide6実測）、変更元が見つからず変更が捨てられて
+    # いた。正規表現を選んでも通常検索のままだった
+    matcher = _m("はじ|はじめ", "regex")
+    assert matcher.matches("はじめまして")
+    assert matcher.spans("はじめまして はじ") == [(0, 2), (7, 9)]
+    # 通常モードでは | は文字そのもの（仕様）
+    assert not _m("はじ|はじめ").matches("はじめまして")
+
+    findops = _src("findops.py")
+    assert "self.sender()" not in findops
+    assert "lambda _i, w=widgets: self._on_find_options_changed(w)" \
+        in findops
+
+    ops = _fake_find_ops()
+    ops.settings = Settings()
+    ops.log_dir = tmp_path
+    ops.list_search = None
+    ops._active_find = None
+    messages = []
+
+    class _Bar:
+        def showMessage(self, text):
+            messages.append(text)
+
+    ops.statusBar = lambda: _Bar()
+
+    class _Combo:
+        def __init__(self, data):
+            self._data = data
+
+        def currentData(self):
+            return self._data
+
+    class _Check:
+        def __init__(self, on):
+            self._on = on
+
+        def isChecked(self):
+            return self._on
+
+    widgets = {"mode": _Combo("regex"), "multi": _Combo("and"),
+               "incremental": _Check(False), "width": _Check(False)}
+    ops._find_option_widgets = []
+    ops._on_find_options_changed(widgets)
+    assert ops.settings.find_mode == "regex"
+    assert ops.settings.find_incremental is False
+    assert ops.find_options().mode == "regex"
+    # 保存もされている（再起動後も正規表現のまま）
+    loaded = Settings.load(tmp_path / "config.json")
+    assert loaded.find_mode == "regex"
+    assert any("正規表現" in m for m in messages)
+    # 変更元なしでは何もしない（旧sender()経路の再発防止）
+    ops._on_find_options_changed()
+    assert ops.settings.find_mode == "regex"
+    # 通常モードで | を含む語が0件のときのヒント
+    ops.settings.find_mode = "normal"
+    assert "正規表現モード" in ops._find_zero_hint("はじ|はじめ")
+    ops.settings.find_mode = "regex"
+    assert ops._find_zero_hint("はじ|はじめ") == ""
