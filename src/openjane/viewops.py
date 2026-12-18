@@ -880,7 +880,8 @@ class ViewOpsMixin:
         サイズ）と背景色は設定が優先される（描画時に
         render_thread_tab が差し込む。開いているタブへはここでも
         文書既定フォントとして即当てる）。
-        書き込み欄・メモ欄はダイアログ生成時に当てる。
+        書き込み欄はダイアログ生成時に当てる。メモ欄パネルは
+        開きっぱなしで使うため、ここでも当て直す。
         """
         from .colors import (apply_style_to_widget, area_style,
                              sanitize_area_styles, set_widget_font)
@@ -1056,3 +1057,7 @@ class ViewOpsMixin:
             set_font = getattr(view, "set_thread_font", None)
             if callable(set_font):
                 set_font(family, size)
+        # メモ欄パネル（開いている場合）の色・フォントも即反映
+        memo_editor = getattr(self, "memo_editor", None)
+        if memo_editor is not None:
+            memo_editor.apply_memo_style()
