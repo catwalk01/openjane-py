@@ -256,3 +256,63 @@ def test_tab_drag_wiring():
                  "split_remember_ratio_check",
                  "split_default_ratio"):
         assert name in settings
+
+
+def test_split_drag_adjacent_audit_20261218_night(tmp_path):
+    # triggered(bool) 同種: 更新メニュー「更新だけチェック」と
+    # 検索ダイアログが bool を thread/query として受け取らない
+    menus = _src("menus.py")
+    assert 'lambda: self.check_new_only()' in menus
+    assert '"更新だけチェック", self.check_new_only' not in menus
+    assert '"search_dialog": lambda: self.open_search_dialog()' \
+        in menus
+    assert "isinstance(thread, bool)" in _src("threadops.py")
+    assert "isinstance(query, str)" in _src("app.py")
+    # 多段ボタンのドラッグ候補は index でなくタブ実体で持つ
+    # （押下後にタブが閉じる/ずれても別のタブを掴まない）。
+    # 設定オフで開始できなかったらマウス移動を消費しない
+    tabbar = _src("tabbar.py")
+    assert "self.tabs.widget(self.buttons.index(obj))" in tabbar
+    assert "self.tabs.indexOf(view)" in tabbar
+    assert "return bool(self.on_tab_drag(index))" in tabbar
+    body = _src("windowops.py")
+    assert "def start_tab_drag(self, view, source) -> bool:" in body
+    # 押下中に分割解除されて削除済みのドラッグ元を使わない
+    assert "valid_sources" in body
+    # 移動先はスレタブの2グループだけ・index の型違いは末尾
+    assert "dst_group is None" in body
+    assert "isinstance(index, bool)" in body
+    # 同じ位置へのドロップでも対象タブを前面化する
+    move = body[body.index("def move_tab_to_group"):
+                body.index("def start_tab_drag")]
+    noop = move[move.index("if target == src_index:"):]
+    assert "dst_group.setCurrentWidget(view)" in noop
+    # ジェスチャ元がA側現在タブ・操作対象がB側の分割解除でも
+    # アドレスバー等を明示同期する
+    unsplit = body[body.index("def unsplit_view"):
+                   body.index("def move_tab_other")]
+    assert "sync_current" in unsplit
+    assert "self.on_thread_tab_changed(" in unsplit
+    # 分割したまま終了しても比率を設定へ取り込む
+    app = _src("app.py")
+    close = app[app.index("def closeEvent"):]
+    assert "_capture_split_ratio" in close
+    assert close.index("_capture_split_ratio") < \
+        close.index('self.settings.save(self.log_dir / "config.json")')
+    # セッションの壊れた比率（NaN/Inf）と型違い添字
+    from openjane.session import Session
+    path = tmp_path / "session.dat"
+    for raw, expected in (("NaN", 0.5), ("Infinity", 0.5),
+                          ("-Infinity", 0.5), ("0.3", 0.3)):
+        path.write_text(
+            '{"tabs": [], "split_ratio": %s}' % raw,
+            encoding="utf-8")
+        assert Session.load(path).split_ratio == expected
+    path.write_text(json.dumps({
+        "tabs": [{"board_url": "https://example.invalid/b/",
+                  "dat_name": "1", "title": "A", "group": 1.0}],
+        "active_tabs": [0, 0], "active_group": 1.0}),
+        encoding="utf-8")
+    loaded = Session.load(path)
+    assert loaded.tabs[0]["group"] == 0
+    assert loaded.active_group == 0
