@@ -76,6 +76,10 @@ class WriteDialog(QDialog):
         self._normalize_mail = normalize_mail
         self._posting = False
         self._posted_snapshot: dict | None = None
+        # 下書きから直接投稿するときの完了通知（成功/失敗, 理由）。
+        # 確認画面が要る場合だけこのダイアログを表示する
+        self._direct_callback = None
+        self._direct_notified = False
         board_name = normalize_name(custom.name) if custom else ""
         board_mail = normalize_mail(custom.mail) if custom else ""
         board_set = bool(custom.identity_set) if custom else False
@@ -282,6 +286,15 @@ class WriteDialog(QDialog):
         if window is not None:
             aa_key = window.keyconf.keys.get("aa_list") or aa_key
         QShortcut(QKeySequence(aa_key), self, activated=self.pick_aa)
+        # Shift+Enter で書き込み実行（keyconf.ini の post_submit。
+        # 本文欄の Enter は改行のまま、IME変換中は発火しない）
+        from .postshortcut import PostShortcut, resolve_post_key
+        self._post_shortcut = PostShortcut(
+            self, self.do_post, key=resolve_post_key(window),
+            ime_widgets=(self.subject_edit, self.message_edit,
+                         self.name_edit.lineEdit(),
+                         self.mail_edit.lineEdit()))
+        self.post_button.setToolTip("Shift+Enter でも書き込めます")
 
     def _on_sage_toggled(self, on: bool) -> None:
         if self._syncing_sage:
@@ -438,6 +451,41 @@ class WriteDialog(QDialog):
             self.window.settings.save(
                 self.window.log_dir / "config.json")
 
+    def post_direct(self, on_done) -> None:
+        """下書きから画面を出さずに投稿する。
+
+        成功・失敗は on_done(ok, 理由) で1回だけ通知する。
+        確認画面（同意文）が返ってきた場合だけダイアログを
+        表示し、そこで承諾して書き込む／キャンセルを選べる。
+        BE確認・チェックアウト・sage・固定ハンドル等は通常の
+        do_post 経路そのままなので挙動は書き込み画面と同一。
+        """
+        if getattr(self, "_posting", False):
+            on_done(False, "送信中です")
+            return
+        self._direct_callback = on_done
+        self._direct_notified = False
+        self.do_post()
+        if not self._posting and not self._direct_notified:
+            # 空本文・Samba待ち・BEチェックアウト／確認キャンセル等で
+            # 送信に入らなかった場合は理由をそのまま返す
+            self._notify_direct(
+                False, self.status_label.text() or "書き込めませんでした")
+
+    def _notify_direct(self, ok: bool, message: str) -> None:
+        callback = self._direct_callback
+        if callback is None or self._direct_notified:
+            return
+        self._direct_notified = True
+        callback(ok, message)
+
+    def reject(self) -> None:
+        super().reject()
+        if self._direct_callback is not None \
+                and not getattr(self, "_posting", False):
+            self._notify_direct(
+                False, "キャンセルしました（下書きは保持しています）")
+
     def do_post(self) -> None:
         if getattr(self, "_posting", False):
             return
@@ -453,6 +501,16 @@ class WriteDialog(QDialog):
         if not message.strip():
             self.status_label.setText("本文が空です")
             return
+        # Samba待ち中はボタンが無効でも Shift+Enter／直接投稿で
+        # 迂回できないようにする（確認画面の再投稿は除く）
+        if self.window is not None and self.confirm_fields is None:
+            remaining = self.window.write_wait.remaining(
+                self.board.url, self.window.settings.write_wait_adjust)
+            if remaining > 0:
+                self.status_label.setText(
+                    f"Samba待ち中です（あと{remaining}秒）")
+                self._tick_countdown()
+                return
         self.post_button.setEnabled(False)
         self.status_label.setText("送信中…")
         be_account = None
@@ -534,6 +592,11 @@ class WriteDialog(QDialog):
             self.post_button.setEnabled(True)
             self.status_label.setText(f"エラー: {message}")
             self._tick_countdown()
+            if self._direct_callback is not None \
+                    and not self.isVisible():
+                self._notify_direct(
+                    False, f"エラー: {message}"
+                    "（下書きは保持しています）")
 
         run_async(self, job, self.on_posted, on_error=on_error)
 
@@ -569,6 +632,7 @@ class WriteDialog(QDialog):
                     "書き込みは成功しましたが、固定ハンドル・"
                     f"履歴などの保存に失敗しました: {exc}")
             self.accept()
+            self._notify_direct(True, "書き込みました")
         elif result.status is PostStatus.CONFIRM:
             self.confirm_fields = result.confirm_fields
             self.post_button.setText("全責任を負うことを承諾して書き込む")
@@ -580,6 +644,16 @@ class WriteDialog(QDialog):
                 view.setPlainText(result.confirm_text)
                 view.setMaximumHeight(160)
                 self.layout().insertWidget(1, view)
+            if self._direct_callback is not None \
+                    and not self.isVisible():
+                # 直接投稿でも同意文は必ず見せる。ここで承諾して
+                # 書き込むか、閉じて下書き保持のまま中止できる
+                self.exec()
+                if not self._direct_notified:
+                    self._notify_direct(
+                        False,
+                        "確認画面でキャンセルしました"
+                        "（下書きは保持しています）")
         else:
             # Samba規制なら待ち時間を学習して WriteWait.ini に追記
             if self.window is not None:
@@ -591,3 +665,8 @@ class WriteDialog(QDialog):
                     self.window.write_wait.note_posted(self.board.url)
             self.status_label.setText(f"エラー: {result.message}")
             self._tick_countdown()
+            if self._direct_callback is not None \
+                    and not self.isVisible():
+                self._notify_direct(
+                    False, f"エラー: {result.message}"
+                    "（下書きは保持しています）")
