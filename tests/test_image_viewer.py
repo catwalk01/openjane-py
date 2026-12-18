@@ -155,9 +155,12 @@ def test_fullscreen_top_geometry_wiring():
 def test_minimize_maximize_adjacent_wiring():
     viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
     app = (SRC / "popupops.py").read_text(encoding="utf-8")
-    # 最大化・最小化ボタン
-    assert "WindowMinimizeButtonHint" in viewer
-    assert "WindowMaximizeButtonHint" in viewer
+    # 最大化・最小化ボタン（dialogutil共通化。ヒント自体は
+    # dialogutil側にあり、初回サイズも画面内へクランプする）
+    assert "make_dialog_resizable(self, size_grip=False)" in viewer
+    util = (SRC / "dialogutil.py").read_text(encoding="utf-8")
+    assert "WindowMinimizeButtonHint" in util
+    assert "WindowMaximizeButtonHint" in util
     # 最小化中に画像を開いたら最小化だけ解除して表示する
     assert "self.isMinimized()" in viewer
     assert "~Qt.WindowState.WindowMinimized" in viewer
