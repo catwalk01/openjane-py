@@ -219,6 +219,18 @@ class ContextMenuMixin:
                            lambda: self.open_thread_new_tab(thread))
             menu.addAction("このタブを新しいウィンドウで開く",
                            lambda: self._detach_tab_at(group, index))
+            from PySide6.QtCore import Qt as _Qt
+            split_menu = menu.addMenu("分割表示")
+            split_menu.addAction(
+                "左右に分割",
+                lambda: self.split_view(
+                    _Qt.Orientation.Horizontal, view=view, move_view=True))
+            split_menu.addAction(
+                "上下に分割",
+                lambda: self.split_view(
+                    _Qt.Orientation.Vertical, view=view, move_view=True))
+            split_menu.addAction(
+                "分割を解除（重ねて表示）", self.unsplit_view)
             menu.addAction("お気に入りに追加(&A)",
                            lambda: self._add_thread_favorite(thread))
             menu.addSeparator()
