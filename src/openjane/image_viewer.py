@@ -488,14 +488,14 @@ class ImageViewerDialog(QDialog):
                  fit: bool = True, on_settings_changed=None,
                  viewer: ImageViewerWidget | None = None):
         super().__init__(parent)
-        # 最大化・最小化ボタンを付ける（QDialog既定では出ない）
-        self.setWindowFlags(
-            self.windowFlags()
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint)
+        # 最大化・最小化ボタン付きでリサイズ可能にし、保存
+        # ジオメトリが無い初回も画面からはみ出して開かない
+        # （保存値がある場合は呼び出し側が上書きする）
+        from .dialogutil import (make_dialog_resizable,
+                                 resize_dialog_clamped)
+        make_dialog_resizable(self, size_grip=False)
         self.setWindowTitle("画像ビューア")
-        self.resize(900, 700)
+        resize_dialog_clamped(self, [900, 700], minimum=(0, 0))
         # decode は旧来 (body) 形式も受ける
         def decode_fn(url_, body, _d=decode):
             if _d is None:
