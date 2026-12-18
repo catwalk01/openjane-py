@@ -157,7 +157,8 @@ class InputOpsMixin:
                               getattr(self, "board_tree", None),
                               getattr(self, "fav_tree", None)):
                 if candidate is not None and obj in (
-                        candidate, candidate.viewport()):
+                        candidate, candidate.viewport(),
+                        candidate.verticalScrollBar()):
                     widget = candidate
                     break
             if widget is not None:
