@@ -41,6 +41,8 @@ class HoverPopupLabel(QLabel):
         self.on_enter = lambda: None
         self.on_leave = lambda: None
         self.on_plain_click = lambda: None
+        self.on_context_menu = lambda global_pos: None
+        self._popup_hover_url = ""
 
     def enterEvent(self, event):  # noqa: N802
         self.on_enter()
@@ -57,3 +59,9 @@ class HoverPopupLabel(QLabel):
         if event.button() == Qt.MouseButton.LeftButton:
             self.on_plain_click()
         super().mousePressEvent(event)
+
+    def contextMenuEvent(self, event):  # noqa: N802
+        # ポップアップ内のレス番／ID上でもNG追加メニューを
+        # 出せるよう、右クリックを親へ知らせる
+        self.on_context_menu(event.globalPos())
+        event.accept()
