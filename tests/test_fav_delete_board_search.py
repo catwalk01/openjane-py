@@ -32,6 +32,11 @@ def test_simple_match_is_plain_substring():
     # 正規表現として解釈しない（. はそのままの文字）
     assert not simple_match("n.ws", "news")
     assert simple_match("n.ws", "n.ws板")
+    # 全角／半角は吸収する（IME の全角入力で0件にならない）
+    assert simple_match("ＶＩＰ", "ニュース速報VIP")
+    assert simple_match("ｶﾀｶﾅ", "カタカナ板")
+    assert simple_match("カタカナ", "ｶﾀｶﾅ板")
+    assert simple_match("１２３", "123板")
 
 
 def test_board_and_favorite_match_fields():
@@ -86,9 +91,15 @@ def test_favorite_delete_paths_wired():
     assert "削除するお気に入りを選択してください" in leftpane
     assert "保存失敗" in leftpane
     assert "self.favorites.items = original" in leftpane
-    # 対象は項目の Favorite 実体で決める（絞り込みでずれない）
-    assert "data not in favs" in leftpane
-    assert "f in self.favorites.items" in leftpane
+    # 対象は項目の Favorite 実体で決める（絞り込みでずれない）。
+    # 現在項目へのフォールバックはしない（Esc で選択を外した
+    # 直後の Delete で外した項目が対象に復活しない）
+    assert "self.favorites.existing(favs)" in leftpane
+    assert "items = [current]" not in leftpane
+    # 追加経路は全て保存失敗ロールバック付きの共通経路を通る
+    for name in ("contextmenus.py", "inputops.py", "threadops.py"):
+        assert "_add_favorite_safely" in _src(name), name
+        assert "favorites.save" not in _src(name), name
     # 右クリック・Shift/Ctrl 選択では開かない（削除対象を選べる）
     assert "Qt.MouseButton.RightButton" in leftpane
     assert "ShiftModifier" in leftpane
@@ -125,3 +136,46 @@ def test_board_and_fav_search_wired():
     assert "_clear_left_search" in inputops
     assert "検索に一致する項目がありません" in inputops
     assert "board_search_edit" in viewops
+
+
+def test_favorites_duplicate_rows_delete_by_count(tmp_path):
+    # favorites.json に同一項目が重複している場合、両行を
+    # 選択して消したら両方消える（1件残って復活に見えない）
+    dup = Favorite("board", "板A", "https://example.com/a/")
+    other = Favorite("board", "板B", "https://example.com/b/")
+    favs = Favorites(items=[dup, Favorite("board", "板A",
+                                           "https://example.com/a/"),
+                            other])
+    assert len(favs.existing([dup, dup])) == 2
+    # 実在する件数を超えた分・実在しない分は対象にしない
+    assert len(favs.existing([dup, dup, dup])) == 2
+    removed = favs.remove_many([dup, dup])
+    assert len(removed) == 2
+    assert favs.items == [other]
+    path = tmp_path / "favorites.json"
+    favs.save(path)
+    assert [f.name for f in Favorites.load(path).items] == ["板B"]
+
+
+def test_left_pane_audit_guards_wired():
+    leftpane = _src("leftpane.py")
+    inputops = _src("inputops.py")
+    viewops = _src("viewops.py")
+    # 折りたたみ配下・絞り込みで隠れた項目を Enter/Delete/
+    # 右クリックの対象にしない
+    assert "_item_effectively_hidden" in leftpane
+    assert "_item_effectively_hidden" in inputops
+    # 板一覧側も Esc で検索クリア／選択解除（お気に入りと対称）
+    board_keys = inputops[inputops.index("if obj is self.board_tree:"):]
+    assert "Qt.Key.Key_Escape" in board_keys
+    assert '_clear_left_search("board")' in board_keys
+    # 修飾キー付き Enter/↓/Delete は固定キーで奪わない
+    # （Ctrl+Enter=URLジャンプ、Ctrl+↓=次のレス）
+    assert "plain = not event.modifiers()" in inputops
+    # 検索窓から ↓・Enter で移った行は選択も付ける
+    # （現在項目だけだと見た目と Delete 対象がずれる）
+    assert "target.setSelected(True)" in inputops
+    # お気に入り一覧の作り直しで選択・現在項目を保持する
+    assert "selected = [it.data(0, 0x0100)" in viewops
+    # Ctrl+F は左タブバーにフォーカスがあっても左検索へ行く
+    assert "left_tabs.tabBar()" in viewops
