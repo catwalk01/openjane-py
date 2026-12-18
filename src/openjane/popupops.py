@@ -1008,16 +1008,18 @@ class PopupOpsMixin:
             pass
 
     def _load_inline_thumbnails(self, view, thread: Thread,
-                                visible_numbers=None) -> None:
+                                visible_res=None) -> None:
         """画像・動画サムネイルと BE アイコンを非同期取得する。
 
         BE アイコン（sssp:// → https 読み替え済み）は小さいので
         通常画像より優先し、上限も別枠にする（アイコンが多い
         スレで通常画像の枠を食わない／その逆も防ぐ）。
         取得は VwCache 経由で、同じアイコンは再取得しない。
-        visible_numbers があれば表示中レス分だけ取る
-        （NGあぼーん・抽出で隠れたレスの画像・動画を取りに
-        行かない／勝手に再生しない）。
+        visible_res があれば表示中レス分だけ取る。レス番号
+        ではなく表示用レス実体で渡すこと（非透明あぼーんは
+        番号が表示側に残るため、元レスを番号で引くと
+        あぼーん化したレスの画像を取りに行ってしまう）。
+        本文は ReplaceStr 適用後（表示と同じ材料）で見る。
         YouTube は公式サムネイル画像を通常画像と同じ経路で、
         動画ファイルはフレーム取得（videoops）で取る。
         """
@@ -1025,19 +1027,20 @@ class PopupOpsMixin:
         urls: list[str] = []
         videos: list[str] = []
         seen: set[str] = set()
-        for res in thread.res_list:
-            if visible_numbers is not None \
-                    and res.number not in visible_numbers:
-                continue
-            for url in be_icon_urls(res.body):
+        replacer = getattr(self, "replacer", None)
+        for res in (thread.res_list if visible_res is None
+                    else visible_res):
+            body = replacer.apply(res.body) \
+                if replacer is not None else res.body
+            for url in be_icon_urls(body):
                 if url not in seen:
                     seen.add(url)
                     icons.append(url)
-            for url in image_urls(res.body):
+            for url in image_urls(body):
                 if url not in seen:
                     seen.add(url)
                     urls.append(url)
-            for url in video_urls(res.body):
+            for url in video_urls(body):
                 if url in seen:
                     continue
                 seen.add(url)
