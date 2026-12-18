@@ -777,6 +777,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             pass
         # 縦3列等でドラッグしたペイン幅を設定へ取り込んでから保存
         self._capture_pane_sizes()
+        # 分割したまま終了したときも境界比率を設定へ取り込む
+        # （セッション復元がオフでも、次に手動で分割したとき
+        # 同じ比率で開くように。解除時だけの取り込みでは
+        # 分割中の終了で古い比率が残っていた）
+        capture_split = getattr(
+            self, "_capture_split_ratio", None)
+        if capture_split is not None:
+            capture_split()
         self.settings.save(self.log_dir / "config.json")
         state = self.saveState().toBase64().data().decode()
         (self.log_dir / "window_state.txt").write_text(
@@ -1034,6 +1042,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.open_search_dialog(query)
 
     def open_search_dialog(self, query: str = "") -> None:
+        # triggered(bool) 等で文字列以外が来たら空として扱う
+        if not isinstance(query, str):
+            query = ""
         dialog = SearchDialog(self, self)
         if query:
             dialog.query_edit.setCurrentText(query)
