@@ -57,6 +57,14 @@ def test_regex_search(tmp_path):
     assert len(hits) == 2  # 数字混じりのIDは除外
     hits = searcher.instant_search(r"本文|話題", regex_mode=True)
     assert len(hits) == 2
+    # 空白入り・全角｜でも選択として効く（スレ内検索と同じ）
+    for query in (r"本文 | 話題", r"本文｜話題", r"(本文|話題)+"):
+        hits = searcher.instant_search(query, regex_mode=True)
+        assert len(hits) == 2, query
+    # 演算子モードのORも全角｜を受け付ける（正規表現とは別物）
+    assert parse_query("りんご｜みかん").matches({"body": "みかん"})
+    hits = searcher.instant_search("話題｜宣伝")
+    assert len(hits) == 2
 
 
 def test_search_threads(tmp_path):
