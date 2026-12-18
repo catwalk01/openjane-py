@@ -26,8 +26,22 @@ class ExternalBoards:
     boards: list[Board] = field(default_factory=list)
 
     def add(self, name: str, url: str) -> Board | None:
-        url = normalize_url(url)
-        if not name.strip() or not url.startswith(("http://", "https://")):
+        if not name.strip():
+            return None
+        # アドレスバーと同じ判別に統一する。スレURLを貼られたら
+        # その板を登録し（スレURLのまま登録すると subject.txt を
+        # read.cgi の下へ取りに行って開けない）、index.html／
+        # subject.txt 付き・スキーム無しも板URLへ正規化する。
+        # 開けない入力は登録しない。判別で external になる深い
+        # パスの板（a/b/c/board/ 等）は、ここではユーザーが板と
+        # 明示して入れる画面なので従来通りそのまま登録する。
+        from .urlinput import parse_url_input
+        target = parse_url_input(url)
+        if target.kind in ("board", "thread"):
+            url = target.board_url
+        elif target.kind == "external":
+            url = normalize_url(url.strip())
+        else:
             return None
         for board in self.boards:
             if board.url == url:
