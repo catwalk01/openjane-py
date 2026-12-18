@@ -139,6 +139,10 @@ def test_no_connect_to_nonexistent_qt_signals():
         "accepted", "anchorClicked", "clicked", "currentChanged",
         "currentIndexChanged", "currentRowChanged",
         "currentTextChanged",  # QComboBox（PySide6スタブで確認）
+        # QTreeWidget.currentItemChanged／
+        # QTableWidget.currentCellChanged／QLineEdit.textEdited
+        # （PySide6スタブで確認）
+        "currentItemChanged", "currentCellChanged", "textEdited",
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
         # QLabel.linkHovered/linkActivated(QString)（スタブで確認）
