@@ -482,7 +482,8 @@ class ViewOpsMixin:
         cat.setExpanded(True)
 
     def add_external_board(self) -> None:
-        dialog = ExternalBoardDialog(self)
+        dialog = ExternalBoardDialog(
+            self, proxy_url=self.settings.proxy_url)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         name, url = dialog.values()
