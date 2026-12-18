@@ -155,6 +155,11 @@ class SettingsDialog(QDialog):
         self.kakikomi_check = QCheckBox(
             "書き込み履歴を kakikomi.txt に保存する", self)
         self.kakikomi_check.setChecked(settings.record_kakikomi)
+        self.memo_panel_check = QCheckBox(
+            "下書きをメモ欄（ステータスバー直上のパネル）で開く",
+            self)
+        self.memo_panel_check.setChecked(
+            getattr(settings, "memo_panel_enabled", False) is True)
         self.wait_adjust = QSpinBox(self)
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
@@ -162,6 +167,19 @@ class SettingsDialog(QDialog):
             ("固定ハンドル（全体）名前", self.default_name),
             ("固定ハンドル（全体）メール", self.default_mail),
             ("", self.kakikomi_check),
+            ("", self.memo_panel_check),
+            ("", QLabel(
+                "オンにすると下書きはダイアログではなく、"
+                "ステータスバー直上からせり上がるメモ欄で"
+                "開きます（スレを見ながら書けます）。"
+                "ステータスバーのクリックで開閉、"
+                "Shift+クリックでレス下書き、"
+                "Ctrl+右クリックでスレ立て下書き。"
+                "境界をドラッグした高さと下書き一覧の幅は"
+                "覚えます。閉じても内容は自動保存済みの"
+                "下書きとして残ります。オフのときは従来通り"
+                "ダイアログで開き、ステータスバーのクリックは"
+                "書き込み画面になります。", self)),
             ("Sambaカウント補正（秒）", self.wait_adjust),
             ("", QLabel(
                 "固定ハンドルは書き込み画面でも板ごと／全体で"
@@ -1242,6 +1260,8 @@ class SettingsDialog(QDialog):
             initial[0], initial[1], initial[2],
             settings.default_name, settings.default_mail)
         settings.record_kakikomi = self.kakikomi_check.isChecked()
+        settings.memo_panel_enabled = \
+            self.memo_panel_check.isChecked()
         settings.write_wait_adjust = self.wait_adjust.value()
         settings.account_id = self.account_id.text()
         settings.account_password = self.account_password.text()
