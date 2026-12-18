@@ -355,17 +355,27 @@ class ContextMenuMixin:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return False
         log = self.board_log(thread.board_url)
+        # dat と idx は個別に消す。dat が消えた後に idx で
+        # 失敗したとき「削除できませんでした」とだけ出すと、
+        # 実態（dat消失・既読/履歴は残る）と表示がずれる
+        dat_error = idx_error = None
         try:
-            for path in (log.dat_path(thread.dat_name),
-                         log.idx_path(thread.dat_name)):
-                path.unlink(missing_ok=True)
+            log.dat_path(thread.dat_name).unlink(missing_ok=True)
         except OSError as e:
+            dat_error = e
+        try:
+            log.idx_path(thread.dat_name).unlink(missing_ok=True)
+        except OSError as e:
+            idx_error = e
+        if dat_error is not None:
             # 使用中・権限不足で消せないのに既読だけ消して
             # 「削除しました」と出さない（複数件削除でも
             # 残りを止めず、件数に数えない）
             self.statusBar().showMessage(
-                f"ログを削除できませんでした: {e}")
+                f"ログを削除できませんでした: {dat_error}")
             return False
+        idx_note = (f"（idxは削除できませんでした: {idx_error}）"
+                    if idx_error is not None else "")
         # ログを消したら既読・閲覧位置も消す（開き直したときに
         # 消したはずの途中位置へ飛ばないように）。開いたままの
         # タブの定期保存・閉じる直前の記録で復活しないよう、
@@ -381,6 +391,7 @@ class ContextMenuMixin:
         # 履歴（最近閉じた／読んだ／書いた）からも外す。
         # 残すと履歴・Ctrl+Shift+T から開き直して
         # 消したはずのログが再取得で復活する
+        history_error = None
         for attr, filename in (
                 ("recent_closed", "RecentlyClosed.dat"),
                 ("recent_read", "RecentlyRead.dat"),
@@ -390,21 +401,27 @@ class ContextMenuMixin:
                     thread.board_url, thread.dat_name):
                 try:
                     recent.save(self.log_dir / filename)
-                except OSError:
-                    pass
+                except OSError as e:
+                    # 無言だと再起動で履歴が復活しても分からない
+                    history_error = e
         refresh = getattr(self, "_refresh_history_menu", None)
         if refresh is not None:
             refresh()
+        notes = idx_note + (
+            f"（履歴を保存できませんでした: {history_error}）"
+            if history_error is not None else "")
         self.read_state.clear_read(thread.board_url, thread.dat_name)
         try:
             self.read_state.save(self.log_dir / "readstate.json")
         except OSError as e:
             self.statusBar().showMessage(
-                f"ログは削除しましたが既読を保存できませんでした: {e}")
+                "ログは削除しましたが既読を保存できませんでした: "
+                f"{e}{notes}")
             self._sync_thread_list_row(thread)
             return True
         self._sync_thread_list_row(thread)
-        self.statusBar().showMessage(f"ログを削除: {thread.title}")
+        self.statusBar().showMessage(
+            f"ログを削除: {thread.title}{notes}")
         return True
 
     # --- ジェスチャ／keyconf 用アクション（対象なしは理由表示） ---
@@ -495,13 +512,24 @@ class ContextMenuMixin:
         消さない）。キー割り当てではフォーカスで判定する。
         """
         source = self._action_context().get("source")
+        if source == "board":
+            # 板一覧にはスレ選択が無い。素通りすると表示中の
+            # 別スレのログを消すので、理由を出して止める
+            self.statusBar().showMessage(
+                "板一覧からはログを削除できません"
+                "（スレ一覧かスレ表示で実行してください）")
+            return
         if source == "list" or (source is None
                                 and self._list_focused()):
             selected = [t for t in self._selected_table_threads()
                         if t.board_url and t.dat_name]
             if not selected:
                 row = self.thread_table.currentRow()
-                thread = self._table_thread(row) if row >= 0 else None
+                # 絞り込みで隠れた現在行は対象にしない
+                # （見えていないスレを消さない）
+                thread = self._table_thread(row) \
+                    if row >= 0 and not self.thread_table.isRowHidden(row) \
+                    else None
                 if thread is not None and thread.board_url \
                         and thread.dat_name:
                     selected = [thread]
@@ -896,6 +924,12 @@ class ContextMenuMixin:
         分割の非アクティブ側・分離ウィンドウから押しても、
         操作対象グループの現在タブ（別スレ）を閉じない。
         """
+        if view in getattr(self, "locked_views", set()):
+            # ロック確認前に分離窓を閉じると、閉じられないのに
+            # タブへ戻るだけになる
+            self.statusBar().showMessage(
+                "ロックされたタブは閉じられません")
+            return
         group = self._group_of(view)
         if group is not None:
             self.close_tab(group.indexOf(view), group)
@@ -1324,12 +1358,18 @@ class ContextMenuMixin:
         重複タブは1回だけ（同じスレを二重に取りに行かない）。
         ログ検索結果（local://）は取得先が無いので外す
         （取りに行くと表示中の検索結果が消えてしまう）。
+        ログ削除済みも外す（一括チェックは個別の取り直し
+        意思表示ではないため）。更新中のスレは開始件数に
+        数えない。
         """
         seen: set[tuple[str, str]] = set()
+        deleted = getattr(self, "_log_deleted_keys", set())
+        refreshing = getattr(self, "_refreshing_threads", set())
         count = 0
         for thread, _view in list(self.tabs.values()):
             key = (thread.board_url, thread.dat_name)
-            if key in seen or not thread.board_url \
+            if key in seen or key in deleted or key in refreshing \
+                    or not thread.board_url \
                     or not thread.dat_name \
                     or thread.board_url.startswith("local://"):
                 continue
