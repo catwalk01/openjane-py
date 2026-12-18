@@ -92,7 +92,8 @@ def test_write_dialog_wiring():
     assert "self._save_fixed_identity(snapshot)" in src
     assert "settings.last_name = name" in src
     # 下書き画面も履歴リスト＋sage同期
-    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    # （編集はメモ欄と共通の draft_editor.py）
+    dialogs = (SRC / "draft_editor.py").read_text(encoding="utf-8")
     assert dialogs.count("_on_sage_toggled") >= 2
     assert "self.name_edit.currentText()" in dialogs
     # 設定画面は固定ハンドル表記
@@ -220,7 +221,7 @@ def test_write_dialog_snapshot_and_draft_fixed_wiring():
     assert "subject=self.subject_edit.text()" not in src
     # 下書き画面: 名前・メール編集で指定済み、0件画面で
     # 前の下書きのメールが sage 解除で戻らない
-    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    dialogs = (SRC / "draft_editor.py").read_text(encoding="utf-8")
     assert 'self._autosave(identity="name")' in dialogs
     assert 'self._autosave(identity="mail")' in dialogs
     assert "self._mail_before_sage = \"\"" in dialogs
@@ -253,7 +254,7 @@ def test_global_fixed_survives_settings_ok_and_sage_typing():
     assert not is_sage_typing_prefix("")
     assert not is_sage_typing_prefix("a@b")
     # 両画面とも途中経過で sage 前のメールを上書きしない
-    for name in ("write_dialog.py", "dialogs.py"):
+    for name in ("write_dialog.py", "draft_editor.py"):
         src = (SRC / name).read_text(encoding="utf-8")
         assert "_is_sage_typing_prefix(text)" in src, name
 
