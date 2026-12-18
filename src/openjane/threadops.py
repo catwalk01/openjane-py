@@ -117,6 +117,8 @@ class ThreadOpsMixin:
                 self.active_group = group
             return view
         view = ThreadView(self)
+        view.set_wheel_scroll_multiplier(
+            self.settings.wheel_scroll_multiplier)
         view._thread_ref = thread
         view.on_image = self.open_image_viewer
         view.on_video = self.open_video_player
