@@ -425,6 +425,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.active_group = self.thread_tabs
         self.thread_splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.thread_splitter.addWidget(self.thread_tabs)
+        # スレタブのドラッグ&ドロップ受け付け
+        self.thread_tabs.setAcceptDrops(True)
+        self.thread_tabs.installEventFilter(self)
+        self.thread_splitter.setAcceptDrops(True)
+        self.thread_splitter.installEventFilter(self)
         lower = QWidget(self)
         lower_layout = QVBoxLayout(lower)
         lower_layout.setContentsMargins(0, 0, 0, 0)
@@ -484,6 +489,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.find_bar.hide()
         from .tabbar import MultiRowTabBar as _MRTB
         self.thread_multi_bar = _MRTB(self.thread_tabs, self)
+        self.thread_multi_bar.setAcceptDrops(True)
+        self.thread_multi_bar.installEventFilter(self)
         lower_layout.addWidget(self.thread_multi_bar)
         lower_layout.addWidget(self.find_bar)
         lower_layout.addWidget(self.thread_splitter, 1)
