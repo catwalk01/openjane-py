@@ -284,6 +284,23 @@ class WriteOpsMixin:
             if board is None:
                 board = Board(name=draft.board_name,
                               url=draft.board_url)
+        elif draft.kind == "reply" and draft.dat_name:
+            # 板URLが無いのにdatだけある下書きを、現在の板と
+            # 組み合わせない（同じdat番号の別板スレへ誤投稿
+            # しかねない）。表示中スレとdatが一致する場合だけ
+            # そのスレの板を宛先にする
+            current = getattr(self, "current_thread", None)
+            if current is not None and current.board_url \
+                    and not current.board_url.startswith(
+                        "local://") \
+                    and current.dat_name == draft.dat_name:
+                board = Board(name=draft.board_name,
+                              url=current.board_url)
+            else:
+                return None, None, (
+                    "下書きの宛先URLが未指定のため投稿しません"
+                    f"（dat: {draft.dat_name}。宛先のスレを"
+                    "開いてから新規下書きを作り直してください）")
         else:
             board = self.current_board
         if board is None:
@@ -314,7 +331,16 @@ class WriteOpsMixin:
                             or normalize_board_url(
                                 thread.board_url) \
                             != normalize_board_url(board.url):
-                        thread = None
+                        # 壊れた宛先（外部板を見ながら作ったのに
+                        # 5chの板だけ保存された等）を勝手に直さず、
+                        # 両方のURLを出して止める
+                        return None, None, (
+                            "下書きの宛先と表示中のスレが違うため"
+                            "投稿しません"
+                            f"（下書きの宛先: {board.url} / "
+                            f"表示中: {thread.board_url}。"
+                            "宛先表示を確認して、新規下書きを"
+                            "作り直してください）")
             if thread is None:
                 return None, None, "先にスレッドを開いてください"
         return board, thread, ""
