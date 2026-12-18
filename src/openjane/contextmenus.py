@@ -224,6 +224,7 @@ class ContextMenuMixin:
             self.close_tab(i, group)
 
     def _detach_tab_at(self, group, index: int) -> None:
+        self._hide_ng_popup()
         view = group.widget(index)
         title = group.tabText(index)
         thread = next((t for t, v in self.tabs.values()
@@ -372,29 +373,38 @@ class ContextMenuMixin:
         共通名の確認はここに集約し、右クリック以外（NG追加
         ダイアログ）から名前を登録しても確認をすり抜けない。
         """
-        from .ng import is_generic_ng_name, normalize_ng_pattern
+        from .ng import (is_generic_ng_name, ng_pattern_broad,
+                         ng_pattern_error, normalize_ng_pattern)
         pattern = normalize_ng_pattern(kind, pattern)
         label = self._NG_LABELS.get(kind, "NG")
-        if not pattern:
+        error = ng_pattern_error(kind, pattern)
+        if error:
             self.statusBar().showMessage(
-                f"{label}に追加できません（対象が空です）")
+                f"{label}に追加できません（{error}）")
             return False
         if self.ng_filter.has(kind, pattern):
             self.statusBar().showMessage(
                 f"既に{label}登録済み: 「{pattern}」")
             return False
-        if kind == "name" and is_generic_ng_name(pattern):
+        broad = (kind == "name" and is_generic_ng_name(pattern)) \
+            or ng_pattern_broad(kind, pattern)
+        if broad:
             from PySide6.QtWidgets import QMessageBox
+            # 最前面ポップアップが確認ダイアログを覆わないよう
+            # 先に閉じる（いいえでも再ホバーで出し直せる）
+            self._hide_ng_popup()
+            reason = "名無し等の共通名です" if kind == "name" \
+                else "短い／広く当たるパターンです"
             answer = QMessageBox.question(
-                self, "NGネームに追加",
-                f"「{pattern}」は名無し等の共通名です。登録すると"
+                self, f"{label}に追加",
+                f"「{pattern}」は{reason}。登録すると"
                 "多くのレスがあぼーんされます。登録しますか？",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:
                 self.statusBar().showMessage(
-                    "NGネームへの追加をやめました")
+                    f"{label}への追加をやめました")
                 return False
         self.ng_filter.add(kind, pattern)
         try:
@@ -412,8 +422,20 @@ class ContextMenuMixin:
         self._hide_ng_popup()
         # NGは全タブ共通（非表示タブは表示時に描く）。完了
         # メッセージは再描画の後に出す（抽出注記等で上書き
-        # されて「追加されたか分からない」にならないように）
-        self._rerender_all_tabs()
+        # されて「追加されたか分からない」にならないように）。
+        # 再描画で例外が出ても登録自体は保存済みなので、
+        # 成功したことと再描画失敗を分けて知らせる
+        try:
+            self._rerender_all_tabs()
+            refresh_list = getattr(
+                self, "_refresh_thread_list_for_ng", None)
+            if refresh_list is not None:
+                refresh_list()
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(
+                f"{label}に追加: 「{pattern}」"
+                f"（再描画に失敗: {type(e).__name__}: {e}）")
+            return True
         self.statusBar().showMessage(f"{label}に追加: 「{pattern}」")
         return True
 
@@ -434,23 +456,34 @@ class ContextMenuMixin:
         thread.res_list から番号で引くので、抽出・返信ツリー
         表示中やポップアップ表示中でも正しいレスを指す。
         """
-        from urllib.parse import unquote
-
         from .ng import (clean_ng_name, is_generic_ng_name,
                          ng_id_from_selection, normalize_ng_word)
+        from .popup_chain import internal_res_number
         from .skin import extract_id
 
         def short(text: str) -> str:
-            return text if len(text) <= 30 else text[:30] + "…"
+            # QMenu の & はニーモニック指定。名前・ワードに & が
+            # あると表示から消えて別物に見えるので && へ逃がす
+            # （登録パターン自体は lambda 側の元の文字列）
+            clipped = text if len(text) <= 30 else text[:30] + "…"
+            return clipped.replace("&", "&&")
 
         added = False
         res = None
+        existing_ident = ""
+        # レス番号ヘッダ（resnum:N）だけでなく本文中の >>N
+        # アンカー（#resN）でも参照先レスを対象にする
+        anchor_number = None
         if anchor.startswith("resnum:"):
             try:
-                number = int(anchor[7:])
+                anchor_number = int(anchor[7:])
             except ValueError:
-                number = None
-            if number is not None:
+                anchor_number = None
+        else:
+            anchor_number = internal_res_number(anchor)
+        if anchor_number is not None:
+            number = anchor_number
+            if True:
                 res = next((r for r in thread.res_list
                             if r.number == number), None)
                 key = (thread.board_url, thread.dat_name, number)
@@ -469,10 +502,18 @@ class ContextMenuMixin:
             # <b>名前</b> のタグは表示側と揃えて除く（メニュー
             # 表示・共通名判定・登録パターンのすべてで）
             name = clean_ng_name(res.name)
+            # あぼーん済みレスは元の名前・IDをメニューで再表示
+            # しない（伏せた内容を右クリックで漏らさない）。
+            # 追加自体はNGを強める用途として選べる
+            masked = self.ng_filter.matches(res)
             if not name or name == "あぼーん":
                 act = menu.addAction(
                     "NGネームに追加（名前がありません）")
                 act.setEnabled(False)
+            elif masked:
+                menu.addAction(
+                    "NGネームに追加（あぼーん中）",
+                    lambda n=name: self._add_ng_name(n))
             else:
                 suffix = "（共通名・確認あり）" \
                     if is_generic_ng_name(name) else ""
@@ -480,7 +521,12 @@ class ContextMenuMixin:
                     f"NGネームに追加「{short(name)}」{suffix}",
                     lambda n=name: self._add_ng_name(n))
             ident = extract_id(res.date_id)
-            if ident:
+            existing_ident = ident or ""
+            if ident and masked:
+                menu.addAction(
+                    "NGIDに追加（あぼーん中）",
+                    lambda i=ident: self._add_ng_rule("id", i))
+            elif ident:
                 menu.addAction(
                     f"NGIDに追加「ID:{short(ident)}」",
                     lambda i=ident: self._add_ng_rule("id", i))
@@ -491,7 +537,10 @@ class ContextMenuMixin:
                 act.setEnabled(False)
             added = True
         elif anchor.startswith("id:"):
-            ident = unquote(anchor[3:]).strip()
+            # href は生成側でエスケープしていないので unquote
+            # しない（ID中の %2F 等を別文字列に化けさせない）
+            ident = anchor[3:].strip()
+            existing_ident = ident
             if ident and set(ident) != {"?"}:
                 menu.addAction(
                     f"NGIDに追加「ID:{short(ident)}」",
@@ -501,28 +550,52 @@ class ContextMenuMixin:
                     "NGIDに追加（IDなし（ID:???））")
                 act.setEnabled(False)
             added = True
+        # 返信ツリー表示中は、レス番号が無い場所（透明あぼーんで
+        # 起点が消えた等）からでも解除できる逃げ道を出す
+        ref_tree = getattr(self, "_ref_tree", None)
+        if ref_tree is not None and ref_tree[:2] == \
+                (thread.board_url, thread.dat_name) \
+                and anchor_number != ref_tree[2]:
+            menu.addAction(
+                "返信ツリー表示を解除",
+                lambda n=ref_tree[2], t=thread:
+                self.toggle_ref_tree(n, thread=t))
+            added = True
         if selected:
             pattern, error = normalize_ng_word(selected)
             if error:
-                act = menu.addAction(f"NGワードに追加（{error}）")
+                act = menu.addAction(
+                    f"NGワードに追加（本文）（{error}）")
                 act.setEnabled(False)
             else:
+                # 複数行選択は1行目だけ登録される（NGwords.txt は
+                # 1行1件）。黙って切ると選択全体が登録されたと
+                # 誤解するので項目名で明示する
+                lines = [line for line in selected.replace(
+                    "\u2029", "\n").replace("\u2028", "\n")
+                    .splitlines() if line.strip()]
+                suffix = "（1行目のみ）" if len(lines) > 1 else ""
+                # NGワードは本文にだけ当たる（名前・日付等の選択
+                # では効かない）ことを項目名で明示する
                 menu.addAction(
-                    f"NGワードに追加「{short(pattern)}」",
+                    f"NGワードに追加（本文）「{short(pattern)}」"
+                    f"{suffix}",
                     lambda w=pattern: self._add_ng_rule("word", w))
             added = True
-            # ID文字列の選択でも NGID にできる（レス番・ID上の
-            # 右クリックで既に項目がある場合は重ねない）
-            if res is None and not anchor.startswith("id:"):
-                ident, id_error = ng_id_from_selection(selected)
-                if ident:
-                    menu.addAction(
-                        f"NGIDに追加「ID:{short(ident)}」",
-                        lambda i=ident: self._add_ng_rule("id", i))
-                elif id_error:
-                    act = menu.addAction(
-                        f"NGIDに追加（{id_error}）")
-                    act.setEnabled(False)
+            # ID文字列の選択でも NGID にできる。レス番・ID上の
+            # 右クリックで既に同じIDの項目がある場合だけ重ねず、
+            # 選択IDが別物なら「（選択）」として両方出す
+            ident, id_error = ng_id_from_selection(selected)
+            if ident and ident != existing_ident:
+                label = "NGIDに追加（選択）" if existing_ident \
+                    else "NGIDに追加"
+                menu.addAction(
+                    f"{label}「ID:{short(ident)}」",
+                    lambda i=ident: self._add_ng_rule("id", i))
+            elif id_error and not existing_ident:
+                act = menu.addAction(
+                    f"NGIDに追加（{id_error}）")
+                act.setEnabled(False)
         return added
 
     def thread_view_menu(self, view, thread: Thread, pos,
@@ -536,8 +609,18 @@ class ContextMenuMixin:
         """
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
-        selected = view.textCursor().selectedText()
-        if self._ng_menu_items(menu, view, thread, anchor, selected):
+        cursor = view.textCursor()
+        selected = cursor.selectedText()
+        # 選択範囲の外を右クリックした場合は、離れた場所の選択
+        # ワードをNG項目に混ぜない（コピーは従来通り出す）
+        ng_selected = selected
+        if selected:
+            click_pos = view.cursorForPosition(pos).position()
+            if not (cursor.selectionStart() <= click_pos
+                    <= cursor.selectionEnd()):
+                ng_selected = ""
+        if self._ng_menu_items(menu, view, thread, anchor,
+                               ng_selected):
             menu.addSeparator()
         if selected:
             menu.addAction("コピー(&C)", view.copy)
@@ -563,6 +646,9 @@ class ContextMenuMixin:
                        lambda: self._open_thread_board(thread))
         menu.addAction("このタブを閉じる(&C)",
                        lambda: self._close_thread_view(view))
+        # 最前面の重ねポップアップがメニューを覆って項目を
+        # 押せなくしないよう、メニュー表示前に閉じる
+        self._hide_ng_popup()
         menu.exec(view.mapToGlobal(pos))
 
 
@@ -595,6 +681,7 @@ class ContextMenuMixin:
         view.on_hover = lambda url: self.on_link_hovered(dup, url)
         view.on_context_menu = lambda pos, anchor="": \
             self.thread_view_menu(view, dup, pos, anchor)
+        view.on_escape = self.close_popups
         view.on_gesture = self.on_gesture
         view.on_external = self.open_external
         view.on_scroll_position = lambda anchor, t=dup: \
