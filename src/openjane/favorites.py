@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,15 +33,22 @@ class Favorites:
         if fav not in self.items:
             self.items.append(fav)
 
-    def remove(self, fav: Favorite) -> None:
+    def remove(self, fav: Favorite) -> bool:
         if fav in self.items:
             self.items.remove(fav)
+            return True
+        return False
 
     def save(self, path: str | Path) -> None:
         data = [{"kind": f.kind, "name": f.name, "board_url": f.board_url,
                  "dat_name": f.dat_name} for f in self.items]
-        Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                              encoding="utf-8")
+        # 書き込み途中で落ちても favorites.json を壊さない
+        # （削除したお気に入りが再起動で復活する経路を断つ）
+        p = Path(path)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        os.replace(tmp, p)
 
     @classmethod
     def load(cls, path: str | Path) -> "Favorites":
