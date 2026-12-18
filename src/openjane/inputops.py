@@ -37,6 +37,22 @@ class InputOpsMixin:
                                 button.geometry().contains(pos):
                             on_close = True
                 if event.type() == QEvent.Type.MouseButtonPress:
+                    # スレタブだけドラッグ候補にする（×の上・
+                    # 右/中ボタン・板タブでは開始しない）
+                    thread_bars = {
+                        tabs.tabBar(): tabs for tabs in
+                        (getattr(self, "thread_tabs", None),
+                         getattr(self, "thread_tabs_b", None))
+                        if tabs is not None}
+                    if obj in thread_bars and index >= 0 \
+                            and not on_close \
+                            and event.button() == \
+                            Qt.MouseButton.LeftButton \
+                            and getattr(self.settings,
+                                        "split_tab_drag", True):
+                        self._tab_drag_candidate = (
+                            thread_bars[obj].widget(index),
+                            event.globalPosition().toPoint(), obj)
                     if on_close and event.button() == \
                             Qt.MouseButton.LeftButton:
                         # ×を押した直後のダブルクリックは、閉じた
@@ -50,6 +66,28 @@ class InputOpsMixin:
                     self._tab_dblclick_suppress = (
                         event.button() != Qt.MouseButton.LeftButton
                         or on_close or recent_close)
+        # スレタブのドラッグ&ドロップ（反対側へ移動・並べ替え・
+        # 未分割時に端へドロップして分割）。板タブは対象外
+        if event.type() in (QEvent.Type.DragEnter,
+                            QEvent.Type.DragMove,
+                            QEvent.Type.Drop):
+            handled = self._tab_drag_event(obj, event)
+            if handled is not None:
+                return handled
+        if event.type() == QEvent.Type.MouseMove:
+            candidate = getattr(self, "_tab_drag_candidate", None)
+            if candidate is not None:
+                if not event.buttons() & Qt.MouseButton.LeftButton:
+                    self._tab_drag_candidate = None
+                elif (event.globalPosition().toPoint()
+                      - candidate[1]).manhattanLength() \
+                        >= QApplication.startDragDistance():
+                    view, _pos, bar = candidate
+                    self._tab_drag_candidate = None
+                    self.start_tab_drag(view, bar)
+                    return True
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            self._tab_drag_candidate = None
         if obj is getattr(getattr(self, "find_edit", None),
                           "lineEdit", lambda: None)() \
                 and event.type() == QEvent.Type.KeyPress:
@@ -340,6 +378,102 @@ class InputOpsMixin:
             self.statusBar().showMessage("コピーしました")
             return True
         return False
+
+    def _tab_drag_event(self, obj, event):
+        """タブドラッグの DragEnter/DragMove/Drop 判定。
+
+        対象外なら None（通常処理へ）、対象なら True/False。
+        カスタムMIME以外は一切触らない（URLドロップ等は従来通り。
+        スレ表示部では親のメインウィンドウへ伝播させる）。
+        """
+        from PySide6.QtCore import QEvent
+        from .splitdrag import TAB_DRAG_MIME, edge_split_orientation, \
+            insert_index_from_rects
+        mime = event.mimeData()
+        is_tab_drag = mime is not None and mime.hasFormat(TAB_DRAG_MIME)
+        # ドロップ先のグループ／種別を決める
+        group = None
+        kind = None
+        for tabs, bar, multi in (
+                (getattr(self, "thread_tabs", None),
+                 getattr(getattr(self, "thread_tabs", None),
+                         "tabBar", lambda: None)(),
+                 getattr(self, "thread_multi_bar", None)),
+                (getattr(self, "thread_tabs_b", None),
+                 getattr(getattr(self, "thread_tabs_b", None),
+                         "tabBar", lambda: None)(),
+                 getattr(self, "thread_multi_bar_b", None))):
+            if tabs is None:
+                continue
+            if obj is bar:
+                group, kind = tabs, "tabbar"
+            elif obj is multi:
+                group, kind = tabs, "multi"
+            elif obj is tabs:
+                group, kind = tabs, "body"
+        view_group = None
+        if group is None and obj is not getattr(
+                self, "thread_splitter", None):
+            # スレ表示部（ビュー本体）へのドロップ
+            view_group = self._group_of(obj) \
+                if hasattr(self, "_group_of") else None
+            if view_group is not None:
+                group, kind = view_group, "body"
+            elif not is_tab_drag:
+                return None
+            else:
+                return None
+        if not is_tab_drag:
+            if kind == "body" and view_group is not None:
+                # URL/テキストのドロップはメインウィンドウへ
+                event.ignore()
+                return True
+            return None
+        dragging = getattr(self, "_dragging_tab_view", None)
+        if dragging is None or self._group_of(dragging) is None:
+            return None
+        pos = event.position().toPoint()
+        edge = None
+        index = None
+        if getattr(self, "thread_tabs_b", None) is None and \
+                kind in ("body", None) and getattr(
+                    self.settings, "split_drop_to_split", True):
+            # 未分割: 右端/下端へのドロップで分割する
+            target = obj
+            edge = edge_split_orientation(
+                pos.x(), pos.y(), target.width(), target.height())
+        if edge is None:
+            if group is None:
+                return None
+            if kind == "tabbar":
+                rects = []
+                for i in range(group.count()):
+                    rect = obj.tabRect(i)
+                    rects.append((rect.x(), rect.width()))
+                index = insert_index_from_rects(rects, pos.x())
+            elif kind == "multi":
+                index = group.count()
+                for i, button in enumerate(
+                        getattr(obj, "buttons", [])):
+                    if button.geometry().contains(pos):
+                        index = i + (1 if pos.x() >=
+                                     button.geometry().center().x()
+                                     else 0)
+                        break
+            else:
+                # 本体へのドロップは反対側のときだけ末尾へ。
+                # 同じ側の本体では並べ替えにならないので受けない
+                if group is self._group_of(dragging):
+                    return None
+                index = group.count()
+        if event.type() in (QEvent.Type.DragEnter,
+                            QEvent.Type.DragMove):
+            event.acceptProposedAction()
+            return True
+        # Drop
+        event.acceptProposedAction()
+        self.handle_tab_drop(group, index, edge_orientation=edge)
+        return True
 
     def on_gesture(self, seq: str, view=None, thread=None,
                    source: str | None = None) -> None:
