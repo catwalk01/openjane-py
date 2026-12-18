@@ -114,6 +114,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "ref_tree_off": ("", "返信ツリー表示を解除"),
     "popular_toggle": ("", "人気レスのみ抽出の切替"),
     "popular_threshold": ("", "人気レス閾値の設定"),
+    "media_toggle": ("", "画像・動画レスのみ抽出の切替"),
     "res_mode_normal": ("", "レス表示: 通常表示"),
     "res_mode_outline": ("", "レス表示: アウトライン表示"),
     "res_mode_tree": ("", "レス表示: ツリー表示"),
