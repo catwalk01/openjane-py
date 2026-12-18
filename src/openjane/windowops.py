@@ -315,25 +315,56 @@ class WindowOpsMixin:
                 return group
         return None
 
+    def _balance_splitter(self) -> None:
+        """分割の片側が潰れていたら半々へ戻す。
+
+        境界を端までドラッグした状態で左右⇔上下を切り替えると、
+        向きだけ変わって片側が見えないまま「効かない」ように
+        見えるため、極端に小さい側があるときだけ均す。
+        """
+        sizes = self.thread_splitter.sizes()
+        total = sum(sizes)
+        if len(sizes) == 2 and total > 0 and min(sizes) < 80:
+            self.thread_splitter.setSizes(
+                [total // 2, total - total // 2])
+
     def split_view(self, orientation,
-                   move_current: bool = True) -> None:
+                   move_current: bool = True, view=None,
+                   move_view: bool = False) -> None:
         """スレッド表示を左右／上下に分割し、現在のタブを反対側へ。
 
         move_current=False は起動時のセッション復元用（分割側の
         タブは復元側が移すので、現在タブを勝手に移さない）。
+        view 指定時はそのタブ（右クリックしたタブ）を反対側へ移す。
         ジェスチャ元が分離窓ならメイン側を勝手に分割しない。
         """
         if move_current:
-            context = getattr(self, "_gesture_context", None) or {}
-            view = context.get("view")
+            if view is None:
+                context = getattr(self, "_gesture_context", None) or {}
+                view = context.get("view")
             if view is not None and self._group_of(view) is None:
                 self.statusBar().showMessage(
                     "分離ウィンドウでは分割できません"
                     "（タブに戻してから実行してください）")
                 return
+            # 2ペインでスレ一覧側を表示中だと、分割しても
+            # スレビューが隠れたままで効かないように見える
+            self.show_pane_right_side("review")
         self._close_popups_for_layout()
+        label = ("左右" if orientation == Qt.Orientation.Horizontal
+                 else "上下")
         if self.thread_tabs_b is not None:
             self.thread_splitter.setOrientation(orientation)
+            self._balance_splitter()
+            if move_current and move_view and view is not None:
+                # 右クリックしたタブを反対側へ移す
+                # （既に分割中でも対象タブが動く）
+                self.move_tab_other(view=view)
+                self._balance_splitter()
+            if move_current:
+                self.statusBar().showMessage(
+                    f"スレッドを{label}に分割表示しています")
+                self._schedule_session_save()
             return
         group_b = QTabWidget(self)
         group_b.setTabsClosable(True)
@@ -366,18 +397,27 @@ class WindowOpsMixin:
         self.apply_multi_row_tabs()
         self.apply_tab_size()
         if move_current:
-            self.move_tab_other()
+            self.move_tab_other(view=view)
         sizes = self.thread_splitter.sizes()
         total = sum(sizes) or 800
-        self.thread_splitter.setSizes([total // 2, total // 2])
+        self.thread_splitter.setSizes(
+            [total // 2, total - total // 2])
+        if move_current:
+            self.statusBar().showMessage(
+                f"スレッドを{label}に分割表示しました")
         # 新しいグループのタブバー／多段ボタンへ色・フォント設定
         # （スレタイトル）を当て、apply_font_sizes で基準サイズへ
         # 戻った既存バーの領域フォントも当て直す
         self.apply_area_styles()
 
     def unsplit_view(self) -> None:
+        """分割を解除してタブを重ねて表示する。"""
         if self.thread_tabs_b is None:
+            self.statusBar().showMessage(
+                "分割されていません"
+                "（既にタブを重ねて表示しています）")
             return
+        self.show_pane_right_side("review")
         self._close_popups_for_layout()
         group_b = self.thread_tabs_b
         while group_b.count():
@@ -387,17 +427,20 @@ class WindowOpsMixin:
             idx = self.thread_tabs.addTab(view, title)
             self.thread_tabs.setTabToolTip(idx, title)
         container = self.thread_splitter.widget(1)
-        container.setParent(None)
-        container.deleteLater()
+        if container is not None:
+            container.setParent(None)
+            container.deleteLater()
         self.thread_tabs_b = None
         self.thread_multi_bar_b = None
         self.active_group = self.thread_tabs
         # addTab し直したタブは文字色・●マークを引き継がないので
         # 即当て直す（定期タイマー任せだと最大1秒無色になる）
         self.refresh_tab_colors()
+        self.statusBar().showMessage(
+            "分割を解除してタブを重ねて表示しました")
         self._schedule_session_save()
 
-    def move_tab_other(self) -> None:
+    def move_tab_other(self, view=None) -> None:
         if self.thread_tabs_b is None:
             self.split_view(Qt.Orientation.Horizontal)
             return
@@ -405,16 +448,17 @@ class WindowOpsMixin:
         # ジェスチャ元タブがあればそれを移す（分割の
         # 非アクティブ側で描いてもアクティブ側の別タブが
         # 移動しない。分離窓では理由表示）
-        context = getattr(self, "_gesture_context", None) or {}
-        gesture_view = context.get("view")
-        if gesture_view is not None:
-            src_group = self._group_of(gesture_view)
+        if view is None:
+            context = getattr(self, "_gesture_context", None) or {}
+            view = context.get("view")
+        if view is not None:
+            src_group = self._group_of(view)
             if src_group is None:
                 self.statusBar().showMessage(
                     "分離ウィンドウのタブは反対側へ移動できません"
                     "（タブに戻してから実行してください）")
                 return
-            index = src_group.indexOf(gesture_view)
+            index = src_group.indexOf(view)
         else:
             src_group = self.active_group
             index = src_group.currentIndex()
@@ -500,9 +544,20 @@ class WindowOpsMixin:
         """別ウィンドウのスレッドを重ねて/並べて/最大化表示。"""
         windows = [w for w in self.detached_windows if w.isVisible()]
         if not windows:
-            self.statusBar().showMessage(
-                "別ウィンドウのスレッドがありません"
-                "（タブを別ウィンドウで開いてください）")
+            # タブ表示中は別ウィンドウが無いので、重ねて＝分割解除、
+            # 左右／上下に並べて＝分割ビューとして効かせる。
+            # 以前は理由表示だけで何も起きず、窓メニューの
+            # 「重ねて／並べて」が効かないように見えていた
+            if mode == "cascade":
+                self.unsplit_view()
+            elif mode == "tile_h":
+                self.split_view(Qt.Orientation.Horizontal)
+            elif mode == "tile_v":
+                self.split_view(Qt.Orientation.Vertical)
+            else:
+                self.statusBar().showMessage(
+                    "別ウィンドウのスレッドがありません"
+                    "（タブを別ウィンドウで開いてください）")
             return
         screen = QApplication.primaryScreen().availableGeometry()
         if mode == "cascade":
