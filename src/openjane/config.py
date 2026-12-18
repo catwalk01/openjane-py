@@ -7,6 +7,7 @@ JSON で保存し、保存時に .bak / .bak2 / .bak3 の世代バックアッ�
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -28,6 +29,41 @@ def save_with_backup(path: str | Path, text: str) -> None:
     tmp = Path(f"{p}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, p)
+
+
+def sanitize_int(value, default: int, low: int,
+                 high: int) -> int:
+    """手編集configの数値を安全な整数へ寄せる。
+
+    NaN/Infinity（Pythonのjsonは読める）や巨大値は int() で
+    例外になるため、有限数チェックを先に行う。bool・文字列
+    等は既定へ戻す。
+    """
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
+    if value <= low:
+        return low
+    if value >= high:
+        return high
+    return max(low, min(high, int(value)))
+
+
+def _sanitize_geometry(values) -> list:
+    """ビューアの [x, y, w, h] を有限数のリストへ寄せる。"""
+    if not isinstance(values, list) or len(values) != 4:
+        return []
+    out = []
+    for value in values:
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)) \
+                or (isinstance(value, float)
+                    and not math.isfinite(value)):
+            return []
+        out.append(max(-100000, min(100000, int(value))))
+    return out
 
 
 @dataclass
@@ -202,13 +238,28 @@ class Settings:
                 ("font_size_board", 13, 8, 32),
                 ("font_size_list", 13, 8, 32),
                 ("font_size_board_tab", 13, 8, 32),
-                ("font_size_thread_tab", 13, 8, 32)):
-            value = getattr(obj, field_name)
-            if isinstance(value, bool) \
-                    or not isinstance(value, (int, float)):
-                value = default
-            setattr(obj, field_name,
-                    max(low, min(high, int(value))))
+                ("font_size_thread_tab", 13, 8, 32),
+                # 他の数値項目もNaN/Infinity・巨大値で
+                # 起動・設定画面・タイマーが落ちないよう寄せる
+                ("tab_width", 0, 0, 400),
+                ("tab_height", 0, 0, 80),
+                ("board_tab_width", 0, 0, 400),
+                ("board_tab_height", 0, 0, 80),
+                ("thread_tab_width", 0, 0, 400),
+                ("thread_tab_height", 0, 0, 80),
+                ("auto_reload_interval", 30, 5, 86400),
+                ("write_wait_adjust", 0, 0, 600),
+                ("be_checkout_minutes", 0, 0, 1440)):
+            setattr(obj, field_name, sanitize_int(
+                getattr(obj, field_name), default, low, high))
+        # BE最終使用時刻（epoch秒）も有限数だけ残す
+        if isinstance(obj.be_last_used, bool) \
+                or not isinstance(obj.be_last_used, (int, float)) \
+                or (isinstance(obj.be_last_used, float)
+                    and not math.isfinite(obj.be_last_used)):
+            obj.be_last_used = 0.0
+        obj.image_viewer_geometry = _sanitize_geometry(
+            obj.image_viewer_geometry)
         # 名前・メールは手編集等で数値・null 等になっていても
         # 書き込み画面・設定画面で落ちないよう文字列へ寄せる。
         # 前後の空白と sage の表記もここで揃える
@@ -236,8 +287,8 @@ class Settings:
         obj.video_rate = sanitize_rate(obj.video_rate)
         obj.video_viewer_always_on_top = \
             obj.video_viewer_always_on_top is True
-        if not isinstance(obj.video_viewer_geometry, list):
-            obj.video_viewer_geometry = []
+        obj.video_viewer_geometry = _sanitize_geometry(
+            obj.video_viewer_geometry)
         from .scrollspeed import sanitize_wheel_scroll_multiplier
         obj.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(
@@ -248,6 +299,35 @@ class Settings:
             obj.settings_dialog_size)
         obj.settings_dialog_tree_width = sanitize_splitter_width(
             obj.settings_dialog_tree_width)
+        # 設定ダイアログが QLineEdit / setChecked 等へそのまま
+        # 渡す項目。手編集等で型が壊れているとダイアログ生成
+        # 自体が例外で開かなくなるため、文字列・真偽へ寄せる
+        for field_name, default in (
+                ("skin_name", "default"), ("skin_path", ""),
+                ("proxy_url", ""), ("external_browser", ""),
+                ("log_dir_path", ""), ("image_cache_path", ""),
+                ("account_id", ""), ("account_password", ""),
+                ("session_id", ""), ("be_mail", ""),
+                ("be_password", "")):
+            value = getattr(obj, field_name)
+            if not isinstance(value, str):
+                setattr(obj, field_name, default)
+        if not obj.skin_name:
+            obj.skin_name = "default"
+        for field_name, default in (
+                ("sound_on_update", False), ("embed_images", True),
+                ("record_kakikomi", True), ("be_confirm", False),
+                ("ng_transparent", False), ("image_cache", True),
+                ("image_two_page", False),
+                ("image_right_to_left", True),
+                ("image_fit", True)):
+            value = getattr(obj, field_name)
+            if not isinstance(value, bool):
+                setattr(obj, field_name, default)
+        obj.hidden_columns = [
+            col for col in obj.hidden_columns
+            if isinstance(col, str)] \
+            if isinstance(obj.hidden_columns, list) else []
         return obj
 
     def _sanitize_res_colors(self, anchor_present: bool = True) -> None:
