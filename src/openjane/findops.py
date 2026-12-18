@@ -182,14 +182,19 @@ class FindOpsMixin:
         if not hasattr(self, "_find_option_widgets"):
             self._find_option_widgets = []
         self._find_option_widgets.append(widgets)
+        # lambda接続では QObject.sender() が None になる
+        # （PySide6で実測）。sender() で変更元を探すと常に
+        # 見つからず、モード等を変更しても設定へ反映され
+        # なかった（正規表現を選んでも通常検索のままになる）。
+        # 変更元のウィジェット一式を閉包で直接渡す
         mode.currentIndexChanged.connect(
-            lambda _i: self._on_find_options_changed())
+            lambda _i, w=widgets: self._on_find_options_changed(w))
         multi.currentIndexChanged.connect(
-            lambda _i: self._on_find_options_changed())
+            lambda _i, w=widgets: self._on_find_options_changed(w))
         incremental.toggled.connect(
-            lambda _on: self._on_find_options_changed())
+            lambda _on, w=widgets: self._on_find_options_changed(w))
         width.toggled.connect(
-            lambda _on: self._on_find_options_changed())
+            lambda _on, w=widgets: self._on_find_options_changed(w))
         return widgets
 
     def _sync_find_option_widgets(self) -> None:
@@ -212,13 +217,10 @@ class FindOpsMixin:
             # 正規表現ではマルチワード分割しないことを見た目でも示す
             widgets["multi"].setEnabled(options.mode != "regex")
 
-    def _on_find_options_changed(self) -> None:
-        # 変更元のウィジェットから読み、設定へ保存して両バーへ同期
-        sender_widgets = None
-        for widgets in getattr(self, "_find_option_widgets", []):
-            if self.sender() in widgets.values():
-                sender_widgets = widgets
-                break
+    def _on_find_options_changed(self, sender_widgets=None) -> None:
+        # 変更元のウィジェットから読み、設定へ保存して両バーへ同期。
+        # 変更元は接続側から直接受け取る（lambda接続では
+        # sender() が None になり、変更が捨てられてしまう）
         if sender_widgets is None:
             return
         s = self.settings
@@ -228,6 +230,11 @@ class FindOpsMixin:
         s.find_width_insensitive = sender_widgets["width"].isChecked()
         s.save(self.log_dir / "config.json")
         self._sync_find_option_widgets()
+        _mode_label = dict(_MODE_LABELS).get(s.find_mode, s.find_mode)
+        self.statusBar().showMessage(
+            f"検索モード: {_mode_label}"
+            + ("（|は選択として使えます）"
+               if s.find_mode == "regex" else ""))
         # スレ一覧の絞り込みへ即反映。スレビューは実行済み検索が
         # あるときだけ当て直す（バーに残った語を勝手に検索しない。
         # 抽出中は抽出自体が実行済みなので新しい条件で描き直す）
@@ -502,7 +509,8 @@ class FindOpsMixin:
         self._highlight_thread_matches(view, query, announce=False)
         if not spans:
             self.statusBar().showMessage(
-                f"「{query}」に一致するレスはありません（0件）")
+                f"「{query}」に一致するレスはありません（0件）"
+                + self._find_zero_hint(query))
             return
         cursor = view.textCursor()
         pos = cursor.selectionEnd() if forward \
@@ -543,6 +551,14 @@ class FindOpsMixin:
         self.statusBar().showMessage(
             f"「{query}」{index + 1}/{total} 件目{note}")
 
+    def _find_zero_hint(self, query: str) -> str:
+        """0件のとき、モード取り違えに気づける一言を返す。"""
+        if self.find_options().mode == "normal" \
+                and ("|" in query or "｜" in query):
+            return ("（通常モードでは|は文字そのものです。"
+                    "選択として使うには正規表現モードへ）")
+        return ""
+
     def _highlight_thread_matches(self, view, query: str,
                                   announce: bool = True) -> int:
         """スレッド欄の一致箇所を全件ハイライトする（先頭500件）。"""
@@ -582,5 +598,6 @@ class FindOpsMixin:
                     f"「{query}」{count}{suffix}")
             elif query.strip():
                 self.statusBar().showMessage(
-                    f"「{query}」に一致する箇所はありません（0件）")
+                    f"「{query}」に一致する箇所はありません（0件）"
+                    + self._find_zero_hint(query))
         return len(spans)
