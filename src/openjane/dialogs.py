@@ -30,7 +30,9 @@ from PySide6.QtWidgets import (
 )
 
 from .asyncutil import run_async
-from .dialogutil import make_dialog_resizable, resize_dialog_clamped
+from .dialogutil import (guard_wheel_focus,
+                         make_dialog_resizable,
+                         resize_dialog_clamped)
 from .ng import NGFilter
 from .scroll_anchor import (ScrollAnchor, is_at_bottom,
                             pick_scroll_anchor,
@@ -161,6 +163,7 @@ class SearchDialog(QDialog):
         self.date_from.dateChanged.connect(lambda _d: self._timer.start())
         self.date_to.dateChanged.connect(lambda _d: self._timer.start())
         # 開いた時点で差分インデックスを更新しておく
+        guard_wheel_focus(self)
         run_async(self, window.searcher.index_all,
                   lambda _n: self._timer.start())
 
@@ -333,6 +336,7 @@ class ThreadView(QTextBrowser):
         # 子ウィジェットが自前でホイールを処理するため、
         # wheelEvent には届かない）
         self.verticalScrollBar().installEventFilter(self)
+        self.horizontalScrollBar().installEventFilter(self)
 
     def set_skin_dirs(self, dirs) -> None:
         seen: list = []
@@ -806,6 +810,24 @@ class ThreadView(QTextBrowser):
                 event.type() == QEvent.Type.Wheel:
             self.wheelEvent(event)
             return True
+        # 横バー上も倍率を効かせる（縦へ化けさせず横移動。
+        # 末尾固定は外さず、保留中の当て直しだけ取り消す）
+        if obj is self.horizontalScrollBar() and \
+                event.type() == QEvent.Type.Wheel:
+            if event.modifiers() & \
+                    Qt.KeyboardModifier.ControlModifier:
+                self.wheelEvent(event)  # 文字サイズ変更
+                return True
+            from .scrollspeed import apply_wheel_scroll_horizontal
+            h_bar = self.horizontalScrollBar()
+            before = h_bar.value()
+            if apply_wheel_scroll_horizontal(
+                    self, event,
+                    getattr(self, "wheel_scroll_multiplier", 1.0)):
+                if h_bar.value() != before:
+                    self.cancel_pending_scroll_anchor(
+                        keep_pinned=True)
+                return True
         return super().eventFilter(obj, event)
 
     def wheelEvent(self, event) -> None:
@@ -1034,6 +1056,7 @@ class ExternalBoardDialog(QDialog):
         resize_dialog_clamped(
             self, [max(420, hint.width()), max(200, hint.height())],
             minimum=(360, 160))
+        guard_wheel_focus(self)
 
     def values(self) -> tuple[str, str]:
         return self.name_edit.text().strip(), self.url_edit.text().strip()
@@ -1068,6 +1091,7 @@ class NGDialog(QDialog):
         resize_dialog_clamped(
             self, [max(420, hint.width()), max(200, hint.height())],
             minimum=(360, 160))
+        guard_wheel_focus(self)
 
     def rule(self) -> tuple[str, str]:
         kind = self.KINDS[self.kind_combo.currentIndex()][0]
@@ -1127,6 +1151,7 @@ class NGManagerDialog(QDialog):
         row2.addWidget(export_button)
         row2.addWidget(close_button)
         layout.addLayout(row2)
+        guard_wheel_focus(self)
         self.refresh()
 
     def _kind(self) -> str:
@@ -1407,6 +1432,7 @@ class DraftDialog(QDialog):
                 self.list_widget, memo, "QListWidget",
                 ("QListWidget::item",),
                 theme=getattr(settings, "theme", "light"))
+        guard_wheel_focus(self)
         self._current = None
         self._refresh(select=0)
 
