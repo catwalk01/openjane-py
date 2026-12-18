@@ -251,6 +251,16 @@ class FindOpsMixin:
             # 実行したスレが現在タブとは限らない（別タブ・分離
             # ウィンドウ側）ので全タブへ当て直す
             self._refresh_all_find_highlights()
+        # 切替で実行済みの語が不正な正規表現になったときは理由を
+        # 出す。当て直し（announce=False）と抽出再描画はどちらも
+        # ハイライトを消すだけで、理由なしに消えるとモード変更が
+        # 効いていないように見える。抽出中は現在タブの注記にも
+        # 出るが、全タブ分離中は注記がステータスへ出ない
+        active = getattr(self, "_active_find", None)
+        if active is not None:
+            matcher = self._find_matcher(active[0])
+            if matcher.error:
+                self.statusBar().showMessage(matcher.error)
 
     # --- 検索バー開閉・抽出 ---
     def toggle_find_bar(self) -> None:
