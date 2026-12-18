@@ -158,6 +158,12 @@ class Settings:
     split_remember_ratio: bool = True  # 分割の比率を覚える
     split_default_ratio_percent: int = 50  # 分割時の左/上側の割合(%)
     split_ratio: float = 0.5          # 覚えた分割比率（左/上側の割合）
+    # メモ欄（下書きパネル）: オンで下書きをダイアログでなく
+    # ステータスバー直上のドックで開く（Jane Styleメモ欄風）
+    memo_panel_enabled: bool = False
+    memo_panel_height: int = 260      # メモ欄の高さpx（ドラッグで記憶）
+    memo_panel_list_width: int = 260  # 下書き一覧の幅px
+    memo_panel_kind: str = "reply"    # 最後に開いた下書きの種類
     # スレビュー内検索・スレ一覧絞り込みで共有する検索オプション
     find_mode: str = "normal"       # normal/regex/migemo
     find_multiword: str = "and"     # and/or
@@ -308,6 +314,16 @@ class Settings:
         obj.split_default_ratio_percent = sanitize_ratio_percent(
             obj.split_default_ratio_percent)
         obj.split_ratio = sanitize_split_ratio(obj.split_ratio)
+        from .memopanel import (sanitize_memo_kind,
+                                sanitize_memo_list_width,
+                                sanitize_memo_panel_height)
+        # メモ欄は既定オフ。明示的に True のときだけオン
+        obj.memo_panel_enabled = obj.memo_panel_enabled is True
+        obj.memo_panel_height = sanitize_memo_panel_height(
+            obj.memo_panel_height)
+        obj.memo_panel_list_width = sanitize_memo_list_width(
+            obj.memo_panel_list_width)
+        obj.memo_panel_kind = sanitize_memo_kind(obj.memo_panel_kind)
         from .dialogutil import (sanitize_dialog_size,
                                  sanitize_splitter_width)
         obj.settings_dialog_size = sanitize_dialog_size(
