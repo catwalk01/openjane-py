@@ -373,3 +373,34 @@ def test_regex_haji_hajime_and_mode_change_applies(tmp_path):
     assert "正規表現モード" in ops._find_zero_hint("はじ|はじめ")
     ops.settings.find_mode = "regex"
     assert ops._find_zero_hint("はじ|はじめ") == ""
+
+
+def test_regex_empty_alternatives_do_not_match_everything():
+    # 「a|」「|a」「a||b」は空文字列にも当たる正規表現で、
+    # 抽出・一覧では全件一致なのにハイライトは付かなかった。
+    # 最上位の空の選択肢は落とし、入力途中の末尾 | でも
+    # 前の語だけを探す（演算子モードのORと揃える）
+    for query in ("猫|", "|猫", "猫||犬", "猫 | ", " | 猫",
+                  "猫| |犬", "猫｜"):
+        matcher = _m(query, "regex")
+        assert not matcher.error, query
+        assert matcher.matches("猫がいる"), query
+        assert not matcher.matches("鳥がいる"), query
+        assert matcher.spans("鳥") == [], query
+    assert _m("猫||犬", "regex").matches("犬がいる")
+    assert normalize_regex_pattern("猫|") == "猫"
+    assert normalize_regex_pattern("|猫") == "猫"
+    assert normalize_regex_pattern("猫||犬") == "猫|犬"
+    # グループ内・文字クラス内・エスケープの | はそのまま
+    assert normalize_regex_pattern("(猫|)") == "(猫|)"
+    assert normalize_regex_pattern("[|]|猫") == "[|]|猫"
+    assert normalize_regex_pattern(r"猫\|") == r"猫\|"
+    # 全半角一致でも同じ
+    matcher = _m("猫|", "regex", width_insensitive=True)
+    assert matcher.matches("猫") and not matcher.matches("鳥")
+    # 「|」だけは全件一致にせず理由付きエラー
+    for query in ("|", "｜", "| |"):
+        matcher = _m(query, "regex")
+        assert matcher.error and not matcher.usable, query
+        assert not matcher.matches("何でも"), query
+        assert matcher.spans("何でも") == [], query
