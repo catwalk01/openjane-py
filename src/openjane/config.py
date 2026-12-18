@@ -100,6 +100,9 @@ class Settings:
     font_size_list: int = 13             # スレ一覧
     font_size_board_tab: int = 13        # 板タブ
     font_size_thread_tab: int = 13       # スレタブ
+    # ホイールスクロール倍率（スレ欄・スレ一覧・板一覧／
+    # お気に入り。1.0=従来通り、0.5〜10倍）
+    wheel_scroll_multiplier: float = 1.0
     theme: str = "light"  # light / dark
     # 設定ダイアログの大きさと左ツリー幅（リサイズして閉じたら
     # 次回もその大きさで開く。キャンセルでも大きさだけは覚える）
@@ -235,6 +238,10 @@ class Settings:
             obj.video_viewer_always_on_top is True
         if not isinstance(obj.video_viewer_geometry, list):
             obj.video_viewer_geometry = []
+        from .scrollspeed import sanitize_wheel_scroll_multiplier
+        obj.wheel_scroll_multiplier = \
+            sanitize_wheel_scroll_multiplier(
+                obj.wheel_scroll_multiplier)
         from .dialogutil import (sanitize_dialog_size,
                                  sanitize_splitter_width)
         obj.settings_dialog_size = sanitize_dialog_size(
