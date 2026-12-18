@@ -112,6 +112,10 @@ class SearchDialog(QDialog):
         # 結果だけ伸縮させ、閉じるボタンは下部に固定する
         layout.addWidget(self.results, 1)
         close_button = QPushButton("閉じる", self)
+        # Enterは検索確定用。閉じるが既定ボタンになると
+        # チェック欄等でEnterを押しただけで閉じてしまう
+        close_button.setAutoDefault(False)
+        close_button.setDefault(False)
         close_button.clicked.connect(self.accept)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -975,6 +979,10 @@ class ExternalBoardDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(form, 1)
         layout.addWidget(buttons)
+        hint = self.sizeHint()
+        resize_dialog_clamped(
+            self, [max(420, hint.width()), max(200, hint.height())],
+            minimum=(360, 160))
 
     def values(self) -> tuple[str, str]:
         return self.name_edit.text().strip(), self.url_edit.text().strip()
@@ -1005,6 +1013,10 @@ class NGDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(form, 1)
         layout.addWidget(buttons)
+        hint = self.sizeHint()
+        resize_dialog_clamped(
+            self, [max(420, hint.width()), max(200, hint.height())],
+            minimum=(360, 160))
 
     def rule(self) -> tuple[str, str]:
         kind = self.KINDS[self.kind_combo.currentIndex()][0]
@@ -1041,6 +1053,14 @@ class NGManagerDialog(QDialog):
         export_button.clicked.connect(self.export_txt)
         close_button = QPushButton("閉じる", self)
         close_button.clicked.connect(self.accept)
+        # Enterで意図しないボタン（先頭の追加等）が押されない
+        # よう既定ボタン化を止め、パターン欄のEnterだけ追加に
+        # 明示的につなぐ
+        for button in (add_button, delete_button, import_button,
+                       export_button, close_button):
+            button.setAutoDefault(False)
+            button.setDefault(False)
+        self.pattern_edit.returnPressed.connect(self.add_rule)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.kind_combo)
@@ -1184,7 +1204,8 @@ class DetachedThreadWindow(QMainWindow):
         self.view = view
         self.title = title
         self.setWindowTitle(title)
-        self.resize(900, 700)
+        # 小さい画面で画面外へはみ出して開かない
+        resize_dialog_clamped(self, [900, 700], minimum=(0, 0))
         self.setCentralWidget(view)
         view.show()
         menu = self.menuBar().addMenu("ウィンドウ(&W)")
@@ -1289,6 +1310,12 @@ class DraftDialog(QDialog):
         post_button.clicked.connect(self._post)
         close_button = QPushButton("閉じる", self)
         close_button.clicked.connect(self.accept)
+        # 名前・メール・タイトル欄でEnterを押しても、先頭の
+        # 「新規下書き」等が既定ボタンとして押されないように
+        for button in (new_button, del_button, post_button,
+                       close_button):
+            button.setAutoDefault(False)
+            button.setDefault(False)
         # 一覧と編集欄はスプリッタで幅を調整できる
         from PySide6.QtWidgets import QSplitter, QWidget
         left_widget = QWidget(self)
