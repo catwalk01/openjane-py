@@ -1,0 +1,152 @@
+"""新アクション（ジェスチャ48件追加）の自己監査の回帰テスト。
+
+GUIなしで確認できる範囲: 履歴パージの実ロジックと、
+対象解決・空状態・確認経路の配線。
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+ROOT = Path(__file__).resolve().parents[1] / "src" / "openjane"
+
+
+def _src(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def test_recent_list_remove_only_target():
+    from openjane.session import RecentList
+    recent = RecentList()
+    recent.add("https://h/board/", "111", "A")
+    recent.add("https://h/board/", "222", "B")
+    recent.add("https://h/other/", "111", "C")
+    assert recent.remove("https://h/board/", "111") is True
+    assert [(e.board_url, e.dat_name) for e in recent.entries] == [
+        ("https://h/other/", "111"), ("https://h/board/", "222")]
+    # 無いものは False（保存を無駄に走らせない）
+    assert recent.remove("https://h/board/", "111") is False
+
+
+def test_gesture_context_targets_origin_view_and_thread():
+    ctx = _src("contextmenus.py")
+    threadops = _src("threadops.py")
+    inputops = _src("inputops.py")
+    # スレ表示（通常・重複タブ）のジェスチャはビュー／スレ束縛
+    assert threadops.count('source="thread"') == 1
+    assert ctx.count('source="thread"') == 1
+    # 一覧／板一覧で描いた場所も渡す
+    assert 'source="list"' in inputops
+    assert '"board")' in inputops
+    # 実行中だけ文脈を入れ、終わったら戻す
+    assert "_gesture_context" in inputops
+    assert "finally:" in inputops.split("def on_gesture")[1] \
+        .split("def on_res_key")[0]
+    # 対象解決はジェスチャ元優先（分離・分割の反対側・一覧）
+    for helper in ("def _action_thread", "def _action_view",
+                   "def _action_group_index"):
+        assert helper in ctx, helper
+    delete = ctx.split("def delete_log_action")[1] \
+        .split("def close_tab_unread_action")[0]
+    assert 'source == "list"' in delete
+    # NG選択・スクロール・ロックはジェスチャ元ビューを見る
+    assert ctx.count("view = self._action_view()") == 4
+
+
+def test_delete_log_purges_history_and_stays_deleted():
+    ctx = _src("contextmenus.py")
+    threadops = _src("threadops.py")
+    body = ctx.split("def _delete_thread_log")[1] \
+        .split("def _action_context")[0]
+    # ログ検索結果からは消せない（別フォルダを見て嘘をつかない）
+    assert "local://" in body
+    assert "ログ検索結果からは削除できません" in body
+    # 消せないときは既読だけ消して成功扱いにしない
+    assert "except OSError" in body
+    assert "ログを削除できませんでした" in body
+    # 履歴3種から外す
+    for name in ("recent_closed", "recent_read", "recent_wrote"):
+        assert name in body, name
+    assert "_log_deleted_keys" in body
+    # 削除後に閉じても最近閉じた履歴へ入れない
+    assert "_log_deleted_keys" in threadops.split(
+        "def close_tab")[1].split("def restore_closed_tab")[0]
+    # オートリロードでは取り直さず、手動では取り直せる
+    check = threadops.split("def check_new_only")[1] \
+        .split("def _is_current_thread")[0]
+    assert "not notify_busy" in check
+    assert "deleted.discard(key)" in check
+    # Deleteキー・一覧右クリック・ジェスチャが同じ複数削除経路
+    assert "_delete_selected_logs()" in _src("inputops.py")
+    assert "選択した{len(selected)}件のログ削除" in ctx
+
+
+def test_local_thread_not_refetched_or_copied_as_url():
+    ctx = _src("contextmenus.py")
+    threadops = _src("threadops.py")
+    # 全タブチェックは重複を1回にし local を外す
+    check_all = ctx.split("def check_all_tabs_new(self)")[1]
+    assert "seen" in check_all and "local://" in check_all
+    assert "-> int" in ctx.split("def check_all_tabs_new(self)")[1][:80]
+    # load_thread / 更新だけチェックも local を取りに行かない
+    assert "ログ検索結果は更新できません" in threadops
+    # スレURLは板未登録でも組み立て、local は空（理由表示）
+    url = ctx.split("def _thread_url")[1].split("def _copy_thread_url")[0]
+    assert "board_registry" not in url
+    assert "local://" in url
+    assert "URLはコピーできません" in ctx
+    assert "ブラウザで開けません" in ctx
+    # 空コピーでクリップボードを消さない
+    copy = ctx.split("def _copy_text")[1].split("def _thread_url")[0]
+    assert "コピーする内容がありません" in copy
+    # 板未登録でも板を開ける／local は理由表示
+    board = ctx.split("def _open_thread_board")[1] \
+        .split("def _delete_thread_log")[0]
+    assert "Board(name=key" in board
+    assert "このスレの板は開けません" in board
+
+
+def test_tab_close_actions_report_locked_and_keep_visible():
+    ctx = _src("contextmenus.py")
+    # 他／右側／板タブの一括クローズはロック残りを要約する
+    assert ctx.count("_report_tabs_closed(closed, locked)") == 4
+    assert "ロック中の{locked}件は残しています" in ctx
+    # 重複はロック中＞表示中を残し、無ければ理由を出す
+    dup = ctx.split("def close_duplicate_tabs")[1] \
+        .split("def check_all_tabs_new(self)")[0]
+    assert "locked_views" in dup
+    assert "currentWidget() is e[2]" in dup
+    assert "重複タブはありません" in dup
+    # 分離窓からのタブ操作は理由表示（メイン側を閉じない）
+    for reason in ("分離ウィンドウでは未読として閉じられません",
+                   "分離ウィンドウでは他のタブを閉じられません",
+                   "分離ウィンドウでは右側のタブを閉じられません"):
+        assert reason in ctx, reason
+
+
+def test_toggle_and_misc_adjacent_paths():
+    menus = _src("menus.py")
+    ctx = _src("contextmenus.py")
+    # 表示メニューのテーマも保存する（ジェスチャと揃える）
+    assert 'set_theme_action("light")' in menus
+    assert 'set_theme_action("dark")' in menus
+    assert "apply_theme(" not in menus
+    # 返信ツリーのタブが閉じた後でも解除が有効化に化けない
+    ref = ctx.split("def ref_tree_off_action")[1] \
+        .split("def close_image_viewer_action")[0]
+    assert "self._ref_tree = None" in ref
+    # セッション保存は復元オフ時に誤解させない
+    save = ctx.split("def save_session_now_action")[1] \
+        .split("def _thread_list_menu")[0]
+    assert "restore_session" in save
+    # ジェスチャ保存失敗でメモリだけ差し替えない
+    edit = _src("inputops.py").split("def edit_gestures")[1] \
+        .split("def dragEnterEvent")[0]
+    assert "except OSError" in edit
+    assert edit.index("save_gestures") < edit.index(
+        "self.gestures = dialog.gestures")
+    # NG複数行選択は1行目のみと知らせる
+    assert ctx.count("（1行目のみ）") >= 2
+    # 右クリックしたビューの更新だけチェックはそのスレが対象
+    assert "lambda: self.check_new_only(thread)" in ctx
