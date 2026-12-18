@@ -56,6 +56,32 @@ class Draft:
             self.updated = time.time()
 
     @property
+    def target_label(self) -> str:
+        """宛先表示。板名だけでなくURLも必ず出す。
+
+        板名だけだと、外部板を見ながら作ったはずの下書きが
+        5chの板宛てになっていても気づけない。宛先が未指定・
+        壊れている場合もそのまま表示して、勝手に直さない。
+        """
+        board = self.board_name.strip()
+        url = self.board_url.strip()
+        if board and url:
+            board_text = f"{board}（{url}）"
+        elif url:
+            board_text = url
+        elif board:
+            board_text = f"{board}（URL未指定）"
+        else:
+            board_text = "（板未指定）"
+        if self.kind == "thread":
+            return f"宛先: {board_text}（スレ立て）"
+        thread = self.thread_title.strip() or self.dat_name.strip()
+        if thread:
+            return f"宛先: {board_text} / {thread}"
+        return (f"宛先: {board_text} / （スレ未指定。"
+                "表示中のスレがこの板のときだけ投稿できます）")
+
+    @property
     def label(self) -> str:
         head = self.subject or self.thread_title or "(無題)"
         body = self.message.replace("\n", " ")[:30]
