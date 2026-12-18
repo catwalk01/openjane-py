@@ -725,6 +725,8 @@ class PopupOpsMixin:
             self.close_popups()
             if self.commands.run_url_exec(url_text):
                 return
+            if self.open_thread_link(url_text):
+                return
             if is_video_url(url_text):
                 self.open_video_player(url_text)
             else:
