@@ -265,6 +265,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # （定期タイマー任せだと最大1秒古い色が残る）
         left_tabs.currentChanged.connect(
             lambda _i: self.refresh_tab_colors())
+        # 板一覧／お気に入りの切替で古いホイール端数を混ぜない
+        left_tabs.currentChanged.connect(
+            lambda _i: [setattr(w, "_wheel_scroll_remainder", 0.0)
+                        for w in (self.board_tree, self.fav_tree)])
 
         self.board_tabs = QTabWidget(self)
         self.board_tabs.setTabsClosable(True)
@@ -535,6 +539,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         for widget in (self.board_tree, self.thread_table,
                        self.fav_tree):
             widget.verticalScrollBar().installEventFilter(self)
+            widget.horizontalScrollBar().installEventFilter(self)
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
@@ -598,7 +603,19 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
 
     # --- ショートカット系ハンドラ ---
     def cycle_tab(self, step: int) -> None:
-        group = self.active_group
+        # ジェスチャ元ビューがあればそのグループを巡回する
+        # （分割の非アクティブ側で描いても反対側が切り替わらない。
+        # 分離窓ではメイン側タブを勝手に切り替えず理由を出す）
+        context = getattr(self, "_gesture_context", None) or {}
+        view = context.get("view")
+        if view is not None:
+            group = self._group_of(view)
+            if group is None:
+                self.statusBar().showMessage(
+                    "分離ウィンドウではタブを切り替えられません")
+                return
+        else:
+            group = self.active_group
         count = group.count()
         if count == 0:
             self.statusBar().showMessage(
@@ -761,8 +778,42 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
     def open_settings(self) -> None:
         # 最前面ポップアップがモーダルを覆わないよう閉じる
         self.close_popups()
-        dialog = SettingsDialog(self, self.settings, window=self)
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog = None
+        accepted = False
+        for attempt in range(2):
+            try:
+                dialog = SettingsDialog(
+                    self, self.settings, window=self)
+                accepted = dialog.exec() == \
+                    QDialog.DialogCode.Accepted
+                break
+            except Exception as e:  # noqa: BLE001
+                # 生成・表示で例外になると「設定が開かない」
+                # だけに見える。理由を残し、保存した大きさ等を
+                # 既定へ戻して1回だけ再試行する
+                import traceback
+                try:
+                    with open(self.log_dir / "crash.log", "a",
+                              encoding="utf-8") as f:
+                        f.write(traceback.format_exc() + "\n")
+                except OSError:
+                    pass
+                if attempt == 0:
+                    self.settings.settings_dialog_size = [880, 600]
+                    self.settings.settings_dialog_tree_width = 180
+                    self.statusBar().showMessage(
+                        f"設定画面を開けなかったため既定の大きさで"
+                        f"再試行します: {e}")
+                    continue
+                self.statusBar().showMessage(
+                    f"設定画面を開けませんでした: {e}"
+                    "（詳細は Log/crash.log）")
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(
+                    self, "設定",
+                    f"設定画面を開けませんでした: {e}\n"
+                    "詳細は Log/crash.log に記録しました。")
+                return
         # 大きさと左ツリー幅はキャンセルでも覚える（次回も同じ
         # 大きさで開く。設定値そのものはキャンセルでは変えない）
         size, tree_width = dialog.capture_geometry()
