@@ -134,7 +134,10 @@ class Session:
                     continue
                 title = item.get("title")
                 group = item.get("group", 0)
+                # 1.0 等の float は == では通ってしまうが、
+                # 後段の添字アクセスで落ちるため int だけ受ける
                 if isinstance(group, bool) \
+                        or not isinstance(group, int) \
                         or group not in (0, 1, -1):
                     group = 0
                 tabs.append({
@@ -156,6 +159,7 @@ class Session:
             active_tabs = [active_tab]
         active_group = data.get("active_group", 0)
         if isinstance(active_group, bool) \
+                or not isinstance(active_group, int) \
                 or active_group not in (0, 1):
             active_group = 0
         if active_group >= len(active_tabs) \
@@ -170,6 +174,11 @@ class Session:
         split_ratio = data.get("split_ratio")
         if isinstance(split_ratio, bool) \
                 or not isinstance(split_ratio, (int, float)):
+            split_ratio = 0.5
+        # NaN は min/max を素通りして 0.98 へ寄ってしまうため、
+        # 非有限値は半々へ戻す（config 側のサニタイズと揃える）
+        import math
+        if not math.isfinite(split_ratio):
             split_ratio = 0.5
         split_ratio = max(0.02, min(0.98, float(split_ratio)))
         return cls(board_url=board_url, board_name=board_name,
