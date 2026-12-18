@@ -276,13 +276,9 @@ class DraftEditorWidget(QWidget):
                 + ("板" if self.kind == "thread" else "板・スレ")
                 + "で確定します")
             return
-        board = draft.board_name or draft.board_url or "（板未指定）"
-        if self.kind == "thread":
-            self.target_label.setText(f"宛先: {board}（スレ立て）")
-        else:
-            thread = draft.thread_title or draft.dat_name \
-                or "（スレ未指定）"
-            self.target_label.setText(f"宛先: {board} / {thread}")
+        # 板名だけでなくURLも出す（外部板宛てのはずが5ch宛てに
+        # なっていても投稿前に気づけるように）
+        self.target_label.setText(draft.target_label)
 
     # --- 種類切替・再表示 ---
     def set_kind(self, kind: str, *, focus: bool = False) -> None:
@@ -447,30 +443,59 @@ class DraftEditorWidget(QWidget):
     def _new_draft_target(self) -> dict:
         """新規下書きへ固定する宛先（板・スレ）。
 
-        板は現在の板、スレは表示中スレ。ただし表示中が
-        ログ検索結果（local://）や現在の板と違う板のスレの
-        ときは dat を固定しない。板だけ現在の板・datだけ
-        そのスレ、という混ざった宛先になると、同じ dat 番号の
-        別スレへ誤投稿しかねないため（宛先表示も未指定になる）。
+        表示中スレがあれば、そのスレの板を宛先にする。
+        外部板のスレをURL・お気に入り・リンクから開いた場合、
+        現在の板（板タブ）は前に開いていた5chの板のままな
+        ことがあり、現在の板を優先すると外部板を見ながら
+        作った下書きが5ch宛てになってしまうため。
+        スレ立て下書きも、表示中スレの板へ立てる。
+        表示中がログ検索結果（local://）のときだけ、dat を
+        固定せず現在の板を使う（混ざった宛先への誤投稿防止）。
         """
-        board = self.window.current_board
-        thread = self.window.current_thread
-        dat_name = ""
-        thread_title = ""
-        if self.kind == "reply" and thread is not None \
-                and board is not None and thread.board_url \
+        board = getattr(self.window, "current_board", None)
+        thread = getattr(self.window, "current_thread", None)
+        if thread is not None and thread.board_url \
                 and not thread.board_url.startswith("local://"):
-            from .postguard import normalize_board_url
-            if normalize_board_url(thread.board_url) \
-                    == normalize_board_url(board.url):
-                dat_name = thread.dat_name
-                thread_title = thread.title
+            board_url = thread.board_url
+            board_name = self._board_name_for(board_url)
+            if not board_name and board is not None:
+                from .postguard import normalize_board_url
+                if normalize_board_url(board.url) \
+                        == normalize_board_url(board_url):
+                    board_name = board.name
+            return {
+                "board_url": board_url,
+                "board_name": board_name,
+                "dat_name": thread.dat_name
+                if self.kind == "reply" else "",
+                "thread_title": thread.title
+                if self.kind == "reply" else "",
+            }
         return {
             "board_url": board.url if board else "",
             "board_name": board.name if board else "",
-            "dat_name": dat_name,
-            "thread_title": thread_title,
+            "dat_name": "",
+            "thread_title": "",
         }
+
+    def _board_name_for(self, board_url: str) -> str:
+        """板URLから既知の板名を引く（無ければ空。URL表示で足りる）。"""
+        from .postguard import normalize_board_url
+        target = normalize_board_url(board_url)
+        candidates = []
+        registry = getattr(self.window, "board_registry", None)
+        if isinstance(registry, dict):
+            candidates.extend(registry.values())
+        candidates.extend(
+            getattr(self.window, "open_boards", None) or [])
+        external = getattr(self.window, "external_boards", None)
+        candidates.extend(getattr(external, "boards", None) or [])
+        for board in candidates:
+            if board is not None and getattr(board, "name", "") \
+                    and normalize_board_url(
+                        getattr(board, "url", "")) == target:
+                return board.name
+        return ""
 
     def _store_failed(self, exc: OSError) -> None:
         # 自動保存は入力のたびに走る。保存失敗で例外を
