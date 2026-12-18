@@ -142,9 +142,14 @@ class SessionOpsMixin:
             entries.append((thread, view, -1))
         # ログ検索結果の local:// タブは取得先が無く復元できない
         # （復元すると取得失敗の理由表示タブになる）ので残さない。
+        # ログ削除済みのタブも残さない（再起動の復元取得で
+        # 消したはずのログ・既読・履歴が復活するため。手動で
+        # 開き直せば削除済み印が外れて通常どおり残る）。
         # 選択中インデックスは残したタブ基準へ寄せ直す
+        deleted = getattr(self, "_log_deleted_keys", set())
         entries = [(t, v, g) for t, v, g in entries
-                   if not t.board_url.startswith("local://")]
+                   if not t.board_url.startswith("local://")
+                   and (t.board_url, t.dat_name) not in deleted]
         tabs = [{"board_url": t.board_url, "dat_name": t.dat_name,
                  "title": t.title, "group": group}
                 for t, _view, group in entries]
