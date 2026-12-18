@@ -91,7 +91,8 @@ def test_other_dialogs_resizable():
     assert dialogs.count("make_dialog_resizable") >= 5
     assert "layout.addWidget(self.results, 1)" in dialogs
     assert "layout.addWidget(self.list_widget, 1)" in dialogs
-    assert "QSplitter" in dialogs  # 下書きの一覧／編集の幅調整
+    # 下書きの一覧／編集の幅調整は共通編集ウィジェット側
+    assert "QSplitter" in _src("draft_editor.py")
     gesture = _src("gesture_dialog.py")
     assert "make_dialog_resizable" in gesture
     assert "layout.addLayout(body, 1)" in gesture
