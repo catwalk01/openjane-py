@@ -575,13 +575,12 @@ class VideoPlayerDialog(QDialog):
 
     def __init__(self, parent, *, viewer: VideoPlayerWidget):
         super().__init__(parent)
-        self.setWindowFlags(
-            self.windowFlags()
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint)
+        # 画像ビューア窓と同型（リサイズ可・初回も画面内）
+        from .dialogutil import (make_dialog_resizable,
+                                 resize_dialog_clamped)
+        make_dialog_resizable(self, size_grip=False)
         self.setWindowTitle("動画プレイヤー")
-        self.resize(880, 620)
+        resize_dialog_clamped(self, [880, 620], minimum=(0, 0))
         self.viewer = viewer
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
