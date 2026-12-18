@@ -99,27 +99,43 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
         return PostResult(PostStatus.ERROR,
                           "サーバの負荷が高いので書きこめません"
                           "（お茶でも飲みましょう）")
+    # 成功文句があれば確認画面より先に成功と判定する。
+    # 外部板の成功ページ本文に「書き込み確認」という語が
+    # 含まれているだけで確認扱いになると、下書き直接投稿でも
+    # 書き込み画面が立ち上がり、承諾で二重投稿しかねない
+    if xcode not in ("check", "cookie") and (
+            "書きこみました" in html_text
+            or "書き込みました" in html_text
+            or "書きこみが終わりました" in html_text):
+        return PostResult(PostStatus.SUCCESS, "書きこみました")
     lines = html_text.split("\n")
+    title_m = re.search(r"<title[^>]*>(.*?)</title>",
+                        html_text, re.IGNORECASE | re.DOTALL)
+    title = title_m.group(1) if title_m else ""
+    fields: dict[str, str] = {}
+    for tag in _HIDDEN_RE.findall(html_text):
+        attrs = dict(_ATTR_RE.findall(tag))
+        if "name" in attrs:
+            fields[attrs["name"]] = attrs.get("value", "")
+    # code フィールドは value の書き方が緩い場合がある（旧版の取得法）
+    if "code" not in fields:
+        cm = re.search(r"code value=([^\s>]+)", html_text)
+        if cm:
+            fields["code"] = cm.group(1).strip('"')
+    # 確認画面は 2ch_X / タイトル / 先頭付近の見出しで判定し、
+    # 本文のどこかに語があるだけでは確認扱いにしない。
+    # ただし承諾フォーム（隠しフィールド＋承諾ボタン文句）が
+    # 揃っていれば、タイトルが違う外部板でも確認として拾う
+    head = "\n".join(lines[:3])
     if xcode in ("check", "cookie") \
-            or (len(lines) >= 2 and "書き込み確認" in lines[1]) \
-            or "書き込み確認" in html_text:
-        fields: dict[str, str] = {}
-        for tag in _HIDDEN_RE.findall(html_text):
-            attrs = dict(_ATTR_RE.findall(tag))
-            if "name" in attrs:
-                fields[attrs["name"]] = attrs.get("value", "")
-        # code フィールドは value の書き方が緩い場合がある（旧版の取得法）
-        if "code" not in fields:
-            cm = re.search(r"code value=([^\s>]+)", html_text)
-            if cm:
-                fields["code"] = cm.group(1).strip('"')
+            or "書き込み確認" in title \
+            or "書き込み確認" in head \
+            or (fields and "全責任を負うことを承諾して書き込む"
+                in html_text):
         text = _TAG_RE.sub(" ", html_text)
         text = re.sub(r"\s+", " ", text).strip()
         return PostResult(PostStatus.CONFIRM, "書き込み確認", fields,
                           confirm_text=text[:2000])
-    if "書きこみました" in html_text or "書き込みました" in html_text \
-            or "書きこみが終わりました" in html_text:
-        return PostResult(PostStatus.SUCCESS, "書きこみました")
     # エラー: 最初の <b> の中身がエラーの内容（仕様メモ）。なければ本文抜粋。
     bold = re.search(r"<b>(.*?)</b>", html_text, re.IGNORECASE | re.DOTALL)
     if bold:
@@ -187,10 +203,20 @@ class Poster:
 
     @staticmethod
     def _host_and_board(board_url: str) -> tuple[str, str, str]:
-        """板URL → (scheme://host, 板名, スレッドURL用ベース)"""
+        """板URL → (投稿cgiの親URL, 板キー, 板URL)
+
+        板URLが /prefix/板/ の形（外部板）なら投稿先は
+        /prefix/test/bbs.cgi。prefix を落としてホスト直下へ
+        送ると、外部板宛てのはずが別掲示板へ書き込む。
+        """
         parts = urllib.parse.urlparse(board_url)
-        board = parts.path.strip("/").split("/")[-1]
-        return f"{parts.scheme}://{parts.netloc}", board, board_url
+        segments = [s for s in parts.path.split("/") if s]
+        board = segments[-1] if segments else ""
+        prefix = "/".join(segments[:-1])
+        origin = f"{parts.scheme}://{parts.netloc}"
+        if prefix:
+            origin = f"{origin}/{prefix}"
+        return origin, board, board_url
 
     def post_reply(self, board_url: str, dat_name: str, *, name: str,
                    mail: str, message: str,
