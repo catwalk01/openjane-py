@@ -160,9 +160,10 @@ def test_apply_wiring():
     method = viewops[viewops.index("def apply_area_styles"):]
     assert method.index("self.apply_font_sizes()") < \
         method.index('"tree"')
-    # 書き込み欄・メモ欄はダイアログ生成時に当てる
+    # 書き込み欄はダイアログ生成時、メモ欄は共通編集
+    # ウィジェット生成時と設定保存時に当てる
     assert '"write"' in _source("write_dialog.py")
-    assert '"memo"' in _source("dialogs.py")
+    assert '"memo"' in _source("draft_editor.py")
 
 
 def test_areas_cover_required():
@@ -414,7 +415,8 @@ def test_item_view_qss_keeps_selection_visible():
     # 適用側は現在のテーマを渡す（テーマ切替で選択色も追随）
     viewops = _source("viewops.py")
     assert "theme=self.settings.theme" in viewops
-    dialogs = _source("dialogs.py")
+    # 下書き一覧（共通編集）と検索結果の両方にテーマを渡す
+    dialogs = _source("dialogs.py") + _source("draft_editor.py")
     assert dialogs.count('theme=getattr(settings, "theme", "light")') >= 2
 
 
