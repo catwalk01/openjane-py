@@ -527,6 +527,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.thread_table.installEventFilter(self)
         self.board_tree.viewport().installEventFilter(self)
         self.thread_table.viewport().installEventFilter(self)
+        # お気に入りもホイール倍率だけは同じに効かせる
+        # （ジェスチャ対象にはしない）
+        self.fav_tree.viewport().installEventFilter(self)
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
@@ -779,6 +782,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.apply_theme(self.settings.theme)
             self.apply_font_sizes()
             self.apply_area_styles()
+            self.apply_wheel_scroll_multiplier()
             self.refresh_tab_colors()
             self.apply_column_visibility()
             if self._image_viewer is not None:
