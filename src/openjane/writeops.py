@@ -281,6 +281,102 @@ class WriteOpsMixin:
                 return None, None, "先にスレッドを開いてください"
         return board, thread, ""
 
+    def _visible_threads_for_post_guard(self) -> list:
+        """現在表示中のスレ一覧（誤爆防止の判定用）。
+
+        分割の両側で表示中のタブと、分離ウィンドウで表示中の
+        スレを含む。重複タブは同一スレとして1件に寄せる。
+        非表示タブ（裏のタブ）は「開いて見ているスレ」では
+        ないので含めない。
+        """
+        from .postguard import thread_key
+        views = []
+        for group in (getattr(self, "thread_tabs", None),
+                      getattr(self, "thread_tabs_b", None)):
+            if group is not None and group.count():
+                view = group.currentWidget()
+                if view is not None:
+                    views.append(view)
+        for window in list(
+                getattr(self, "detached_windows", None) or []):
+            view = getattr(window, "view", None)
+            if view is not None and window.isVisible():
+                views.append(view)
+        threads = []
+        seen = set()
+        finder = getattr(self, "_thread_for_view", None)
+        for view in views:
+            thread = finder(view) if finder is not None else None
+            if thread is None:
+                thread = next(
+                    (t for t, v in self.tabs.values() if v is view),
+                    None)
+            if thread is None:
+                continue
+            key = thread_key(thread.board_url, thread.dat_name)
+            if key in seen:
+                continue
+            seen.add(key)
+            threads.append(thread)
+        return threads
+
+    def confirm_post_target(self, board, thread) -> bool:
+        """投稿先が表示中と違う場合の誤爆防止確認。
+
+        同じスレ（スレ立ては同じ板）なら確認なしで True。
+        確認ダイアログの既定は中止側（Enter連打で投稿しない）。
+        設定オフでも True。書き込みダイアログの do_post から
+        BE確認より前に呼ばれ、全投稿経路で共通に効く。
+        """
+        from .postguard import (needs_post_target_confirm,
+                                post_target_confirm_message)
+        enabled = getattr(
+            self.settings, "post_target_confirm", True) is not False
+        visible = self._visible_threads_for_post_guard()
+        current_board = getattr(self, "current_board", None)
+        if not needs_post_target_confirm(
+                enabled, board.url,
+                thread.dat_name if thread is not None else None,
+                visible,
+                current_board.url if current_board else None):
+            return True
+
+        def board_name_of(url):
+            from .postguard import normalize_board_url
+            registry = getattr(self, "board_registry", None) or {}
+            found = registry.get(url)
+            if found is None:
+                # http/https・末尾スラッシュ違いの登録でも拾う
+                target = normalize_board_url(url)
+                found = next(
+                    (b for b in registry.values()
+                     if normalize_board_url(b.url) == target), None)
+            return found.name if found is not None else ""
+
+        message = post_target_confirm_message(
+            board.name, board.url,
+            thread.title if thread is not None else None,
+            thread.dat_name if thread is not None else None,
+            visible,
+            current_board.name if current_board else None,
+            current_board.url if current_board else None,
+            board_name_of=board_name_of)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("書き込み先の確認（誤爆防止）")
+        box.setText(message)
+        post_button = box.addButton(
+            "このスレに書き込む" if thread is not None
+            else "この板にスレを立てる",
+            QMessageBox.ButtonRole.AcceptRole)
+        cancel_button = box.addButton(
+            "中止する", QMessageBox.ButtonRole.RejectRole)
+        # 既定・Esc は中止側（Shift+Enter連打で誤爆しない）
+        box.setDefaultButton(cancel_button)
+        box.setEscapeButton(cancel_button)
+        box.exec()
+        return box.clickedButton() is post_button
+
     def post_draft_direct(self, draft, on_done) -> None:
         """下書きから書き込み画面を立ち上げずにそのまま投稿する。
 
