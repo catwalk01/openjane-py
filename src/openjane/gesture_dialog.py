@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .dialogutil import make_dialog_resizable, resize_dialog_clamped
+from .dialogutil import (guard_wheel_focus,
+                         make_dialog_resizable,
+                         resize_dialog_clamped)
 
 
 
@@ -98,6 +100,12 @@ class GestureDialog(QDialog):
         self.table.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection)
         self.table.itemClicked.connect(self._on_row)
+        # 矢印キーで選んだ行も読み込む（クリックだけにしない）
+        self.table.currentCellChanged.connect(
+            lambda row, _col, _prow, _pcol:
+            self._on_row(self.table.item(row, 0))
+            if row >= 0 and self.table.item(row, 0) is not None
+            else None)
         self._refresh()
         self.canvas = GestureCanvas(self)
         self.canvas.on_sequence = self._on_drawn
@@ -130,6 +138,17 @@ class GestureDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(body, 1)
         layout.addWidget(buttons)  # OK/キャンセルは下部に横並び
+        # コンボ等でEnterを押しても割り当て／削除／OKが
+        # 既定ボタンとして押されないようにする
+        for button in (self.add_button, del_button,
+                       buttons.button(
+                           QDialogButtonBox.StandardButton.Ok),
+                       buttons.button(
+                           QDialogButtonBox.StandardButton.Cancel)):
+            if button is not None:
+                button.setAutoDefault(False)
+                button.setDefault(False)
+        guard_wheel_focus(self)
 
     def _on_drawn(self, seq: str) -> None:
         self._current_seq = seq
