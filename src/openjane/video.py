@@ -102,10 +102,18 @@ def video_thumbnail_resource(url: str) -> str:
 
 
 def video_urls(body: str) -> list[str]:
-    """本文中の動画URL（ファイル直リンク＋YouTube）を抜き出す。"""
-    from .render import decode_entities
-    return [u for u in _URL_RE.findall(decode_entities(body))
-            if is_video_url(u)]
+    """本文中の動画URL（ファイル直リンク＋YouTube）を抜き出す。
+
+    画像側（render.image_urls）と同じ前処理: タグ内のURLは
+    拾わず、末尾の文中の句読点（movie.mp4。等）は外す。
+    """
+    from .render import body_url_text, split_url_trailing_punct
+    urls = []
+    for token in _URL_RE.findall(body_url_text(body)):
+        core, _suffix = split_url_trailing_punct(token)
+        if is_video_url(core):
+            urls.append(core)
+    return urls
 
 
 def video_title(url: str, limit: int = 40) -> str:
