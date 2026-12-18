@@ -190,6 +190,11 @@ class MenuMixin:
         board_menu.addAction(a["quit"])
 
         list_menu = menu_bar.addMenu("スレ覧(&L)")
+        # ジェスチャ ↓↑ / keyconf と同じ list_reload アクション。
+        # 更新だけでは2ペインの右側を一覧へ寄せない
+        # （reload_thread_list 側で担保。スレ欄は閉じない）
+        list_menu.addAction(a["list_reload"])
+        list_menu.addSeparator()
         list_menu.addAction(a["new_thread"])
         list_menu.addAction(a["favorites_board"])
         list_menu.addAction(a["log_list"])
@@ -230,6 +235,7 @@ class MenuMixin:
         # （直接接続だと thread=False で AttributeError になる）
         update_menu.addAction(
             "更新だけチェック", lambda: self.check_new_only())
+        update_menu.addAction(a["list_reload"])
         self.follow_latest_action = update_menu.addAction(
             "新着があったら最新レスへ移動",
             self.toggle_follow_latest)
