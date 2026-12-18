@@ -758,7 +758,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 != self.settings.settings_dialog_tree_width):
             self.settings.settings_dialog_size = size
             self.settings.settings_dialog_tree_width = tree_width
-            self.settings.save(self.log_dir / "config.json")
+            try:
+                self.settings.save(self.log_dir / "config.json")
+            except OSError as e:
+                # キャンセルで閉じただけで落ちない（大きさが
+                # 次回へ残らないだけ。設定値自体は未変更）
+                self.statusBar().showMessage(
+                    f"設定画面の大きさを保存できませんでした: {e}")
         if accepted:
             dialog.apply_to(self.settings)
             self.settings.save(self.log_dir / "config.json")
