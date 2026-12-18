@@ -190,12 +190,34 @@ class BoardOpsMixin:
                 self.load_board(board)
 
     def open_board_url(self) -> None:
-        url = self.url_edit.text().strip()
-        if url:
+        """アドレスバー／URLジャンプの入力を開く。
+
+        スレURLを板として扱わないよう、判別は urlinput に任せる
+        （read.cgi・dat形式のスレ判定が板判定より先）。
+        読み込めない入力は理由をステータスバーに出す。
+        """
+        from .urlinput import parse_url_input
+        target = parse_url_input(self.url_edit.text())
+        if target.kind == "thread":
+            self.show_pane_right_side("review")
+            self.url_edit.setText(target.url)
+            self.statusBar().showMessage(
+                f"スレッドを開きます: {target.url}")
+            self.load_thread(Thread(board_url=target.board_url,
+                                    dat_name=target.dat_name, title=""))
+        elif target.kind == "board":
             self.show_pane_right_side("list")
-            if not url.endswith("/"):
-                url += "/"
-            self.load_board(Board(name=url, url=url))
+            self.url_edit.setText(target.board_url)
+            self.load_board(Board(name=target.board_key,
+                                  url=target.board_url))
+        elif target.kind == "external":
+            self.statusBar().showMessage(
+                "板／スレURLではないため外部ブラウザで開きます: "
+                f"{target.url}")
+            self.open_external(target.url)
+        else:
+            self.statusBar().showMessage(
+                f"URLを開けません: {target.reason}")
 
     def close_board_tab(self, index: int) -> bool:
         if not 0 <= index < len(self.open_boards):
