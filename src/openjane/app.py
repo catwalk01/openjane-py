@@ -352,9 +352,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.statusBar().installEventFilter(self)
         self.setAcceptDrops(True)
 
-        self.statusBar().setToolTip(
-            "クリックで書き込み / Shift+クリックでレス下書き / "
-            "Ctrl+右クリックでスレ立て下書き")
+        self._update_status_bar_tooltip()
         self.auto_reload_timer = QTimer(self)
         self.auto_reload_timer.timeout.connect(
             lambda: self.check_new_only(notify_busy=False))
@@ -785,6 +783,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self, "_capture_split_ratio", None)
         if capture_split is not None:
             capture_split()
+        # メモ欄を開いたまま終了しても高さ・一覧幅・種類を覚える
+        capture_memo = getattr(
+            self, "_capture_memo_panel_state", None)
+        if capture_memo is not None:
+            capture_memo()
         self.settings.save(self.log_dir / "config.json")
         state = self.saveState().toBase64().data().decode()
         (self.log_dir / "window_state.txt").write_text(
@@ -868,6 +871,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 self.statusBar().showMessage(
                     f"設定画面の大きさを保存できませんでした: {e}")
         if accepted:
+            memo_was_enabled = self._memo_panel_enabled()
             dialog.apply_to(self.settings)
             self.settings.save(self.log_dir / "config.json")
             self.ng_filter.transparent = self.settings.ng_transparent
@@ -876,6 +880,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.apply_font_sizes()
             self.apply_area_styles()
             self.apply_wheel_scroll_multiplier()
+            self.apply_memo_panel_setting(memo_was_enabled)
             self.refresh_tab_colors()
             self.apply_column_visibility()
             if self._image_viewer is not None:
