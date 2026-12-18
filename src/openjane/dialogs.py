@@ -1034,33 +1034,182 @@ class ThreadView(QTextBrowser):
 
 
 class ExternalBoardDialog(QDialog):
-    """外部板登録ダイアログ（板名＋URL）。"""
+    """外部板登録ダイアログ（URL＋板名）。
 
-    def __init__(self, parent):
+    URLを入れると板名を自動取得して欄へ入れる（入力が止まって
+    少し経ってから／URL欄から離れたとき／「板名を取得」ボタン）。
+    取得はワーカースレッド、欄の更新はGUIスレッド（run_async）。
+    手で直した板名は自動取得で上書きしない（ボタン明示なら
+    上書きする）。取得失敗時は理由を表示し、手入力は従来通り。
+    """
+
+    def __init__(self, parent, proxy_url: str = ""):
         super().__init__(parent)
         make_dialog_resizable(self, minimum=(360, 160))
         self.setWindowTitle("外部板登録")
-        self.name_edit = QLineEdit(self)
-        self.name_edit.setPlaceholderText("例: したらば・なんでも実況")
+        self._proxy_url = proxy_url or ""
+        self._auto_name = ""        # 自動取得で入れた板名
+        self._name_manual = False   # 板名を手で直したか
+        self._fetch_generation = 0  # 古い取得結果を捨てる用
+        self._last_attempt_url = ""
+        self._fetching: dict[int, list] = {}  # 世代->[入力, 明示か]
         self.url_edit = QLineEdit(self)
         self.url_edit.setPlaceholderText(
-            "例: https://jbbs.shitaraba.net/game/12345/")
+            "例: https://jbbs.shitaraba.net/game/12345/"
+            "（スレURLでも可）")
+        self.fetch_button = QPushButton("板名を取得", self)
+        # EnterはOK確定用。取得ボタンが既定ボタンになると
+        # URL欄でEnterを押しただけで取得が走ってしまう
+        self.fetch_button.setAutoDefault(False)
+        self.fetch_button.setDefault(False)
+        self.name_edit = QLineEdit(self)
+        self.name_edit.setPlaceholderText(
+            "URLを入れると自動取得します（手入力も可）")
+        self.status_label = QLabel("", self)
+        self.status_label.setWordWrap(True)
+        url_row = QHBoxLayout()
+        url_row.addWidget(self.url_edit, 1)
+        url_row.addWidget(self.fetch_button)
         form = QFormLayout()
+        form.addRow("URL", url_row)
         form.addRow("板名", self.name_edit)
-        form.addRow("URL", self.url_edit)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addLayout(form, 1)
+        layout.addLayout(form)
+        layout.addWidget(self.status_label)
+        layout.addStretch(1)
         layout.addWidget(buttons)
         hint = self.sizeHint()
         resize_dialog_clamped(
-            self, [max(420, hint.width()), max(200, hint.height())],
+            self, [max(460, hint.width()), max(220, hint.height())],
             minimum=(360, 160))
         guard_wheel_focus(self)
+        # 入力が止まってから自動取得する（打ちかけのURLで
+        # 何度も取りに行かない）
+        self._fetch_timer = QTimer(self)
+        self._fetch_timer.setSingleShot(True)
+        self._fetch_timer.setInterval(900)
+        self._fetch_timer.timeout.connect(
+            lambda: self._start_fetch(explicit=False))
+        self.url_edit.textEdited.connect(self._on_url_edited)
+        self.url_edit.editingFinished.connect(self._on_url_finished)
+        self.name_edit.textEdited.connect(self._on_name_edited)
+        self.fetch_button.clicked.connect(
+            lambda: self._start_fetch(explicit=True))
+        self.url_edit.setFocus()
+
+    def _on_url_edited(self, _text: str) -> None:
+        self.status_label.setText("")
+        if self.url_edit.text().strip():
+            self._fetch_timer.start()
+        else:
+            self._fetch_timer.stop()
+
+    def _on_url_finished(self) -> None:
+        self._fetch_timer.stop()
+        # 同じURLで既に試した／取得中なら繰り返さない
+        if self.url_edit.text().strip() == self._last_attempt_url:
+            return
+        self._start_fetch(explicit=False, show_reason=True)
+
+    def _on_name_edited(self, text: str) -> None:
+        # 自動で入れた値と違う入力は手入力として守る
+        # （空にしたら自動取得で埋め直してよい）
+        self._name_manual = bool(text.strip()) and \
+            text.strip() != self._auto_name.strip()
+
+    def _start_fetch(self, explicit: bool,
+                     show_reason: bool = False) -> None:
+        from .boardname import fetch_board_name, normalize_board_url
+        text = self.url_edit.text().strip()
+        if not text:
+            if explicit or show_reason:
+                self.status_label.setText(
+                    "板URL（スレURLでも可）を入力してください")
+            return
+        board_url, reason = normalize_board_url(text)
+        if not board_url:
+            # 打ちかけの自動取得では騒がず、明示操作と
+            # フォーカスアウト時だけ理由を出す
+            if explicit or show_reason:
+                self.status_label.setText(reason)
+            return
+        # 同じ入力で取得中なら二重に取りに行かない。
+        # ボタンの明示操作は取得中の結果を「上書き可」に格上げする
+        for state in self._fetching.values():
+            if state[0] == text:
+                if explicit:
+                    state[1] = True
+                return
+        if not explicit and text == self._last_attempt_url:
+            return
+        self._last_attempt_url = text
+        self._fetch_generation += 1
+        generation = self._fetch_generation
+        self._fetching[generation] = [text, explicit]
+        self.status_label.setText(f"板名を取得中… ({board_url})")
+        proxy = self._proxy_url
+        # 取得中にダイアログを閉じてもスレッドが道連れにならない
+        # よう、親（メイン窓）を非同期の持ち主にする。結果は
+        # 閉じていれば _on_fetched 側で捨てる
+        run_async(
+            self.parent() or self,
+            lambda: fetch_board_name(text, proxy=proxy),
+            lambda result: self._on_fetched(
+                result, generation, explicit),
+            on_error=lambda message: self._on_fetch_error(
+                message, generation))
+
+    def _on_fetched(self, result, generation: int,
+                    explicit: bool) -> None:
+        # GUIスレッドで呼ばれる（run_async）。URLが変わった後の
+        # 古い結果や、閉じた後の結果で欄を書き換えない
+        state = self._fetching.pop(generation, None)
+        if state is not None:
+            explicit = explicit or state[1]
+        if generation != self._fetch_generation or not self.isVisible():
+            return
+        from .boardname import (normalize_board_url,
+                                should_apply_board_name)
+        current_url, _reason = normalize_board_url(
+            self.url_edit.text().strip())
+        if result.board_url and current_url != result.board_url:
+            return
+        if not result.name:
+            self.status_label.setText(result.reason)
+            return
+        if should_apply_board_name(self.name_edit.text(),
+                                   self._auto_name,
+                                   self._name_manual, explicit):
+            self.name_edit.setText(result.name)
+            self._auto_name = result.name
+            self._name_manual = False
+            self.status_label.setText(
+                f"板名を取得しました: {result.name}"
+                f"（{result.source}）")
+        else:
+            self.status_label.setText(
+                f"板名「{result.name}」を取得しました"
+                "（手入力済みのため上書きしていません。"
+                "入れる場合は「板名を取得」を押してください）")
+        # スレURL等で入れた場合は板URLへ寄せて見せる
+        # （明示操作／フォーカスアウト相当のときだけ。
+        # 入力途中の自動取得でURL欄を書き換えない）
+        if explicit and result.board_url:
+            self.url_edit.setText(result.board_url)
+            self._last_attempt_url = result.board_url
+
+    def _on_fetch_error(self, message: str, generation: int) -> None:
+        self._fetching.pop(generation, None)
+        if generation != self._fetch_generation or not self.isVisible():
+            return
+        self.status_label.setText(
+            f"板名を取得できませんでした（{message}）。"
+            "板名を手入力してください")
 
     def values(self) -> tuple[str, str]:
         return self.name_edit.text().strip(), self.url_edit.text().strip()
