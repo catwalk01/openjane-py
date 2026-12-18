@@ -444,6 +444,41 @@ class DraftEditorWidget(QWidget):
         if 0 <= row < len(drafts):
             self._load(drafts[row])
 
+    def _new_draft_target(self) -> dict:
+        """新規下書きへ固定する宛先（板・スレ）。
+
+        板は現在の板、スレは表示中スレ。ただし表示中が
+        ログ検索結果（local://）や現在の板と違う板のスレの
+        ときは dat を固定しない。板だけ現在の板・datだけ
+        そのスレ、という混ざった宛先になると、同じ dat 番号の
+        別スレへ誤投稿しかねないため（宛先表示も未指定になる）。
+        """
+        board = self.window.current_board
+        thread = self.window.current_thread
+        dat_name = ""
+        thread_title = ""
+        if self.kind == "reply" and thread is not None \
+                and board is not None and thread.board_url \
+                and not thread.board_url.startswith("local://"):
+            from .postguard import normalize_board_url
+            if normalize_board_url(thread.board_url) \
+                    == normalize_board_url(board.url):
+                dat_name = thread.dat_name
+                thread_title = thread.title
+        return {
+            "board_url": board.url if board else "",
+            "board_name": board.name if board else "",
+            "dat_name": dat_name,
+            "thread_title": thread_title,
+        }
+
+    def _store_failed(self, exc: OSError) -> None:
+        # 自動保存は入力のたびに走る。保存失敗で例外を
+        # 投げ続けず、理由を出してメモリ上の下書きは保持する
+        # （次の入力で再保存を試みる）
+        self.status_label.setText(
+            f"下書きを保存できませんでした: {exc}")
+
     def _autosave(self, identity: str | None = None) -> None:
         if self._current is None:
             # 下書き0件の画面で直接打ち始めても消えないよう新規作成する
@@ -454,17 +489,12 @@ class DraftEditorWidget(QWidget):
                     or self.mail_edit.currentText().strip()):
                 return
             from .drafts import Draft
-            board = self.window.current_board
-            thread = self.window.current_thread
             self._current = Draft(
-                kind=self.kind,
-                board_url=board.url if board else "",
-                board_name=board.name if board else "",
-                dat_name=thread.dat_name
-                if thread and self.kind == "reply" else "",
-                thread_title=thread.title
-                if thread and self.kind == "reply" else "")
-            self.store.add(self._current)
+                kind=self.kind, **self._new_draft_target())
+            try:
+                self.store.add(self._current)
+            except OSError as exc:
+                self._store_failed(exc)
             self.list_widget.blockSignals(True)
             self.list_widget.clear()
             for draft in self._drafts():
@@ -484,29 +514,32 @@ class DraftEditorWidget(QWidget):
         elif identity == "mail":
             self._current.mail_set = True
         self._current.message = self.message_edit.toPlainText()
-        self.store.update(self._current)
+        try:
+            self.store.update(self._current)
+        except OSError as exc:
+            self._store_failed(exc)
         row = self.list_widget.currentRow()
         if row >= 0 and self.list_widget.item(row) is not None:
             self.list_widget.item(row).setText(self._current.label)
 
     def _new(self) -> None:
         from .drafts import Draft
-        board = self.window.current_board
-        thread = self.window.current_thread
-        draft = Draft(
-            kind=self.kind,
-            board_url=board.url if board else "",
-            board_name=board.name if board else "",
-            dat_name=thread.dat_name if thread and self.kind == "reply"
-            else "",
-            thread_title=thread.title if thread else "")
-        self.store.add(draft)
+        draft = Draft(kind=self.kind, **self._new_draft_target())
+        try:
+            self.store.add(draft)
+        except OSError as exc:
+            self._store_failed(exc)
         self._refresh(select=0)
         self.message_edit.setFocus()
 
     def _delete(self) -> None:
         if self._current is not None:
-            self.store.remove(self._current)
+            try:
+                self.store.remove(self._current)
+            except OSError as exc:
+                # 保存できなくても画面上は消す（再起動で
+                # 復活する可能性は理由表示で伝える）
+                self._store_failed(exc)
             self._current = None
             self._refresh(select=0)
 
@@ -528,6 +561,14 @@ class DraftEditorWidget(QWidget):
 
     def _direct_post(self) -> None:
         if self._direct_posting:
+            return
+        shortcut = getattr(self, "_post_shortcut", None)
+        if shortcut is not None and shortcut.composing:
+            # Shift+Enter は PostShortcut 側で弾くが、ボタンや
+            # ジェスチャ（post_submit）経由だと未確定文字列が
+            # 本文に入らないまま投稿されかねない
+            self.status_label.setText(
+                "IME変換中です（確定してから書き込んでください）")
             return
         if self._current is None:
             self.status_label.setText(
@@ -552,10 +593,16 @@ class DraftEditorWidget(QWidget):
                 self.status_label.setText(message)
             # 失敗時は下書き保持のまま理由だけ出す
 
-        if self._on_direct_post is not None:
-            self._on_direct_post(draft, on_done)
-        else:
-            self.window.post_draft_direct(draft, on_done)
+        try:
+            if self._on_direct_post is not None:
+                self._on_direct_post(draft, on_done)
+            else:
+                self.window.post_draft_direct(draft, on_done)
+        except Exception as exc:  # noqa: BLE001
+            # 同期的に落ちても編集欄を無効のまま残さない
+            if self._direct_posting:
+                on_done(False, f"エラー: {exc}"
+                        "（下書きは保持しています）")
 
     def _post(self) -> None:
         if self._direct_posting:
