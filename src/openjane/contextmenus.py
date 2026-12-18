@@ -230,7 +230,7 @@ class ContextMenuMixin:
                 lambda: self.split_view(
                     _Qt.Orientation.Vertical, view=view, move_view=True))
             split_menu.addAction(
-                "分割を解除（重ねて表示）", self.unsplit_view)
+                "分割を解除（重ねて表示）", lambda: self.unsplit_view())
             menu.addAction("お気に入りに追加(&A)",
                            lambda: self._add_thread_favorite(thread))
             menu.addSeparator()
@@ -314,6 +314,8 @@ class ContextMenuMixin:
         # 非表示タブの分離ではタブ切替が起きないので、
         # Ctrl+ホイールで保留中のフォント再描画をここで当てる
         self._render_font_pending(thread, view)
+        # 分割の片側が空になったら畳んで全幅に戻す
+        self._schedule_split_collapse()
         self._schedule_session_save()
 
     def _add_thread_favorite(self, thread: Thread) -> None:
@@ -1309,6 +1311,8 @@ class ContextMenuMixin:
                      log_broken=source.log_broken,
                      last_modified=source.last_modified)
         view = ThreadView(self)
+        view.setAcceptDrops(True)
+        view.installEventFilter(self)
         view.set_wheel_scroll_multiplier(
             self.settings.wheel_scroll_multiplier)
         view._thread_ref = dup
