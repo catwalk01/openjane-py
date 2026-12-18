@@ -17,6 +17,16 @@ from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
 
 class WindowOpsMixin:
 
+    def _close_popups_for_layout(self) -> None:
+        """配置・分割・分離の切替前に重ねポップアップを閉じる。
+
+        ホバー元ビューが隠れたり別窓へ移ったりしても最前面
+        ポップアップだけ旧位置に残るのを防ぐ。
+        """
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
+
     def toggle_viewer(self) -> None:
         self.viewer_dock.setVisible(not self.viewer_dock.isVisible())
 
@@ -24,6 +34,7 @@ class WindowOpsMixin:
     def set_pane_layout(self, layout: str) -> None:
         """表示メニュー等から配置を切り替えて設定へ保存する。"""
         layout = sanitize_pane_layout(layout)
+        self._close_popups_for_layout()
         # 切替前に現在の配置でドラッグした幅を取り込む
         self._capture_pane_sizes()
         self.settings.pane_layout = layout
@@ -55,6 +66,7 @@ class WindowOpsMixin:
         side = sanitize_right_side(side)
         if self.settings.pane_right_side == side:
             return
+        self._close_popups_for_layout()
         self.settings.pane_right_side = side
         self._apply_pane_layout()
         self.settings.save(self.log_dir / "config.json")
@@ -310,6 +322,7 @@ class WindowOpsMixin:
         move_current=False は起動時のセッション復元用（分割側の
         タブは復元側が移すので、現在タブを勝手に移さない）。
         """
+        self._close_popups_for_layout()
         if self.thread_tabs_b is not None:
             self.thread_splitter.setOrientation(orientation)
             return
@@ -356,6 +369,7 @@ class WindowOpsMixin:
     def unsplit_view(self) -> None:
         if self.thread_tabs_b is None:
             return
+        self._close_popups_for_layout()
         group_b = self.thread_tabs_b
         while group_b.count():
             view = group_b.widget(0)
@@ -378,6 +392,7 @@ class WindowOpsMixin:
         if self.thread_tabs_b is None:
             self.split_view(Qt.Orientation.Horizontal)
             return
+        self._close_popups_for_layout()
         src_group = self.active_group
         dst_group = self.thread_tabs_b \
             if src_group is self.thread_tabs else self.thread_tabs
@@ -415,6 +430,7 @@ class WindowOpsMixin:
 
     def detach_tab(self) -> None:
         """現在のタブを別ウィンドウで開く（閉じるとタブに戻る）。"""
+        self._close_popups_for_layout()
         group = self.active_group
         index = group.currentIndex()
         if index < 0:
@@ -432,6 +448,7 @@ class WindowOpsMixin:
         self._schedule_session_save()
 
     def reattach_view(self, view, title: str) -> None:
+        self._close_popups_for_layout()
         idx = self.active_group.addTab(view, title)
         self.active_group.setTabToolTip(idx, title)
         self.active_group.setCurrentWidget(view)
