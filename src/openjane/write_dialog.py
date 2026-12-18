@@ -468,7 +468,16 @@ class WriteDialog(QDialog):
             return
         self._direct_callback = on_done
         self._direct_notified = False
-        self.do_post()
+        try:
+            self.do_post()
+        except Exception as exc:  # noqa: BLE001
+            # 同期的に落ちても完了通知を1回返し、下書き側が
+            # 「送信中」のまま固まらないようにする
+            if not self._posting:
+                self._notify_direct(
+                    False, f"エラー: {exc}"
+                    "（下書きは保持しています）")
+            return
         if not self._posting and not self._direct_notified:
             # 空本文・Samba待ち・BEチェックアウト／確認キャンセル等で
             # 送信に入らなかった場合は理由をそのまま返す
@@ -483,11 +492,24 @@ class WriteDialog(QDialog):
         callback(ok, message)
 
     def reject(self) -> None:
+        if getattr(self, "_posting", False):
+            # 送信中に閉じると、結果を知らないまま開き直して
+            # 二重投稿できてしまう。結果が出るまで閉じない
+            self.status_label.setText(
+                "送信中です（結果が出るまで閉じられません）")
+            return
         super().reject()
-        if self._direct_callback is not None \
-                and not getattr(self, "_posting", False):
+        if self._direct_callback is not None:
             self._notify_direct(
                 False, "キャンセルしました（下書きは保持しています）")
+
+    def closeEvent(self, event) -> None:
+        if getattr(self, "_posting", False):
+            self.status_label.setText(
+                "送信中です（結果が出るまで閉じられません）")
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def do_post(self) -> None:
         if getattr(self, "_posting", False):
@@ -503,6 +525,11 @@ class WriteDialog(QDialog):
         subject = self.subject_edit.text()
         if not message.strip():
             self.status_label.setText("本文が空です")
+            return
+        if self.thread is None and not subject.strip():
+            # スレ立て下書きの直接投稿でもタイトル空のまま
+            # サーバエラーにせず理由を返す
+            self.status_label.setText("タイトルが空です")
             return
         # Samba待ち中はボタンが無効でも Shift+Enter／直接投稿で
         # 迂回できないようにする（確認画面の再投稿は除く）
