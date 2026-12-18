@@ -19,6 +19,11 @@ from .skin import (Skin, count_ids, find_child_dir, has_res_html,
 
 class ThreadOpsMixin:
     def on_thread_tab_changed(self, _index: int) -> None:
+        # キーボードでタブを切り替えても最前面ポップアップが
+        # 旧タブの内容のまま残らないよう閉じる
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
         # 選択中タブの変化をセッションへ（デバウンス保存）
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
@@ -127,6 +132,7 @@ class ThreadOpsMixin:
         view.on_hover = lambda url: self.on_link_hovered(thread, url)
         view.on_context_menu = lambda pos, anchor="": \
             self.thread_view_menu(view, thread, pos, anchor)
+        view.on_escape = self.close_popups
         view.on_gesture = self.on_gesture
         view.on_external = self.open_external
         view.on_scroll_position = lambda anchor, t=thread: \
@@ -152,6 +158,11 @@ class ThreadOpsMixin:
         if view in self.locked_views:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
             return False
+        # 閉じたスレのポップアップが残って、クリックで別タブへ
+        # ジャンプしたりしないよう先に閉じる
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
         for key, (thread, tab_view) in list(self.tabs.items()):
             if tab_view is view:
                 # 閉じる直前の閲覧位置を記録（開き直したとき・
@@ -273,6 +284,9 @@ class ThreadOpsMixin:
         self.statusBar().showMessage(f"お気に入りに追加: {label}")
 
     def add_ng(self) -> None:
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
         dialog = NGDialog(self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             kind, pattern = dialog.rule()
@@ -959,18 +973,23 @@ class ThreadOpsMixin:
         # 即時描画し、非表示タブは表示時に新しいスキンで描く
         self._rerender_all_tabs()
 
-    def _body_html_cached(self, body: str) -> str:
+    def _body_html_cached(self, body: str,
+                          embed_images: bool | None = None) -> str:
         """本文HTML（ReplaceStr適用後）をキャッシュして返す。
 
         リロード・表示モード切替・設定反映のたびに1000レス分を
         作り直していた。本文と表示設定が同じなら結果も同じ
         なので、本文文字列をキーに使い回す（上限付き）。
+        ポップアップは embed_images=False で呼ぶ（サムネイルを
+        埋め込まずリンクだけ残すが、ReplaceStr は本表示と揃える）。
         """
+        if embed_images is None:
+            embed_images = self.settings.embed_images
         cache = getattr(self, "_body_html_cache", None)
         if cache is None:
             from .perfcache import BoundedCache
             cache = self._body_html_cache = BoundedCache(4000)
-        key = (body, self.settings.embed_images,
+        key = (body, embed_images,
                self.settings.link_color,
                self.settings.anchor_link_color,
                tuple((rule.before, rule.after, rule.regex)
@@ -982,7 +1001,7 @@ class ThreadOpsMixin:
             return hit
         replaced = self.replacer.apply(body)  # ReplaceStr.txt
         html = body_to_html(
-            replaced, embed_images=self.settings.embed_images,
+            replaced, embed_images=embed_images,
             link_color=self.settings.link_color,
             anchor_link_color=self.settings.anchor_link_color)
         cache.put(key, html)
@@ -991,6 +1010,12 @@ class ThreadOpsMixin:
     def render_thread_tab(self, thread: Thread,
                           new_from: int | None = None,
                           scroll_to_latest: bool = False) -> None:
+        # 更新・抽出/ツリー切替・設定/スキン再適用で描き直す
+        # スレのポップアップは古い内容になるので閉じる
+        # （別スレのポップアップはそのまま）
+        close_for = getattr(self, "_close_popups_for_thread", None)
+        if close_for is not None:
+            close_for(thread)
         self._step_log(f"render start res={len(thread.res_list)}")
         # open_tab がこのタブを前面化するので、描画前から表示中
         # だったかを先に取る（全タブ再描画で別タブの抽出注記が
@@ -1011,6 +1036,7 @@ class ThreadOpsMixin:
         if sync_title is not None:
             sync_title(thread, view)
         if not thread.res_list and thread.notice:
+            view._visible_res_numbers = set()
             view.skin = self.skin
             view.set_skin_dirs([self.skin.folder, self.skin_dir])
             from .colors import (thread_font_style_block,
@@ -1047,10 +1073,17 @@ class ThreadOpsMixin:
         ref_root = None
         if ref_tree is not None and ref_tree[:2] == \
                 (thread.board_url, thread.dat_name):
-            ref_root = ref_tree[2]
-            from .findquery import extract_numbers
-            keep = extract_numbers(visible, {ref_root}, tree=True)
-            visible = [r for r in visible if r.number in keep]
+            if ref_tree[2] not in {r.number for r in visible}:
+                # 起点が透明あぼーん等で消えたら返信ツリーを
+                # 解除する。残すと真っ白のまま右クリックで
+                # 解除もできなくなる
+                self._ref_tree = None
+            else:
+                ref_root = ref_tree[2]
+                from .findquery import extract_numbers
+                keep = extract_numbers(
+                    visible, {ref_root}, tree=True)
+                visible = [r for r in visible if r.number in keep]
         if ref_root is None and getattr(self, "popular_only", False):
             threshold = self.settings.popular_threshold
             visible = [r for r in visible
@@ -1105,6 +1138,9 @@ class ThreadOpsMixin:
                     f"／表示{displayed_count()}レス"
                     + ("（一致なし。抽出ボタンをもう一度押すと"
                        "全表示に戻ります）" if not matched else ""))
+        # ジャンプ先が抽出・NG等で表示対象外なら理由を出せるよう
+        # このビューの表示レス番号を覚える
+        view._visible_res_numbers = {r.number for r in visible}
         body_html = {}
         for r in visible:
             body_html[r.number] = self._body_html_cached(r.body)
@@ -1189,10 +1225,18 @@ class ThreadOpsMixin:
         # 本文要素へ直接指定する注入CSSと文書既定フォントの
         # 両方で当てる。色・フォント設定のスレビュー行で
         # 種類/サイズを指定していればそちらが実効値になる
-        from .colors import (thread_font_style_block,
+        from .colors import (strip_skin_font_attrs,
+                             thread_font_style_block,
                              thread_view_font)
         family, size = thread_view_font(
             self.settings.area_styles, self.settings.font_size)
+        # スキンの <font face=/size=> は注入CSS（dd 等への指定）
+        # より内側で効くため、Res にだけ face があるスキンでは
+        # 設定フォントが通常レスに効かず新着レスだけ効く、と
+        # 食い違っていた。種類は設定指定時、サイズは常時
+        # （表示設定/Ctrl+ホイールが実効値）設定を優先させる
+        html = strip_skin_font_attrs(
+            html, strip_family=bool(family), strip_size=True)
         html = inject_style_block(
             html, thread_font_style_block(family, size))
         view.set_thread_font(family, size)
