@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QSpinBox,
+    QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -22,6 +24,9 @@ from PySide6.QtWidgets import (
 )
 
 from .config import Settings
+from .dialogutil import (make_dialog_resizable, resize_dialog_clamped,
+                         sanitize_dialog_size,
+                         sanitize_splitter_width, scrollable_page)
 
 
 
@@ -41,15 +46,33 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.window = window
         self.setWindowTitle("設定")
-        self.resize(880, 600)
+        # リサイズ可能（最大化・最小化・サイズグリップ付き）。
+        # 前回の大きさで開き、画面より大きくはしない
+        make_dialog_resizable(self, minimum=(520, 360))
+        self._initial_dialog_size = sanitize_dialog_size(
+            getattr(settings, "settings_dialog_size", None))
+        resize_dialog_clamped(
+            self, self._initial_dialog_size, minimum=(520, 360))
+        self._initial_tree_width = sanitize_splitter_width(
+            getattr(settings, "settings_dialog_tree_width", None))
         from PySide6.QtWidgets import QStackedWidget
         self.tree = QTreeWidget(self)
         self.tree.setHeaderHidden(True)
-        self.tree.setFixedWidth(180)
+        # 固定幅にせずスプリッタで調整できるようにする
+        self.tree.setMinimumWidth(110)
         self.pages = QStackedWidget(self)
+        self.pages.setMinimumSize(0, 0)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                 QSizePolicy.Policy.Expanding)
         self._page_index: dict[str, int] = {}
 
-        def add_page(category: str, name: str, widget: QWidget) -> None:
+        def add_page(category: str, name: str, widget: QWidget,
+                     scroll: bool = True) -> None:
+            # 長いページはスクロールさせる（中身の最小サイズで
+            # ダイアログ全体が小さくできなくなるのを防ぐ）。
+            # 色・フォント／タブ色はページ内にスクロール済み
+            if scroll:
+                widget = scrollable_page(widget)
             index = self.pages.addWidget(widget)
             self._page_index[f"{category}/{name}"] = index
             for i in range(self.tree.topLevelItemCount()):
@@ -67,6 +90,9 @@ class SettingsDialog(QDialog):
         def form_page(rows) -> QWidget:
             page = QWidget(self)
             form = QFormLayout(page)
+            # 長い説明文が1行のまま最小幅を押し広げないよう折り返す
+            form.setRowWrapPolicy(
+                QFormLayout.RowWrapPolicy.WrapLongRows)
             for label, widget in rows:
                 if label:
                     form.addRow(label, widget)
@@ -267,10 +293,11 @@ class SettingsDialog(QDialog):
 
         # [外観] 色・フォント（Jane Style「色・フォント」相当）
         add_page("外観", "色・フォント",
-                 self._build_color_font_page(settings))
+                 self._build_color_font_page(settings), scroll=False)
 
         # [外観] タブ色（Jane Xeno「タブ色」相当）
-        add_page("外観", "タブ色", self._build_tab_color_page(settings))
+        add_page("外観", "タブ色", self._build_tab_color_page(settings),
+                 scroll=False)
 
         # [ビューア] キャッシュ
         self.cache_check = QCheckBox(
@@ -301,16 +328,28 @@ class SettingsDialog(QDialog):
         self.tree.setCurrentItem(first)
         self.pages.setCurrentIndex(0)
 
+        # 説明ラベルは折り返して、最小幅を押し広げない
+        for label in self.findChildren(QLabel):
+            label.setWordWrap(True)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        body = QHBoxLayout()
-        body.addWidget(self.tree)
-        body.addWidget(self.pages)
+        # 左ツリーと右ページはスプリッタで幅を調整できる
+        from PySide6.QtCore import Qt
+        self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(self.tree)
+        self.splitter.addWidget(self.pages)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        tree_width = self._initial_tree_width
+        self.splitter.setSizes(
+            [tree_width, max(320, self.width() - tree_width)])
         layout = QVBoxLayout(self)
-        layout.addLayout(body)
+        # 本体だけ伸縮させ、OK/キャンセルは常に見える下部に固定
+        layout.addWidget(self.splitter, 1)
         layout.addWidget(buttons)
 
     def _selected_theme(self) -> str:
@@ -1038,7 +1077,32 @@ class SettingsDialog(QDialog):
         refresh()
         return page
 
+    def capture_geometry(self):
+        """閉じた時点の大きさと左ツリー幅（次回も同じで開く）。
+
+        最大化・最小化中は通常サイズを覚える（次回いきなり
+        最大化で開かないように）。
+        """
+        from PySide6.QtCore import Qt
+        if self.windowState() & (
+                Qt.WindowState.WindowMaximized
+                | Qt.WindowState.WindowMinimized
+                | Qt.WindowState.WindowFullScreen):
+            rect = self.normalGeometry()
+            size = [rect.width(), rect.height()]
+        else:
+            size = [self.width(), self.height()]
+        size = sanitize_dialog_size(size)
+        tree_width = self._initial_tree_width
+        splitter = getattr(self, "splitter", None)
+        if splitter is not None and splitter.sizes():
+            tree_width = sanitize_splitter_width(splitter.sizes()[0])
+        return size, tree_width
+
     def apply_to(self, settings: Settings) -> None:
+        size, tree_width = self.capture_geometry()
+        settings.settings_dialog_size = size
+        settings.settings_dialog_tree_width = tree_width
         settings.restore_session = self.restore_check.isChecked()
         settings.restore_view_position = \
             self.restore_position_check.isChecked()
