@@ -13,7 +13,9 @@
 正規表現モードではクエリ全体を1つの正規表現として扱う
 （空白で分割しない。| は正規表現の選択で、演算子モードの
 OR とは別物。どちらも全角｜を受け付け、正規表現では
-| の前後の空白を無視する）。
+| の前後の空白を無視し、最上位の空の選択肢は落とす）。
+検索語が無いクエリ（「|」「!」だけ等）は全件一致にせず
+例外にする（呼び出し側が理由を表示する）。
 """
 
 from __future__ import annotations
@@ -62,8 +64,10 @@ def parse_query(text: str, regex_mode: bool = False,
     text = text.strip()
     if regex_mode:
         flags = 0 if case_sensitive else re.IGNORECASE
-        return Query(regex=re.compile(
-            normalize_regex_pattern(text), flags))
+        pattern = normalize_regex_pattern(text)
+        if text and not pattern:
+            raise re.error("| の前後に検索語がありません")
+        return Query(regex=re.compile(pattern, flags))
     groups: list[list[Term]] = []
     for or_part in re.split(r"[|｜]", text):
         terms: list[Term] = []
@@ -85,4 +89,8 @@ def parse_query(text: str, regex_mode: bool = False,
                                   negate=negate))
         if terms:
             groups.append(terms)
+    if text and not groups:
+        # 「|」「!」だけ等。空グループは全件一致の意味になる
+        # ので、検索語が無いことを理由として返す
+        raise ValueError("検索語がありません")
     return Query(groups=groups)
