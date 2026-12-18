@@ -82,38 +82,70 @@ class WriteOpsMixin:
                 self.draft_store.update(draft)
                 self.statusBar().showMessage("下書きに保存しました")
 
-    def open_write_dialog(self, new_thread: bool) -> None:
+    def open_write_dialog(self, new_thread: bool, thread=None,
+                          board=None) -> None:
+        """書き込み画面を開く。
+
+        thread/board は右クリック元・ジェスチャ元の対象。
+        無指定ならジェスチャ文脈、それも無ければ現在のスレ／板。
+        分離・分割の反対側で描いたジェスチャや右クリックが、
+        メイン側で表示中の別スレ宛の返信画面を開かないようにする
+        （誤投稿防止）。
+        """
         close = getattr(self, "close_popups", None)
         if close is not None:
             close()
-        if not new_thread and self.current_thread is None:
-            QMessageBox.information(self, "書き込み",
-                                    "先にスレッドを開いてください")
-            return
-        # 書き込み先はスレの板URLから決める（お気に入り等から開いた場合も正確に）
-        board = self.current_board
-        if not new_thread and self.current_thread is not None:
-            board = self.board_registry.get(
-                self.current_thread.board_url, board)
-            if board is None or board.url != self.current_thread.board_url:
-                board = Board(name="", url=self.current_thread.board_url)
+        context = getattr(self, "_gesture_context", None) or {}
+        if thread is None:
+            thread = context.get("thread")
+        if not new_thread and thread is None:
+            thread = self.current_thread
+        if not new_thread:
+            if thread is None:
+                QMessageBox.information(
+                    self, "書き込み", "先にスレッドを開いてください")
+                return
+            if not thread.board_url \
+                    or thread.board_url.startswith("local://"):
+                QMessageBox.information(
+                    self, "書き込み",
+                    "このスレには書き込めません"
+                    "（ログ検索結果など。元の板から開き直してください）")
+                return
+        # 書き込み先はスレの板URLから決める（お気に入り等から
+        # 開いた場合も正確に）。新規スレはジェスチャ元スレの板を
+        # 優先し、一覧側で開いている別板へ立てない
+        if board is None:
+            board = self.current_board
+            source = thread if thread is not None else context.get(
+                "thread")
+            if source is not None and source.board_url \
+                    and not source.board_url.startswith("local://"):
+                board = self.board_registry.get(
+                    source.board_url, board)
+                if board is None or board.url != source.board_url:
+                    board = Board(name="", url=source.board_url)
         if board is None:
             QMessageBox.information(self, "書き込み", "先に板を開いてください")
             return
         dialog = WriteDialog(self, self.poster, board,
-                             None if new_thread else self.current_thread,
+                             None if new_thread else thread,
                              time_value=self.server_now(), window=self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             if new_thread:
-                self.load_board(self.current_board)
+                self.load_board(board)
             else:
-                self.reload_thread()
+                # 投稿先スレだけ取り直す（現在の別スレを更新しない）
+                self.load_thread(
+                    thread,
+                    follow_latest=self.settings
+                    .follow_latest_on_update)
         elif dialog.message_edit.toPlainText().strip() or \
                 dialog.subject_edit.text().strip():
             # 閉じても消えないよう下書きへ自動保存
             from .drafts import Draft
             from .write_identity import normalize_mail, normalize_name
-            thread = None if new_thread else self.current_thread
+            thread = None if new_thread else thread
             self.draft_store.add(Draft(
                 kind="thread" if new_thread else "reply",
                 subject=dialog.subject_edit.text(),
