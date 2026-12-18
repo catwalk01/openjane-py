@@ -193,3 +193,43 @@ def test_enter_does_not_trigger_close_buttons():
     assert "resolve_captured_geometry" in settings
     # キャンセル時の大きさ保存失敗で落ちない
     assert "設定画面の大きさを保存できませんでした" in _src("app.py")
+
+
+def test_settings_dialog_opens_despite_broken_config(tmp_path):
+    # 設定ダイアログが読む項目の型が壊れていても生成で
+    # 例外にならないよう、読み込み時に型を寄せる
+    from openjane.dialogutil import clamp_dialog_position
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({
+        "skin_name": 123, "skin_path": None, "proxy_url": [],
+        "external_browser": 1, "log_dir_path": {}, 
+        "image_cache_path": True, "account_id": 9,
+        "session_id": None, "be_mail": [],
+        "sound_on_update": "yes", "embed_images": 0,
+        "hidden_columns": "レス",
+    }), encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.skin_name == "default"
+    assert loaded.skin_path == ""
+    assert loaded.proxy_url == ""
+    assert loaded.account_id == ""
+    assert loaded.sound_on_update is False
+    assert loaded.embed_images is True
+    assert loaded.hidden_columns == []
+    # 画面外位置は画面内へ寄る（開かないように見える防止）
+    assert clamp_dialog_position(
+        (-5000, -5000), (880, 600), (0, 0, 1920, 1080)) == (0, 0)
+    assert clamp_dialog_position(
+        (5000, 5000), (880, 600), (0, 0, 1920, 1080)) == (1040, 480)
+    assert clamp_dialog_position(
+        (100, 100), (880, 600), (0, 0, 1920, 1080)) == (100, 100)
+    assert clamp_dialog_position(
+        (100, 100), (880, 600), None) == (100, 100)
+    # 配線: 例外時はログ＋既定サイズで再試行＋理由表示、
+    # 初回表示で画面内保証、QWidget.window() を隠さない
+    app = _src("app.py")
+    assert "既定の大きさで" in app
+    assert "設定画面を開けませんでした" in app
+    settings = _src("settings_dialog.py")
+    assert "ensure_dialog_on_screen(self)" in settings
+    assert "self.window = window" not in settings
