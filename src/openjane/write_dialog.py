@@ -21,7 +21,9 @@ from PySide6.QtWidgets import (
 )
 
 from .aa import load_aa_list
-from .dialogutil import make_dialog_resizable, resize_dialog_clamped
+from .dialogutil import (guard_wheel_focus,
+                         make_dialog_resizable,
+                         resize_dialog_clamped)
 from .asyncutil import run_async
 from .config import Settings
 from .model import Board, Thread
@@ -251,6 +253,16 @@ class WriteDialog(QDialog):
                           QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(self.post_button,
                           QDialogButtonBox.ButtonRole.AcceptRole)
+        # 名前・メール・タイトル欄のEnterでAA／書き込む／
+        # キャンセルが既定ボタンとして押されないようにする
+        # （誤投稿防止。本文欄のEnterは改行のまま）
+        for button in (self.aa_button, self.post_button,
+                       buttons.button(
+                           QDialogButtonBox.StandardButton.Cancel)):
+            if button is not None:
+                button.setAutoDefault(False)
+                button.setDefault(False)
+        guard_wheel_focus(self)
 
         layout = QVBoxLayout(self)
         # 本文欄を含むフォームだけ伸縮させ、書き込むボタンは
