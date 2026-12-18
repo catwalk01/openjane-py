@@ -115,14 +115,15 @@ def test_resolve_does_not_borrow_local_or_other_board_thread():
         current_board=board,
         current_thread=_Thread("local://poverty/", "999", "ログ"))
     _b, thread, reason = resolve(window, _draft())
-    assert thread is None and "スレッドを開いて" in reason
+    assert thread is None and "投稿しません" in reason
     # 宛先の板と違う板の表示中スレも流用しない
     window = _window(
         current_board=board,
         current_thread=_Thread("https://egg.5ch.io/applism/",
                                "999", "別板"))
     _b, thread, reason = resolve(window, _draft())
-    assert thread is None and "スレッドを開いて" in reason
+    assert thread is None and "投稿しません" in reason
+    assert "https://egg.5ch.io/applism/" in reason
     # 同じ板（表記違い含む）なら表示中スレが宛先
     current = _Thread("http://hayabusa9.5ch.io/news4vip",
                       "111", "表示中")
@@ -191,7 +192,7 @@ def test_new_draft_target_does_not_mix_board_and_dat():
 
     def editor(kind, thread):
         return SimpleNamespace(
-            kind=kind,
+            kind=kind, _board_name_for=lambda _url: "",
             window=SimpleNamespace(current_board=board,
                                    current_thread=thread))
 
@@ -200,11 +201,13 @@ def test_new_draft_target_does_not_mix_board_and_dat():
         "reply", _Thread("local://poverty/", "999", "ログ")))
     assert target["board_url"] == board.url
     assert target["dat_name"] == "" and target["thread_title"] == ""
-    # 現在の板と違う板のスレでも固定しない
+    # 現在の板と違う板（外部板等）のスレでは、その板・スレを
+    # 宛先にする（現在の板＝5ch宛てにしない）
     target = func(editor(
         "reply", _Thread("https://egg.5ch.io/applism/",
                          "999", "別板")))
-    assert target["dat_name"] == ""
+    assert target["board_url"] == "https://egg.5ch.io/applism/"
+    assert target["dat_name"] == "999"
     # 同じ板なら固定する（表記違い含む）
     target = func(editor(
         "reply", _Thread("http://hayabusa9.5ch.io/news4vip",
