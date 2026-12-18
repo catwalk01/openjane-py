@@ -489,7 +489,7 @@ class ViewOpsMixin:
         board = self.external_boards.add(name, url)
         if board is None:
             QMessageBox.warning(self, "外部板登録",
-                                "板名と http(s):// で始まるURLを入力してください")
+                                "板名と板URL（スレURLでも可）を入力してください")
             return
         self.external_boards.save(self.log_dir / "external_boards.json")
         self.refresh_external_tree()
