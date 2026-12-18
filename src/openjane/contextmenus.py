@@ -251,7 +251,33 @@ class ContextMenuMixin:
             self.show_pane_right_side("list")
             self.load_board(board)
 
-    def _delete_thread_log(self, thread: Thread) -> None:
+    def _delete_thread_log(self, thread: Thread,
+                           confirm: bool = True) -> bool:
+        """ログ（dat/idx）と既読・閲覧位置を消す。消したら True。
+
+        右クリック・Deleteキー・マウスジェスチャの共通経路。
+        ジェスチャは誤爆しやすいので、どの経路でも確認を挟む
+        （既定は「いいえ」）。複数件まとめて消す場合は呼び出し側で
+        1回確認して confirm=False で渡す。
+        """
+        if not thread.board_url or not thread.dat_name:
+            self.statusBar().showMessage(
+                "ログを削除できません（板URL/キーがありません）")
+            return False
+        if confirm:
+            from PySide6.QtWidgets import QMessageBox
+            self._hide_ng_popup()
+            answer = QMessageBox.question(
+                self, "ログを削除",
+                f"「{thread.title or thread.dat_name}」のログを"
+                "削除しますか？\n既読・閲覧位置も消え、"
+                "元に戻せません。",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage("ログ削除をやめました")
+                return False
         log = self.board_log(thread.board_url)
         for path in (log.dat_path(thread.dat_name),
                      log.idx_path(thread.dat_name)):
@@ -265,6 +291,306 @@ class ContextMenuMixin:
         self.read_state.save(self.log_dir / "readstate.json")
         self._sync_thread_list_row(thread)
         self.statusBar().showMessage(f"ログを削除: {thread.title}")
+        return True
+
+    # --- ジェスチャ／keyconf 用アクション（対象なしは理由表示） ---
+    def _current_thread_or_reason(self) -> Thread | None:
+        thread = self.current_thread
+        if thread is None:
+            self.statusBar().showMessage(
+                "開いているスレッドはありません")
+        return thread
+
+    def _list_focused(self) -> bool:
+        """スレ一覧側で操作しているか（選択中スレを対象にする判定）。"""
+        focus = QApplication.focusWidget()
+        table = getattr(self, "thread_table", None)
+        if focus is None or table is None:
+            return False
+        if focus is table:
+            return True
+        pane = getattr(self, "list_pane", None)
+        return pane is not None and pane.isAncestorOf(focus)
+
+    def delete_log_action(self) -> None:
+        """ログを削除: 一覧側なら選択中、そうでなければ現在のスレ。"""
+        if self._list_focused():
+            selected = [t for t in self._selected_table_threads()
+                        if t.board_url and t.dat_name]
+            if not selected:
+                row = self.thread_table.currentRow()
+                thread = self._table_thread(row) if row >= 0 else None
+                if thread is not None and thread.board_url \
+                        and thread.dat_name:
+                    selected = [thread]
+            if not selected:
+                self.statusBar().showMessage(
+                    "ログを削除するスレが選択されていません")
+                return
+            if len(selected) == 1:
+                self._delete_thread_log(selected[0])
+                return
+            from PySide6.QtWidgets import QMessageBox
+            self._hide_ng_popup()
+            answer = QMessageBox.question(
+                self, "ログを削除",
+                f"選択した{len(selected)}件のスレのログを"
+                "削除しますか？\n既読・閲覧位置も消え、"
+                "元に戻せません。",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage("ログ削除をやめました")
+                return
+            deleted = sum(1 for t in selected
+                          if self._delete_thread_log(t, confirm=False))
+            self.statusBar().showMessage(
+                f"{deleted}件のログを削除しました")
+            return
+        thread = self._current_thread_or_reason()
+        if thread is not None:
+            self._delete_thread_log(thread)
+
+    def close_tab_unread_action(self) -> None:
+        group = self.active_group
+        index = group.currentIndex()
+        if index < 0:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        self._close_tab_unread(index, group, self.current_thread)
+
+    def close_other_tabs_action(self) -> None:
+        group = self.active_group
+        index = group.currentIndex()
+        if index < 0:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        if group.count() <= 1:
+            self.statusBar().showMessage("他のタブはありません")
+            return
+        self._close_other_thread_tabs(group, index)
+
+    def close_right_tabs_action(self) -> None:
+        group = self.active_group
+        index = group.currentIndex()
+        if index < 0:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        if index >= group.count() - 1:
+            self.statusBar().showMessage("右側のタブはありません")
+            return
+        self._close_thread_tabs_from(group, index + 1)
+
+    def close_board_tab_action(self) -> None:
+        index = self.board_tabs.currentIndex()
+        if index < 0 or index >= len(self.open_boards):
+            self.statusBar().showMessage(
+                "開いている板タブはありません")
+            return
+        self.close_board_tab(index)
+
+    def open_thread_new_tab_action(self) -> None:
+        thread = self._current_thread_or_reason()
+        if thread is not None:
+            self.open_thread_new_tab(thread)
+
+    def open_selected_threads_action(self) -> None:
+        selected = self._selected_table_threads()
+        if not selected:
+            self.statusBar().showMessage(
+                "開くスレが選択されていません")
+            return
+        self.open_selected_threads(selected)
+
+    def open_thread_board_action(self) -> None:
+        thread = self._current_thread_or_reason()
+        if thread is None:
+            return
+        if self.board_registry.get(thread.board_url) is None:
+            self.statusBar().showMessage(
+                "このスレの板が見つかりません")
+            return
+        self._open_thread_board(thread)
+
+    def check_all_tabs_new_action(self) -> None:
+        if not self.tabs:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        self.check_all_tabs_new()
+        self.statusBar().showMessage(
+            f"全タブ（{len(self.tabs)}件）の新着チェックを開始しました")
+
+    def copy_thread_title_action(self) -> None:
+        thread = self._current_thread_or_reason()
+        if thread is not None:
+            self._copy_text(thread.title)
+
+    def copy_thread_url_action(self) -> None:
+        thread = self._current_thread_or_reason()
+        if thread is not None:
+            self._copy_text(self._thread_url(thread))
+
+    def open_thread_browser_action(self) -> None:
+        thread = self._current_thread_or_reason()
+        if thread is not None:
+            self.open_external(self._thread_url(thread))
+
+    def toggle_tab_lock_action(self) -> None:
+        view = self.active_group.currentWidget()
+        if view is None:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        self.toggle_tab_lock(view=view)
+
+    def scroll_top_action(self) -> None:
+        view = self.active_group.currentWidget()
+        if view is None:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        self.show_pane_right_side("review")
+        if hasattr(view, "cancel_pending_scroll_anchor"):
+            view.cancel_pending_scroll_anchor()
+        view.verticalScrollBar().setValue(0)
+        if hasattr(view, "note_scroll_position"):
+            view.note_scroll_position()
+
+    def scroll_bottom_action(self) -> None:
+        view = self.active_group.currentWidget()
+        if view is None:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        self.show_pane_right_side("review")
+        cancel = getattr(self, "_cancel_view_position_restore", None)
+        if cancel is not None:
+            cancel(view)
+        if hasattr(view, "scroll_to_latest"):
+            view.scroll_to_latest()
+        else:
+            bar = view.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def _selected_thread_text(self) -> str:
+        view = self.active_group.currentWidget()
+        if view is None or not hasattr(view, "textCursor"):
+            return ""
+        return view.textCursor().selectedText()
+
+    def ng_add_word_selection_action(self) -> None:
+        from .ng import normalize_ng_word
+        selected = self._selected_thread_text()
+        if not selected:
+            self.statusBar().showMessage(
+                "NGワードに追加する文字列が選択されていません")
+            return
+        pattern, error = normalize_ng_word(selected)
+        if error:
+            self.statusBar().showMessage(
+                f"NGワードに追加できません（{error}）")
+            return
+        self._add_ng_rule("word", pattern)
+
+    def ng_add_id_selection_action(self) -> None:
+        from .ng import ng_id_from_selection
+        selected = self._selected_thread_text()
+        if not selected:
+            self.statusBar().showMessage(
+                "NGIDに追加するIDが選択されていません")
+            return
+        ident, error = ng_id_from_selection(selected)
+        if not ident:
+            self.statusBar().showMessage(
+                "NGIDに追加できません（"
+                + (error or "選択がIDとして読めません") + "）")
+            return
+        self._add_ng_rule("id", ident)
+
+    def ng_add_name_selection_action(self) -> None:
+        selected = self._selected_thread_text()
+        if not selected.strip():
+            self.statusBar().showMessage(
+                "NGネームに追加する名前が選択されていません")
+            return
+        # 複数行選択は最初の非空行だけ（名前は1行のため）
+        lines = [line.strip() for line in selected.replace(
+            "\u2029", "\n").replace("\u2028", "\n").splitlines()
+            if line.strip()]
+        self._add_ng_name(lines[0] if lines else "")
+
+    def toggle_list_search_bar_action(self) -> None:
+        bar = getattr(self, "list_search_bar", None)
+        if bar is None:
+            self.statusBar().showMessage(
+                "スレ一覧検索バーがありません")
+            return
+        if bar.isVisible():
+            bar.hide()
+            self.thread_table.setFocus()
+        else:
+            self.show_pane_right_side("list")
+            bar.show()
+            self.list_search.setFocus()
+            self.list_search.lineEdit().selectAll()
+
+    def ref_tree_off_action(self) -> None:
+        ref_tree = getattr(self, "_ref_tree", None)
+        if ref_tree is None:
+            self.statusBar().showMessage(
+                "返信ツリー表示中ではありません")
+            return
+        thread = next((t for t, _v in self.tabs.values()
+                       if (t.board_url, t.dat_name) == ref_tree[:2]),
+                      None)
+        self.toggle_ref_tree(ref_tree[2], thread=thread)
+
+    def close_image_viewer_action(self) -> None:
+        dialog = getattr(self, "_image_dialog", None)
+        viewer = getattr(self, "_image_viewer", None)
+        if dialog is not None and dialog.isVisible():
+            dialog.close()
+            self.statusBar().showMessage("画像ビューアを閉じました")
+        elif viewer is not None and self.viewer_dock.isVisible() \
+                and viewer.parent() is self.viewer_dock:
+            self.viewer_dock.hide()
+            self.statusBar().showMessage("画像ビューアを閉じました")
+        else:
+            self.statusBar().showMessage(
+                "画像ビューアは開いていません")
+
+    def close_video_player_action(self) -> None:
+        dialog = getattr(self, "_video_dialog", None)
+        player = getattr(self, "_video_player", None)
+        if player is not None and hasattr(player, "pause_all"):
+            player.pause_all()
+        if dialog is not None and dialog.isVisible():
+            dialog.close()
+            self.statusBar().showMessage(
+                "動画プレイヤーを閉じました")
+        elif player is not None and self.viewer_dock.isVisible() \
+                and player.parent() is self.viewer_dock:
+            self.viewer_dock.hide()
+            self.statusBar().showMessage(
+                "動画プレイヤーを閉じました")
+        else:
+            self.statusBar().showMessage(
+                "動画プレイヤーは開いていません")
+
+    def save_session_now_action(self) -> None:
+        # 表示中の閲覧位置を取り込んでから強制保存する
+        autosave = getattr(self, "_autosave_session_state", None)
+        if autosave is not None:
+            autosave()
+        ok = self._save_session_state(force=True)
+        self.statusBar().showMessage(
+            "現在の状態を保存しました（次回起動時に復元）"
+            if ok else "現在の状態を保存できませんでした")
 
     def _thread_list_menu(self, pos) -> None:
         from PySide6.QtWidgets import QMenu
