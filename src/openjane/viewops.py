@@ -444,10 +444,19 @@ class ViewOpsMixin:
                         getattr(self, "board_search_edit", None),
                         getattr(self, "fav_search_edit", None))
             if w is not None)
-        if focus in left_widgets:
+        left_tabs = getattr(self, "left_tabs", None)
+        in_left = focus in left_widgets or (
+            focus is not None and left_tabs is not None and (
+                focus is left_tabs or focus is left_tabs.tabBar()
+                or left_tabs.isAncestorOf(focus)))
+        if in_left:
+            # タブバー等にフォーカスがある場合は表示中のタブ側
             which = ("fav" if focus in (getattr(self, "fav_tree", None),
                                         getattr(self, "fav_search_edit",
                                                 None))
+                     or (focus not in left_widgets
+                         and left_tabs is not None
+                         and left_tabs.currentIndex() == 1)
                      else "board")
             edit = getattr(self, f"{which}_search_edit", None)
             if edit is not None:
@@ -471,6 +480,15 @@ class ViewOpsMixin:
         self.search_edit.lineEdit().selectAll()
 
     def refresh_favorites_tree(self) -> None:
+        # 作り直しで選択・現在項目を失わないよう実体で控える
+        # （追加・板一覧更新のたびに削除対象の選択が消えたり、
+        # 現在項目が先頭へ飛んだりしないように）。同一項目が
+        # 重複している場合は件数分だけ復元する
+        selected = [it.data(0, 0x0100)
+                    for it in self.fav_tree.selectedItems()]
+        current_item = self.fav_tree.currentItem()
+        current = current_item.data(0, 0x0100) \
+            if current_item is not None else None
         self.fav_tree._wheel_scroll_remainder = 0.0
         self.fav_tree.clear()
         for fav in self.favorites.items:
@@ -482,6 +500,18 @@ class ViewOpsMixin:
         apply_search = getattr(self, "apply_fav_search", None)
         if apply_search is not None:
             apply_search()
+        remaining = list(selected)
+        for i in range(self.fav_tree.topLevelItemCount()):
+            item = self.fav_tree.topLevelItem(i)
+            if item.isHidden():
+                continue
+            data = item.data(0, 0x0100)
+            if data in remaining:
+                remaining.remove(data)
+                item.setSelected(True)
+            if current is not None and data == current:
+                self.fav_tree.setCurrentItem(item)
+                current = None  # 重複時は最初の行だけ
 
     def refresh_external_tree(self) -> None:
         for i in range(self.board_tree.topLevelItemCount()):
