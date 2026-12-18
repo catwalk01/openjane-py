@@ -968,14 +968,22 @@ class BoardOpsMixin:
             text = _re.sub(r"\n{3,}", "\n\n", text).strip()
             lines.append("■ ローカルルール (head.txt)")
             lines.append(text[:4000])
+        from PySide6.QtWidgets import QPushButton
+
+        from .dialogutil import (make_dialog_resizable,
+                                 resize_dialog_clamped)
         dialog = QDialog(self)
+        make_dialog_resizable(dialog, minimum=(420, 320))
         dialog.setWindowTitle(f"板情報 — {board.name}")
-        dialog.resize(640, 520)
+        resize_dialog_clamped(dialog, [640, 520], minimum=(420, 320))
         view = QPlainTextEdit(dialog)
         view.setReadOnly(True)
         view.setPlainText("\n".join(lines))
         layout = QVBoxLayout(dialog)
-        layout.addWidget(view)
+        layout.addWidget(view, 1)
+        close_button = QPushButton("閉じる", dialog)
+        close_button.clicked.connect(dialog.accept)
+        layout.addWidget(close_button)
         dialog.exec()
 
     def _refresh_thread_row_colors(self, query: str | None = None) -> None:
