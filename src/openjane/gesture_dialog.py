@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .dialogutil import make_dialog_resizable, resize_dialog_clamped
+
 
 
 
@@ -80,7 +82,8 @@ class GestureDialog(QDialog):
     def __init__(self, parent, gestures: dict[str, str]):
         super().__init__(parent)
         self.setWindowTitle("マウスジェスチャ編集")
-        self.resize(640, 460)
+        make_dialog_resizable(self, minimum=(520, 400))
+        resize_dialog_clamped(self, [640, 460], minimum=(520, 400))
         self.gestures = dict(gestures)
         self._current_seq = ""
         from PySide6.QtWidgets import QAbstractItemView, QTableWidget
