@@ -104,7 +104,7 @@ def test_gesture_actions_report_why_nothing_happens():
     app = (root / "inputops.py").read_text(encoding="utf-8")
     boardops = (root / "boardops.py").read_text(encoding="utf-8")
     # 板一覧・スレ一覧でも未割り当てジェスチャは理由を表示して消費する
-    assert "self.on_gesture(seq)" in app
+    assert "self.on_gesture(" in app  # 描いた場所(source)付き
     assert "開いているスレッドタブはありません" in \
         (root / "app.py").read_text(encoding="utf-8")
     assert "開いているスレッドはありません" in \
