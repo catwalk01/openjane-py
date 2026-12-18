@@ -76,7 +76,7 @@ def test_media_extract_wiring():
     assert "note = view._filter_note" in threadops
     # サムネイルは表示中レス実体分だけ取る
     # （あぼーん化したレスの元本文を取得しない）
-    assert "visible_res=visible" in threadops
+    assert "visible_res=thumb_res" in threadops
     popupops = _src("popupops.py")
     thumb = popupops.split("def _load_inline_thumbnails")[1] \
         .split("def _thumbnail_pixmap_cache")[0]
