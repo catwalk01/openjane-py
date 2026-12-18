@@ -91,13 +91,15 @@ def post_target_confirm_message(
     board_name_of は板URL→板名の解決関数（無ければURL表示）。
     """
     def board_label(name, url):
-        if name and name.strip():
-            return name.strip()
-        if board_name_of is not None and url:
-            resolved = board_name_of(url)
-            if resolved:
-                return resolved
-        return _label(url, "（板不明）")
+        # 板名だけでなくURLも出す。外部板宛てのはずが5ch宛てに
+        # なっている等、板名だけでは気づけない宛先違いを
+        # 投稿前に見分けられるようにするため
+        label = name.strip() if name and name.strip() else ""
+        if not label and board_name_of is not None and url:
+            label = (board_name_of(url) or "").strip()
+        if label and url:
+            return f"{label}（{url}）"
+        return label or _label(url, "（板不明）")
 
     target_board = board_label(target_board_name, target_board_url)
     lines = []
