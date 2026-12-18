@@ -200,6 +200,9 @@ class WriteDialog(QDialog):
         self._be_touched = False
         self._be_confirmed_label: str | None = None
         self._posted_with_be = False
+        # 誤爆防止確認を済ませた投稿先（BE確認キャンセル後の
+        # 再試行や確認画面の再投稿で二重に聞かない）
+        self._post_guard_approved: tuple | None = None
         if be_on and self._be_checkout_due(settings):
             be_on = False
             from .be import clear_be_cookies
@@ -511,6 +514,25 @@ class WriteDialog(QDialog):
                     f"Samba待ち中です（あと{remaining}秒）")
                 self._tick_countdown()
                 return
+        # 誤爆防止: 投稿先が表示中のスレ（スレ立ては板）と
+        # 違う場合は確認する。書き込み画面・下書き直接投稿・
+        # Shift+Enter・ジェスチャは全部この do_post を通る。
+        # BE確認より先に聞き、確認画面の再投稿では聞き直さない
+        if self.window is not None and self.confirm_fields is None:
+            from .postguard import thread_key
+            guard_key = thread_key(
+                self.board.url,
+                self.thread.dat_name if self.thread else "")
+            if self._post_guard_approved != guard_key:
+                confirm = getattr(
+                    self.window, "confirm_post_target", None)
+                if confirm is not None and not confirm(
+                        self.board, self.thread):
+                    self.status_label.setText(
+                        "書き込み先の確認で中止しました"
+                        "（下書きは保持しています）")
+                    return
+                self._post_guard_approved = guard_key
         self.post_button.setEnabled(False)
         self.status_label.setText("送信中…")
         be_account = None
