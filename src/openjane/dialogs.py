@@ -203,6 +203,9 @@ class SearchDialog(QDialog):
                 scope=("all", "body", "title")[
                     self.scope_combo.currentIndex()])
         except Exception as exc:  # 正規表現エラー等
+            # 前の検索結果を残すと、エラー表示の下で古い結果が
+            # そのまま開けてしまう（空クエリ時と同じく消す）
+            self.results.clear()
             self.count_label.setText(f"検索エラー: {exc}")
             return
         self.results.clear()
