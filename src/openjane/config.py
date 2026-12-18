@@ -125,6 +125,9 @@ class Settings:
     # 前回値が空（名無しで書いた）でも履歴へ落ちないよう指定済みかを持つ
     last_identity_set: bool = False
     record_kakikomi: bool = True        # kakikomi.txt に履歴保存
+    # 誤爆防止: 表示中のスレと違うスレ（スレ立ては違う板）へ
+    # 書き込む前に確認する（下書き直接投稿等）
+    post_target_confirm: bool = True
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -324,6 +327,8 @@ class Settings:
         obj.memo_panel_list_width = sanitize_memo_list_width(
             obj.memo_panel_list_width)
         obj.memo_panel_kind = sanitize_memo_kind(obj.memo_panel_kind)
+        # 誤爆防止確認は既定オン。明示的に False のときだけオフ
+        obj.post_target_confirm = obj.post_target_confirm is not False
         from .dialogutil import (sanitize_dialog_size,
                                  sanitize_splitter_width)
         obj.settings_dialog_size = sanitize_dialog_size(
