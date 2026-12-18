@@ -219,6 +219,27 @@ class BoardOpsMixin:
             self.statusBar().showMessage(
                 f"URLを開けません: {target.reason}")
 
+    def open_thread_link(self, url_text: str) -> bool:
+        """本文／ポップアップのリンクがスレURLなら内部で開く。
+
+        アドレスバー・ドロップと同じ判別（urlinput）を使うが、
+        クリックでは read.cgi／dat 形式のスレURLだけを拾う。
+        板URLの形は一般サイトのURL（例: x.com/user/status/…）
+        と区別が付かないため、板としては開かず外部ブラウザへ
+        任せる。開いたら True（呼び出し側は外部へ流さない）。
+        """
+        from .urlinput import parse_url_input
+        target = parse_url_input(url_text)
+        if target.kind != "thread":
+            return False
+        self.show_pane_right_side("review")
+        self.url_edit.setText(target.url)
+        self.statusBar().showMessage(
+            f"スレッドを開きます: {target.url}")
+        self.load_thread(Thread(board_url=target.board_url,
+                                dat_name=target.dat_name, title=""))
+        return True
+
     def close_board_tab(self, index: int) -> bool:
         if not 0 <= index < len(self.open_boards):
             return False
