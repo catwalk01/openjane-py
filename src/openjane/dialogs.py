@@ -1491,7 +1491,8 @@ class DraftDialog(QDialog):
         from .draft_editor import DraftEditorWidget
         self.editor = DraftEditorWidget(
             self, window, kind,
-            on_post=self._post_draft, on_close=self.accept)
+            on_post=self._post_draft, on_close=self.accept,
+            on_direct_post=self._direct_post_draft)
         # 従来の属性名でも触れるようにする
         self.list_widget = self.editor.list_widget
         self.subject_edit = self.editor.subject_edit
@@ -1510,3 +1511,13 @@ class DraftDialog(QDialog):
     def _post_draft(self, draft) -> None:
         self.accept()
         self.window.open_draft(draft)
+
+    def _direct_post_draft(self, draft, on_done) -> None:
+        # そのまま書き込む。成功したらダイアログを閉じ、
+        # 失敗したら下書き保持のまま理由を表示して開いたまま
+        def done(ok: bool, message: str) -> None:
+            on_done(ok, message)
+            if ok:
+                self.accept()
+
+        self.window.post_draft_direct(draft, done)
