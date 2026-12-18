@@ -266,7 +266,9 @@ def guard_wheel_focus(dialog) -> None:
     from PySide6.QtWidgets import (QComboBox, QDateEdit,
                                    QDateTimeEdit, QDoubleSpinBox,
                                    QSpinBox, QTimeEdit)
-    for widget in dialog.findChildren(
-            (QComboBox, QSpinBox, QDoubleSpinBox,
-             QDateEdit, QTimeEdit, QDateTimeEdit)):
-        widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    # PySide6 の findChildren は型タプルを受け付けない
+    # （TypeError）ので型ごとに探して結合する
+    for widget_type in (QComboBox, QSpinBox, QDoubleSpinBox,
+                        QDateEdit, QTimeEdit, QDateTimeEdit):
+        for widget in dialog.findChildren(widget_type):
+            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
