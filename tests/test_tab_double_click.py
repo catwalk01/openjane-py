@@ -109,3 +109,24 @@ def test_refresh_guards_and_reasons():
     assert "if board.url in self._loading_boards:" in boardops
     assert "_board_load_failed" in boardops
     assert "self._loading_boards.discard(board.url)" in boardops
+
+
+def test_list_reload_keeps_thread_pane_open():
+    # スレ一覧の更新だけでは2ペインの右側を一覧へ寄せない
+    # （スレを見ながら更新するとスレ欄が閉じてしまう回帰防止）。
+    # 板を選ぶ・板URLを開く等の移動では従来通り一覧へ寄る
+    boardops = _src("boardops.py")
+    body = _body(boardops, "def reload_thread_list",
+                 "def load_board")
+    assert 'show_pane_right_side("list")' not in body
+    assert "self.load_board(self.current_board)" in body
+    threadops = _src("threadops.py")
+    body = _body(threadops, "def _on_board_tab_double_clicked",
+                 "def _finish_thread_refresh")
+    assert 'show_pane_right_side("list")' not in body
+    # 板タブ右クリック「再読み込み」も更新だけなので寄せない
+    contextmenus = _src("contextmenus.py")
+    assert 'menu.addAction("再読み込み(&R)", ' \
+        'lambda: self.load_board(board))' in contextmenus
+    # 一方、板を選ぶ経路では一覧側へ寄るまま
+    assert boardops.count('show_pane_right_side("list")') >= 3
