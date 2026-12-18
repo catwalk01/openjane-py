@@ -217,8 +217,11 @@ class MultiRowTabBar(QWidget):
         if obj in self.buttons and self.on_tab_drag is not None:
             if event.type() == QEvent.Type.MouseButtonPress and \
                     event.button() == Qt.MouseButton.LeftButton:
+                # index ではなくタブ実体を控える。ボタンは位置で
+                # 再利用されるため、押下後にタブが閉じる/ずれる
+                # と index のままでは別のタブをドラッグしてしまう
                 self._drag_candidate = (
-                    self.buttons.index(obj),
+                    self.tabs.widget(self.buttons.index(obj)),
                     event.globalPosition().toPoint())
             elif event.type() == QEvent.Type.MouseMove and \
                     self._drag_candidate is not None:
@@ -227,10 +230,15 @@ class MultiRowTabBar(QWidget):
                 elif (event.globalPosition().toPoint()
                       - self._drag_candidate[1]).manhattanLength() \
                         >= QApplication.startDragDistance():
-                    index = self._drag_candidate[0]
+                    view = self._drag_candidate[0]
                     self._drag_candidate = None
-                    self.on_tab_drag(index)
-                    return True
+                    index = self.tabs.indexOf(view) \
+                        if view is not None else -1
+                    if index < 0:
+                        return False
+                    # 設定オフ等で開始できなかったら移動を
+                    # 消費しない（ボタンの通常動作へ戻す）
+                    return bool(self.on_tab_drag(index))
             elif event.type() == QEvent.Type.MouseButtonRelease:
                 self._drag_candidate = None
         if event.type() == QEvent.Type.MouseButtonDblClick and \
