@@ -141,8 +141,12 @@ class InputOpsMixin:
                         200,
                         lambda: setattr(self, "_gesture_done", False))
                     # 未割り当てでも右クリックメニューを出さず理由を表示
-                    # （スレ表示欄のジェスチャと挙動をそろえる）
-                    self.on_gesture(seq)
+                    # （スレ表示欄のジェスチャと挙動をそろえる）。
+                    # 描いた場所（一覧／板一覧）も渡す（ログ削除の
+                    # 対象判定をフォーカス任せにしない）
+                    self.on_gesture(
+                        seq, source="list" if obj is
+                        self.thread_table.viewport() else "board")
                     return True
                 return False
         if event.type() == QEvent.Type.ContextMenu and \
@@ -176,10 +180,11 @@ class InputOpsMixin:
             return True
         if key == Qt.Key.Key_Delete:
             if thread is not None:
-                # 右クリックの「このログ削除」と同じ経路にする
-                # （datだけ消すと idx・既読・閲覧位置が残り、
+                # ジェスチャ／右クリックと同じ経路にする
+                # （複数選択なら選択分全部・確認1回・既定いいえ。
+                # datだけ消すと idx・既読・閲覧位置が残り、
                 # 開き直したときに消したはずの位置へ飛ぶ）
-                self._delete_thread_log(thread)
+                self._delete_selected_logs()
             return True
         if key == Qt.Key.Key_Escape:
             self.thread_table.clearSelection()
@@ -221,10 +226,19 @@ class InputOpsMixin:
             return True
         return False
 
-    def on_gesture(self, seq: str) -> None:
+    def on_gesture(self, seq: str, view=None, thread=None,
+                   source: str | None = None) -> None:
         action = self.gestures.get(seq)
         if action:
-            self.run_action(action)
+            # 実行中だけジェスチャ元を控える（対象解決用）。
+            # 入れ子で呼ばれても元の文脈へ戻す
+            previous = getattr(self, "_gesture_context", None)
+            self._gesture_context = {
+                "view": view, "thread": thread, "source": source}
+            try:
+                self.run_action(action)
+            finally:
+                self._gesture_context = previous
         else:
             self.statusBar().showMessage(f"ジェスチャ {seq} は未割り当て")
 
@@ -257,9 +271,17 @@ class InputOpsMixin:
     def edit_gestures(self) -> None:
         dialog = GestureDialog(self, self.gestures)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.gestures = dialog.gestures
             from .keyconf import save_gestures
-            save_gestures(self.log_dir / "mouse.dat", self.gestures)
+            try:
+                save_gestures(self.log_dir / "mouse.dat",
+                              dialog.gestures)
+            except OSError as e:
+                # 保存できないのにメモリだけ差し替えると、
+                # 再起動で戻る割り当てが効いているように見える
+                self.statusBar().showMessage(
+                    f"マウスジェスチャを保存できませんでした: {e}")
+                return
+            self.gestures = dialog.gestures
             self.statusBar().showMessage("マウスジェスチャを保存しました")
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
