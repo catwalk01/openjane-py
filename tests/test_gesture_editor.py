@@ -110,3 +110,111 @@ def test_gesture_actions_report_why_nothing_happens():
     assert "開いているスレッドはありません" in \
         (root / "threadops.py").read_text(encoding="utf-8")
     assert "先に板を開いてください" in boardops
+
+
+# 後から増えた主要操作。既定ジェスチャ／既定キーは付けず、
+# 編集画面で割り当てて使う（保存済み mouse.dat を壊さない）
+NEW_GESTURE_ACTIONS = [
+    "delete_log", "close_tab_unread", "close_other_tabs",
+    "close_right_tabs", "close_duplicate_tabs", "close_board_tab",
+    "open_thread_new_tab", "open_selected_threads",
+    "open_thread_board", "check_new_only", "check_all_tabs_new",
+    "copy_thread_title", "copy_thread_url", "open_thread_browser",
+    "toggle_tab_lock", "scroll_top", "scroll_bottom",
+    "font_bigger", "font_smaller",
+    "ng_add_word_selection", "ng_add_id_selection",
+    "ng_add_name_selection",
+    "find_bar", "list_search_bar", "find_extract",
+    "find_extract_tree", "ref_tree_off",
+    "popular_toggle", "popular_threshold",
+    "res_mode_normal", "res_mode_outline", "res_mode_tree",
+    "multi_row_board_toggle", "multi_row_thread_toggle",
+    "tab_size_board", "tab_size_thread", "unread_first_toggle",
+    "theme_light", "theme_dark", "theme_toggle",
+    "always_on_top_toggle", "id_colors",
+    "follow_latest_toggle", "auto_reload_toggle",
+    "gesture_edit", "drafts_reply", "drafts_thread",
+    "close_image_viewer", "close_video_player", "save_session_now",
+]
+
+
+def test_new_actions_assignable_but_unassigned_by_default(tmp_path):
+    from openjane.keyconf import DEFAULT_ACTIONS, DEFAULT_GESTURES
+    for name in NEW_GESTURE_ACTIONS:
+        assert name in DEFAULT_ACTIONS, name
+        key, caption = DEFAULT_ACTIONS[name]
+        assert key == "", name  # 既定キーは付けない
+        assert caption, name
+        assert name not in DEFAULT_GESTURES.values(), name
+    assert DEFAULT_ACTIONS["delete_log"][1] == "ログを削除"
+    # 編集画面は DEFAULT_ACTIONS から一覧を作るので自動で出る
+    assert "DEFAULT_ACTIONS.items()" in DIALOGS
+    # 割り当てれば mouse.dat に保存・読み戻しできる
+    path = tmp_path / "mouse.dat"
+    save_gestures(path, {"←↓": "delete_log", "→↑↓": "find_extract"})
+    gestures = load_gestures(path)
+    assert gestures == {"←↓": "delete_log",
+                        "→↑↓": "find_extract"}
+
+
+def test_custom_mouse_dat_unchanged_by_new_actions(tmp_path):
+    # 既存ユーザーのカスタム割り当ては新アクション追加で変わらない
+    path = tmp_path / "mouse.dat"
+    path.write_text(
+        "// マウスジェスチャ: 方向列=アクション名（右ボタンドラッグ）\n"
+        "// gesture-defaults: 3\n"
+        "←=prev_tab\n↓→=close_tab\n←→=reload\n", encoding="utf-8")
+    assert load_gestures(path) == {
+        "←": "prev_tab", "↓→": "close_tab", "←→": "reload"}
+
+
+def test_every_action_has_a_handler():
+    # アクション一覧だけ増えて実行経路が無い（無言の無反応）を防ぐ
+    import ast
+    from openjane.keyconf import DEFAULT_ACTIONS
+    root = Path(__file__).resolve().parents[1] / "src" / "openjane"
+    menus = (root / "menus.py").read_text(encoding="utf-8")
+    handlers = None
+    for node in ast.walk(ast.parse(menus)):
+        if isinstance(node, ast.Assign) and \
+                getattr(node.targets[0], "id", "") == "handlers":
+            handlers = [k.value for k in node.value.keys]
+    assert handlers is not None
+    assert set(handlers) == set(DEFAULT_ACTIONS)
+    # ハンドラの self.xxx は実在するメソッド（typoで起動時に落ちない）
+    all_src = "\n".join(
+        p.read_text(encoding="utf-8") for p in root.glob("*.py"))
+    for node in ast.walk(ast.parse(menus)):
+        if isinstance(node, ast.Assign) and \
+                getattr(node.targets[0], "id", "") == "handlers":
+            for value in node.value.values:
+                if isinstance(value, ast.Attribute) and \
+                        isinstance(value.value, ast.Name) and \
+                        value.value.id == "self" and \
+                        value.attr != "close":
+                    assert f"def {value.attr}(" in all_src, value.attr
+
+
+def test_delete_log_confirms_and_reports_reason():
+    root = Path(__file__).resolve().parents[1] / "src" / "openjane"
+    ctx = (root / "contextmenus.py").read_text(encoding="utf-8")
+    # 確認ダイアログ（既定は「いいえ」）を通してから消す
+    assert "QMessageBox.question" in ctx
+    assert "削除しますか" in ctx
+    body = ctx.split("def _delete_thread_log")[1] \
+        .split("def delete_log_action")[0]
+    assert "StandardButton.No" in body
+    assert "板URL/キーがありません" in body
+    # 一覧側は選択中、そうでなければ現在のスレが対象
+    action = ctx.split("def delete_log_action")[1] \
+        .split("def close_tab_unread_action")[0]
+    assert "_selected_table_threads" in action
+    assert "_current_thread_or_reason" in action
+    assert "選択されていません" in action
+    # 対象が無い新アクションは理由をステータスバーに出す
+    for reason in ("開いているスレッドタブはありません",
+                   "他のタブはありません", "右側のタブはありません",
+                   "選択されていません", "返信ツリー表示中ではありません",
+                   "画像ビューアは開いていません",
+                   "動画プレイヤーは開いていません"):
+        assert reason in ctx, reason
