@@ -103,12 +103,22 @@ class InputOpsMixin:
             mods = event.modifiers()
             ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
             shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-            if event.button() == Qt.MouseButton.RightButton and ctrl:
-                self.open_drafts("thread")
-            elif event.button() == Qt.MouseButton.LeftButton and shift:
-                self.open_drafts("reply")
-            elif event.button() == Qt.MouseButton.LeftButton \
-                    and not ctrl:
+            from .memopanel import status_bar_action
+            button = ("left" if event.button()
+                      == Qt.MouseButton.LeftButton
+                      else "right" if event.button()
+                      == Qt.MouseButton.RightButton else "")
+            action = status_bar_action(
+                self._memo_panel_enabled(), button,
+                ctrl=ctrl, shift=shift)
+            if action == "toggle":
+                # メモ欄オン時は素のクリックで開閉
+                # （Jane Styleメモ欄風。書き込みはメモ欄の
+                # 「この下書きで書き込む」やスレメニューから）
+                self.toggle_memo_panel()
+            elif action in ("reply", "thread"):
+                self.open_drafts(action)
+            elif action == "write":
                 self.open_write_dialog(False)
             return True
         # スレ一覧のシングルクリックで開く。左ボタン・修飾キーなしで
