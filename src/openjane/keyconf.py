@@ -134,6 +134,9 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "drafts_reply": ("", "返信下書きを開く"),
     "drafts_thread": ("", "スレ立て下書きを開く"),
     "memo_panel_toggle": ("", "メモ欄（下書き）の表示切替"),
+    # 書き込み欄・下書き／メモ欄の中だけで効く（メイン画面の
+    # Shift+Enter＝検索の前へ等を奪わないよう全体には張らない）
+    "post_submit": ("Shift+Return", "書き込み実行（書き込み欄・下書き）"),
     "close_image_viewer": ("", "画像ビューアを閉じる"),
     "close_video_player": ("", "動画プレイヤーを閉じる"),
     "save_session_now": ("", "現在の状態を保存（次回起動復元用）"),
