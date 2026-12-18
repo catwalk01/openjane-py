@@ -151,6 +151,7 @@ class ThreadOpsMixin:
         view.on_gesture = lambda seq, t=thread, v=view: \
             self.on_gesture(seq, view=v, thread=t, source="thread")
         view.on_external = self.open_external
+        view.on_thread_link = self.open_thread_link
         view.on_scroll_position = lambda anchor, t=thread: \
             self._note_view_position(t, anchor)
         # 新規タブの初回描画で前回見ていた位置へジャンプする
