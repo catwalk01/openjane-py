@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.model import Res
 from openjane.ng import (NGFilter, NGRule, clean_ng_name,
                          is_generic_ng_name, ng_id_from_selection,
+                         ng_pattern_broad, ng_pattern_error,
                          normalize_ng_word)
 
 SRC = Path(__file__).parent.parent / "src" / "openjane"
@@ -211,3 +212,91 @@ def test_adjacent_wiring():
     app = (SRC / "app.py").read_text(encoding="utf-8")
     manage = app[app.index("def manage_ng"):app.index("def log_path")]
     assert "OSError" in manage and "_hide_ng_popup" in manage
+
+
+def test_generic_name_substring_and_broad_patterns():
+    # 部分一致なので共通名の一部・短い名前も確認対象
+    for name in ("名", "無し", "さん", "転載禁止", "あ",
+                 "Anonymous", "名・無・しさん", "名無しさん★"):
+        assert is_generic_ng_name(name), name
+    assert not is_generic_ng_name("コテハン")
+    assert not is_generic_ng_name("名無し◆AbCdEfGh")
+    # 短いNGワード・sage・広い正規表現も確認対象
+    assert ng_pattern_broad("word", "あ")
+    assert ng_pattern_broad("word", "。。")
+    assert not ng_pattern_broad("word", "荒らし行為")
+    assert ng_pattern_broad("mail", "sage")
+    assert ng_pattern_broad("regex", ".*")
+    assert not ng_pattern_broad("regex", "荒らし+")
+
+
+def test_invalid_patterns_rejected():
+    assert ng_pattern_error("id", "ID:???")
+    assert ng_pattern_error("id", "abcd [1/2]")
+    assert ng_pattern_error("regex", "(")
+    assert ng_pattern_error("ex", "foo:bar")
+    assert ng_pattern_error("word", "一行目\n二行目")
+    assert not ng_pattern_error("id", "abcd1234")
+    ng = NGFilter()
+    assert not ng.add("id", "ID:???")
+    assert not ng.add("regex", "(")
+    assert ng.rules == []
+    # 選択の置換文字・あぼーん表示は登録しない
+    assert normalize_ng_word("\ufffc")[0] == ""
+    assert normalize_ng_word("あぼーん")[0] == ""
+    # ID選択の切り詰めは別ID登録を防ぐ
+    ident, error = ng_id_from_selection("ID:abcd!efg")
+    assert ident == "" and error
+    assert ng_id_from_selection("ID:abcd1234です") == \
+        ("abcd1234", "")
+
+
+def test_word_whitespace_duplicate_and_load_dedupe(tmp_path):
+    ng = NGFilter()
+    assert ng.add("word", "荒らし  行為")
+    assert ng.has("word", "荒らし 行為")
+    assert not ng.add("word", "荒らし\u00a0行為")
+    path = tmp_path / "ng.json"
+    path.write_text(
+        '{"rules": [{"kind": "word", "pattern": "荒らし"},'
+        ' {"kind": "word", "pattern": "荒らし"}]}',
+        encoding="utf-8")
+    assert len(NGFilter.load(path).rules) == 1
+
+
+def test_import_partial_failure_rolls_back(tmp_path):
+    (tmp_path / "NGnames.txt").write_text(
+        "コテハン\n", encoding="utf-8")
+    # 読めないファイル（ディレクトリ）で途中失敗させる
+    (tmp_path / "NGwords.txt").mkdir()
+    ng = NGFilter()
+    try:
+        ng.import_jane_txt(tmp_path)
+        raise AssertionError("OSError expected")
+    except OSError:
+        pass
+    assert ng.rules == []  # 部分取り込みを残さない
+
+
+def test_ng_adjacent_wiring2():
+    menus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    # & はメニュー表示で消えないよう逃がす
+    assert 'replace("&", "&&")' in menus
+    # 複数行選択は1行目のみと明示、NGワードは本文のみと明示
+    assert "1行目のみ" in menus
+    assert "NGワードに追加（本文）" in menus
+    # >>N アンカーでも対象レスを引く
+    assert "internal_res_number(anchor)" in menus
+    # あぼーん中は元の名前・IDをメニューで再表示しない
+    assert "NGネームに追加（あぼーん中）" in menus
+    assert "NGIDに追加（あぼーん中）" in menus
+    # 選択範囲外の右クリックで選択ワードを混ぜない
+    assert "selectionStart()" in menus
+    # 広いパターンの確認と再描画失敗の切り分け
+    assert "ng_pattern_broad" in menus
+    assert "再描画に失敗" in menus
+    # NGThread は一覧へ即反映
+    boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
+    assert "def _refresh_thread_list_for_ng" in boardops
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    assert "書き出されません" in dialogs
