@@ -111,6 +111,74 @@ def resolve_captured_geometry(current_size, current_tree_width,
     return size, tree_width
 
 
+def clamp_dialog_position(pos, size, screen_rect):
+    """ダイアログ左上位置を画面（作業領域）内へ寄せる。
+
+    pos/size/screen_rect は (x, y) / (幅, 高さ) /
+    (x, y, 幅, 高さ)。画面が取れない・値が壊れている場合は
+    pos をそのまま返す。ダイアログが画面より大きい場合は
+    左上を画面左上に合わせる（OKボタン側がはみ出すより
+    タイトルバーと左上が見える方を優先）。
+    """
+    try:
+        x, y = int(pos[0]), int(pos[1])
+        w, h = int(size[0]), int(size[1])
+        sx, sy, sw, sh = (int(screen_rect[0]), int(screen_rect[1]),
+                          int(screen_rect[2]), int(screen_rect[3]))
+    except (TypeError, IndexError, KeyError, ValueError,
+            OverflowError):
+        return pos
+    if sw <= 0 or sh <= 0:
+        return (x, y)
+    x = max(sx, min(x, sx + max(0, sw - w)))
+    y = max(sy, min(y, sy + max(0, sh - h)))
+    return (x, y)
+
+
+def ensure_dialog_on_screen(dialog) -> None:
+    """表示直後のダイアログが画面外にいたら画面内へ寄せる。
+
+    保存サイズ・親ウィンドウ位置・モニタ構成の変化で
+    ダイアログが画面外に出ると「開かない」ように見えるため、
+    表示のたびに（少なくとも初回表示で）位置を保証する。
+    画面が取れなければ何もしない。
+    """
+    try:
+        _ensure_dialog_on_screen(dialog)
+    except Exception:  # noqa: BLE001
+        pass  # 位置保証の失敗でダイアログ自体を開けなくしない
+
+
+def _ensure_dialog_on_screen(dialog) -> None:
+    from PySide6.QtGui import QGuiApplication
+    screen = None
+    parent = dialog.parentWidget() \
+        if hasattr(dialog, "parentWidget") else None
+    if parent is not None:
+        handle = parent.window().windowHandle() \
+            if parent.window() is not None else None
+        if handle is not None:
+            screen = handle.screen()
+    if screen is None:
+        handle = dialog.windowHandle() \
+            if hasattr(dialog, "windowHandle") else None
+        if handle is not None:
+            screen = handle.screen()
+    if screen is None:
+        screen = QGuiApplication.primaryScreen()
+    if screen is None:
+        return
+    rect = screen.availableGeometry()
+    frame = dialog.frameGeometry()
+    x, y = clamp_dialog_position(
+        (frame.x(), frame.y()), (frame.width(), frame.height()),
+        (rect.x(), rect.y(), rect.width(), rect.height()))
+    if (x, y) != (frame.x(), frame.y()):
+        dialog.move(x, y)
+    dialog.raise_()
+    dialog.activateWindow()
+
+
 def make_dialog_resizable(dialog, minimum=(0, 0),
                           size_grip=True):
     """ダイアログをリサイズ可能にする（最大化・最小化・×付き）。
@@ -183,3 +251,22 @@ def scrollable_page(widget):
                          QSizePolicy.Policy.Expanding)
     scroll.setMinimumSize(0, 0)
     return scroll
+
+
+def guard_wheel_focus(dialog) -> None:
+    """配下のコンボ／スピン／日付をフォーカス必須にする。
+
+    スクロール中にカーソルが乗ったままホイールしても値が
+    変わらないようにする（設定画面だけでなく、下書きの
+    名前・メール履歴や書き込み画面のBEアカウント等、
+    誤爆が保存・投稿に直結する欄も含む）。ウィジェットを
+    作り終えた後に呼ぶこと。
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (QComboBox, QDateEdit,
+                                   QDateTimeEdit, QDoubleSpinBox,
+                                   QSpinBox, QTimeEdit)
+    for widget in dialog.findChildren(
+            (QComboBox, QSpinBox, QDoubleSpinBox,
+             QDateEdit, QTimeEdit, QDateTimeEdit)):
+        widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
