@@ -157,7 +157,7 @@ def test_minimize_maximize_adjacent_wiring():
     app = (SRC / "popupops.py").read_text(encoding="utf-8")
     # 最大化・最小化ボタン（dialogutil共通化。ヒント自体は
     # dialogutil側にあり、初回サイズも画面内へクランプする）
-    assert "make_dialog_resizable(self, size_grip=False)" in viewer
+    assert "make_dialog_resizable(self, minimum=(200, 150)" in viewer
     util = (SRC / "dialogutil.py").read_text(encoding="utf-8")
     assert "WindowMinimizeButtonHint" in util
     assert "WindowMaximizeButtonHint" in util
