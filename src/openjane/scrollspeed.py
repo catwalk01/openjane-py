@@ -170,3 +170,47 @@ def apply_wheel_scroll(widget, event, multiplier,
     # 細かいスクロールが二重に効くのを防ぐ）
     event.accept()
     return True, new_remainder
+
+
+def apply_wheel_scroll_horizontal(widget, event,
+                                  multiplier) -> bool:
+    """横スクロールバー上のホイールを倍率付きで横へ適用する。
+
+    縦バー上だけ倍率が効いて横バー上は1倍のまま、という
+    食い違いを防ぐ。横バー上では縦ホイール成分が横移動に
+    なる（Qtの既定と同じ向き）。1.0倍・修飾キー付きでは
+    何もせず False を返し、既定処理に任せる。
+    """
+    multiplier = sanitize_wheel_scroll_multiplier(multiplier)
+    if multiplier == DEFAULT_WHEEL_SCROLL_MULTIPLIER:
+        return False
+    from PySide6.QtCore import Qt
+    modifiers = event.modifiers()
+    if modifiers & (Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.ShiftModifier
+                    | Qt.KeyboardModifier.MetaModifier):
+        return False
+    angle = event.angleDelta()
+    pixel = event.pixelDelta()
+    angle_y = angle.y() or angle.x()
+    pixel_y = pixel.y() or pixel.x()
+    if not angle_y and not pixel_y:
+        return False
+    from PySide6.QtWidgets import QApplication
+    viewport = widget.viewport() \
+        if hasattr(widget, "viewport") else None
+    step, _remainder = wheel_scroll_delta(
+        angle_delta_y=angle_y, pixel_delta_y=pixel_y,
+        multiplier=multiplier,
+        lines_per_notch=QApplication.wheelScrollLines(),
+        line_height=widget.fontMetrics().lineSpacing(),
+        per_item=False,
+        viewport_height=viewport.width() if viewport else 0)
+    bar = widget.horizontalScrollBar()
+    if bar is None:
+        return False
+    if step:
+        bar.setValue(max(bar.minimum(),
+                         min(bar.maximum(), bar.value() + step)))
+    event.accept()
+    return True
