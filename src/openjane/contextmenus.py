@@ -1312,6 +1312,7 @@ class ContextMenuMixin:
         view.on_gesture = lambda seq, t=dup, v=view: \
             self.on_gesture(seq, view=v, thread=t, source="thread")
         view.on_external = self.open_external
+        view.on_thread_link = self.open_thread_link
         view.on_scroll_position = lambda anchor, t=dup: \
             self._note_view_position(t, anchor)
         # 重複タブは元タブで見ていた位置から開く
