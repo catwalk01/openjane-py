@@ -335,27 +335,29 @@ class InputOpsMixin:
         self.handle_dropped_text(text)
 
     def handle_dropped_text(self, text: str) -> None:
-        """ドロップされたURL/テキストを開く。"""
+        """ドロップされたURL/テキストを開く。
+
+        アドレスバーと同じ判別（urlinput）を使う。http の外部板・
+        外部板スレURLも板／スレとして開き、スレURLを板と
+        誤認しない。
+        """
         import re as _re
-        m = _re.search(r"https?://\S+", text)
-        url = m.group(0) if m else ""
-        thread_m = _re.match(
-            r"https://([^/]+)/test/read\.cgi/([^/]+)/(\d+)", url)
-        if thread_m:
-            host, board_key, key = thread_m.groups()
-            board_url = f"https://{host}/{board_key}/"
+        if not _re.search(r"https?://\S+", text or ""):
+            # テキストはログ検索へ
+            self.open_search_dialog(text)
+            return
+        from .urlinput import parse_url_input
+        target = parse_url_input(text)
+        if target.kind == "thread":
             self.show_pane_right_side("review")
-            self.load_thread(Thread(board_url=board_url, dat_name=key,
-                                    title=""))
-            return
-        board_m = _re.match(r"https://([^/]+)/([^/]+)/?$", url)
-        if board_m and "5ch.io" in url:
+            self.load_thread(Thread(board_url=target.board_url,
+                                    dat_name=target.dat_name, title=""))
+        elif target.kind == "board":
             self.show_pane_right_side("list")
-            self.load_board(Board(name=board_m.group(2), url=url.rstrip("/")
-                                  + "/"))
-            return
-        if url:
-            self.open_external(url)
-            return
-        # テキストはログ検索へ
-        self.open_search_dialog(text)
+            self.load_board(Board(name=target.board_key,
+                                  url=target.board_url))
+        elif target.kind == "external":
+            self.open_external(target.url)
+        else:
+            self.statusBar().showMessage(
+                f"ドロップされたURLを開けません: {target.reason}")
