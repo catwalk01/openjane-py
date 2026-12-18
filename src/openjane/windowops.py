@@ -304,16 +304,109 @@ class WindowOpsMixin:
 
     # --- 分割ビュー・ウィンドウ分離（マルチモニタ対応） ---
     def _activate_group(self, group: QTabWidget) -> None:
+        # 片側の最後のタブを閉じる/分離すると、そのグループの
+        # currentChanged(-1) で空側が操作対象になってしまう。
+        # 反対側にタブが残っているならそちらを操作対象にする
+        # （見えているタブがあるのに「タブがありません」と
+        # 言われないように。空側自体は _collapse_empty_split
+        # が畳む）
+        if group.count() == 0:
+            other = self.thread_tabs_b \
+                if group is self.thread_tabs else self.thread_tabs
+            if other is not None and other.count():
+                group = other
         self.active_group = group
         self.on_thread_tab_changed(group.currentIndex())
         # アクティブ/非アクティブでタブ色が変わる
         self.refresh_tab_colors()
 
     def _group_of(self, view) -> QTabWidget | None:
+        if view is None or isinstance(view, bool):
+            return None
         for group in (self.thread_tabs, self.thread_tabs_b):
             if group is not None and group.indexOf(view) >= 0:
                 return group
         return None
+
+    def _split_target_view(self, view=None):
+        """分割/移動の対象タブを決める。
+
+        明示指定＞ジェスチャ元＞操作対象グループの現在タブ＞
+        残りのグループの現在タブ。操作対象が空側を指したままの
+        状態でも、見えているタブを対象にできるようにする。
+        """
+        if view is not None and not isinstance(view, bool):
+            return view
+        context = getattr(self, "_gesture_context", None) or {}
+        view = context.get("view")
+        if view is not None:
+            return view
+        for group in (getattr(self, "active_group", None),
+                      self.thread_tabs, self.thread_tabs_b):
+            if group is not None and group.currentWidget() is not None:
+                return group.currentWidget()
+        return None
+
+    def _schedule_split_collapse(self) -> None:
+        """片側が空になった分割を次のイベントループで畳む。
+
+        一括クローズ（重複タブ整理等）の途中で畳むと、残りの
+        対象タブのグループ/インデックスがずれて閉じ損ねるため、
+        同期処理が終わってから判定する。その間に空側へタブが
+        戻っていれば畳まない。
+        """
+        if getattr(self, "thread_tabs_b", None) is None:
+            return
+        if getattr(self, "_split_collapse_scheduled", False):
+            return
+        self._split_collapse_scheduled = True
+        QTimer.singleShot(0, self._collapse_empty_split)
+
+    def _collapse_empty_split(self) -> None:
+        """分割の片側が空なら分割を解除して全幅に戻す。
+
+        タブを閉じる/分離する/復元で片側が空になったとき用。
+        ペイン配置（2ペインの右側）は動かさず、理由表示も
+        一括操作の要約を上書きしないよう出さない。
+        """
+        self._split_collapse_scheduled = False
+        group_b = getattr(self, "thread_tabs_b", None)
+        if group_b is None:
+            return
+        if self.thread_tabs.count() and group_b.count():
+            return
+        self.unsplit_view(_collapse=True)
+
+    def _capture_split_ratio(self) -> None:
+        """現在の分割比率を設定へ覚える（設定オンのときだけ）。
+
+        分割解除・向き切替の前に呼ぶ。次に分割したとき同じ
+        比率で開く。セッション側の比率保存とは別に、同一
+        セッション内の分割し直しでも効かせるためのもの。
+        """
+        settings = getattr(self, "settings", None)
+        if settings is None or not getattr(
+                settings, "split_remember_ratio", True):
+            return
+        splitter = getattr(self, "thread_splitter", None)
+        if splitter is None or getattr(
+                self, "thread_tabs_b", None) is None:
+            return
+        sizes = splitter.sizes()
+        total = sum(sizes)
+        if len(sizes) == 2 and total > 0 and min(sizes) >= 40:
+            from .splitdrag import sanitize_split_ratio
+            settings.split_ratio = sanitize_split_ratio(
+                sizes[0] / total)
+
+    def _apply_split_ratio(self) -> None:
+        """設定の比率（覚えた比率／既定の割合）で境界を置く。"""
+        from .splitdrag import effective_split_ratio
+        sizes = self.thread_splitter.sizes()
+        total = sum(sizes) or 800
+        ratio = effective_split_ratio(self.settings)
+        first = int(total * ratio)
+        self.thread_splitter.setSizes([first, total - first])
 
     def _balance_splitter(self) -> None:
         """分割の片側が潰れていたら半々へ戻す。
@@ -339,14 +432,40 @@ class WindowOpsMixin:
         ジェスチャ元が分離窓ならメイン側を勝手に分割しない。
         """
         if move_current:
-            if view is None:
-                context = getattr(self, "_gesture_context", None) or {}
-                view = context.get("view")
+            view = self._split_target_view(view)
             if view is not None and self._group_of(view) is None:
                 self.statusBar().showMessage(
                     "分離ウィンドウでは分割できません"
                     "（タブに戻してから実行してください）")
                 return
+            # 旧状態等で片側が空の分割が残っていたら先に畳んで
+            # から通常の分割として扱う（空側を残したまま
+            # 向きだけ変えない）
+            if self.thread_tabs_b is not None and (
+                    not self.thread_tabs.count()
+                    or not self.thread_tabs_b.count()):
+                self._collapse_empty_split()
+            # 空側だけの分割を作らない。タブが0〜1枚では
+            # 片側が真っ白なまま残って「効かない/壊れた」
+            # ように見えるため、ペインを動かす前に理由を出す
+            if self.thread_tabs_b is None \
+                    and self.thread_tabs.count() < 2:
+                self.statusBar().showMessage(
+                    "分割するにはスレッドタブが2つ以上必要です"
+                    f"（現在{self.thread_tabs.count()}つ）")
+                return
+            # 既に分割中で、対象がその側の唯一のタブなら
+            # 反対側へ移すとこちら側が空になる。向きだけ
+            # 変えて理由表示を上書きしないよう先に止める
+            if move_view and view is not None \
+                    and self.thread_tabs_b is not None:
+                src = self._group_of(view)
+                if src is not None and src.count() < 2:
+                    self.statusBar().showMessage(
+                        "このタブを反対側へ移すとこちら側が"
+                        "空になるため移動できません"
+                        "（分割を解除してください）")
+                    return
             # 2ペインでスレ一覧側を表示中だと、分割しても
             # スレビューが隠れたままで効かないように見える
             self.show_pane_right_side("review")
@@ -354,6 +473,7 @@ class WindowOpsMixin:
         label = ("左右" if orientation == Qt.Orientation.Horizontal
                  else "上下")
         if self.thread_tabs_b is not None:
+            self._capture_split_ratio()
             self.thread_splitter.setOrientation(orientation)
             self._balance_splitter()
             if move_current and move_view and view is not None:
@@ -376,6 +496,9 @@ class WindowOpsMixin:
         group_b.tabBarDoubleClicked.connect(
             lambda i: self._on_thread_tab_double_clicked(group_b, i))
         group_b.tabBar().installEventFilter(self)
+        # タブのドラッグ&ドロップ受け付け（本体・多段バー含む）
+        group_b.setAcceptDrops(True)
+        group_b.installEventFilter(self)
         # 2つ目のグループでもタブ右クリック（ロック等）を使えるように
         group_b.tabBar().setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu)
@@ -385,6 +508,11 @@ class WindowOpsMixin:
         # 多段タブ用バーをグループの上に置く（1つ目のグループと同じ形）
         from .tabbar import MultiRowTabBar
         self.thread_multi_bar_b = MultiRowTabBar(group_b, self)
+        self.thread_multi_bar_b.setAcceptDrops(True)
+        self.thread_multi_bar_b.installEventFilter(self)
+        self.thread_multi_bar_b.on_tab_drag = lambda index: \
+            self.start_tab_drag(
+                group_b.widget(index), self.thread_multi_bar_b)
         container = QWidget(self)
         container_layout = QVBoxLayout(container)
         container_layout.setContentsMargins(0, 0, 0, 0)
@@ -398,10 +526,7 @@ class WindowOpsMixin:
         self.apply_tab_size()
         if move_current:
             self.move_tab_other(view=view)
-        sizes = self.thread_splitter.sizes()
-        total = sum(sizes) or 800
-        self.thread_splitter.setSizes(
-            [total // 2, total - total // 2])
+        self._apply_split_ratio()
         if move_current:
             self.statusBar().showMessage(
                 f"スレッドを{label}に分割表示しました")
@@ -410,16 +535,62 @@ class WindowOpsMixin:
         # 戻った既存バーの領域フォントも当て直す
         self.apply_area_styles()
 
-    def unsplit_view(self) -> None:
-        """分割を解除してタブを重ねて表示する。"""
+    def unsplit_view(self, _checked: bool = False, *,
+                     _collapse: bool = False) -> None:
+        """分割を解除してタブを重ねて表示する。
+
+        _collapse=True は片側が空になったときの内部処理用
+        （ペイン配置を動かさず、理由表示も出さない）。
+        _checked は QAction.triggered(bool) から直接接続された
+        ときに渡る checked 値で、無視する。以前はキーワード
+        専用引数だけだったため、表示メニュー・タブ右クリック・
+        キー/ジェスチャ（run_action→trigger）経由の解除が
+        TypeError で無言に失敗していた（2026-12-18 実機報告）。
+        """
         if self.thread_tabs_b is None:
-            self.statusBar().showMessage(
-                "分割されていません"
-                "（既にタブを重ねて表示しています）")
+            if not _collapse:
+                self.statusBar().showMessage(
+                    "分割されていません"
+                    "（既にタブを重ねて表示しています）")
             return
-        self.show_pane_right_side("review")
+        # ジェスチャ元が分離窓ならメイン側の分割を勝手に
+        # 解除しない（分割・移動と同じ扱い）。描いた側が
+        # 分割内なら、そのタブを選択したまま解除する
+        gesture_view = None
+        if not _collapse:
+            context = getattr(self, "_gesture_context", None) or {}
+            gesture_view = context.get("view")
+            if gesture_view is not None \
+                    and self._group_of(gesture_view) is None:
+                self.statusBar().showMessage(
+                    "分離ウィンドウでは分割を解除できません"
+                    "（タブに戻してから実行してください）")
+                return
+            self.show_pane_right_side("review")
         self._close_popups_for_layout()
+        self._capture_split_ratio()
+        if getattr(self.settings, "split_remember_ratio", True):
+            try:
+                self.settings.save(self.log_dir / "config.json")
+            except OSError:
+                pass  # 比率が保存できなくても解除自体は続ける
         group_b = self.thread_tabs_b
+        # 解除後に見えているべきタブを先に決める。単に B 側を
+        # A へ追加するだけだと A の旧選択が残り、B 側で
+        # 読んでいたスレから別スレへ跳んでしまう
+        current = gesture_view
+        if current is None or self._group_of(current) is None:
+            active = getattr(self, "active_group", None)
+            current = active.currentWidget() \
+                if active is not None else None
+        if current is None:
+            current = group_b.currentWidget() \
+                or self.thread_tabs.currentWidget()
+        focus = QApplication.focusWidget()
+        # B 側コンテナごと消える場所にフォーカスがあったときだけ
+        # 選択タブへ戻す（アドレスバー等のフォーカスは奪わない）
+        focus_in_split = focus is not None and (
+            focus is current or group_b.isAncestorOf(focus))
         while group_b.count():
             view = group_b.widget(0)
             title = group_b.tabText(0)
@@ -433,51 +604,178 @@ class WindowOpsMixin:
         self.thread_tabs_b = None
         self.thread_multi_bar_b = None
         self.active_group = self.thread_tabs
+        if current is not None \
+                and self.thread_tabs.indexOf(current) >= 0:
+            self.thread_tabs.setCurrentWidget(current)
+            if focus_in_split:
+                current.setFocus()
         # addTab し直したタブは文字色・●マークを引き継がないので
         # 即当て直す（定期タイマー任せだと最大1秒無色になる）
         self.refresh_tab_colors()
-        self.statusBar().showMessage(
-            "分割を解除してタブを重ねて表示しました")
+        if not _collapse:
+            self.statusBar().showMessage(
+                "分割を解除してタブを重ねて表示しました")
         self._schedule_session_save()
 
-    def move_tab_other(self, view=None) -> None:
+    def move_tab_other(self, view=None) -> bool:
+        # QAction.triggered(bool) から直接接続されると bool が
+        # view に入る（表示メニュー/ジェスチャ/キー経由で
+        # 壊れていた）。bool は指定なしとして扱う
+        if isinstance(view, bool):
+            view = None
         if self.thread_tabs_b is None:
-            self.split_view(Qt.Orientation.Horizontal)
-            return
-        self._close_popups_for_layout()
+            # 未分割なら左右分割として効かせる（タブ数不足等の
+            # 理由表示は split_view 側）。対象タブは引き継ぐ
+            self.split_view(Qt.Orientation.Horizontal, view=view)
+            return self.thread_tabs_b is not None
         # ジェスチャ元タブがあればそれを移す（分割の
         # 非アクティブ側で描いてもアクティブ側の別タブが
         # 移動しない。分離窓では理由表示）
+        view = self._split_target_view(view)
         if view is None:
-            context = getattr(self, "_gesture_context", None) or {}
-            view = context.get("view")
-        if view is not None:
-            src_group = self._group_of(view)
-            if src_group is None:
-                self.statusBar().showMessage(
-                    "分離ウィンドウのタブは反対側へ移動できません"
-                    "（タブに戻してから実行してください）")
-                return
-            index = src_group.indexOf(view)
-        else:
-            src_group = self.active_group
-            index = src_group.currentIndex()
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return False
+        src_group = self._group_of(view)
+        if src_group is None:
+            self.statusBar().showMessage(
+                "分離ウィンドウのタブは反対側へ移動できません"
+                "（タブに戻してから実行してください）")
+            return False
+        if src_group.count() < 2:
+            # 移すとこちら側が空のまま残る。分割を保ちたい
+            # 意図と衝突するので、理由を出して止める
+            self.statusBar().showMessage(
+                "このタブを反対側へ移すとこちら側が"
+                "空になるため移動できません"
+                "（分割を解除してください）")
+            return False
+        self._close_popups_for_layout()
+        index = src_group.indexOf(view)
         dst_group = self.thread_tabs_b \
             if src_group is self.thread_tabs else self.thread_tabs
-        if index < 0:
-            return
-        view = src_group.widget(index)
         title = src_group.tabText(index)
+        focus = QApplication.focusWidget()
+        focus_in_view = focus is not None and (
+            focus is view or view.isAncestorOf(focus))
         src_group.removeTab(index)
         idx = dst_group.addTab(view, title)
         dst_group.setTabToolTip(idx, title)
         dst_group.setCurrentWidget(view)
         self.active_group = dst_group
+        if focus_in_view:
+            view.setFocus()
         # active_group 確定後に当て直す（オートリロード中の判定は
         # current_thread 経由で active_group を見るため。addTab
         # し直したタブの文字色・●マークもここで付く）
         self.refresh_tab_colors()
         self._schedule_session_save()
+        return True
+
+    def move_tab_to_group(self, view, dst_group,
+                          index: int | None = None) -> bool:
+        """タブを指定グループの指定位置へ移す（ドラッグ&ドロップ用）。
+
+        同じグループ内なら並べ替え。反対側へ移して元の側が
+        空になったら分割を畳む（全部移したら重ねて表示に戻る
+        のが自然なため。メニューの「反対側へ移動」は従来通り
+        空側を作らない）。
+        """
+        src_group = self._group_of(view)
+        if src_group is None or dst_group is None:
+            return False
+        src_index = src_group.indexOf(view)
+        if index is None:
+            index = dst_group.count()
+        index = max(0, min(index, dst_group.count()))
+        if src_group is dst_group:
+            # 挿入位置は「そのタブの前」を指す。自分より後ろへの
+            # 移動では取り除いた分だけ1つ戻す
+            target = index - 1 if index > src_index else index
+            if target == src_index:
+                return True
+            dst_group.tabBar().moveTab(src_index, target)
+            dst_group.setCurrentWidget(view)
+            self.active_group = dst_group
+            self.refresh_tab_colors()
+            self._schedule_session_save()
+            return True
+        self._close_popups_for_layout()
+        title = src_group.tabText(src_index)
+        focus = QApplication.focusWidget()
+        focus_in_view = focus is not None and (
+            focus is view or view.isAncestorOf(focus))
+        src_group.removeTab(src_index)
+        idx = dst_group.insertTab(index, view, title)
+        dst_group.setTabToolTip(idx, title)
+        dst_group.setCurrentWidget(view)
+        self.active_group = dst_group
+        if focus_in_view:
+            view.setFocus()
+        self.refresh_tab_colors()
+        if src_group.count() == 0:
+            # 片側が空になったら畳んで全幅に戻す
+            self._collapse_empty_split()
+            self.statusBar().showMessage(
+                "タブを移動しました（分割を解除しました）")
+        else:
+            self.statusBar().showMessage("タブを反対側へ移動しました")
+        self._schedule_session_save()
+        return True
+
+    def start_tab_drag(self, view, source) -> None:
+        """スレタブのドラッグを開始する（タブバー／多段ボタンから）。
+
+        実体（ビュー）は self._dragging_tab_view に保持し、MIME
+        には目印だけ入れる。ドロップ判定は inputops の
+        eventFilter（DragEnter/Drop）側で行う。
+        """
+        if view is None or self._group_of(view) is None:
+            return
+        if not getattr(self.settings, "split_tab_drag", True):
+            return
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDrag
+        from .splitdrag import TAB_DRAG_MIME
+        self._close_popups_for_layout()
+        mime = QMimeData()
+        mime.setData(TAB_DRAG_MIME, b"1")
+        drag = QDrag(source)
+        drag.setMimeData(mime)
+        self._dragging_tab_view = view
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._dragging_tab_view = None
+
+    def handle_tab_drop(self, dst_group, index=None,
+                        edge_orientation=None) -> bool:
+        """ドラッグ中タブのドロップを受ける。
+
+        edge_orientation 指定時（未分割で右端／下端へドロップ）
+        はその向きに分割してドラッグしたタブを反対側へ移す。
+        それ以外は dst_group の index 位置へ移す／並べ替える。
+        """
+        view = getattr(self, "_dragging_tab_view", None)
+        if view is None or self._group_of(view) is None:
+            return False
+        if edge_orientation is not None:
+            if self.thread_tabs_b is not None:
+                return False
+            if not getattr(self.settings,
+                           "split_drop_to_split", True):
+                self.statusBar().showMessage(
+                    "端へのドロップで分割する設定がオフです"
+                    "（設定→外観→表示）")
+                return False
+            orientation = Qt.Orientation.Horizontal \
+                if edge_orientation == "horizontal" \
+                else Qt.Orientation.Vertical
+            self.split_view(orientation, view=view, move_view=True)
+            return self.thread_tabs_b is not None
+        if dst_group is None:
+            return False
+        return self.move_tab_to_group(view, dst_group, index)
 
     def reattach_all(self) -> None:
         """分離したドックとスレッドウィンドウをすべて戻す。"""
@@ -529,6 +827,8 @@ class WindowOpsMixin:
         self.detached_windows.append(window)
         # 保留中のフォント再描画があれば分離先で当てる
         self._render_font_pending(thread, view)
+        # 分割の片側が空になったら畳んで全幅に戻す
+        self._schedule_split_collapse()
         self._schedule_session_save()
 
     def reattach_view(self, view, title: str) -> None:
@@ -583,3 +883,15 @@ class WindowOpsMixin:
         elif mode == "restore":
             for w in windows:
                 w.showNormal()
+        # 別ウィンドウがあるときはそちらが対象で、分割表示は
+        # そのまま。タブ表示中の「重ねて＝分割解除」と混同して
+        # 効いていないように見えないよう明示する
+        if mode in ("cascade", "tile_h", "tile_v") \
+                and getattr(self, "thread_tabs_b", None) is not None:
+            label = {"cascade": "重ねて",
+                     "tile_h": "左右に並べて",
+                     "tile_v": "上下に並べて"}[mode]
+            self.statusBar().showMessage(
+                f"別ウィンドウを{label}表示しました"
+                "（分割表示はそのままです。"
+                "解除は表示メニューの「分割を解除」から）")
