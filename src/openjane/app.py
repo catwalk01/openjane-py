@@ -646,8 +646,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             combo.blockSignals(False)
 
     def jump_url_dialog(self) -> None:
-        url, ok = QInputDialog.getText(self, "URLにジャンプ", "アドレス")
-        if ok and url.strip():
+        url, ok = QInputDialog.getText(
+            self, "URLにジャンプ", "アドレス（板／スレURL）")
+        if ok:
+            # 空でも open_board_url 側で理由を出す（無言にしない）
             self.url_edit.setText(url.strip())
             self.open_board_url()
 
