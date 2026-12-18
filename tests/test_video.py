@@ -160,7 +160,7 @@ def test_wiring_source():
     # 表示中レスだけ取得（NG・抽出で隠れた分は取らない）
     assert "visible_res" in popup
     threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
-    assert "visible_res=visible" in threadops
+    assert "visible_res=thumb_res" in threadops
     # クリック配線（通常タブ・重複タブ・ミックスイン）
     assert "view.on_video = self.open_video_player" in threadops
     contextmenus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
@@ -183,7 +183,7 @@ def test_video_close_button():
     assert 'QPushButton("閉じる"' in src
     assert "def request_close" in src
     # 窓の×・最大化・最小化はdialogutil共通化
-    assert "make_dialog_resizable(self, size_grip=False)" in src
+    assert "make_dialog_resizable(self, minimum=(200, 150)" in src
     ops = open("src/openjane/videoops.py", encoding="utf-8").read()
     assert "on_close_requested" in ops
     # 閉じるボタンにフォーカスを残さない（開き直して Space を
