@@ -22,6 +22,10 @@ def test_sanitize_multiplier():
     for broken in (None, "3", True, math.nan, math.inf, -math.inf,
                    [], {}):
         assert sanitize_wheel_scroll_multiplier(broken) == 1.0
+    # JSON手編集の巨大整数で OverflowError にならない
+    # （起動時loadで落ちない）
+    assert sanitize_wheel_scroll_multiplier(10 ** 400) == 10.0
+    assert sanitize_wheel_scroll_multiplier(-(10 ** 400)) == 0.5
 
 
 def test_angle_delta_scales_by_multiplier():
@@ -136,3 +140,42 @@ def test_wiring():
     for path in (ROOT / "src/openjane").glob("*.py"):
         assert "setWheelScrollLines(" not in path.read_text(
             encoding="utf-8")
+
+
+def test_adjacent_wiring():
+    dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
+        encoding="utf-8")
+    wheel = dialogs[dialogs.index("def wheelEvent"):]
+    wheel = wheel[:wheel.index("def contextMenuEvent")]
+    # 実際に縦が動いたときだけ末尾固定・復元を取り消す
+    # （端数だけ・末尾でさらに下・横ホイールで外れない）
+    assert "bar.value() != before[0]" in wheel
+    assert "keep_pinned=True" in wheel
+    # Ctrl+横ホイール（縦成分ゼロ）で文字が縮まない
+    assert "event.pixelDelta().y()" in wheel
+    # スクロールバー上でも倍率経路へ回す
+    assert "verticalScrollBar().installEventFilter(self)" in dialogs
+    # タブ切替で古い端数を混ぜない
+    hide = dialogs[dialogs.index("def hideEvent"):]
+    assert "_wheel_scroll_remainder = 0.0" in \
+        hide[:hide.index("def showEvent")]
+    # 一覧側も倍率変更で端数を捨てる／バー上・お気に入り枠
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    apply_body = viewops.split(
+        "def apply_wheel_scroll_multiplier")[1].split("def ")[0]
+    assert "_wheel_scroll_remainder = 0.0" in apply_body
+    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    assert "self.fav_tree.installEventFilter(self)" in app
+    assert "verticalScrollBar().installEventFilter(self)" in app
+    inputops = (ROOT / "src/openjane/inputops.py").read_text(
+        encoding="utf-8")
+    assert "candidate.verticalScrollBar()" in inputops
+    # 設定スピンの表示丸めで手編集値が無言で変わらない
+    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "_initial_wheel_scroll_multiplier" in settings
+    # 斜め入力の横成分も倍率付きで動かす
+    scrollspeed = (ROOT / "src/openjane/scrollspeed.py").read_text(
+        encoding="utf-8")
+    assert "horizontalScrollBar()" in scrollspeed
