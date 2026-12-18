@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from .aa import load_aa_list
+from .dialogutil import make_dialog_resizable, resize_dialog_clamped
 from .asyncutil import run_async
 from .config import Settings
 from .model import Board, Thread
@@ -49,7 +50,8 @@ class WriteDialog(QDialog):
         self.setWindowTitle(
             "新規スレッド作成" if thread is None
             else f"書き込み — {thread.title}")
-        self.resize(560, 460)
+        make_dialog_resizable(self, minimum=(420, 360))
+        resize_dialog_clamped(self, [560, 460], minimum=(420, 360))
 
         settings = window.settings if window else Settings()
         custom = window.board_customize.for_board(board.url) \
@@ -251,7 +253,9 @@ class WriteDialog(QDialog):
                           QDialogButtonBox.ButtonRole.AcceptRole)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        # 本文欄を含むフォームだけ伸縮させ、書き込むボタンは
+        # 下部に固定する
+        layout.addLayout(form, 1)
         layout.addWidget(self.status_label)
         layout.addWidget(buttons)
 
@@ -381,13 +385,17 @@ class WriteDialog(QDialog):
                 "AAList.txt がありません（ログフォルダに置いてください）")
             return
         dialog = QDialog(self)
+        make_dialog_resizable(dialog, minimum=(320, 300))
         dialog.setWindowTitle("AA選択")
-        dialog.resize(420, 480)
+        resize_dialog_clamped(dialog, [420, 480], minimum=(320, 300))
         list_widget = QListWidget(dialog)
         for entry in entries:
             list_widget.addItem(entry.title)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(list_widget)
+        layout.addWidget(list_widget, 1)
+        close_button = QPushButton("閉じる", dialog)
+        close_button.clicked.connect(dialog.reject)
+        layout.addWidget(close_button)
 
         def choose(item):
             entry = entries[list_widget.row(item)]
