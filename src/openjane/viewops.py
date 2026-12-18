@@ -437,6 +437,23 @@ class ViewOpsMixin:
     def toggle_search_bar(self) -> None:
         """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
         focus = QApplication.focusWidget()
+        # 板一覧／お気に入り側にいるなら、その検索窓へ移る
+        left_widgets = tuple(
+            w for w in (getattr(self, "board_tree", None),
+                        getattr(self, "fav_tree", None),
+                        getattr(self, "board_search_edit", None),
+                        getattr(self, "fav_search_edit", None))
+            if w is not None)
+        if focus in left_widgets:
+            which = ("fav" if focus in (getattr(self, "fav_tree", None),
+                                        getattr(self, "fav_search_edit",
+                                                None))
+                     else "board")
+            edit = getattr(self, f"{which}_search_edit", None)
+            if edit is not None:
+                edit.setFocus()
+                edit.selectAll()
+                return
         if focus is self.thread_table or focus is self.list_search \
                 or (focus is not None and self.list_pane.isAncestorOf(focus)):
             if self.list_search_bar.isVisible():
@@ -461,25 +478,33 @@ class ViewOpsMixin:
             item = QTreeWidgetItem([label])
             item.setData(0, 0x0100, fav)
             self.fav_tree.addTopLevelItem(item)
+        # 追加・削除で作り直しても絞り込みと件数を保つ
+        apply_search = getattr(self, "apply_fav_search", None)
+        if apply_search is not None:
+            apply_search()
 
     def refresh_external_tree(self) -> None:
         for i in range(self.board_tree.topLevelItemCount()):
             if self.board_tree.topLevelItem(i).text(0) == "外部板":
                 self.board_tree.takeTopLevelItem(i)
                 break
-        if not self.external_boards.boards:
-            return
-        cat = QTreeWidgetItem(["外部板"])
-        for board in self.external_boards.boards:
-            item = QTreeWidgetItem([board.name])
-            item.setData(0, 0x0100, board)
-            cat.addChild(item)
-        # お気に入りの直後に入れる
-        index = 1 if (self.board_tree.topLevelItemCount() > 0
-                      and self.board_tree.topLevelItem(0).text(0)
-                      == "お気に入り") else 0
-        self.board_tree.insertTopLevelItem(index, cat)
-        cat.setExpanded(True)
+        if self.external_boards.boards:
+            cat = QTreeWidgetItem(["外部板"])
+            for board in self.external_boards.boards:
+                item = QTreeWidgetItem([board.name])
+                item.setData(0, 0x0100, board)
+                cat.addChild(item)
+            # お気に入りの直後に入れる
+            index = 1 if (self.board_tree.topLevelItemCount() > 0
+                          and self.board_tree.topLevelItem(0).text(0)
+                          == "お気に入り") else 0
+            self.board_tree.insertTopLevelItem(index, cat)
+            cat.setExpanded(True)
+        # 外部板カテゴリも板一覧検索の対象に含める
+        # （カテゴリが消えた場合も件数を当て直す）
+        apply_search = getattr(self, "apply_board_search", None)
+        if apply_search is not None:
+            apply_search()
 
     def add_external_board(self) -> None:
         dialog = ExternalBoardDialog(
@@ -831,6 +856,7 @@ class ViewOpsMixin:
         from PySide6.QtGui import QFont
         managed = [getattr(self, name, None) for name in (
             "board_tree", "fav_tree", "thread_table", "list_search",
+            "board_search_edit", "fav_search_edit",
             "search_results", "popup", "image_popup", "url_edit",
             "find_edit", "search_edit",
             "board_multi_bar", "thread_multi_bar",
@@ -950,6 +976,11 @@ class ViewOpsMixin:
             refit(popup)
         # その他（アドレスバー・検索欄・板タブ・ステータスバー）
         apply(getattr(self, "url_edit", None), "other", "QLineEdit")
+        # 板一覧／お気に入りの検索窓も「その他」扱い
+        apply(getattr(self, "board_search_edit", None), "other",
+              "QLineEdit")
+        apply(getattr(self, "fav_search_edit", None), "other",
+              "QLineEdit")
         apply(getattr(self, "find_edit", None), "other", "QComboBox")
         apply(getattr(self, "search_edit", None), "other",
               "QComboBox")
