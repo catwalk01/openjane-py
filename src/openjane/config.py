@@ -152,6 +152,12 @@ class Settings:
     pane_columns3_widths: list = field(default_factory=lambda: [260, 420])
     pane_normal_sizes: list = field(default_factory=lambda: [260, 420])
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
+    # スレタブ分割・ドラッグ移動
+    split_tab_drag: bool = True       # タブをドラッグして反対側へ移動
+    split_drop_to_split: bool = True  # 未分割時に端へドロップで分割
+    split_remember_ratio: bool = True  # 分割の比率を覚える
+    split_default_ratio_percent: int = 50  # 分割時の左/上側の割合(%)
+    split_ratio: float = 0.5          # 覚えた分割比率（左/上側の割合）
     # スレビュー内検索・スレ一覧絞り込みで共有する検索オプション
     find_mode: str = "normal"       # normal/regex/migemo
     find_multiword: str = "and"     # and/or
@@ -293,6 +299,15 @@ class Settings:
         obj.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(
                 obj.wheel_scroll_multiplier)
+        from .splitdrag import (sanitize_ratio_percent,
+                                sanitize_split_ratio)
+        # 分割まわりは既定オン。明示的に False のときだけオフ
+        obj.split_tab_drag = obj.split_tab_drag is not False
+        obj.split_drop_to_split = obj.split_drop_to_split is not False
+        obj.split_remember_ratio = obj.split_remember_ratio is not False
+        obj.split_default_ratio_percent = sanitize_ratio_percent(
+            obj.split_default_ratio_percent)
+        obj.split_ratio = sanitize_split_ratio(obj.split_ratio)
         from .dialogutil import (sanitize_dialog_size,
                                  sanitize_splitter_width)
         obj.settings_dialog_size = sanitize_dialog_size(
