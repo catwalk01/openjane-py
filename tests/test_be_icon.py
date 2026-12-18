@@ -94,7 +94,10 @@ def test_thumbnail_fetch_uses_vwcache_and_reports_failure():
     app = _src("popupops.py")
     body = app[app.index("def _load_inline_thumbnails"):]
     # BE アイコンは通常画像と別枠・優先で取得する
-    assert "be_icon_urls(res.body)" in body
+    # 表示用レス実体＋ReplaceStr適用後本文で見る
+    # （あぼーん化したレス・伏せたURLを取得しない）
+    assert "be_icon_urls(body)" in body
+    assert "visible_res" in body
     assert "icons[:60] + urls[:30]" in body
     # VwCache 経由の非同期取得（GUIスレッドで取得しない）
     assert "_fetch_image_cached" in body
