@@ -7,8 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from openjane.config import Settings
 from openjane.findquery import (FindOptions, compile_find,
-                                extract_numbers, sanitize_find_options,
-                                split_terms, to_utf16_spans)
+                                extract_numbers,
+                                normalize_regex_pattern,
+                                sanitize_find_options, split_terms,
+                                to_utf16_spans)
 from openjane.model import Res
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +48,48 @@ def test_regex_mode_and_error():
     # 正規表現ではマルチワード分割しない
     assert _m(r"foo bar", "regex").matches("foo bar")
     assert not _m(r"foo bar", "regex").matches("bar foo")
+
+
+def test_regex_alternation_input_variants():
+    # 「|が機能してない」報告の再現: 空白入り・全角｜だと
+    # 空白込み／全角文字そのものを探しに行って当たらなかった
+    for query in ("猫|犬", "猫 | 犬", "猫　|　犬", "猫｜犬",
+                  "猫 ｜ 犬"):
+        matcher = _m(query, "regex")
+        assert matcher.matches("猫がいる"), query
+        assert matcher.matches("犬がいる"), query
+        assert not matcher.matches("鳥がいる"), query
+        assert matcher.spans("x犬y") == [(1, 2)], query
+    # グループ・量指定子・文字クラスも通常通り
+    assert _m(r"(猫|犬)+", "regex").matches("猫犬猫")
+    assert _m(r"(猫 | 犬)+", "regex").spans("猫犬") == [(0, 2)]
+    assert _m(r"[0-9]{2,3}円|無料", "regex").matches("無料")
+    assert _m(r"a.c|xyz", "regex").matches("xyz")
+    # エスケープと文字クラス内の |・空白はそのまま
+    assert normalize_regex_pattern(r"a \| b | c") == r"a \| b|c"
+    assert normalize_regex_pattern("[ | ] | x") == "[ | ]|x"
+    assert _m(r"a \| b", "regex").matches("a | b")
+    assert _m("[ | ]", "regex").matches("|")
+    # 通常モードでは | は文字そのもの（マルチワードORは別）
+    assert not _m("猫|犬").matches("犬")
+    assert _m("猫|犬").matches("猫|犬")
+    # マルチワード設定は正規表現に影響しない（分割しない）
+    assert _m("猫 | 犬", "regex", multiword="and").matches("犬")
+    assert _m("猫 | 犬", "regex", multiword="or").matches("猫")
+
+
+def test_regex_width_insensitive_kana():
+    # 全半角一致の説明通り、かな種別の揺れも吸収する
+    for query, text in (("かたかな", "カタカナ"),
+                        ("カタカナ", "かたかな"),
+                        ("ｶﾀｶﾅ", "かたかな"),
+                        ("かたかな|ひらがな", "カタカナ")):
+        matcher = _m(query, "regex", width_insensitive=True)
+        assert matcher.matches(text), (query, text)
+    assert _m("かたかな", "regex",
+              width_insensitive=True).spans("xカタカナy") == [(1, 5)]
+    # 全半角一致オフではかな種別は区別する
+    assert not _m("かたかな", "regex").matches("カタカナ")
 
 
 def test_width_insensitive():
