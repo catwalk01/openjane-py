@@ -300,21 +300,19 @@ class ThreadOpsMixin:
         if thread is not None and thread.board_url \
                 and not thread.board_url.startswith("local://") \
                 and thread.dat_name:
-            self.favorites.add_thread(thread.title,
-                                      thread.board_url,
-                                      thread.dat_name)
+            add = lambda: self.favorites.add_thread(  # noqa: E731
+                thread.title, thread.board_url, thread.dat_name)
             label = thread.title
         elif self.current_board is not None:
-            self.favorites.add_board(self.current_board.name,
-                                     self.current_board.url)
-            label = self.current_board.name
+            board = self.current_board
+            add = lambda: self.favorites.add_board(  # noqa: E731
+                board.name, board.url)
+            label = board.name
         else:
             QMessageBox.information(self, "お気に入り",
                                     "先に板かスレッドを開いてください")
             return
-        self.favorites.save(self.log_dir / "favorites.json")
-        self.refresh_favorites_tree()
-        self.statusBar().showMessage(f"お気に入りに追加: {label}")
+        self._add_favorite_safely(add, label)
 
     def add_ng(self) -> None:
         close = getattr(self, "close_popups", None)
