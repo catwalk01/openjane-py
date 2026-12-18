@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QPushButton,
+                               QTabWidget, QVBoxLayout, QWidget)
 
 
 class MultiRowTabBar(QWidget):
@@ -27,6 +27,8 @@ class MultiRowTabBar(QWidget):
         self.buttons: list[QPushButton] = []
         self.on_context_menu = None  # (index, global_pos) -> None
         self.on_double_click = None  # (index) -> None。ダブルクリック更新用
+        self.on_tab_drag = None  # (index) -> None。タブドラッグ開始用
+        self._drag_candidate = None
         self.is_locked = None  # (index) -> bool。ロック中は🔒を付ける
         # (index) -> (文字色, マーク色 or None, 状態ラベル) or None。
         # タブ色設定（状態別の文字色／●マーク）用
@@ -210,6 +212,27 @@ class MultiRowTabBar(QWidget):
         return button
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        # 多段ボタンからのタブドラッグ（左ボタンで一定距離動かしたら
+        # 開始。クリックだけなら通常のタブ切替のまま）
+        if obj in self.buttons and self.on_tab_drag is not None:
+            if event.type() == QEvent.Type.MouseButtonPress and \
+                    event.button() == Qt.MouseButton.LeftButton:
+                self._drag_candidate = (
+                    self.buttons.index(obj),
+                    event.globalPosition().toPoint())
+            elif event.type() == QEvent.Type.MouseMove and \
+                    self._drag_candidate is not None:
+                if not event.buttons() & Qt.MouseButton.LeftButton:
+                    self._drag_candidate = None
+                elif (event.globalPosition().toPoint()
+                      - self._drag_candidate[1]).manhattanLength() \
+                        >= QApplication.startDragDistance():
+                    index = self._drag_candidate[0]
+                    self._drag_candidate = None
+                    self.on_tab_drag(index)
+                    return True
+            elif event.type() == QEvent.Type.MouseButtonRelease:
+                self._drag_candidate = None
         if event.type() == QEvent.Type.MouseButtonDblClick and \
                 event.button() == Qt.MouseButton.LeftButton and \
                 obj in self.buttons:
