@@ -197,11 +197,12 @@ class BoardOpsMixin:
                 url += "/"
             self.load_board(Board(name=url, url=url))
 
-    def close_board_tab(self, index: int) -> None:
-        if 0 <= index < len(self.open_boards) and \
-                self.open_boards[index].url in self.locked_boards:
+    def close_board_tab(self, index: int) -> bool:
+        if not 0 <= index < len(self.open_boards):
+            return False
+        if self.open_boards[index].url in self.locked_boards:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
-            return
+            return False
         if 0 <= index < len(self.open_boards):
             closed_url = self.open_boards[index].url
             del self.open_boards[index]
@@ -218,6 +219,7 @@ class BoardOpsMixin:
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
             schedule()
+        return True
 
     def on_board_tab_changed(self, index: int) -> None:
         # アクティブ/非アクティブでタブ色が変わる
