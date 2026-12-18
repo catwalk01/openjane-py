@@ -71,8 +71,18 @@ def normalize_regex_pattern(pattern: str) -> str:
       空白自体を選びたい場合は \s\|\s や [ ]\|[ ] と書く）
     エスケープされた \| / \｜ と文字クラス内の |・空白は
     そのまま残す。
+    - 最上位の空の選択肢を落とす（「猫|」「|猫」「猫||犬」は
+      空文字列にも当たる正規表現になり、抽出・一覧では全件
+      一致なのにハイライトは付かない、という食い違いになる。
+      入力途中の末尾の | でも猫だけを探す。演算子モードの
+      OR が空のグループを落とすのと揃える）。全部空なら
+      空文字列を返し、呼び出し側が理由付きエラーにする。
+      グループ内の空の選択肢（(猫|) 等）は文脈次第で意味を
+      持つのでそのまま残す。
     """
     out: list[str] = []
+    top_pipes: list[int] = []  # 最上位の | の out 内位置
+    depth = 0
     i = 0
     in_class = False
     class_first = False  # [ の直後（] が文字そのものになる位置）
@@ -101,14 +111,28 @@ def normalize_regex_pattern(pattern: str) -> str:
             # 直前に積んだ空白を取り除き、後ろの空白も読み飛ばす
             while out and out[-1] in " \t　":
                 out.pop()
+            if depth == 0:
+                top_pipes.append(len(out))
             out.append("|")
             i += 1
             while i < len(pattern) and pattern[i] in " \t　":
                 i += 1
             continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
         out.append(ch)
         i += 1
-    return "".join(out)
+    if not top_pipes:
+        return "".join(out)
+    segments = []
+    start = 0
+    for pipe in top_pipes:
+        segments.append("".join(out[start:pipe]))
+        start = pipe + 1
+    segments.append("".join(out[start:]))
+    return "|".join(segment for segment in segments if segment)
 
 
 def _is_cluster_continuation(ch: str) -> bool:
@@ -435,6 +459,12 @@ class FindMatcher:
             # マルチワード分割はしない（クエリ全体が1パターン）。
             # | の前後の空白と全角｜だけ入力揺れとして吸収する
             pattern = normalize_regex_pattern(self.query)
+            if not pattern:
+                # 「|」「｜」だけ。空パターンは全件一致になって
+                # しまうので、理由を出して使えない扱いにする
+                self.error = ("正規表現が不正です: "
+                              "| の前後に検索語がありません")
+                return
             if options.width_insensitive:
                 # 全角で書かれたパターンを半角へ寄せる。\W 等の
                 # 意味が変わる casefold はパターン側には掛けない。
