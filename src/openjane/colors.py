@@ -541,8 +541,8 @@ def strip_skin_font_attrs(html_text: str, *, strip_family: bool,
     フォントを当てるが、PopupRes.html の <font face="..."> や
     <font size="2"> はその内側の文字へ直接効いて setFont を
     上書きしてしまう（設定した種類・サイズが効かない）。
-    color 等の他の属性は残す。スレビュー本文ではスキンの
-    個別指定を残す仕様なので、こちらはポップアップ専用。
+    color 等の他の属性は残す。ポップアップとスレビュー
+    （設定フォント優先時）で使う。
     """
     if not html_text or not (strip_family or strip_size):
         return html_text or ""
