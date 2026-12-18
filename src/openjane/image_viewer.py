@@ -94,9 +94,23 @@ def clamp_geometry(values, screens) -> tuple[int, int, int, int] | None:
     画面（無ければ先頭画面）の中へ寄せる。
     """
     try:
-        x, y, w, h = (int(v) for v in values)
-    except (TypeError, ValueError):
+        raw = list(values)
+    except TypeError:
         return None
+    if len(raw) != 4:
+        return None
+    import math
+    coords = []
+    for value in raw:
+        # NaN/Infinity・bool・巨大値は int() で落ちる／
+        # 画面外へ飛ぶため、有限数だけ受ける
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)) \
+                or (isinstance(value, float)
+                    and not math.isfinite(value)):
+            return None
+        coords.append(max(-100000, min(100000, int(value))))
+    x, y, w, h = coords
     if w < 200 or h < 150 or not screens:
         return None
     def overlap(sx, sy, sw, sh):
@@ -493,9 +507,11 @@ class ImageViewerDialog(QDialog):
         # （保存値がある場合は呼び出し側が上書きする）
         from .dialogutil import (make_dialog_resizable,
                                  resize_dialog_clamped)
-        make_dialog_resizable(self, size_grip=False)
+        make_dialog_resizable(self, minimum=(200, 150),
+                                size_grip=False)
         self.setWindowTitle("画像ビューア")
-        resize_dialog_clamped(self, [900, 700], minimum=(0, 0))
+        resize_dialog_clamped(self, [900, 700],
+                              minimum=(200, 150))
         # decode は旧来 (body) 形式も受ける
         def decode_fn(url_, body, _d=decode):
             if _d is None:
@@ -513,6 +529,10 @@ class ImageViewerDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.viewer)
         self._on_geometry_changed = None
+        # 小さい画面でクランプされて開いたまま閉じても、
+        # 元の保存ジオメトリを浸食しないための基準
+        self._saved_geometry_values = None
+        self._shown_geometry_values = None
         self._on_always_on_top_changed = None
         self._normal_geometry = None
         self._was_maximized = False
@@ -597,8 +617,15 @@ class ImageViewerDialog(QDialog):
                 return
         else:
             geo = self.geometry()
-        self._on_geometry_changed(
-            [geo.x(), geo.y(), geo.width(), geo.height()])
+        values = [geo.x(), geo.y(), geo.width(), geo.height()]
+        saved = getattr(self, "_saved_geometry_values", None)
+        shown = getattr(self, "_shown_geometry_values", None)
+        if shown is not None and values == list(shown) \
+                and saved and list(saved) != list(shown):
+            return  # クランプ表示のまま未変更: 保存値を守る
+        self._saved_geometry_values = values
+        self._shown_geometry_values = values
+        self._on_geometry_changed(values)
 
     def moveEvent(self, event) -> None:  # noqa: N802
         super().moveEvent(event)
