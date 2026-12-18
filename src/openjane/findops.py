@@ -157,13 +157,19 @@ class FindOpsMixin:
             mode.addItem(label, value)
         mode.setCurrentIndex(
             [v for v, _ in _MODE_LABELS].index(options.mode))
-        mode.setToolTip("検索方法（通常／正規表現／migemo）")
+        mode.setToolTip(
+            "検索方法（通常／正規表現／migemo）。正規表現では"
+            "クエリ全体が1つのパターンで、空白では分割しない"
+            "（|は選択、全角｜も可、|の前後の空白は無視）")
         multi = QComboBox(parent)
         for value, label in _MULTI_LABELS:
             multi.addItem(label, value)
         multi.setCurrentIndex(
             [v for v, _ in _MULTI_LABELS].index(options.multiword))
-        multi.setToolTip("マルチワード（空白区切り）の結合方法")
+        multi.setToolTip(
+            "マルチワード（空白区切り）の結合方法"
+            "（正規表現では空白で分割しないため無効）")
+        multi.setEnabled(options.mode != "regex")
         incremental = QCheckBox("インクリメンタル", parent)
         incremental.setChecked(options.incremental)
         incremental.setToolTip("入力しながら即時に検索する")
@@ -203,6 +209,8 @@ class FindOpsMixin:
                 box.blockSignals(True)
                 box.setChecked(value)
                 box.blockSignals(False)
+            # 正規表現ではマルチワード分割しないことを見た目でも示す
+            widgets["multi"].setEnabled(options.mode != "regex")
 
     def _on_find_options_changed(self) -> None:
         # 変更元のウィジェットから読み、設定へ保存して両バーへ同期
