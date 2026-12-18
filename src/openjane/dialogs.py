@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -324,8 +324,15 @@ class ThreadView(QTextBrowser):
                 self._on_document_size_changed)
         except Exception:  # noqa: BLE001 - 無くても rangeChanged で足りる
             pass
+        # 横バー操作は保留中の当て直しだけ取り消し、末尾固定は
+        # 外さない（縦位置は動いていないため）
         self.horizontalScrollBar().actionTriggered.connect(
-            lambda _action: self.cancel_pending_scroll_anchor())
+            lambda _action: self.cancel_pending_scroll_anchor(
+                keep_pinned=True))
+        # スクロールバー上でもホイール倍率を効かせる（バーは
+        # 子ウィジェットが自前でホイールを処理するため、
+        # wheelEvent には届かない）
+        self.verticalScrollBar().installEventFilter(self)
 
     def set_skin_dirs(self, dirs) -> None:
         seen: list = []
@@ -539,16 +546,19 @@ class ThreadView(QTextBrowser):
                 delay, self,
                 lambda: self._apply_pending_scroll_anchor(generation))
 
-    def cancel_pending_scroll_anchor(self) -> None:
+    def cancel_pending_scroll_anchor(
+            self, keep_pinned: bool = False) -> None:
         """保留中の当て直しを取り消す。
 
         アンカージャンプ・検索ジャンプ・Home/End・ユーザー自身の
         スクロールのように意図的に動いた後に、再描画の当て直しが
-        元の位置へ引き戻さないようにする。
+        元の位置へ引き戻さないようにする。横スクロールだけの
+        ときは keep_pinned=True で末尾固定（縦の状態）は外さない。
         """
         self._pending_scroll_anchor = None
         self._pending_defer_if_no_anchor = False
-        self._pinned_latest = False
+        if not keep_pinned:
+            self._pinned_latest = False
         self._scroll_restore_generation = getattr(
             self, "_scroll_restore_generation", 0) + 1
         # レスが表示されている文書で自分で動いたら、保留中の
@@ -755,6 +765,8 @@ class ThreadView(QTextBrowser):
         self.restore_scroll_anchor(snapshot)
 
     def hideEvent(self, event):  # noqa: N802
+        # タブ切替を挟んだ古い端数を次のスクロールへ混ぜない
+        self._wheel_scroll_remainder = 0.0
         # 隠れる直前の位置を控える（表示時に幅が変わっていたら
         # resizeEvent がこの位置へ戻す）。当て直し待ちがある
         # ときはそちらが正なので上書きしない
@@ -788,18 +800,32 @@ class ThreadView(QTextBrowser):
             sanitize_wheel_scroll_multiplier(value)
         self._wheel_scroll_remainder = 0.0
 
+    def eventFilter(self, obj, event):  # noqa: N802
+        # 縦スクロールバー上のホイールも倍率経路へ回す
+        if obj is self.verticalScrollBar() and \
+                event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return True
+        return super().eventFilter(obj, event)
+
     def wheelEvent(self, event) -> None:
-        # Ctrl+ホイールでスレ欄の文字サイズ変更
+        # Ctrl+ホイールでスレ欄の文字サイズ変更。横ホイールや
+        # 縦成分ゼロのイベントで縮小し続けないよう、縦成分が
+        # あるときだけ効かせる（pixelDelta のみも拾う）
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            delta = 1 if event.angleDelta().y() > 0 else -1
-            self.on_font_size(delta)
+            self._wheel_scroll_remainder = 0.0
+            vertical = event.angleDelta().y() \
+                or event.pixelDelta().y()
+            if vertical:
+                self.on_font_size(1 if vertical > 0 else -1)
             event.accept()
             return
         # 範囲が壊れている（最大値0）とホイールが効かないので、
         # このホイール自体が効くよう先に直す
         self._ensure_scrollable()
-        # ユーザーのスクロールを保留中の当て直しで引き戻さない
-        self.cancel_pending_scroll_anchor()
+        bar = self.verticalScrollBar()
+        h_bar = self.horizontalScrollBar()
+        before = (bar.value(), h_bar.value())
         handled, remainder = apply_wheel_scroll(
             self, event,
             getattr(self, "wheel_scroll_multiplier", 1.0),
@@ -807,6 +833,15 @@ class ThreadView(QTextBrowser):
         self._wheel_scroll_remainder = remainder
         if not handled:
             super().wheelEvent(event)
+        # 実際に縦が動いたときだけ、保留中の当て直し・末尾固定を
+        # 取り消す（0.5倍の端数だけ・末尾でさらに下・Shift/横
+        # ホイールで画面が動いていないのに固定が外れると、
+        # その後の新着・画像展開で末尾に追随しなくなる）。
+        # 横だけ動いたら当て直しだけ取り消し固定は残す
+        if bar.value() != before[0]:
+            self.cancel_pending_scroll_anchor()
+        elif h_bar.value() != before[1]:
+            self.cancel_pending_scroll_anchor(keep_pinned=True)
 
     def contextMenuEvent(self, event):  # noqa: N802
         # ジェスチャ直後の右クリックメニューは出さない
