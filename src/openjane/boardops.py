@@ -279,7 +279,9 @@ class BoardOpsMixin:
 
     def reload_thread_list(self) -> None:
         if self.current_board is not None:
-            self.show_pane_right_side("list")
+            # 更新だけでは2ペインの右側を一覧へ寄せない
+            # （スレを見ながら更新するとスレ欄が閉じてしまうため。
+            # 一覧側を見ているときはそのまま一覧が更新される）
             self.load_board(self.current_board)
         else:
             self.statusBar().showMessage("先に板を開いてください")
