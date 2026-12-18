@@ -224,6 +224,15 @@ class RecentList:
                                            int(time.time())))
         del self.entries[self.limit:]
 
+    def remove(self, board_url: str, dat_name: str) -> bool:
+        """指定スレを履歴から外す。外したら True（ログ削除用）。"""
+        kept = [e for e in self.entries
+                if not (e.board_url == board_url
+                        and e.dat_name == dat_name)]
+        removed = len(kept) != len(self.entries)
+        self.entries = kept
+        return removed
+
     def save(self, path: str | Path) -> None:
         data = [{"board_url": e.board_url, "dat_name": e.dat_name,
                  "title": e.title, "when": e.when} for e in self.entries]
