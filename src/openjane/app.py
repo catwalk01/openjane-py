@@ -646,6 +646,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             view = self.active_group.currentWidget()
             if view is None or self.current_thread is None:
                 return
+        visible_numbers = getattr(
+            view, "_visible_res_numbers", None)
+        if visible_numbers is not None \
+                and number not in visible_numbers:
+            # 抽出・人気レス・返信ツリー・透明あぼーんで隠れた
+            # レスへは飛べない。無言で無反応にしない
+            self.statusBar().showMessage(
+                f">>{number} は現在の表示（抽出・NG等）では"
+                "表示されていません")
+            return
         # 折りたたみ展開の再描画等で保留中の当て直しが残っていても
         # ジャンプ先から引き戻さない
         if hasattr(view, "cancel_pending_scroll_anchor"):
@@ -735,6 +745,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             pass  # Windows 以外では鳴らさない
 
     def open_settings(self) -> None:
+        # 最前面ポップアップがモーダルを覆わないよう閉じる
+        self.close_popups()
         dialog = SettingsDialog(self, self.settings, window=self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             dialog.apply_to(self.settings)
@@ -810,6 +822,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                 col, name in self.settings.hidden_columns)
 
     def manage_ng(self) -> None:
+        self.close_popups()
         dialog = NGManagerDialog(self, self.ng_filter, self.log_dir)
         dialog.exec()
         save_error = ""
@@ -821,8 +834,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             save_error = f"NGを保存できませんでした: {e}"
         self._hide_ng_popup()
         # NGは全タブ共通。現在タブだけ描くと他タブに
-        # あぼーん前の表示が残る（非表示は表示時に描く）
-        self._rerender_all_tabs()
+        # あぼーん前の表示が残る（非表示は表示時に描く）。
+        # NGThread はスレ一覧にも即反映する
+        try:
+            self._rerender_all_tabs()
+            self._refresh_thread_list_for_ng()
+        except Exception as e:  # noqa: BLE001
+            if not save_error:
+                save_error = (
+                    f"NGは保存しましたが再描画に失敗: "
+                    f"{type(e).__name__}: {e}")
         if save_error:
             self.statusBar().showMessage(save_error)
 
