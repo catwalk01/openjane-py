@@ -342,8 +342,24 @@ class BoardOpsMixin:
 
         run_async(self, job, done)
 
+    def _refresh_thread_list_for_ng(self) -> None:
+        """NGThread 変更を現在板の一覧へ即反映する（再取得なし）。"""
+        board = getattr(self, "current_board", None)
+        cache = getattr(self, "_subject_raw_cache", None) or {}
+        raw = cache.get(board.url) if board is not None else None
+        if board is not None and raw is not None:
+            self._show_subject(board, raw)
+
     def _show_subject(self, board: Board, raw: bytes) -> int:
         """subject.txt の生データをスレッド一覧に表示する。"""
+        # NGThread を消したときに一覧へ戻せるよう生データを保持
+        # （表示済み一覧はNGで除かれた後なので材料にならない）
+        cache = getattr(self, "_subject_raw_cache", None)
+        if not isinstance(cache, dict):
+            cache = self._subject_raw_cache = {}
+        cache[board.url] = raw
+        while len(cache) > 8:
+            cache.pop(next(iter(cache)))
         entries = parse_subject(raw)
         # NGThread: タイトルがNGのスレッドは一覧から除く
         entries = [e for e in entries
