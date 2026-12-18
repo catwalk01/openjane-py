@@ -125,6 +125,10 @@ class VideoOpsMixin:
                 self.settings.video_viewer_geometry, screens)
             if geometry is not None:
                 dialog.setGeometry(*geometry)
+            dialog._saved_geometry_values = \
+                list(self.settings.video_viewer_geometry or [])
+            dialog._shown_geometry_values = \
+                list(geometry) if geometry is not None else None
             if self.settings.video_viewer_always_on_top:
                 dialog.set_always_on_top(True)
 
