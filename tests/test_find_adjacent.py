@@ -410,3 +410,55 @@ def test_detach_or_pane_show_syncs_find_highlight():
     assert ops._render_font_pending(thread, view) is True
     assert rendered == [thread]
     assert refreshed == [(view, thread)]
+
+
+def test_option_toggle_to_invalid_regex_announces_reason(tmp_path):
+    # 通常モードで実行した「はじ(」を正規表現へ切り替えると、
+    # ハイライトが理由なしに消えるだけだった（当て直しは
+    # announce=False）。切替時点で不正理由を表示する
+    from openjane.config import Settings
+    ops = _fake_find_ops()
+    ops.settings = Settings()
+    ops.log_dir = tmp_path
+    ops.list_search = None
+    messages = _status_recorder(ops)
+    thread = _FakeThread("1.dat")
+    view = _FakeView()
+    ops.tabs = {("b", "1.dat"): (thread, view)}
+    ops._set_active_find("はじ(", thread=thread)
+
+    class _Combo:
+        def __init__(self, data):
+            self._data = data
+
+        def currentData(self):
+            return self._data
+
+    class _Check:
+        def __init__(self, on):
+            self._on = on
+
+        def isChecked(self):
+            return self._on
+
+    widgets = {"mode": _Combo("regex"), "multi": _Combo("and"),
+               "incremental": _Check(True), "width": _Check(False)}
+    ops._find_option_widgets = []
+    ops._on_find_options_changed(widgets)
+    assert ops.settings.find_mode == "regex"
+    assert messages[-1].startswith("正規表現が不正です"), messages
+    # 有効な語への切替では理由表示で上書きしない
+    ops._set_active_find("はじ|はじめ", thread=thread)
+    ops._on_find_options_changed(widgets)
+    assert "正規表現" in messages[-1]
+    assert "不正" not in messages[-1]
+
+
+def test_log_search_error_clears_stale_results():
+    # ログ検索で不正な正規表現になると、エラー表示の下に
+    # 前の検索結果が残ってそのまま開けてしまっていた
+    body = _body("dialogs.py", "def _run_search",
+                 "def _record_history_and_search")
+    error = body[body.index("except Exception"):]
+    assert error.index("self.results.clear()") < \
+        error.index("検索エラー")
