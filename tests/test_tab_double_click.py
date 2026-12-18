@@ -130,3 +130,25 @@ def test_list_reload_keeps_thread_pane_open():
         'lambda: self.load_board(board))' in contextmenus
     # 一方、板を選ぶ経路では一覧側へ寄るまま
     assert boardops.count('show_pane_right_side("list")') >= 3
+
+
+def test_list_reload_in_menus():
+    # スレ一覧更新はジェスチャ ↓↑ / keyconf と同じ list_reload
+    # アクションをスレ覧メニューと更新メニューにも出す。
+    # 同じ QAction なので keyconf でキーを割り当てれば
+    # メニューにもショートカットが表示される
+    menus = _src("menus.py")
+    assert '"list_reload": self.reload_thread_list' in menus
+    list_body = _body(menus, 'list_menu = menu_bar.addMenu("スレ覧(&L)")',
+                      'thread_menu = menu_bar.addMenu')
+    assert 'list_menu.addAction(a["list_reload"])' in list_body
+    update_body = _body(menus, 'update_menu = menu_bar.addMenu("更新(&U)")',
+                        'view_menu = menu_bar.addMenu')
+    assert 'update_menu.addAction(a["list_reload"])' in update_body
+    # 表記は keyconf のキャプション（スレ一覧を更新）
+    keyconf = _src("keyconf.py")
+    assert '"list_reload": ("", "スレ一覧を更新")' in keyconf
+    # 板が無いときは理由表示（無言の無反応にしない）
+    boardops = _src("boardops.py")
+    body = _body(boardops, "def reload_thread_list", "def load_board")
+    assert "先に板を開いてください" in body
