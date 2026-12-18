@@ -153,15 +153,27 @@ class InputOpsMixin:
         # 1.0倍や Ctrl/Shift 付き・横ホイールは既定処理へ任せる
         if event.type() == QEvent.Type.Wheel:
             widget = None
+            horizontal = False
             for candidate in (getattr(self, "thread_table", None),
                               getattr(self, "board_tree", None),
                               getattr(self, "fav_tree", None)):
                 if candidate is not None and obj in (
                         candidate, candidate.viewport(),
-                        candidate.verticalScrollBar()):
+                        candidate.verticalScrollBar(),
+                        candidate.horizontalScrollBar()):
                     widget = candidate
+                    horizontal = obj is \
+                        candidate.horizontalScrollBar()
                     break
-            if widget is not None:
+            if widget is not None and horizontal:
+                from .scrollspeed import \
+                    apply_wheel_scroll_horizontal
+                if apply_wheel_scroll_horizontal(
+                        widget, event,
+                        getattr(self.settings,
+                                "wheel_scroll_multiplier", 1.0)):
+                    return True
+            elif widget is not None:
                 from .scrollspeed import apply_wheel_scroll
                 handled, remainder = apply_wheel_scroll(
                     widget, event,
@@ -277,7 +289,7 @@ class InputOpsMixin:
             number = int(payload[5:])
             if thread is not None:
                 # 折りたたみに隠れたジャンプ先は祖先を展開してから
-                self.reveal_collapsed_res(thread, number)
+                self.reveal_collapsed_res(thread, number, view=view)
             self.jump_to_res(number, view=view)
         elif payload.startswith("popup:"):
             self.show_res_popup(int(payload[6:]), thread=thread)
