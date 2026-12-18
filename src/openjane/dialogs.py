@@ -1521,3 +1521,36 @@ class DraftDialog(QDialog):
                 self.accept()
 
         self.window.post_draft_direct(draft, done)
+
+    def _direct_posting(self) -> bool:
+        editor = getattr(self, "editor", None)
+        return bool(editor is not None
+                    and getattr(editor, "_direct_posting", False))
+
+    def accept(self) -> None:
+        # 「閉じる」ボタンは editor 経由で accept に来る。
+        # 成功時の accept は editor 側の送信中フラグが
+        # 下りてから呼ばれるので、ここで弾いても通る
+        if self._direct_posting():
+            self.editor.status_label.setText(
+                "送信中です（結果が出るまで閉じられません）")
+            return
+        super().accept()
+
+    def reject(self) -> None:
+        if self._direct_posting():
+            # 送信中に閉じて開き直すと、同じ下書きを編集・
+            # 再投稿でき、成功時の削除で編集が消える／
+            # 二重投稿になる。結果が出るまで閉じない
+            self.editor.status_label.setText(
+                "送信中です（結果が出るまで閉じられません）")
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self._direct_posting():
+            self.editor.status_label.setText(
+                "送信中です（結果が出るまで閉じられません）")
+            event.ignore()
+            return
+        super().closeEvent(event)
