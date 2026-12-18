@@ -227,6 +227,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self._tab_dblclick_suppress = False
         # スレビュー検索の抽出状態（none/extract/extract_tree）
         self.find_extract_mode = "none"
+        # 画像・動画レスのみ抽出（表示メニュー、全タブ共通）
+        self.media_only = False
 
         self.list_search_bar = QToolBar("スレ一覧検索バー", self)
         self.list_search_bar.setObjectName("list_search_toolbar")
@@ -625,12 +627,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.open_board_url()
 
     def scroll_res(self, step: int) -> None:
-        view = self.active_group.currentWidget()
+        # ジェスチャ元ビューがあればそちら（分離・分割の反対側）
+        view = (getattr(self, "_gesture_context", None)
+                or {}).get("view") \
+            or self.active_group.currentWidget()
         if view is None:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
-        self.show_pane_right_side("review")
+        if self._group_of(view) is not None:
+            self.show_pane_right_side("review")
         # 意図的な移動を保留中の当て直しで引き戻さない
         if hasattr(view, "cancel_pending_scroll_anchor"):
             view.cancel_pending_scroll_anchor()
