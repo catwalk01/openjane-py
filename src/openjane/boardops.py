@@ -786,6 +786,8 @@ class BoardOpsMixin:
     def _fill_thread_table(self, threads: list[Thread],
                            preserve_scroll: bool = True,
                            source: str | None = None) -> None:
+        # 一覧の中身が変わったら古いホイール端数を混ぜない
+        self.thread_table._wheel_scroll_remainder = 0.0
         # 詰める間は再描画を止める（600行×8列のセル差し替えで
         # 描画が何度も走らないように。例外でも必ず戻す）
         self.thread_table.setUpdatesEnabled(False)
