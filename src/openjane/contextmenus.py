@@ -26,17 +26,46 @@ class ContextMenuMixin:
             self._thread_list_menu)
 
     def _copy_text(self, text: str) -> None:
+        if not text:
+            # 空をコピーするとクリップボードが消えたのに
+            # 「コピーしました」と出てしまう
+            self.statusBar().showMessage(
+                "コピーする内容がありません")
+            return
         QApplication.clipboard().setText(text)
         self.statusBar().showMessage("コピーしました")
 
     def _thread_url(self, thread: Thread) -> str:
-        board = self.board_registry.get(thread.board_url)
+        """スレURL。板が未登録（外部板・ドロップで開いた等）でも
+        板URLから組み立てる。ログ検索結果（local://）等URLが
+        作れないものは空文字（呼び出し側で理由を出す）。"""
+        if not thread.board_url or not thread.dat_name \
+                or thread.board_url.startswith("local://"):
+            return ""
         key = thread.dat_name.removesuffix(".dat")
-        if board is not None:
-            host = thread.board_url.split("/")[2]
-            board_key = thread.board_url.rstrip("/").rsplit("/", 1)[-1]
-            return f"https://{host}/test/read.cgi/{board_key}/{key}/"
-        return thread.board_url
+        base = thread.board_url.rstrip("/")
+        server, sep, board_key = base.rpartition("/")
+        if not sep or not board_key or "://" not in server:
+            return ""
+        return f"{server}/test/read.cgi/{board_key}/{key}/"
+
+    def _copy_thread_url(self, thread: Thread) -> None:
+        url = self._thread_url(thread)
+        if not url:
+            self.statusBar().showMessage(
+                "このスレのURLはコピーできません"
+                "（ログ検索結果など）")
+            return
+        self._copy_text(url)
+
+    def _open_thread_browser(self, thread: Thread) -> None:
+        url = self._thread_url(thread)
+        if not url:
+            self.statusBar().showMessage(
+                "このスレはブラウザで開けません"
+                "（ログ検索結果など）")
+            return
+        self.open_external(url)
 
     def _board_tab_menu(self, pos) -> None:
         index = self.board_tabs.tabBar().tabAt(pos)
@@ -108,13 +137,33 @@ class ContextMenuMixin:
         menu.exec(global_pos)
 
     def _close_other_board_tabs(self, keep: int) -> None:
+        closed = locked = 0
         for i in range(len(self.open_boards) - 1, -1, -1):
             if i != keep:
-                self.close_board_tab(i)
+                if self.close_board_tab(i):
+                    closed += 1
+                else:
+                    locked += 1
+        self._report_tabs_closed(closed, locked)
 
     def _close_board_tabs_from(self, start: int) -> None:
+        closed = locked = 0
         for i in range(len(self.open_boards) - 1, start - 1, -1):
-            self.close_board_tab(i)
+            if self.close_board_tab(i):
+                closed += 1
+            else:
+                locked += 1
+        self._report_tabs_closed(closed, locked)
+
+    def _report_tabs_closed(self, closed: int, locked: int) -> None:
+        # ロックで残った分があるときだけ要約を出す（全部閉じ
+        # られたときは従来どおり静かに。ロック理由の表示が
+        # 最後の1件分だけ残って「全部閉じられなかった」と
+        # 誤解されないように）
+        if locked:
+            self.statusBar().showMessage(
+                f"タブを{closed}件閉じました"
+                f"（ロック中の{locked}件は残しています）")
 
     def _add_board_favorite(self, board: Board) -> None:
         self.favorites.add_board(board.name, board.url)
@@ -178,12 +227,12 @@ class ContextMenuMixin:
                            lambda: self.open_write_dialog(False))
             menu.addSeparator()
             menu.addAction("ブラウザで開く(&Z)", lambda:
-                           self.open_external(self._thread_url(thread)))
+                           self._open_thread_browser(thread))
             copy_menu = menu.addMenu("コピー(&L)")
             copy_menu.addAction("スレタイをコピー",
                                 lambda: self._copy_text(thread.title))
             copy_menu.addAction("URLをコピー", lambda:
-                                self._copy_text(self._thread_url(thread)))
+                                self._copy_thread_url(thread))
             menu.addSeparator()
             menu.addAction("この板を開く(&B)",
                            lambda: self._open_thread_board(thread))
@@ -215,13 +264,23 @@ class ContextMenuMixin:
             self._sync_thread_list_row(thread)
 
     def _close_other_thread_tabs(self, group, keep: int) -> None:
+        closed = locked = 0
         for i in range(group.count() - 1, -1, -1):
             if i != keep:
-                self.close_tab(i, group)
+                if self.close_tab(i, group):
+                    closed += 1
+                else:
+                    locked += 1
+        self._report_tabs_closed(closed, locked)
 
     def _close_thread_tabs_from(self, group, start: int) -> None:
+        closed = locked = 0
         for i in range(group.count() - 1, start - 1, -1):
-            self.close_tab(i, group)
+            if self.close_tab(i, group):
+                closed += 1
+            else:
+                locked += 1
+        self._report_tabs_closed(closed, locked)
 
     def _detach_tab_at(self, group, index: int) -> None:
         self._hide_ng_popup()
@@ -246,10 +305,19 @@ class ContextMenuMixin:
         self.statusBar().showMessage(f"お気に入りに追加: {thread.title}")
 
     def _open_thread_board(self, thread: Thread) -> None:
+        if not thread.board_url \
+                or thread.board_url.startswith("local://"):
+            self.statusBar().showMessage(
+                "このスレの板は開けません（ログ検索結果など）")
+            return
         board = self.board_registry.get(thread.board_url)
-        if board is not None:
-            self.show_pane_right_side("list")
-            self.load_board(board)
+        if board is None:
+            # 外部板・ドロップで開いたスレは板が未登録でも
+            # 板URLから開ける（load_board 側で登録・解決する）
+            key = thread.board_url.rstrip("/").rsplit("/", 1)[-1]
+            board = Board(name=key, url=thread.board_url)
+        self.show_pane_right_side("list")
+        self.load_board(board)
 
     def _delete_thread_log(self, thread: Thread,
                            confirm: bool = True) -> bool:
@@ -263,6 +331,14 @@ class ContextMenuMixin:
         if not thread.board_url or not thread.dat_name:
             self.statusBar().showMessage(
                 "ログを削除できません（板URL/キーがありません）")
+            return False
+        if thread.board_url.startswith("local://"):
+            # ログ検索結果タブは実datの場所が板名しか分からず、
+            # ここで消すと別フォルダを見て「削除しました」と
+            # 嘘になる。実ログは元の板・一覧から消してもらう
+            self.statusBar().showMessage(
+                "ログ検索結果からは削除できません"
+                "（元の板のスレ一覧から削除してください）")
             return False
         if confirm:
             from PySide6.QtWidgets import QMessageBox
@@ -279,27 +355,125 @@ class ContextMenuMixin:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return False
         log = self.board_log(thread.board_url)
-        for path in (log.dat_path(thread.dat_name),
-                     log.idx_path(thread.dat_name)):
-            path.unlink(missing_ok=True)
+        try:
+            for path in (log.dat_path(thread.dat_name),
+                         log.idx_path(thread.dat_name)):
+                path.unlink(missing_ok=True)
+        except OSError as e:
+            # 使用中・権限不足で消せないのに既読だけ消して
+            # 「削除しました」と出さない（複数件削除でも
+            # 残りを止めず、件数に数えない）
+            self.statusBar().showMessage(
+                f"ログを削除できませんでした: {e}")
+            return False
         # ログを消したら既読・閲覧位置も消す（開き直したときに
         # 消したはずの途中位置へ飛ばないように）。開いたままの
         # タブの定期保存・閉じる直前の記録で復活しないよう、
         # 取得し直すまで位置記録も止める
         self._suppress_position_recording(thread)
+        # 削除後にタブを閉じても「最近閉じたスレ」へ入れず、
+        # オートリロードでも取り直さない（手動で開き直す／
+        # 新着チェックするまでは削除済みのままにする）
+        deleted = getattr(self, "_log_deleted_keys", None)
+        if deleted is None:
+            deleted = self._log_deleted_keys = set()
+        deleted.add((thread.board_url, thread.dat_name))
+        # 履歴（最近閉じた／読んだ／書いた）からも外す。
+        # 残すと履歴・Ctrl+Shift+T から開き直して
+        # 消したはずのログが再取得で復活する
+        for attr, filename in (
+                ("recent_closed", "RecentlyClosed.dat"),
+                ("recent_read", "RecentlyRead.dat"),
+                ("recent_wrote", "RecentlyWrote.dat")):
+            recent = getattr(self, attr, None)
+            if recent is not None and recent.remove(
+                    thread.board_url, thread.dat_name):
+                try:
+                    recent.save(self.log_dir / filename)
+                except OSError:
+                    pass
+        refresh = getattr(self, "_refresh_history_menu", None)
+        if refresh is not None:
+            refresh()
         self.read_state.clear_read(thread.board_url, thread.dat_name)
-        self.read_state.save(self.log_dir / "readstate.json")
+        try:
+            self.read_state.save(self.log_dir / "readstate.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"ログは削除しましたが既読を保存できませんでした: {e}")
+            self._sync_thread_list_row(thread)
+            return True
         self._sync_thread_list_row(thread)
         self.statusBar().showMessage(f"ログを削除: {thread.title}")
         return True
 
     # --- ジェスチャ／keyconf 用アクション（対象なしは理由表示） ---
+    def _action_context(self) -> dict:
+        """ジェスチャ元の文脈（on_gesture が実行中だけ入れる）。
+
+        分離ウィンドウ・分割の非アクティブ側・スレ一覧上で
+        描いたジェスチャが、メイン側で表示中の別スレ／別タブに
+        効かないよう、対象解決はまずここを見る。keyconf の
+        キー割り当てでは空で、従来どおり現在のタブが対象。
+        """
+        return getattr(self, "_gesture_context", None) or {}
+
+    def _action_thread(self) -> Thread | None:
+        thread = self._action_context().get("thread")
+        return thread if thread is not None else self.current_thread
+
+    def _action_view(self):
+        view = self._action_context().get("view")
+        if view is not None:
+            return view
+        group = getattr(self, "active_group", None)
+        return group.currentWidget() if group is not None else None
+
+    def _action_group_index(self):
+        """対象タブの (グループ, 位置)。分離中は (None, -1)。"""
+        view = self._action_context().get("view")
+        if view is not None:
+            group = self._group_of(view)
+            return group, group.indexOf(view) if group else -1
+        group = self.active_group
+        return group, group.currentIndex()
+
     def _current_thread_or_reason(self) -> Thread | None:
-        thread = self.current_thread
+        thread = self._action_thread()
         if thread is None:
             self.statusBar().showMessage(
                 "開いているスレッドはありません")
         return thread
+
+    def close_tab_action(self) -> None:
+        """タブを閉じる（ジェスチャ元タブ／分離窓を対象にする）。"""
+        view = self._action_context().get("view")
+        if view is not None:
+            self._close_thread_view(view)
+            return
+        group = self.active_group
+        if group.currentIndex() < 0:
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        self.close_tab(group.currentIndex(), group)
+
+    def check_new_action(self) -> None:
+        """新着チェック（ジェスチャ元スレを対象にする）。"""
+        thread = self._current_thread_or_reason()
+        if thread is not None:
+            self.load_thread(
+                thread,
+                follow_latest=self.settings.follow_latest_on_update)
+
+    def check_new_only_action(self) -> None:
+        self.check_new_only(self._action_thread())
+
+    def font_bigger_action(self) -> None:
+        self.change_thread_font(1, thread=self._action_thread())
+
+    def font_smaller_action(self) -> None:
+        self.change_thread_font(-1, thread=self._action_thread())
 
     def _list_focused(self) -> bool:
         """スレ一覧側で操作しているか（選択中スレを対象にする判定）。"""
@@ -313,8 +487,16 @@ class ContextMenuMixin:
         return pane is not None and pane.isAncestorOf(focus)
 
     def delete_log_action(self) -> None:
-        """ログを削除: 一覧側なら選択中、そうでなければ現在のスレ。"""
-        if self._list_focused():
+        """ログを削除: 一覧側なら選択中、そうでなければ現在のスレ。
+
+        ジェスチャ元が分かればそちらを正とする（一覧検索欄に
+        フォーカスが残ったままスレ表示上で描いても、一覧の
+        選択分を消さない。逆に一覧上で描けば現在のスレを
+        消さない）。キー割り当てではフォーカスで判定する。
+        """
+        source = self._action_context().get("source")
+        if source == "list" or (source is None
+                                and self._list_focused()):
             selected = [t for t in self._selected_table_threads()
                         if t.board_url and t.dat_name]
             if not selected:
@@ -345,25 +527,35 @@ class ContextMenuMixin:
                 return
             deleted = sum(1 for t in selected
                           if self._delete_thread_log(t, confirm=False))
+            note = (f"（{len(selected) - deleted}件は"
+                    "削除できませんでした）"
+                    if deleted < len(selected) else "")
             self.statusBar().showMessage(
-                f"{deleted}件のログを削除しました")
+                f"{deleted}件のログを削除しました{note}")
             return
         thread = self._current_thread_or_reason()
         if thread is not None:
             self._delete_thread_log(thread)
 
     def close_tab_unread_action(self) -> None:
-        group = self.active_group
-        index = group.currentIndex()
+        group, index = self._action_group_index()
+        if group is None:
+            self.statusBar().showMessage(
+                "分離ウィンドウでは未読として閉じられません"
+                "（タブに戻してから実行してください）")
+            return
         if index < 0:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
-        self._close_tab_unread(index, group, self.current_thread)
+        self._close_tab_unread(index, group, self._action_thread())
 
     def close_other_tabs_action(self) -> None:
-        group = self.active_group
-        index = group.currentIndex()
+        group, index = self._action_group_index()
+        if group is None:
+            self.statusBar().showMessage(
+                "分離ウィンドウでは他のタブを閉じられません")
+            return
         if index < 0:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
@@ -374,8 +566,11 @@ class ContextMenuMixin:
         self._close_other_thread_tabs(group, index)
 
     def close_right_tabs_action(self) -> None:
-        group = self.active_group
-        index = group.currentIndex()
+        group, index = self._action_group_index()
+        if group is None:
+            self.statusBar().showMessage(
+                "分離ウィンドウでは右側のタブを閉じられません")
+            return
         if index < 0:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
@@ -408,22 +603,22 @@ class ContextMenuMixin:
 
     def open_thread_board_action(self) -> None:
         thread = self._current_thread_or_reason()
-        if thread is None:
-            return
-        if self.board_registry.get(thread.board_url) is None:
-            self.statusBar().showMessage(
-                "このスレの板が見つかりません")
-            return
-        self._open_thread_board(thread)
+        if thread is not None:
+            self._open_thread_board(thread)
 
     def check_all_tabs_new_action(self) -> None:
         if not self.tabs:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
-        self.check_all_tabs_new()
-        self.statusBar().showMessage(
-            f"全タブ（{len(self.tabs)}件）の新着チェックを開始しました")
+        count = self.check_all_tabs_new()
+        if count:
+            self.statusBar().showMessage(
+                f"全タブ（{count}件）の新着チェックを開始しました")
+        else:
+            self.statusBar().showMessage(
+                "新着チェックできるタブはありません"
+                "（ログ検索結果など）")
 
     def copy_thread_title_action(self) -> None:
         thread = self._current_thread_or_reason()
@@ -433,15 +628,15 @@ class ContextMenuMixin:
     def copy_thread_url_action(self) -> None:
         thread = self._current_thread_or_reason()
         if thread is not None:
-            self._copy_text(self._thread_url(thread))
+            self._copy_thread_url(thread)
 
     def open_thread_browser_action(self) -> None:
         thread = self._current_thread_or_reason()
         if thread is not None:
-            self.open_external(self._thread_url(thread))
+            self._open_thread_browser(thread)
 
     def toggle_tab_lock_action(self) -> None:
-        view = self.active_group.currentWidget()
+        view = self._action_view()
         if view is None:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
@@ -449,12 +644,13 @@ class ContextMenuMixin:
         self.toggle_tab_lock(view=view)
 
     def scroll_top_action(self) -> None:
-        view = self.active_group.currentWidget()
+        view = self._action_view()
         if view is None:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
-        self.show_pane_right_side("review")
+        if self._group_of(view) is not None:
+            self.show_pane_right_side("review")
         if hasattr(view, "cancel_pending_scroll_anchor"):
             view.cancel_pending_scroll_anchor()
         view.verticalScrollBar().setValue(0)
@@ -462,12 +658,13 @@ class ContextMenuMixin:
             view.note_scroll_position()
 
     def scroll_bottom_action(self) -> None:
-        view = self.active_group.currentWidget()
+        view = self._action_view()
         if view is None:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
-        self.show_pane_right_side("review")
+        if self._group_of(view) is not None:
+            self.show_pane_right_side("review")
         cancel = getattr(self, "_cancel_view_position_restore", None)
         if cancel is not None:
             cancel(view)
@@ -478,7 +675,9 @@ class ContextMenuMixin:
             bar.setValue(bar.maximum())
 
     def _selected_thread_text(self) -> str:
-        view = self.active_group.currentWidget()
+        # ジェスチャ元ビューの選択を見る（分離・分割の反対側で
+        # 選択しても、メイン側タブの古い選択を登録しない）
+        view = self._action_view()
         if view is None or not hasattr(view, "textCursor"):
             return ""
         return view.textCursor().selectedText()
@@ -495,7 +694,13 @@ class ContextMenuMixin:
             self.statusBar().showMessage(
                 f"NGワードに追加できません（{error}）")
             return
-        self._add_ng_rule("word", pattern)
+        if self._add_ng_rule("word", pattern) and len([
+                line for line in selected.replace(
+                    "\u2029", "\n").replace("\u2028", "\n")
+                .splitlines() if line.strip()]) > 1:
+            # 右クリック項目の「（1行目のみ）」と揃える
+            self.statusBar().showMessage(
+                f"NGワードに追加: 「{pattern}」（1行目のみ）")
 
     def ng_add_id_selection_action(self) -> None:
         from .ng import ng_id_from_selection
@@ -522,7 +727,9 @@ class ContextMenuMixin:
         lines = [line.strip() for line in selected.replace(
             "\u2029", "\n").replace("\u2028", "\n").splitlines()
             if line.strip()]
-        self._add_ng_name(lines[0] if lines else "")
+        if lines and self._add_ng_name(lines[0]) and len(lines) > 1:
+            self.statusBar().showMessage(
+                f"NGネームに追加: 「{lines[0]}」（1行目のみ）")
 
     def toggle_list_search_bar_action(self) -> None:
         bar = getattr(self, "list_search_bar", None)
@@ -548,6 +755,14 @@ class ContextMenuMixin:
         thread = next((t for t, _v in self.tabs.values()
                        if (t.board_url, t.dat_name) == ref_tree[:2]),
                       None)
+        if thread is None:
+            # 返信ツリー表示中のタブが既に閉じられている。
+            # toggle_ref_tree(thread=None) は現在のスレで
+            # ツリー表示を有効化してしまうので直接消す
+            self._ref_tree = None
+            self.statusBar().showMessage(
+                "返信ツリー表示を解除しました")
+            return
         self.toggle_ref_tree(ref_tree[2], thread=thread)
 
     def close_image_viewer_action(self) -> None:
@@ -588,9 +803,17 @@ class ContextMenuMixin:
         if autosave is not None:
             autosave()
         ok = self._save_session_state(force=True)
-        self.statusBar().showMessage(
-            "現在の状態を保存しました（次回起動時に復元）"
-            if ok else "現在の状態を保存できませんでした")
+        if not ok:
+            self.statusBar().showMessage(
+                "現在の状態を保存できませんでした")
+        elif getattr(self.settings, "restore_session", True):
+            self.statusBar().showMessage(
+                "現在の状態を保存しました（次回起動時に復元）")
+        else:
+            # 復元設定がオフだと保存しても次回開かない
+            self.statusBar().showMessage(
+                "現在の状態を保存しました"
+                "（起動時復元がオフのため次回は開きません）")
 
     def _thread_list_menu(self, pos) -> None:
         from PySide6.QtWidgets import QMenu
@@ -622,16 +845,31 @@ class ContextMenuMixin:
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
         menu.addAction("ブラウザで開く(&Z)", lambda:
-                       self.open_external(self._thread_url(thread)))
+                       self._open_thread_browser(thread))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("スレタイをコピー",
                             lambda: self._copy_text(thread.title))
         copy_menu.addAction("URLをコピー", lambda:
-                            self._copy_text(self._thread_url(thread)))
+                            self._copy_thread_url(thread))
         menu.addSeparator()
-        menu.addAction("このログ削除(&D)",
-                       lambda: self._delete_thread_log(thread))
+        if len(selected) > 1:
+            # 複数選択中の右クリックでは、開く操作と揃えて
+            # 選択分全部を対象にする（確認は1回・既定いいえ）
+            menu.addAction(
+                f"選択した{len(selected)}件のログ削除(&D)",
+                lambda: self._delete_selected_logs())
+        else:
+            menu.addAction("このログ削除(&D)",
+                           lambda: self._delete_thread_log(thread))
         menu.exec(self.thread_table.viewport().mapToGlobal(pos))
+
+    def _delete_selected_logs(self) -> None:
+        """一覧の選択分をまとめて削除（ジェスチャ/Deleteと共通）。"""
+        self._gesture_context = {"source": "list"}
+        try:
+            self.delete_log_action()
+        finally:
+            self._gesture_context = None
 
     def _open_thread_window(self, thread: Thread) -> None:
         # 既に開いているスレはそのタブを分離する。load_thread
@@ -765,14 +1003,14 @@ class ContextMenuMixin:
         self.statusBar().showMessage(f"{label}に追加: 「{pattern}」")
         return True
 
-    def _add_ng_name(self, name: str) -> None:
+    def _add_ng_name(self, name: str) -> bool:
         from .ng import clean_ng_name
         name = clean_ng_name(name)
         if not name or name == "あぼーん":
             self.statusBar().showMessage(
                 "NGネームに追加できません（名前がありません）")
-            return
-        self._add_ng_rule("name", name)
+            return False
+        return self._add_ng_rule("name", name)
 
     def _ng_menu_items(self, menu, view, thread: Thread,
                        anchor: str, selected: str) -> bool:
@@ -955,18 +1193,21 @@ class ContextMenuMixin:
         menu.addAction("新着チェック(&N)", lambda: self.load_thread(
             thread,
             follow_latest=self.settings.follow_latest_on_update))
-        menu.addAction("更新だけチェック(&U)", self.check_new_only)
+        # 右クリックしたビュー（分離・分割の反対側含む）のスレが
+        # 対象。無指定だとメイン側の別スレをチェックしてしまう
+        menu.addAction("更新だけチェック(&U)",
+                       lambda: self.check_new_only(thread))
         self._auto_reload_submenu(menu)
         menu.addSeparator()
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
         menu.addAction("ブラウザで開く(&Z)", lambda:
-                       self.open_external(self._thread_url(thread)))
+                       self._open_thread_browser(thread))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("スレタイをコピー",
                             lambda: self._copy_text(thread.title))
         copy_menu.addAction("URLをコピー", lambda:
-                            self._copy_text(self._thread_url(thread)))
+                            self._copy_thread_url(thread))
         menu.addSeparator()
         menu.addAction("この板を開く(&B)",
                        lambda: self._open_thread_board(thread))
@@ -1008,7 +1249,8 @@ class ContextMenuMixin:
         view.on_context_menu = lambda pos, anchor="": \
             self.thread_view_menu(view, dup, pos, anchor)
         view.on_escape = self.close_popups
-        view.on_gesture = self.on_gesture
+        view.on_gesture = lambda seq, t=dup, v=view: \
+            self.on_gesture(seq, view=v, thread=t, source="thread")
         view.on_external = self.open_external
         view.on_scroll_position = lambda anchor, t=dup: \
             self._note_view_position(t, anchor)
@@ -1027,30 +1269,73 @@ class ContextMenuMixin:
         return view
 
     def close_duplicate_tabs(self) -> None:
-        """同じスレの重複タブを閉じて1つだけ残す。"""
-        seen: set[tuple[str, str]] = set()
-        closed = 0
+        """同じスレの重複タブを閉じて1つだけ残す。
+
+        残すのはロック中＞表示中（各グループの現在タブ）＞
+        先頭の順。右端を無条件に残すと、見ているタブが
+        閉じて表示が跳ぶ。ロック中の重複は閉じられないので
+        件数を分けて知らせる。分離ウィンドウの重複は
+        対象外（閉じるとタブに戻る仕様のため）。
+        """
+        entries: dict[tuple[str, str], list] = {}
         for group in (self.thread_tabs, self.thread_tabs_b):
             if group is None:
                 continue
-            for i in range(group.count() - 1, -1, -1):
+            for i in range(group.count()):
                 view = group.widget(i)
                 thread = next((t for t, v in self.tabs.values()
                                if v is view), None)
                 if thread is None:
                     continue
                 key = (thread.board_url, thread.dat_name)
-                if key in seen:
-                    if self.close_tab(i, group):
-                        closed += 1
-                else:
-                    seen.add(key)
-        self.statusBar().showMessage(f"重複タブを{closed}件閉じました")
+                entries.setdefault(key, []).append((group, i, view))
+        targets = []
+        for group_entries in entries.values():
+            if len(group_entries) < 2:
+                continue
+            keeper = next(
+                (e for e in group_entries
+                 if e[2] in self.locked_views), None) or next(
+                (e for e in group_entries
+                 if e[0].currentWidget() is e[2]), None) \
+                or group_entries[0]
+            targets.extend(e for e in group_entries if e is not keeper)
+        if not targets:
+            self.statusBar().showMessage("重複タブはありません")
+            return
+        closed = locked = 0
+        # 位置ずれを避けるためグループごとに右から閉じる
+        for group, i, _view in sorted(
+                targets, key=lambda e: (id(e[0]), -e[1])):
+            if self.close_tab(i, group):
+                closed += 1
+            else:
+                locked += 1
+        note = (f"（ロック中の{locked}件は残しています）"
+                if locked else "")
+        self.statusBar().showMessage(
+            f"重複タブを{closed}件閉じました{note}")
 
-    def check_all_tabs_new(self) -> None:
+    def check_all_tabs_new(self) -> int:
+        """全タブの新着チェック。開始したスレ数を返す。
+
+        重複タブは1回だけ（同じスレを二重に取りに行かない）。
+        ログ検索結果（local://）は取得先が無いので外す
+        （取りに行くと表示中の検索結果が消えてしまう）。
+        """
+        seen: set[tuple[str, str]] = set()
+        count = 0
         for thread, _view in list(self.tabs.values()):
+            key = (thread.board_url, thread.dat_name)
+            if key in seen or not thread.board_url \
+                    or not thread.dat_name \
+                    or thread.board_url.startswith("local://"):
+                continue
+            seen.add(key)
+            count += 1
             self.load_thread(
                 thread,
                 follow_latest=self.settings.follow_latest_on_update,
                 activate=False)
+        return count
 
