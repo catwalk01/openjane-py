@@ -33,6 +33,35 @@ class ViewOpsMixin:
             action.setChecked(checked)
         self.toggle_popular(checked)
 
+    def toggle_media(self, checked: bool) -> None:
+        self.media_only = checked
+        # 人気レス抽出と同じく全タブ共通の状態として全タブへ反映
+        self._rerender_all_tabs()
+        if not checked:
+            self.statusBar().showMessage("画像・動画レス抽出: OFF")
+            return
+        thread = self.current_thread
+        if thread is None or not thread.res_list:
+            self.statusBar().showMessage(
+                "画像・動画レス抽出: ON（スレを開くと絞り込みます）")
+            return
+        from .render import has_image_or_video
+        visible = self.ng_filter.apply(thread.res_list)
+        count = sum(1 for r in visible
+                    if has_image_or_video(r.body))
+        self.statusBar().showMessage(
+            f"画像・動画レス抽出: {count}レス"
+            + ("（このスレに画像・動画レスはありません）"
+               if count == 0 else ""))
+
+    def toggle_media_action(self) -> None:
+        """画像・動画レス抽出の切替（ジェスチャ／keyconf用）。"""
+        checked = not getattr(self, "media_only", False)
+        action = getattr(self, "media_action", None)
+        if action is not None:
+            action.setChecked(checked)
+        self.toggle_media(checked)
+
     def set_popular_threshold(self) -> None:
         from PySide6.QtWidgets import QInputDialog
         value, ok = QInputDialog.getInt(
@@ -724,10 +753,20 @@ class ViewOpsMixin:
 
     def toggle_always_on_top_action(self) -> None:
         from PySide6.QtCore import Qt
-        on = not bool(self.windowFlags()
+        # 分離ウィンドウ上で描いたジェスチャはその窓が対象
+        # （本体だけ最前面になって分離側が変わらない、を防ぐ）
+        view = (getattr(self, "_gesture_context", None)
+                or {}).get("view")
+        window = view.window() if view is not None else self
+        if window is None:
+            window = self
+        on = not bool(window.windowFlags()
                       & Qt.WindowType.WindowStaysOnTopHint)
-        self.set_always_on_top(self, on)
-        action = getattr(self, "always_on_top_action", None)
+        self.set_always_on_top(window, on)
+        if window is self:
+            action = getattr(self, "always_on_top_action", None)
+        else:
+            action = getattr(window, "_on_top", None)
         if action is not None:
             action.setChecked(on)
         self.statusBar().showMessage(
