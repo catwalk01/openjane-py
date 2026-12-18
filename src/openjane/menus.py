@@ -20,9 +20,8 @@ class MenuMixin:
         self.keyconf = KeyConf.load(self.log_dir / "keyconf.ini")
         self.gestures = load_gestures(self.log_dir / "mouse.dat")
         handlers = {
-            "close_tab": lambda: self.close_tab(
-                self.active_group.currentIndex(), self.active_group),
-            "check_new": self.reload_thread,
+            "close_tab": self.close_tab_action,
+            "check_new": self.check_new_action,
             "jump_url": self.jump_url_dialog,
             "pane_toggle_2_3": self.toggle_pane_2_3,
             "pane_right_switch": self.switch_pane_right_side,
@@ -65,7 +64,7 @@ class MenuMixin:
             "search_dialog": self.open_search_dialog,
             "find_next": lambda: self.find_in_thread(True),
             "find_prev": lambda: self.find_in_thread(False),
-            "reload": self.reload_thread,
+            "reload": self.check_new_action,
             "write": lambda: self.open_write_dialog(False),
             "new_thread": lambda: self.open_write_dialog(True),
             "favorite": self.add_favorite,
@@ -92,7 +91,7 @@ class MenuMixin:
             "open_selected_threads":
                 self.open_selected_threads_action,
             "open_thread_board": self.open_thread_board_action,
-            "check_new_only": lambda: self.check_new_only(),
+            "check_new_only": self.check_new_only_action,
             "check_all_tabs_new": self.check_all_tabs_new_action,
             "copy_thread_title": self.copy_thread_title_action,
             "copy_thread_url": self.copy_thread_url_action,
@@ -100,8 +99,8 @@ class MenuMixin:
             "toggle_tab_lock": self.toggle_tab_lock_action,
             "scroll_top": self.scroll_top_action,
             "scroll_bottom": self.scroll_bottom_action,
-            "font_bigger": lambda: self.change_thread_font(1),
-            "font_smaller": lambda: self.change_thread_font(-1),
+            "font_bigger": self.font_bigger_action,
+            "font_smaller": self.font_smaller_action,
             "ng_add_word_selection":
                 self.ng_add_word_selection_action,
             "ng_add_id_selection": self.ng_add_id_selection_action,
@@ -115,6 +114,7 @@ class MenuMixin:
                 self.toggle_find_extract_from_menu("extract_tree"),
             "ref_tree_off": self.ref_tree_off_action,
             "popular_toggle": self.toggle_popular_action,
+            "media_toggle": self.toggle_media_action,
             "popular_threshold": self.set_popular_threshold,
             "res_mode_normal": lambda: self.set_res_view_mode("normal"),
             "res_mode_outline": lambda:
@@ -308,6 +308,10 @@ class MenuMixin:
         view_menu.addAction(self.popular_action)
         view_menu.addAction("人気レス閾値の設定…",
                             self.set_popular_threshold)
+        self.media_action = QAction("画像・動画レスのみ抽出", self)
+        self.media_action.setCheckable(True)
+        self.media_action.triggered.connect(self.toggle_media)
+        view_menu.addAction(self.media_action)
         view_menu.addAction("ID色分けの設定…", self.set_id_colors)
         view_menu.addAction(self.list_search_bar.toggleViewAction())
         find_act = QAction("スレ内検索バー (Ctrl+F)", self)
@@ -315,9 +319,13 @@ class MenuMixin:
         view_menu.addAction(find_act)
         view_menu.addSeparator()
         light_act = QAction("ライトテーマ", self)
-        light_act.triggered.connect(lambda: self.apply_theme("light"))
+        # ジェスチャ／keyconf のテーマ切替と揃えて保存する
+        # （apply_theme だけだと再起動で戻ってしまう）
+        light_act.triggered.connect(
+            lambda: self.set_theme_action("light"))
         dark_act = QAction("ダークテーマ", self)
-        dark_act.triggered.connect(lambda: self.apply_theme("dark"))
+        dark_act.triggered.connect(
+            lambda: self.set_theme_action("dark"))
         view_menu.addAction(light_act)
         view_menu.addAction(dark_act)
 
