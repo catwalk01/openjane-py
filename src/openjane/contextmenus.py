@@ -24,6 +24,12 @@ class ContextMenuMixin:
             Qt.ContextMenuPolicy.CustomContextMenu)
         self.thread_table.customContextMenuRequested.connect(
             self._thread_list_menu)
+        # お気に入り一覧の右クリック（開く／削除／検索クリア）。
+        # これが無いとお気に入りを一覧から削除できなかった
+        self.fav_tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.fav_tree.customContextMenuRequested.connect(
+            self._fav_tree_menu)
 
     def _copy_text(self, text: str) -> None:
         if not text:
