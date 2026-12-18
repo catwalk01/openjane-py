@@ -1235,6 +1235,8 @@ class ContextMenuMixin:
                      log_broken=source.log_broken,
                      last_modified=source.last_modified)
         view = ThreadView(self)
+        view.set_wheel_scroll_multiplier(
+            self.settings.wheel_scroll_multiplier)
         view._thread_ref = dup
         view.on_image = self.open_image_viewer
         view.on_video = self.open_video_player
