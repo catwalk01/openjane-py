@@ -178,7 +178,9 @@ def test_dialog_wheel_and_enter_guards():
     assert "QDateEdit" in util
     # 設定画面以外（検索・外部板・NG・NG管理・下書き・
     # 書き込み・ジェスチャ）にも配線されている
-    assert _src("dialogs.py").count("guard_wheel_focus(self)") == 5
+    # 下書き編集はメモ欄と共通の draft_editor.py へ移した
+    assert _src("dialogs.py").count("guard_wheel_focus(self)") == 4
+    assert "guard_wheel_focus(self)" in _src("draft_editor.py")
     assert "guard_wheel_focus(self)" in _src("write_dialog.py")
     assert "guard_wheel_focus(self)" in _src("gesture_dialog.py")
     assert "StrongFocus" in _src("video_player.py")
