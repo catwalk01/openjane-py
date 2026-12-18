@@ -38,7 +38,8 @@ def test_open_draft_posts_to_saved_board_and_thread():
     # （判定は直接投稿と共通の _resolve_draft_target 側）
     assert "_resolve_draft_target(draft)" in body
     assert "if draft.board_url:" in resolve
-    assert "t.dat_name == draft.dat_name" in resolve
+    # 板URLの表記違い（http/https等）でも同一スレとして拾う
+    assert "thread_key(t.board_url, t.dat_name)" in resolve
     assert "Thread(board_url=board.url" in resolve
     # 投稿せず閉じたら編集を下書きへ書き戻す
     assert "self.draft_store.update(draft)" in body
