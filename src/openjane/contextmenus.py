@@ -103,7 +103,8 @@ class ContextMenuMixin:
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_board_favorite(board))
         menu.addAction("スレッド新規作成(&B)",
-                       lambda: (self.load_board(board), self.open_write_dialog(True)))
+                       lambda: (self.load_board(board),
+                                self.open_write_dialog(True, board=board)))
         skin_menu = menu.addMenu("板別スキン")
         skin_menu.addAction("既定スキン",
                             lambda: self._set_board_skin(board, ""))
@@ -224,7 +225,8 @@ class ContextMenuMixin:
             menu.addAction("全タブの新着チェック(&X)", self.check_all_tabs_new)
             self._auto_reload_submenu(menu)
             menu.addAction("レス(&R)...",
-                           lambda: self.open_write_dialog(False))
+                           lambda: self.open_write_dialog(
+                               False, thread=thread))
             menu.addSeparator()
             menu.addAction("ブラウザで開く(&Z)", lambda:
                            self._open_thread_browser(thread))
@@ -780,6 +782,16 @@ class ContextMenuMixin:
             self.statusBar().showMessage(
                 "返信ツリー表示中ではありません")
             return
+        # ジェスチャ元が別スレなら、そのスレのツリー表示を
+        # 勝手に解除しない（右クリックでは同じスレのときだけ
+        # 解除項目が出るのと揃える。キー割り当ては全体解除）
+        context_thread = self._action_context().get("thread")
+        if context_thread is not None and \
+                (context_thread.board_url,
+                 context_thread.dat_name) != ref_tree[:2]:
+            self.statusBar().showMessage(
+                "このスレは返信ツリー表示中ではありません")
+            return
         thread = next((t for t, _v in self.tabs.values()
                        if (t.board_url, t.dat_name) == ref_tree[:2]),
                       None)
@@ -965,11 +977,15 @@ class ContextMenuMixin:
                 popup.hide()
             self._popup_hover_key = None
 
-    def _add_ng_rule(self, kind: str, pattern: str) -> bool:
+    def _add_ng_rule(self, kind: str, pattern: str,
+                     masked: bool = False) -> bool:
         """NGを1件追加して保存・即時再描画する。重複は知らせる。
 
         共通名の確認はここに集約し、右クリック以外（NG追加
         ダイアログ）から名前を登録しても確認をすり抜けない。
+        masked（あぼーん中レス由来）では、確認・重複・完了の
+        どのメッセージでも元の名前・IDを表示しない
+        （メニュー項目名だけ伏せても直後に漏れてしまうため）。
         """
         from .ng import (is_generic_ng_name, ng_pattern_broad,
                          ng_pattern_error, normalize_ng_pattern)
@@ -980,9 +996,10 @@ class ContextMenuMixin:
             self.statusBar().showMessage(
                 f"{label}に追加できません（{error}）")
             return False
+        shown = "（あぼーん中）" if masked else f": 「{pattern}」"
         if self.ng_filter.has(kind, pattern):
             self.statusBar().showMessage(
-                f"既に{label}登録済み: 「{pattern}」")
+                f"既に{label}登録済み{shown}")
             return False
         broad = (kind == "name" and is_generic_ng_name(pattern)) \
             or ng_pattern_broad(kind, pattern)
@@ -993,9 +1010,11 @@ class ContextMenuMixin:
             self._hide_ng_popup()
             reason = "名無し等の共通名です" if kind == "name" \
                 else "短い／広く当たるパターンです"
+            subject = "このパターン（あぼーん中）" if masked \
+                else f"「{pattern}」"
             answer = QMessageBox.question(
                 self, f"{label}に追加",
-                f"「{pattern}」は{reason}。登録すると"
+                f"{subject}は{reason}。登録すると"
                 "多くのレスがあぼーんされます。登録しますか？",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -1031,20 +1050,21 @@ class ContextMenuMixin:
                 refresh_list()
         except Exception as e:  # noqa: BLE001
             self.statusBar().showMessage(
-                f"{label}に追加: 「{pattern}」"
+                f"{label}に追加{shown}"
                 f"（再描画に失敗: {type(e).__name__}: {e}）")
             return True
-        self.statusBar().showMessage(f"{label}に追加: 「{pattern}」")
+        self.statusBar().showMessage(f"{label}に追加{shown}")
         return True
 
-    def _add_ng_name(self, name: str) -> bool:
+    def _add_ng_name(self, name: str,
+                     masked: bool = False) -> bool:
         from .ng import clean_ng_name
         name = clean_ng_name(name)
         if not name or name == "あぼーん":
             self.statusBar().showMessage(
                 "NGネームに追加できません（名前がありません）")
             return False
-        return self._add_ng_rule("name", name)
+        return self._add_ng_rule("name", name, masked=masked)
 
     def _ng_menu_items(self, menu, view, thread: Thread,
                        anchor: str, selected: str) -> bool:
@@ -1111,7 +1131,8 @@ class ContextMenuMixin:
             elif masked:
                 menu.addAction(
                     "NGネームに追加（あぼーん中）",
-                    lambda n=name: self._add_ng_name(n))
+                    lambda n=name: self._add_ng_name(
+                        n, masked=True))
             else:
                 suffix = "（共通名・確認あり）" \
                     if is_generic_ng_name(name) else ""
@@ -1123,7 +1144,8 @@ class ContextMenuMixin:
             if ident and masked:
                 menu.addAction(
                     "NGIDに追加（あぼーん中）",
-                    lambda i=ident: self._add_ng_rule("id", i))
+                    lambda i=ident: self._add_ng_rule(
+                        "id", i, masked=True))
             elif ident:
                 menu.addAction(
                     f"NGIDに追加「ID:{short(ident)}」",
@@ -1223,7 +1245,9 @@ class ContextMenuMixin:
         if selected:
             menu.addAction("コピー(&C)", view.copy)
             menu.addSeparator()
-        menu.addAction("レス(&R)...", lambda: self.open_write_dialog(False))
+        menu.addAction("レス(&R)...",
+                       lambda: self.open_write_dialog(
+                           False, thread=thread))
         menu.addAction("新着チェック(&N)", lambda: self.load_thread(
             thread,
             follow_latest=self.settings.follow_latest_on_update))
@@ -1294,9 +1318,17 @@ class ContextMenuMixin:
         self._inherit_view_position(thread, view)
         key = (dup.board_url, dup.dat_name, id(view))
         self.tabs[key] = (dup, view)
-        index = self.active_group.addTab(view, dup.title[:24] or "スレッド")
-        self.active_group.setTabToolTip(index, dup.title)
-        self.active_group.setCurrentIndex(index)
+        # ジェスチャ元タブのグループへ開く（分割の非アクティブ
+        # 側で描いても反対側の現在タブが切り替わらない。
+        # 分離窓・一覧・復元経由は従来どおりアクティブ側）
+        gesture_view = self._action_context().get("view")
+        group = self._group_of(gesture_view) \
+            if gesture_view is not None else None
+        group = group or self.active_group
+        index = group.addTab(view, dup.title[:24] or "スレッド")
+        group.setTabToolTip(index, dup.title)
+        group.setCurrentIndex(index)
+        self.active_group = group
         if dup.res_list or dup.notice:
             self.render_thread_tab(dup)
         else:
@@ -1307,8 +1339,10 @@ class ContextMenuMixin:
     def close_duplicate_tabs(self) -> None:
         """同じスレの重複タブを閉じて1つだけ残す。
 
-        残すのはロック中＞表示中（各グループの現在タブ）＞
-        先頭の順。右端を無条件に残すと、見ているタブが
+        残すのはロック中＞ジェスチャ元タブ＞表示中
+        （各グループの現在タブ）＞先頭の順。分割両側とも
+        表示中の同点で、描いた側自体が閉じないようにする。
+        右端を無条件に残すと、見ているタブが
         閉じて表示が跳ぶ。ロック中の重複は閉じられないので
         件数を分けて知らせる。分離ウィンドウの重複は
         対象外（閉じるとタブに戻る仕様のため）。
@@ -1329,9 +1363,12 @@ class ContextMenuMixin:
         for group_entries in entries.values():
             if len(group_entries) < 2:
                 continue
+            gesture_view = self._action_context().get("view")
             keeper = next(
                 (e for e in group_entries
                  if e[2] in self.locked_views), None) or next(
+                (e for e in group_entries
+                 if e[2] is gesture_view), None) or next(
                 (e for e in group_entries
                  if e[0].currentWidget() is e[2]), None) \
                 or group_entries[0]
