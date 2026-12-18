@@ -359,6 +359,10 @@ class ViewOpsMixin:
                 self.thread_tabs, index, from_multi=True)
         self.thread_multi_bar.tab_appearance = lambda index: \
             self._thread_tab_appearance(self.thread_tabs, index)
+        self.thread_multi_bar.on_tab_drag = lambda index: \
+            self.start_tab_drag(
+                self.thread_tabs.widget(index),
+                self.thread_multi_bar)
         # 旧設定（両方共通）からの移行
         if self.settings.multi_row_tabs and not (
                 self.settings.multi_row_board_tabs
@@ -388,6 +392,8 @@ class ViewOpsMixin:
                     group_b, index, from_multi=True)
             bar_b.tab_appearance = lambda index: \
                 self._thread_tab_appearance(group_b, index)
+            bar_b.on_tab_drag = lambda index: \
+                self.start_tab_drag(group_b.widget(index), bar_b)
             bar_b.setVisible(on)
             group_b.tabBar().setVisible(not on)
         if on_board:
