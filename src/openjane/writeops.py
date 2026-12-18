@@ -1,8 +1,9 @@
-"""書き込み・下書き（MainWindowミックスイン）。"""
+"""書き込み・下書き・メモ欄（MainWindowミックスイン）。"""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QDialog, QDockWidget, QMessageBox
 
 from .dialogs import WriteDialog
 from .model import Board, Thread
@@ -10,12 +11,239 @@ from .session import append_kakikomi
 
 
 class WriteOpsMixin:
-    # --- 書き込み ---
-    def open_drafts(self, kind: str) -> None:
-        from .dialogs import DraftDialog
+    # --- メモ欄（下書きパネル） ---
+    def _memo_panel_enabled(self) -> bool:
+        return getattr(self.settings, "memo_panel_enabled",
+                       False) is True
+
+    def _update_status_bar_tooltip(self) -> None:
+        if self._memo_panel_enabled():
+            self.statusBar().setToolTip(
+                "クリックでメモ欄（下書き）の開閉 / "
+                "Shift+クリックでレス下書き / "
+                "Ctrl+右クリックでスレ立て下書き")
+        else:
+            self.statusBar().setToolTip(
+                "クリックで書き込み / Shift+クリックでレス下書き / "
+                "Ctrl+右クリックでスレ立て下書き")
+
+    def _ensure_memo_panel(self):
+        """メモ欄ドックを作る（初回だけ。起動時は開かない）。"""
+        dock = getattr(self, "memo_dock", None)
+        if dock is not None:
+            return dock
+        from .draft_editor import DraftEditorWidget
+        from .memopanel import MEMO_KIND_LABELS, sanitize_memo_kind
+        kind = sanitize_memo_kind(
+            getattr(self.settings, "memo_panel_kind", "reply"))
+        dock = QDockWidget(
+            f"メモ欄（{MEMO_KIND_LABELS[kind]}）", self)
+        dock.setObjectName("memo_dock")
+        # ステータスバー直上に横幅いっぱいでせり上がる。
+        # 分離して別窓にするとメモ欄らしくなくなるので浮動は不可
+        dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetClosable
+            | QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea)
+        editor = DraftEditorWidget(
+            dock, self, kind,
+            on_post=self._post_from_memo_panel,
+            on_close=self.hide_memo_panel,
+            show_kind_switch=True, close_on_escape=True,
+            list_width=getattr(
+                self.settings, "memo_panel_list_width", 260),
+            on_list_width_changed=self._on_memo_list_width_changed)
+        dock.setWidget(editor)
+        dock.setMinimumHeight(140)
+        self.memo_dock = dock
+        self.memo_editor = editor
+        self._memo_panel_baseline_height = None
+        self.setCorner(Qt.Corner.BottomLeftCorner,
+                       Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.setCorner(Qt.Corner.BottomRightCorner,
+                       Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea,
+                           dock)
+        dock.hide()
+        # ×で閉じたときも高さ記憶とメニューのチェックを同期する
+        # （visibilityChanged は QDockWidget の実在シグナル）
+        dock.visibilityChanged.connect(self._on_memo_visibility)
+        return dock
+
+    def _sync_memo_panel_action(self) -> None:
+        action = getattr(self, "memo_panel_action", None)
+        if action is None:
+            return
+        dock = getattr(self, "memo_dock", None)
+        action.setChecked(bool(dock is not None and dock.isVisible()))
+
+    def _capture_memo_panel_state(self) -> None:
+        """メモ欄の高さ・一覧幅・種類を設定へ取り込む。
+
+        表示直後の高さ（baseline）のまま閉じた場合は保存値を
+        上書きしない。小さい窓で高さがクランプされて開いた
+        だけで、覚えた高さが小さい値へ浸食されるのを防ぐ。
+        """
+        dock = getattr(self, "memo_dock", None)
+        editor = getattr(self, "memo_editor", None)
+        if dock is None or editor is None:
+            return
+        from .memopanel import (sanitize_memo_kind,
+                                sanitize_memo_list_width,
+                                sanitize_memo_panel_height)
+        self.settings.memo_panel_kind = sanitize_memo_kind(
+            editor.kind)
+        self.settings.memo_panel_list_width = \
+            sanitize_memo_list_width(editor.list_width())
+        # ×で閉じた直後は非表示でも高さは残っているので拾う。
+        # baseline と同じなら保存値を上書きしない（浸食防止）
+        if not dock.isFloating() and dock.height() > 50:
+            baseline = getattr(
+                self, "_memo_panel_baseline_height", None)
+            if baseline is None or dock.height() != baseline:
+                self.settings.memo_panel_height = \
+                    sanitize_memo_panel_height(dock.height())
+
+    def _save_memo_panel_state(self) -> None:
+        self._capture_memo_panel_state()
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"メモ欄の大きさを保存できませんでした: {e}")
+
+    def show_memo_panel(self, kind: str | None = None) -> None:
+        """メモ欄を開く（種類指定があればその下書きへ寄せる）。"""
+        if not self._memo_panel_enabled():
+            self.statusBar().showMessage(
+                "メモ欄はオフです"
+                "（設定→基本→書き込みでオンにできます）")
+            # 表示メニューのチェックだけ付いたままにしない
+            self._sync_memo_panel_action()
+            return
         close = getattr(self, "close_popups", None)
         if close is not None:
             close()
+        from .memopanel import (MEMO_KIND_LABELS, sanitize_memo_kind,
+                                sanitize_memo_panel_height)
+        dock = self._ensure_memo_panel()
+        kind = sanitize_memo_kind(
+            kind if kind is not None
+            else getattr(self.settings, "memo_panel_kind", "reply"))
+        self.settings.memo_panel_kind = kind
+        dock.setWindowTitle(f"メモ欄（{MEMO_KIND_LABELS[kind]}）")
+        height = sanitize_memo_panel_height(
+            getattr(self.settings, "memo_panel_height", 260))
+        dock.show()
+        dock.raise_()
+        # レイアウト確定前は resizeDocks が効かないことがあるため
+        # イベントループへ回してからも当て、表示直後の高さを
+        # baseline として覚える（未変更で閉じたときの浸食防止）
+        def _apply_height() -> None:
+            if dock.isVisible() and not dock.isFloating():
+                self.resizeDocks([dock], [height],
+                                 Qt.Orientation.Vertical)
+                self._memo_panel_baseline_height = dock.height()
+        _apply_height()
+        QTimer.singleShot(0, _apply_height)
+        self.memo_editor.set_kind(kind, focus=True)
+        self._sync_memo_panel_action()
+
+    def hide_memo_panel(self) -> None:
+        dock = getattr(self, "memo_dock", None)
+        if dock is None or not dock.isVisible():
+            self._sync_memo_panel_action()
+            return
+        # 閉じても内容は自動保存済みの下書きとして残る
+        self._save_memo_panel_state()
+        self._memo_panel_hiding = True
+        try:
+            dock.hide()
+        finally:
+            self._memo_panel_hiding = False
+        self._sync_memo_panel_action()
+        # フォーカスが隠れたメモ欄に残らないようスレ表示へ戻す
+        group = getattr(self, "active_group", None)
+        view = group.currentWidget() if group is not None else None
+        if view is not None:
+            view.setFocus()
+        elif getattr(self, "thread_table", None) is not None:
+            self.thread_table.setFocus()
+
+    def toggle_memo_panel(self) -> None:
+        dock = getattr(self, "memo_dock", None)
+        if dock is not None and dock.isVisible():
+            self.hide_memo_panel()
+        else:
+            self.show_memo_panel()
+
+    def _on_memo_visibility(self, visible: bool) -> None:
+        # ドックの×等、hide_memo_panel を通らない閉じ方でも
+        # 高さを覚えてメニューのチェックを合わせる
+        if not visible and not getattr(
+                self, "_memo_panel_hiding", False) \
+                and getattr(self, "memo_dock", None) is not None:
+            self._save_memo_panel_state()
+        self._sync_memo_panel_action()
+
+    def _on_memo_kind_changed(self, kind: str) -> None:
+        from .memopanel import MEMO_KIND_LABELS, sanitize_memo_kind
+        kind = sanitize_memo_kind(kind)
+        self.settings.memo_panel_kind = kind
+        dock = getattr(self, "memo_dock", None)
+        if dock is not None:
+            dock.setWindowTitle(
+                f"メモ欄（{MEMO_KIND_LABELS[kind]}）")
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"メモ欄の種類を保存できませんでした: {e}")
+
+    def _on_memo_list_width_changed(self, width: int) -> None:
+        from .memopanel import sanitize_memo_list_width
+        # ドラッグ中は設定へ取り込むだけ（保存は閉じるとき。
+        # 動かすたびに config の世代バックアップを回さない）
+        self.settings.memo_panel_list_width = \
+            sanitize_memo_list_width(width)
+
+    def _post_from_memo_panel(self, draft) -> None:
+        # 書き込み画面を開く。投稿で下書きが消えた／編集されて
+        # 戻った場合に古い下書きを掴み続けないよう合わせ直す。
+        # パネル自体は開いたまま（次のメモをすぐ書ける）
+        self.open_draft(draft)
+        editor = getattr(self, "memo_editor", None)
+        dock = getattr(self, "memo_dock", None)
+        if editor is not None and dock is not None \
+                and dock.isVisible():
+            editor.refresh_from_store()
+            editor.focus_message()
+
+    def apply_memo_panel_setting(self, was_enabled: bool) -> None:
+        """設定保存後にメモ欄のオン/オフを即反映する。"""
+        self._update_status_bar_tooltip()
+        enabled = self._memo_panel_enabled()
+        dock = getattr(self, "memo_dock", None)
+        if not enabled and dock is not None and dock.isVisible():
+            self.hide_memo_panel()
+        elif enabled and not was_enabled:
+            # オンにした直後は開いて見せる（効いたかすぐ分かる）
+            self.show_memo_panel()
+        editor = getattr(self, "memo_editor", None)
+        if editor is not None:
+            editor.apply_memo_style()
+        self._sync_memo_panel_action()
+
+    # --- 書き込み ---
+    def open_drafts(self, kind: str) -> None:
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
+        if self._memo_panel_enabled():
+            # メモ欄オン時はダイアログでなく下部パネルで開く
+            self.show_memo_panel(kind)
+            return
+        from .dialogs import DraftDialog
         DraftDialog(self, self, kind).exec()
 
     def open_draft(self, draft) -> None:
