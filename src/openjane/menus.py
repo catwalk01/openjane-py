@@ -420,12 +420,18 @@ class MenuMixin:
         self.addToolBar(address_bar)
         self.url_edit = QLineEdit(self)
         self.url_edit.setPlaceholderText(
-            "アドレス（例: https://hayabusa9.5ch.io/news4vip/）")
+            "アドレス（板／スレURL、Enterで開く。例: "
+            "https://hayabusa9.5ch.io/news4vip/）")
         self.url_edit.returnPressed.connect(self.open_board_url)
         from PySide6.QtWidgets import QSizePolicy
         self.url_edit.setSizePolicy(QSizePolicy.Policy.Expanding,
                                     QSizePolicy.Policy.Fixed)
         address_bar.addWidget(self.url_edit)
+        from PySide6.QtWidgets import QPushButton
+        go_button = QPushButton("開く", self)
+        go_button.setToolTip("アドレスバーのURLを開く（Enterでも可）")
+        go_button.clicked.connect(self.open_board_url)
+        address_bar.addWidget(go_button)
 
     def show_about(self) -> None:
         QMessageBox.about(
