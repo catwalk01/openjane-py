@@ -23,6 +23,14 @@ def sanitize_wheel_scroll_multiplier(value) -> float:
     if isinstance(value, bool) \
             or not isinstance(value, (int, float)):
         return DEFAULT_WHEEL_SCROLL_MULTIPLIER
+    if isinstance(value, float) and not math.isfinite(value):
+        return DEFAULT_WHEEL_SCROLL_MULTIPLIER
+    # JSON手編集の巨大整数は float() で OverflowError になり
+    # 起動時に落ちる。float化の前に範囲へ寄せる
+    if value <= MIN_WHEEL_SCROLL_MULTIPLIER:
+        return MIN_WHEEL_SCROLL_MULTIPLIER
+    if value >= MAX_WHEEL_SCROLL_MULTIPLIER:
+        return MAX_WHEEL_SCROLL_MULTIPLIER
     value = float(value)
     if not math.isfinite(value):
         return DEFAULT_WHEEL_SCROLL_MULTIPLIER
@@ -142,6 +150,22 @@ def apply_wheel_scroll(widget, event, multiplier,
     if step:
         bar.setValue(max(bar.minimum(),
                          min(bar.maximum(), bar.value() + step)))
+    # 斜めタッチパッド入力（縦が主でも横成分がある）では
+    # 横も倍率付きで動かす。縦だけ処理して accept すると
+    # 1.0倍では効いていた横ドリフトが倍率変更で消える。
+    # 横は端数繰り越しなし（1px未満は捨てる）
+    if angle.x() or pixel.x():
+        h_step, _ = wheel_scroll_delta(
+            angle_delta_y=angle.x(), pixel_delta_y=pixel.x(),
+            multiplier=multiplier,
+            lines_per_notch=QApplication.wheelScrollLines(),
+            line_height=line_height, per_item=False,
+            viewport_height=viewport.width() if viewport else 0)
+        h_bar = widget.horizontalScrollBar()
+        if h_step and h_bar is not None:
+            h_bar.setValue(max(h_bar.minimum(),
+                               min(h_bar.maximum(),
+                                   h_bar.value() + h_step)))
     # 端数だけのイベントでも親へ流さない（タッチパッドの
     # 細かいスクロールが二重に効くのを防ぐ）
     event.accept()
