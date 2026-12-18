@@ -56,6 +56,16 @@ class ThreadOpsMixin:
                     self, "_refresh_find_highlight", None)
                 if refresh is not None:
                     refresh(view, thread)
+            # 抽出注記（件数・0件理由）はタブごとの値。前タブの
+            # 件数が残らないよう、このビューの注記を出し直す。
+            # 注記なしタブでは、直前が抽出注記だったときだけ消す
+            # （取得中等の無関係な表示をタブ切替で消さない）
+            view = self.active_group.currentWidget()
+            if view is not None and hasattr(view, "_filter_note"):
+                note = view._filter_note
+                if note or getattr(self, "_filter_note_shown", False):
+                    self.statusBar().showMessage(note)
+                self._filter_note_shown = bool(note)
 
     # --- スレッドタブ ---
     @property
@@ -519,12 +529,16 @@ class ThreadOpsMixin:
         """
         thread = thread if thread is not None else self.current_thread
         if thread is None:
-            self.statusBar().showMessage(
-                "開いているスレッドはありません")
+            # オートリロード（notify_busy=False）では間隔ごとに
+            # ステータスバーを上書きしない
+            if notify_busy:
+                self.statusBar().showMessage(
+                    "開いているスレッドはありません")
             return
         if not thread.board_url or not thread.dat_name:
-            self.statusBar().showMessage(
-                "このスレは更新できません（板URL/キーがありません）")
+            if notify_busy:
+                self.statusBar().showMessage(
+                    "このスレは更新できません（板URL/キーがありません）")
             return
         if thread.board_url.startswith("local://"):
             if notify_busy:
@@ -595,9 +609,24 @@ class ThreadOpsMixin:
                 return note
         return ""
 
+    def _log_deleted_during_fetch(self, thread: Thread) -> bool:
+        """取得中にログ削除されたか（完了で復活させない判定）。"""
+        return (thread.board_url, thread.dat_name) in getattr(
+            self, "_log_deleted_keys", set())
+
     def on_dat(self, thread: Thread, payload,
                follow_latest: bool = False,
                prev_count: int | None = None) -> None:
+        if self._log_deleted_during_fetch(thread):
+            # 取得開始後にログを削除した。ここで保存・既読・
+            # 履歴へ書くと削除が無効化されるので、表示も含め
+            # 取得結果を捨てる（手動で開き直せば取り直せる）
+            self._finish_thread_refresh(thread)
+            if self._is_current_thread(thread):
+                self.statusBar().showMessage(
+                    "ログ削除済みのため取得結果を保存していません"
+                    "（開き直すと取り直します）")
+            return
         old, result = payload
         self._note_server_date(result.date)
         fail_note = ""
@@ -755,6 +784,14 @@ class ThreadOpsMixin:
                 follow_latest: bool = False,
                 prev_count: int | None = None) -> None:
         self._finish_thread_refresh(thread)
+        if self._log_deleted_during_fetch(thread):
+            # on_dat と同じく、削除済みログを過去ログ取得の
+            # 完了で復活させない
+            if self._is_current_thread(thread):
+                self.statusBar().showMessage(
+                    "ログ削除済みのため取得結果を保存していません"
+                    "（開き直すと取り直します）")
+            return
         thread.res_list = parse_dat(raw) if raw else []
         thread.dat_dropped = True  # 過去ログは書き込み不可
         if not thread.res_list:
@@ -1133,18 +1170,25 @@ class ThreadOpsMixin:
                 keep = extract_numbers(
                     visible, {ref_root}, tree=True)
                 visible = [r for r in visible if r.number in keep]
-        if ref_root is None and getattr(self, "popular_only", False):
+        popular_applied = ref_root is None and bool(
+            getattr(self, "popular_only", False))
+        if popular_applied:
             threshold = self.settings.popular_threshold
             visible = [r for r in visible
                        if counts.get(r.number, 0) >= threshold]
         # 画像・動画レス抽出。人気レス・返信ツリー・検索抽出と
-        # AND で併用でき、NGで隠れたレスは復活しない
+        # AND で併用でき、NGで隠れたレスは復活しない。判定は
+        # ReplaceStr 適用後の本文（表示と同じ材料）で行う。
+        # 生本文で判定すると、伏せた画像URLのレスが抽出に残り、
+        # ttp:// 補完で表示される画像が抽出から漏れる
         media_only = bool(getattr(self, "media_only", False))
-        media_count = 0
         if media_only:
-            visible = [r for r in visible
-                       if has_image_or_video(r.body)]
-            media_count = len(visible)
+            replacer = getattr(self, "replacer", None)
+            visible = [
+                r for r in visible
+                if has_image_or_video(
+                    replacer.apply(r.body) if replacer is not None
+                    else r.body)]
         # 検索抽出（抽出／抽出＋ツリー）。NG・人気レス抽出と併用でき、
         # NGで隠れたレスは抽出でも復活しない
         extract_mode = getattr(self, "find_extract_mode", "none")
@@ -1196,12 +1240,38 @@ class ThreadOpsMixin:
                     + ("（一致なし。抽出ボタンをもう一度押すと"
                        "全表示に戻ります）" if not matched else ""))
         if media_only:
-            media_note = (f"画像・動画レス抽出: {media_count}レス"
-                          if media_count else
-                          "画像・動画レス抽出: 画像・動画を含む"
-                          "レスはありません")
+            # 件数・0件理由は全条件（人気・返信ツリー・検索
+            # 抽出・折りたたみ）を適用した最終表示基準にする。
+            # 途中の数だと併用時に実表示と食い違い、交わりが
+            # 0件のときに「画像レスが無い」と誤って帰属する
+            combined = ref_root is not None or popular_applied \
+                or extract_mode in ("extract", "extract_tree")
+            shown = displayed_count()
+            if shown:
+                media_note = (
+                    f"画像・動画レス抽出: 表示{shown}レス"
+                    + ("（他条件とのAND）" if combined else ""))
+            elif combined:
+                media_note = (
+                    "画像・動画レス抽出: 現在の条件に合う"
+                    "画像・動画レスはありません（他条件とのAND）")
+            else:
+                media_note = (
+                    "画像・動画レス抽出: 画像・動画を含む"
+                    "レスはありません")
             extract_note = (f"{extract_note}／{media_note}"
                             if extract_note else media_note)
+        # 人気レスの理由表示は、それが空の原因のときだけ
+        # （返信ツリー・抽出・メディアで空なのに人気レスの
+        # せいにしない）
+        if popular_applied and not visible and not extract_note:
+            extract_note = (
+                f"人気レス抽出: {self.settings.popular_threshold}"
+                "アンカー以上のレスはありません"
+                "（表示メニューで閾値を下げられます）")
+        # タブ切替で前タブの件数がステータスバーに残らないよう、
+        # このビューの注記を覚えて切替時に出し直す
+        view._filter_note = extract_note
         # ジャンプ先が抽出・NG等で表示対象外なら理由を出せるよう
         # このビューの表示レス番号を覚える
         view._visible_res_numbers = {r.number for r in visible}
@@ -1264,17 +1334,6 @@ class ThreadOpsMixin:
                 "</body></html>",
                 f'<div class="res-body">'
                 f'{_html.escape(extract_note)}</div>'
-                "</body></html>", 1)
-        # 人気レスの理由表示は、それが空の原因のときだけ
-        # （返信ツリー・抽出で空なのに人気レスのせいにしない）
-        if getattr(self, "popular_only", False) and not visible \
-                and ref_root is None and not extract_note \
-                and not media_only:
-            html = html.replace(
-                "</body></html>",
-                f'<div class="res-body">人気レス抽出: '
-                f'{self.settings.popular_threshold}アンカー以上のレスは'
-                f'ありません（表示メニューで閾値を下げられます）</div>'
                 "</body></html>", 1)
         if view_bg:
             # 背景色は設定で上書き（文字色はスキンのまま）。
@@ -1348,8 +1407,8 @@ class ThreadOpsMixin:
             view.setExtraSelections([])
         if extract_note and was_current:
             self.statusBar().showMessage(extract_note)
+            self._filter_note_shown = True
         if self.settings.embed_images:
             # 表示中レス分だけ（NG・抽出で隠れた分は取らない）
             self._load_inline_thumbnails(
-                view, thread,
-                visible_numbers={r.number for r in visible})
+                view, thread, visible_res=visible)
