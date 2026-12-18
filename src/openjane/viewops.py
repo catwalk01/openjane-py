@@ -40,19 +40,28 @@ class ViewOpsMixin:
         if not checked:
             self.statusBar().showMessage("画像・動画レス抽出: OFF")
             return
+        # 件数は描画側の注記（全条件適用後の最終表示数）が正。
+        # ここで単独条件の数を数え直して上書きすると、人気・
+        # 検索抽出併用時に実表示と食い違う。ジェスチャ元が
+        # 分離・分割の反対側なら、そのスレの注記を出す
+        context = getattr(self, "_gesture_context", None) or {}
+        gesture_thread = context.get("thread")
+        if gesture_thread is not None:
+            for tab_thread, view in list(
+                    getattr(self, "tabs", {}).values()):
+                if tab_thread is gesture_thread or (
+                        tab_thread.board_url
+                        == gesture_thread.board_url
+                        and tab_thread.dat_name
+                        == gesture_thread.dat_name):
+                    note = getattr(view, "_filter_note", "")
+                    if note:
+                        self.statusBar().showMessage(note)
+                        return
         thread = self.current_thread
-        if thread is None or not thread.res_list:
+        if thread is None or not thread.res_list or thread.notice:
             self.statusBar().showMessage(
                 "画像・動画レス抽出: ON（スレを開くと絞り込みます）")
-            return
-        from .render import has_image_or_video
-        visible = self.ng_filter.apply(thread.res_list)
-        count = sum(1 for r in visible
-                    if has_image_or_video(r.body))
-        self.statusBar().showMessage(
-            f"画像・動画レス抽出: {count}レス"
-            + ("（このスレに画像・動画レスはありません）"
-               if count == 0 else ""))
 
     def toggle_media_action(self) -> None:
         """画像・動画レス抽出の切替（ジェスチャ／keyconf用）。"""
@@ -571,6 +580,14 @@ class ViewOpsMixin:
             setter = getattr(view, "set_wheel_scroll_multiplier", None)
             if callable(setter):
                 setter(value)
+        # 一覧側も倍率変更で端数繰り越しを捨てる（スレ欄だけ
+        # 消えて一覧に残ると、変更直後の小さなスクロールで
+        # 余分に1行動く）
+        for widget in (getattr(self, "thread_table", None),
+                       getattr(self, "board_tree", None),
+                       getattr(self, "fav_tree", None)):
+            if widget is not None:
+                widget._wheel_scroll_remainder = 0.0
 
     def change_thread_font(self, delta: int, thread=None) -> None:
         """Ctrl+ホイールでスレ欄フォントサイズを変更する。
