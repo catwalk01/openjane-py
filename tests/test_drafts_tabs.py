@@ -143,6 +143,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QTableWidget.currentCellChanged／QLineEdit.textEdited
         # （PySide6スタブで確認）
         "currentItemChanged", "currentCellChanged", "textEdited",
+        "editingFinished",  # QLineEdit（PySide6スタブで確認）
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
         # QLabel.linkHovered/linkActivated(QString)（スタブで確認）
