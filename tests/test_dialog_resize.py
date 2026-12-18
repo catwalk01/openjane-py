@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from openjane.config import Settings
 from openjane.dialogutil import (clamp_dialog_size,
+                                 resolve_captured_geometry,
                                  sanitize_dialog_size,
                                  sanitize_splitter_width)
 
@@ -102,4 +103,93 @@ def test_other_dialogs_resizable():
     util = _src("dialogutil.py")
     assert "WindowMaximizeButtonHint" in util
     assert "WindowMinimizeButtonHint" in util
-    assert "setSizeGripEnabled(True)" in util
+    assert "setSizeGripEnabled(size_grip)" in util
+
+
+def test_broken_config_values_do_not_crash(tmp_path):
+    # 手編集configのNaN/Infinity（Pythonのjsonは読める）や
+    # 巨大intで起動時に落ちない
+    assert sanitize_dialog_size([float("nan"), float("inf")]) \
+        == [880, 600]
+    assert sanitize_dialog_size([10 ** 400, -10 ** 400]) \
+        == [10000, 240]
+    assert sanitize_splitter_width(float("nan")) == 180
+    assert sanitize_splitter_width(float("inf")) == 180
+    assert sanitize_splitter_width(10 ** 400) == 600
+    assert clamp_dialog_size([float("nan"), 600], (1280, 720)) \
+        == [880, 600]
+    path = tmp_path / "config.json"
+    path.write_text(
+        '{"settings_dialog_size": [NaN, Infinity],'
+        ' "settings_dialog_tree_width": NaN}', encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.settings_dialog_size == [880, 600]
+    assert loaded.settings_dialog_tree_width == 180
+
+
+def test_captured_geometry_not_eroded_by_small_screen():
+    # 小さい画面でクランプされて開き、未変更で閉じたら
+    # 元の保存値を浸食しない（大きさ・ツリー幅とも）
+    assert resolve_captured_geometry(
+        [700, 500], 150, [700, 500], 150,
+        [1200, 800], 300) == ([1200, 800], 300)
+    # 実際に変えたら現在値を保存する（片方だけ変更も可）
+    assert resolve_captured_geometry(
+        [760, 540], 150, [700, 500], 150,
+        [1200, 800], 300) == ([760, 540], 300)
+    assert resolve_captured_geometry(
+        [700, 500], 210, [700, 500], 150,
+        [1200, 800], 300) == ([1200, 800], 210)
+    # 最大化・最小化中で通常サイズが取れない／未表示でも
+    # 保存値を壊さない
+    assert resolve_captured_geometry(
+        [0, 0], 0, None, None,
+        [1200, 800], 300) == ([1200, 800], 300)
+    assert resolve_captured_geometry(
+        None, None, None, None,
+        [1200, 800], 300) == ([1200, 800], 300)
+    # baselineが取れていない場合は従来通り現在値を保存する
+    assert resolve_captured_geometry(
+        [760, 540], 210, None, None,
+        [1200, 800], 300) == ([760, 540], 210)
+
+
+def test_no_custom_dialog_left_unresizable():
+    # 自作QDialog（クラス・直接生成）の洗い出し漏れ防止。
+    # 新しいダイアログを足したらdialogutilの作法に乗せること
+    import re
+    offenders = []
+    for path in sorted((ROOT / "src" / "openjane").glob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        creates = re.findall(r"class \w+\(QDialog\)", src) \
+            + re.findall(r"= QDialog\(", src)
+        if creates and "make_dialog_resizable" not in src:
+            offenders.append(path.name)
+    assert offenders == []
+    # 画像／動画ビューア・分離窓も初回は画面内へクランプする
+    assert "resize_dialog_clamped(self, [900, 700]" \
+        in _src("image_viewer.py")
+    assert "resize_dialog_clamped(self, [880, 620]" \
+        in _src("video_player.py")
+    assert "resize_dialog_clamped(self, [900, 700]" \
+        in _src("dialogs.py")  # 分離スレッド窓
+    # 外部板・NG追加も初期サイズをクランプする
+    assert _src("dialogs.py").count("resize_dialog_clamped") >= 6
+
+
+def test_enter_does_not_trigger_close_buttons():
+    # 追加した「閉じる」等がEnterの既定ボタンにならない
+    # （検索Enter確定・NG追加・下書き・AA選択を壊さない）
+    dialogs = _src("dialogs.py")
+    assert dialogs.count("setAutoDefault(False)") >= 3
+    assert "self.pattern_edit.returnPressed.connect(self.add_rule)" \
+        in dialogs
+    assert "setAutoDefault(False)" in _src("write_dialog.py")
+    # 設定画面はスクロール中のホイールでスピン／コンボの
+    # 値が変わらないようフォーカス必須にする
+    settings = _src("settings_dialog.py")
+    assert "Qt.FocusPolicy.StrongFocus" in settings
+    assert "def showEvent" in settings
+    assert "resolve_captured_geometry" in settings
+    # キャンセル時の大きさ保存失敗で落ちない
+    assert "設定画面の大きさを保存できませんでした" in _src("app.py")
