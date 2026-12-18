@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QTextBrowser,
     QVBoxLayout,
@@ -1474,7 +1473,11 @@ class DetachedThreadWindow(QMainWindow):
 
 
 class DraftDialog(QDialog):
-    """下書きリスト＋編集。入力のたび自動保存する。"""
+    """下書きリスト＋編集ダイアログ。
+
+    編集そのものはメモ欄パネルと共通の DraftEditorWidget。
+    入力のたび自動保存する。
+    """
 
     def __init__(self, parent, window, kind: str):
         super().__init__(parent)
@@ -1485,265 +1488,25 @@ class DraftDialog(QDialog):
             "スレ立て下書き" if kind == "thread" else "レス下書き")
         make_dialog_resizable(self, minimum=(480, 360))
         resize_dialog_clamped(self, [640, 480], minimum=(480, 360))
-        from PySide6.QtWidgets import QListWidget
-        self.list_widget = QListWidget(self)
-        self.list_widget.currentRowChanged.connect(self._on_select)
-        self.subject_edit = QLineEdit(self)
-        self.subject_edit.setPlaceholderText("スレッドタイトル")
-        self.subject_edit.setVisible(kind == "thread")
-        # 名前・メールは履歴リストから選べる（書き込み画面と同じ）
-        from .write_identity import (history_items, is_sage,
-                                     is_sage_typing_prefix)
-        self._is_sage = is_sage
-        self._is_sage_typing_prefix = is_sage_typing_prefix
-        settings = getattr(window, "settings", None)
-        self.name_edit = QComboBox(self)
-        self.name_edit.setEditable(True)
-        self.name_edit.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.name_edit.lineEdit().setPlaceholderText("名前")
-        self.name_edit.addItems(history_items(
-            getattr(getattr(window, "name_history", None), "items", []),
-            getattr(settings, "default_name", ""),
-            getattr(settings, "last_name", "")))
-        self.name_edit.setCurrentText("")
-        self.mail_edit = QComboBox(self)
-        self.mail_edit.setEditable(True)
-        self.mail_edit.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.mail_edit.lineEdit().setPlaceholderText("メール")
-        self.mail_edit.addItems(history_items(
-            getattr(getattr(window, "mail_history", None), "items", []),
-            "sage", getattr(settings, "default_mail", ""),
-            getattr(settings, "last_mail", ""), sage_canonical=True))
-        self.mail_edit.setCurrentText("")
-        self.sage_check = QCheckBox("sage", self)
-        self._mail_before_sage = ""
-        self._syncing_sage = False
-        self.sage_check.toggled.connect(self._on_sage_toggled)
-        self.mail_edit.currentTextChanged.connect(
-            self._on_mail_text_changed)
-        self.message_edit = QPlainTextEdit(self)
-        self.message_edit.setPlaceholderText("本文（自動保存）")
-        self.subject_edit.textChanged.connect(
-            lambda _t: self._autosave())
-        # 名前・メールを触ったら「指定済み」にする（空にしたら
-        # 名無し・メールなしの下書きとして投稿画面へ渡す。
-        # 本文だけの下書きは固定・前回値へ委ねる）
-        self.name_edit.currentTextChanged.connect(
-            lambda _t: self._autosave(identity="name"))
-        self.mail_edit.currentTextChanged.connect(
-            lambda _t: self._autosave(identity="mail"))
-        self.message_edit.textChanged.connect(self._autosave)
-        new_button = QPushButton("新規下書き", self)
-        new_button.clicked.connect(self._new)
-        del_button = QPushButton("削除", self)
-        del_button.clicked.connect(self._delete)
-        post_button = QPushButton(
-            "この下書きでスレ立て" if kind == "thread"
-            else "この下書きで書き込む", self)
-        post_button.clicked.connect(self._post)
-        close_button = QPushButton("閉じる", self)
-        close_button.clicked.connect(self.accept)
-        # 名前・メール・タイトル欄でEnterを押しても、先頭の
-        # 「新規下書き」等が既定ボタンとして押されないように
-        for button in (new_button, del_button, post_button,
-                       close_button):
-            button.setAutoDefault(False)
-            button.setDefault(False)
-        # 一覧と編集欄はスプリッタで幅を調整できる
-        from PySide6.QtWidgets import QSplitter, QWidget
-        left_widget = QWidget(self)
-        left = QVBoxLayout(left_widget)
-        left.setContentsMargins(0, 0, 0, 0)
-        left.addWidget(self.list_widget, 1)
-        left.addWidget(new_button)
-        left.addWidget(del_button)
-        right_widget = QWidget(self)
-        right = QVBoxLayout(right_widget)
-        right.setContentsMargins(0, 0, 0, 0)
-        right.addWidget(self.subject_edit)
-        right.addWidget(self.name_edit)
-        mail_row = QHBoxLayout()
-        mail_row.addWidget(self.mail_edit, 1)
-        mail_row.addWidget(self.sage_check)
-        right.addLayout(mail_row)
-        right.addWidget(self.message_edit, 1)
-        # 投稿・閉じるボタンは右下に固定（本文だけ伸縮する）
-        right.addWidget(post_button)
-        right.addWidget(close_button)
-        splitter = QSplitter(Qt.Orientation.Horizontal, self)
-        splitter.setChildrenCollapsible(False)
-        splitter.addWidget(left_widget)
-        splitter.addWidget(right_widget)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 2)
+        from .draft_editor import DraftEditorWidget
+        self.editor = DraftEditorWidget(
+            self, window, kind,
+            on_post=self._post_draft, on_close=self.accept)
+        # 従来の属性名でも触れるようにする
+        self.list_widget = self.editor.list_widget
+        self.subject_edit = self.editor.subject_edit
+        self.name_edit = self.editor.name_edit
+        self.mail_edit = self.editor.mail_edit
+        self.sage_check = self.editor.sage_check
+        self.message_edit = self.editor.message_edit
         layout = QVBoxLayout(self)
-        layout.addWidget(splitter, 1)
-        # 色・フォント設定（メモ欄・下書き）
-        settings = getattr(window, "settings", None)
-        if settings is not None:
-            from .colors import apply_style_to_widget, area_style
-            memo = area_style(settings.area_styles, "memo")
-            apply_style_to_widget(self.message_edit, memo,
-                                  "QPlainTextEdit")
-            apply_style_to_widget(
-                self.list_widget, memo, "QListWidget",
-                ("QListWidget::item",),
-                theme=getattr(settings, "theme", "light"))
-        guard_wheel_focus(self)
-        self._current = None
-        self._refresh(select=0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.editor, 1)
 
-    def _on_sage_toggled(self, on: bool) -> None:
-        if self._syncing_sage:
-            return
-        self._syncing_sage = True
-        try:
-            if on:
-                if not self._is_sage(self.mail_edit.currentText()):
-                    self._mail_before_sage = \
-                        self.mail_edit.currentText()
-                self.mail_edit.setCurrentText("sage")
-            else:
-                self.mail_edit.setCurrentText(self._mail_before_sage)
-        finally:
-            self._syncing_sage = False
-        self._autosave(identity="mail")
+    @property
+    def _current(self):
+        return self.editor._current
 
-    def _on_mail_text_changed(self, text: str) -> None:
-        if self._syncing_sage:
-            return
-        # sage 手入力の途中（s/sa/sag）で上書きしない
-        # （外したときに sag へ戻ってしまうため）
-        if not self._is_sage(text) \
-                and not self._is_sage_typing_prefix(text):
-            self._mail_before_sage = text
-        self._syncing_sage = True
-        try:
-            self.sage_check.setChecked(self._is_sage(text))
-        finally:
-            self._syncing_sage = False
-
-    def _drafts(self):
-        return self.store.of_kind(self.kind)
-
-    def _refresh(self, select: int = -1) -> None:
-        self.list_widget.blockSignals(True)
-        self.list_widget.clear()
-        for draft in self._drafts():
-            self.list_widget.addItem(draft.label)
-        self.list_widget.blockSignals(False)
-        if self._drafts():
-            row = select if 0 <= select < len(self._drafts()) else 0
-            self.list_widget.setCurrentRow(row)
-            self._load(self._drafts()[row])
-        else:
-            self._current = None
-            for edit in (self.subject_edit, self.message_edit):
-                edit.blockSignals(True)
-                edit.clear()
-                edit.blockSignals(False)
-            for edit in (self.name_edit, self.mail_edit):
-                edit.blockSignals(True)
-                edit.setCurrentText("")
-                edit.blockSignals(False)
-            self.sage_check.blockSignals(True)
-            self.sage_check.setChecked(False)
-            self.sage_check.blockSignals(False)
-            # 前の下書きのメールが sage 解除で戻ってこないように
-            self._mail_before_sage = ""
-
-    def _load(self, draft) -> None:
-        self._current = draft
-        self.subject_edit.blockSignals(True)
-        self.subject_edit.setText(draft.subject)
-        self.subject_edit.blockSignals(False)
-        for edit, value in ((self.name_edit, draft.name),
-                            (self.mail_edit, draft.mail)):
-            edit.blockSignals(True)
-            edit.setCurrentText(value)
-            edit.blockSignals(False)
-        self._mail_before_sage = "" if self._is_sage(draft.mail) \
-            else draft.mail
-        self.sage_check.blockSignals(True)
-        self.sage_check.setChecked(self._is_sage(draft.mail))
-        self.sage_check.blockSignals(False)
-        self.message_edit.blockSignals(True)
-        self.message_edit.setPlainText(draft.message)
-        self.message_edit.blockSignals(False)
-
-    def _on_select(self, row: int) -> None:
-        drafts = self._drafts()
-        if 0 <= row < len(drafts):
-            self._load(drafts[row])
-
-    def _autosave(self, identity: str | None = None) -> None:
-        if self._current is None:
-            # 下書き0件の画面で直接打ち始めても消えないよう新規作成する
-            # （名前・メール・sageだけ先に入れた場合も消さない）
-            if not (self.subject_edit.text().strip()
-                    or self.message_edit.toPlainText().strip()
-                    or self.name_edit.currentText().strip()
-                    or self.mail_edit.currentText().strip()):
-                return
-            from .drafts import Draft
-            board = self.window.current_board
-            thread = self.window.current_thread
-            self._current = Draft(
-                kind=self.kind,
-                board_url=board.url if board else "",
-                board_name=board.name if board else "",
-                dat_name=thread.dat_name
-                if thread and self.kind == "reply" else "",
-                thread_title=thread.title
-                if thread and self.kind == "reply" else "")
-            self.store.add(self._current)
-            self.list_widget.blockSignals(True)
-            self.list_widget.clear()
-            for draft in self._drafts():
-                self.list_widget.addItem(draft.label)
-            self.list_widget.setCurrentRow(
-                self._drafts().index(self._current))
-            self.list_widget.blockSignals(False)
-        from .write_identity import normalize_mail, normalize_name
-        self._current.subject = self.subject_edit.text()
-        self._current.name = normalize_name(
-            self.name_edit.currentText())
-        self._current.mail = normalize_mail(
-            self.mail_edit.currentText())
-        if identity == "name":
-            self._current.name_set = True
-        elif identity == "mail":
-            self._current.mail_set = True
-        self._current.message = self.message_edit.toPlainText()
-        self.store.update(self._current)
-        row = self.list_widget.currentRow()
-        if row >= 0:
-            self.list_widget.item(row).setText(self._current.label)
-
-    def _new(self) -> None:
-        from .drafts import Draft
-        board = self.window.current_board
-        thread = self.window.current_thread
-        draft = Draft(
-            kind=self.kind,
-            board_url=board.url if board else "",
-            board_name=board.name if board else "",
-            dat_name=thread.dat_name if thread and self.kind == "reply"
-            else "",
-            thread_title=thread.title if thread else "")
-        self.store.add(draft)
-        self._refresh(select=0)
-        self.message_edit.setFocus()
-
-    def _delete(self) -> None:
-        if self._current is not None:
-            self.store.remove(self._current)
-            self._current = None
-            self._refresh(select=0)
-
-    def _post(self) -> None:
-        if self._current is None:
-            return
-        self._autosave()
+    def _post_draft(self, draft) -> None:
         self.accept()
-        self.window.open_draft(self._current)
+        self.window.open_draft(draft)
