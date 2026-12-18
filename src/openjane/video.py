@@ -25,7 +25,8 @@ _YOUTUBE_HOSTS = {
 _YOUTUBE_SHORT_HOSTS = {"youtu.be", "www.youtu.be"}
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 # 本文から動画URLを抜く用（render の _URL_RE と同じ境界）
-_URL_RE = re.compile(r"https?://[^\s<>\"]+", re.IGNORECASE)
+_URL_RE = re.compile(r"(?:https?|sssp)://[^\s<>\"]+",
+                     re.IGNORECASE)
 
 # 再生速度の選択肢（0.5〜2倍）
 PLAYBACK_RATES = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
@@ -106,11 +107,15 @@ def video_urls(body: str) -> list[str]:
 
     画像側（render.image_urls）と同じ前処理: タグ内のURLは
     拾わず、末尾の文中の句読点（movie.mp4。等）は外す。
+    sssp:// は表示側と同じく https:// に読み替える
+    （表示ではサムネイル枠が出るのに抽出・取得から漏れない）。
     """
-    from .render import body_url_text, split_url_trailing_punct
+    from .render import (body_url_text, https_url,
+                         split_url_trailing_punct)
     urls = []
     for token in _URL_RE.findall(body_url_text(body)):
         core, _suffix = split_url_trailing_punct(token)
+        core = https_url(core)
         if is_video_url(core):
             urls.append(core)
     return urls
