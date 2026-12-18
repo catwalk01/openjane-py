@@ -158,9 +158,9 @@ def test_wiring_source():
     assert "CAPTURE_TIMEOUT_MS" in ops
     assert "サムネイル取得失敗" in ops
     # 表示中レスだけ取得（NG・抽出で隠れた分は取らない）
-    assert "visible_numbers" in popup
+    assert "visible_res" in popup
     threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
-    assert "visible_numbers={r.number for r in visible}" in threadops
+    assert "visible_res=visible" in threadops
     # クリック配線（通常タブ・重複タブ・ミックスイン）
     assert "view.on_video = self.open_video_player" in threadops
     contextmenus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
