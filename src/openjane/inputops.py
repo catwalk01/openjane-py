@@ -149,6 +149,27 @@ class InputOpsMixin:
                         self.thread_table.viewport() else "board")
                     return True
                 return False
+        # ホイールスクロール倍率（スレ一覧・板一覧／お気に入り）。
+        # 1.0倍や Ctrl/Shift 付き・横ホイールは既定処理へ任せる
+        if event.type() == QEvent.Type.Wheel:
+            widget = None
+            for candidate in (getattr(self, "thread_table", None),
+                              getattr(self, "board_tree", None),
+                              getattr(self, "fav_tree", None)):
+                if candidate is not None and obj in (
+                        candidate, candidate.viewport()):
+                    widget = candidate
+                    break
+            if widget is not None:
+                from .scrollspeed import apply_wheel_scroll
+                handled, remainder = apply_wheel_scroll(
+                    widget, event,
+                    getattr(self.settings,
+                            "wheel_scroll_multiplier", 1.0),
+                    getattr(widget, "_wheel_scroll_remainder", 0.0))
+                widget._wheel_scroll_remainder = remainder
+                if handled:
+                    return True
         if event.type() == QEvent.Type.ContextMenu and \
                 getattr(self, "_gesture_done", False):
             self._gesture_done = False
