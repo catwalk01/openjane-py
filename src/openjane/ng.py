@@ -33,19 +33,23 @@ def clean_ng_name(name: str) -> str:
     return _TAG_RE.sub("", name or "").strip()
 
 
+def _collapse_ws(text: str) -> str:
+    return _WS_RE.sub(" ", text or "").strip()
+
+
 def normalize_ng_pattern(kind: str, pattern: str) -> str:
     """種別ごとの登録パターン正規化（重複判定・保存・書き出し共通）。"""
     pattern = (pattern or "").strip()
     if kind == "name":
         return clean_ng_name(pattern)
+    if kind == "word":
+        # 判定時は空白を潰して比べるので、空白の違いだけの
+        # パターンを別物として二重登録しない
+        return _collapse_ws(pattern)
     if kind == "id" and pattern[:3].lower() == "id:":
         # NGid.txt や手入力の「ID:xxxx」形式も素の ID に揃える
         return pattern[3:].strip()
     return pattern
-
-
-def _collapse_ws(text: str) -> str:
-    return _WS_RE.sub(" ", text or "").strip()
 
 
 @dataclass
@@ -149,9 +153,16 @@ class NGFilter:
                    for r in self.rules)
 
     def add(self, kind: str, pattern: str) -> bool:
-        """追加したら True。重複（ヒット数違い含む）は追加しない。"""
+        """追加したら True。重複（ヒット数違い含む）は追加しない。
+
+        絶対に当たらないパターン（ID:???・壊れた正規表現等）も
+        追加しない。取り込み（NG*.txt）で無効行を拾わないため
+        ここでも弾き、理由表示が要る入口は ng_pattern_error を
+        先に見る。
+        """
         pattern = normalize_ng_pattern(kind, pattern)
-        if not pattern or self.has(kind, pattern):
+        if not pattern or ng_pattern_error(kind, pattern) \
+                or self.has(kind, pattern):
             return False
         self.rules.append(NGRule(kind, pattern))
         return True
@@ -193,6 +204,14 @@ class NGFilter:
                     or not pattern.strip():
                 continue
             hits = r.get("hits", 0)
+            # 手編集等で重複したルールは1件に寄せる（NG管理で
+            # 1件消すと同パターンが全部消える混乱を避ける）
+            normalized = normalize_ng_pattern(kind, pattern)
+            if any(existing.kind == kind
+                   and normalize_ng_pattern(
+                       kind, existing.pattern) == normalized
+                   for existing in rules):
+                continue
             rules.append(NGRule(
                 kind, pattern,
                 hits if isinstance(hits, int)
@@ -208,19 +227,38 @@ class NGFilter:
     def export_jane_txt(self, folder: str | Path) -> None:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
-        for kind, filename in self._JANE_FILES.items():
-            patterns = [normalize_ng_pattern(kind, r.pattern)
-                        for r in self.rules if r.kind == kind]
-            patterns = [p for p in patterns if p]
-            # 0件の種別も空ファイルで上書きする。旧ファイルを
-            # 残すと、削除したはずのNGが取り込みで復活する
-            (folder / filename).write_text(
-                "\n".join(patterns) + "\n" if patterns else "",
-                encoding="utf-8")
+        # 先に全ファイル分を一時ファイルへ書き切ってから置き換える。
+        # 途中で失敗しても一部だけ新しい内容にならないようにする
+        staged: list[tuple[Path, Path]] = []
+        try:
+            for kind, filename in self._JANE_FILES.items():
+                patterns = [normalize_ng_pattern(kind, r.pattern)
+                            for r in self.rules if r.kind == kind]
+                patterns = [p for p in patterns
+                            if p and "\n" not in p and "\r" not in p]
+                # 0件の種別も空ファイルで上書きする。旧ファイルを
+                # 残すと、削除したはずのNGが取り込みで復活する
+                tmp = folder / f"{filename}.tmp"
+                tmp.write_text(
+                    "\n".join(patterns) + "\n" if patterns else "",
+                    encoding="utf-8")
+                staged.append((tmp, folder / filename))
+            for tmp, target in staged:
+                os.replace(tmp, target)
+        except OSError:
+            for tmp, _target in staged:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
     def import_jane_txt(self, folder: str | Path) -> int:
         folder = Path(folder)
-        added = 0
+        # 先に全ファイルを読んでから反映する。途中で読めない
+        # ファイルがあると、部分取り込みだけが残ってNG管理を
+        # 閉じたときに保存されてしまうため
+        pending: list[tuple[str, str]] = []
         for kind, filename in self._JANE_FILES.items():
             p = folder / filename
             if not p.exists():
@@ -234,9 +272,12 @@ class NGFilter:
             for line in text.splitlines():
                 line = line.strip()
                 if line:
-                    before = len(self.rules)
-                    self.add(kind, line)
-                    added += len(self.rules) - before
+                    pending.append((kind, line))
+        added = 0
+        for kind, line in pending:
+            before = len(self.rules)
+            self.add(kind, line)
+            added += len(self.rules) - before
         return added
 
 
@@ -247,20 +288,115 @@ _GENERIC_NAME_PREFIXES = (
     "名無し", "名なし", "以下、名無し", "以下、名なし",
     "名無しさん", "名なしさん", "774", "あぼーん",
 )
+# 板の既定名の実例。NGネームは部分一致なので、この一部
+# （「名」「無し」「転載禁止」「さん」等）を登録しても
+# 共通名のレス全部に当たる。実例の部分文字列は確認対象にする
+_GENERIC_NAME_EXAMPLES = (
+    "名無しさん@転載禁止",
+    "名無しさん＠お腹いっぱい。",
+    "以下、名無しにかわりましてVIPがお送りします",
+    "風吹けば名無し",
+    "774@転載禁止",
+)
 
 
 def is_generic_ng_name(name: str) -> bool:
-    """名無し等の共通名か。トリップ付きは個別扱い（False）。"""
+    """名無し等の共通名か。トリップ付きは個別扱い（False）。
+
+    NGネーム判定は部分一致（NGRule.matches）なので、共通名
+    そのものでなくても、その部分文字列や2文字以下の短い名前は
+    多くの名前に当たる。禁止ではなく確認対象として True にする。
+    """
     # <b>名無しさん</b> のようなタグ付きでもすり抜けないよう
     # タグを除いてから判定する
     text = clean_ng_name(name)
     if not text:
         return True
-    if "◆" in text or "★" in text:
+    if "◆" in text:
+        return False  # トリップ付きは個別扱い
+    compact = re.sub(r"[\s・･]+", "", text)
+    lowered = compact.lower()
+    if "名無し" in compact or "名なし" in compact \
+            or compact.startswith(_GENERIC_NAME_PREFIXES) \
+            or lowered.startswith(("anonymous", "nanashi")) \
+            or compact.startswith("デフォルト"):
+        # ★付きでも共通名そのものなら確認対象（キャップ名の
+        # 個別性より、既定名のすり抜け防止を優先する）
+        return True
+    if "★" in text:
         return False
-    compact = re.sub(r"\s+", "", text)
-    return compact.startswith(_GENERIC_NAME_PREFIXES) \
-        or "名無し" in compact or "名なし" in compact
+    if len(compact) <= 2:
+        return True
+    return any(compact in example
+               for example in _GENERIC_NAME_EXAMPLES)
+
+
+def ng_pattern_broad(kind: str, pattern: str) -> bool:
+    """広範囲に当たるため登録前に確認すべきパターンか。
+
+    NGワード・NGメール・NGThread は部分一致なので、1〜2文字や
+    「sage」のような共通文字列はほぼ全レス／全スレに当たる。
+    正規表現は空文字列に一致するもの（.* 等）が該当する。
+    名前は is_generic_ng_name が別途見る。
+    """
+    pattern = normalize_ng_pattern(kind, pattern)
+    if not pattern:
+        return False
+    if kind in ("word", "mail", "thread"):
+        compact = re.sub(r"\s+", "", pattern)
+        if len(compact) <= 2:
+            return True
+        return kind == "mail" and compact.lower() == "sage"
+    if kind == "regex":
+        try:
+            return re.search(pattern, "") is not None
+        except re.error:
+            return False
+    return False
+
+
+def ng_pattern_error(kind: str, pattern: str) -> str:
+    """絶対に当たらない NG パターンなら理由、問題なければ空文字。
+
+    右クリック経路は対象が実在するので通常ここに来ないが、
+    NG追加ダイアログ・NG管理の手入力や NG*.txt 取り込みでは
+    「ID:???」「壊れた正規表現」等を登録できてしまい、
+    「追加しました」と出るのに永遠に当たらない。
+    """
+    if "\n" in (pattern or "") or "\r" in (pattern or ""):
+        # NG*.txt は1行1件。改行入りは書き出しで別ルールに割れる
+        # （word 正規化で空白に潰れる前に見る）
+        return "改行を含むパターンは登録できません"
+    pattern = normalize_ng_pattern(kind, pattern)
+    if not pattern:
+        return "対象が空です"
+    if kind == "id":
+        if set(pattern) == {"?"}:
+            return "IDなし（ID:???）は登録できません"
+        # 実在レス由来のIDは文字種で弾かない（外部板等で想定外の
+        # 文字を含むことがある）。空白と [何回目/総数] の括弧だけ
+        # は、IDそのものではあり得ないので弾く
+        if any(c.isspace() for c in pattern) \
+                or "[" in pattern or "]" in pattern \
+                or not any(c.isalnum() for c in pattern):
+            return "IDとして読めない文字列です"
+    elif kind == "regex":
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            return f"正規表現が壊れています（{e}）"
+    elif kind == "ex":
+        for cond in pattern.split("&"):
+            cond_kind, sep, cond_pat = cond.partition(":")
+            if not sep or cond_kind.strip() not in (
+                    "name", "mail", "id", "word", "regex",
+                    "thread") or not cond_pat.strip():
+                return "NGEx の条件が読めません"
+            error = ng_pattern_error(
+                cond_kind.strip(), cond_pat.strip())
+            if error:
+                return error
+    return ""
 
 
 def normalize_ng_word(selected: str) -> tuple[str, str]:
@@ -270,12 +406,17 @@ def normalize_ng_word(selected: str) -> tuple[str, str]:
     （NGwords.txt は1行1件のため）。長すぎる選択は error。
     """
     text = (selected or "").replace("\u2029", "\n") \
-        .replace("\u2028", "\n").replace("\u00a0", " ")
+        .replace("\u2028", "\n").replace("\u00a0", " ") \
+        .replace("\ufffc", "")  # インライン画像等の置換文字
     lines = [line.strip() for line in text.splitlines()
              if line.strip()]
     if not lines:
         return "", "選択が空白のみ"
-    pattern = lines[0]
+    pattern = _collapse_ws(lines[0])
+    if pattern == "あぼーん":
+        # あぼーん表示の選択は元の本文を指していない。登録すると
+        # 本文に「あぼーん」を含む無関係なレスが消える
+        return "", "あぼーん表示は登録できません"
     if len(pattern) > NG_WORD_MAX:
         return "", f"選択が長すぎます（{NG_WORD_MAX}文字まで）"
     return pattern, ""
@@ -300,6 +441,15 @@ def ng_id_from_selection(selected: str) -> tuple[str, str]:
     text = (selected or "").strip()
     m = _ID_SELECTION_RE.search(text)
     if m and any(c.isalnum() for c in m.group(1)):
+        # 直後にID文字でないASCII記号が続く場合（ID:abcd!efg）は
+        # 切り詰めた別IDを登録しかねないので項目を無効化する。
+        # 日本語・括弧・句読点が続く通常の選択はそのまま受ける
+        rest = text[m.end():]
+        if len(rest) > 1 and rest[0].isascii() \
+                and not rest[0].isspace() \
+                and rest[0] not in "[](){}<>,\"'" \
+                and rest[1].isascii() and rest[1].isalnum():
+            return "", "IDとして読めません"
         # 文末の「ID:abcd1234.」のピリオドは ID の一部ではない
         return m.group(1).rstrip("."), ""
     if _ID_NONE_RE.search(text):
