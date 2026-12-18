@@ -50,6 +50,7 @@ from .popup_widget import HoverPopupLabel
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
+from .leftpane import LeftPaneMixin
 from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
 from .commands import CommandSet
@@ -158,7 +159,8 @@ def install_crash_log(log_dir: Path) -> None:
 class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
-                 FindOpsMixin, TabColorOpsMixin, SessionOpsMixin,
+                 FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
+                 SessionOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
         super().__init__()
@@ -253,14 +255,30 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # 右下: スレッドタブ+レス表示
         self.board_tree = QTreeWidget(self)
         self.board_tree.setHeaderHidden(True)
-        self.board_tree.itemClicked.connect(self.on_board_chosen)
+        # 右クリック（メニュー／ジェスチャ）と Shift/Ctrl 選択では
+        # 開かないよう、クリック判定を挟む
+        self.board_tree.itemClicked.connect(self._on_left_tree_clicked)
         self.fav_tree = QTreeWidget(self)
         self.fav_tree.setHeaderHidden(True)
-        self.fav_tree.itemClicked.connect(self.on_board_chosen)
+        self.fav_tree.itemClicked.connect(self._on_left_tree_clicked)
+        # Shift/Ctrl で複数選択してまとめて削除できるようにする
+        from PySide6.QtWidgets import QAbstractItemView as _AIV
+        self.fav_tree.setSelectionMode(
+            _AIV.SelectionMode.ExtendedSelection)
+        # 板一覧／お気に入りの検索窓（単純な部分一致のみ）
+        board_pane, self.board_search_edit, \
+            self.board_search_count = self._make_search_pane(
+                self.board_tree, "板一覧を検索（部分一致）",
+                self.apply_board_search)
+        fav_pane, self.fav_search_edit, \
+            self.fav_search_count = self._make_search_pane(
+                self.fav_tree, "お気に入りを検索（部分一致）",
+                self.apply_fav_search)
+        self._board_search_saved = None
         left_tabs = QTabWidget(self)
         self.left_tabs = left_tabs
-        left_tabs.addTab(self.board_tree, "板一覧")
-        left_tabs.addTab(self.fav_tree, "お気に入り")
+        left_tabs.addTab(board_pane, "板一覧")
+        left_tabs.addTab(fav_pane, "お気に入り")
         # アクティブ/非アクティブで既定文字色が変わる
         # （定期タイマー任せだと最大1秒古い色が残る）
         left_tabs.currentChanged.connect(
@@ -528,6 +546,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.apply_column_visibility()
         # 固定キー操作（板一覧・スレッド一覧）
         self.board_tree.installEventFilter(self)
+        # お気に入りの Enter/Delete/Esc（固定キー）用
+        self.fav_tree.installEventFilter(self)
         self.thread_table.installEventFilter(self)
         self.board_tree.viewport().installEventFilter(self)
         self.thread_table.viewport().installEventFilter(self)
