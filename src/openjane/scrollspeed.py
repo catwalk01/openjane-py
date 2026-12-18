@@ -1,0 +1,148 @@
+"""ホイールスクロール距離（倍率）の純粋ロジックと適用ヘルパー。
+
+レス数が多いスレでは既定のホイール移動量だと末尾まで何度も
+回すことになるため、スレ欄・スレ一覧・板一覧／お気に入りの
+ホイールだけ倍率を掛けられるようにする。1.0倍では従来通り
+Qt の既定処理に任せる（呼び出し側で分岐する）ので、既定の
+ままでは挙動が一切変わらない。ポップアップ・画像／動画
+ビューア・設定画面のスピン等には適用しない（全体設定の
+QApplication.setWheelScrollLines は使わない）。
+"""
+
+from __future__ import annotations
+
+import math
+
+DEFAULT_WHEEL_SCROLL_MULTIPLIER = 1.0
+MIN_WHEEL_SCROLL_MULTIPLIER = 0.5
+MAX_WHEEL_SCROLL_MULTIPLIER = 10.0
+
+
+def sanitize_wheel_scroll_multiplier(value) -> float:
+    """壊れた値を既定（1.0倍）へ、範囲外を 0.5〜10倍へ寄せる。"""
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return DEFAULT_WHEEL_SCROLL_MULTIPLIER
+    value = float(value)
+    if not math.isfinite(value):
+        return DEFAULT_WHEEL_SCROLL_MULTIPLIER
+    return max(MIN_WHEEL_SCROLL_MULTIPLIER,
+               min(MAX_WHEEL_SCROLL_MULTIPLIER, value))
+
+
+def wheel_scroll_delta(*, angle_delta_y: float = 0,
+                       pixel_delta_y: float = 0,
+                       multiplier: float = 1.0,
+                       lines_per_notch: float = 3,
+                       line_height: float = 20,
+                       per_item: bool = False,
+                       viewport_height: float = 0,
+                       remainder: float = 0.0) -> tuple[int, float]:
+    """ホイール1イベント分のスクロールバー移動量を計算する。
+
+    戻り値は (スクロールバー値へ加える量, 次回へ繰り越す端数)。
+    ホイールを奥へ回す（angle/pixel とも正）と上へ戻るので
+    移動量は負になる。per_item はスレ一覧・板一覧のような
+    項目単位スクロール（バーの単位が行数）のとき True。
+
+    タッチパッドの pixelDelta は細かいイベントが連続するため、
+    1未満の端数を繰り越して失わない。ただし1イベントで
+    画面1枚分を超えては進まないよう上限を掛ける（倍率を
+    大きくしたときの暴走防止）。方向が反転したら繰り越しは
+    捨てる（逆向きに回し始めても死に区間ができないように）。
+    """
+    multiplier = sanitize_wheel_scroll_multiplier(multiplier)
+    if not isinstance(line_height, (int, float)) \
+            or isinstance(line_height, bool) \
+            or not math.isfinite(float(line_height)) \
+            or line_height <= 0:
+        line_height = 20
+    line_height = float(line_height)
+    if pixel_delta_y:
+        units = float(pixel_delta_y) * multiplier
+        if per_item:
+            units /= line_height
+    elif angle_delta_y:
+        if not isinstance(lines_per_notch, (int, float)) \
+                or isinstance(lines_per_notch, bool) \
+                or not math.isfinite(float(lines_per_notch)) \
+                or lines_per_notch <= 0:
+            lines_per_notch = 3
+        lines = float(angle_delta_y) / 120.0 \
+            * min(10.0, float(lines_per_notch)) * multiplier
+        units = lines if per_item else lines * line_height
+    else:
+        return 0, 0.0
+    delta = -units
+    if not isinstance(remainder, (int, float)) \
+            or isinstance(remainder, bool) \
+            or not math.isfinite(float(remainder)) \
+            or (remainder > 0) != (delta > 0):
+        remainder = 0.0
+    total = float(remainder) + delta
+    step = int(total)  # 0方向へ切り捨て、端数は繰り越す
+    new_remainder = total - step
+    if viewport_height and viewport_height > 0:
+        cap = float(viewport_height)
+        if per_item:
+            cap = max(1.0, cap / line_height)
+        if abs(step) > cap:
+            step = int(cap) if step > 0 else -int(cap)
+            new_remainder = 0.0
+    return step, new_remainder
+
+
+def apply_wheel_scroll(widget, event, multiplier,
+                       remainder: float = 0.0) -> tuple[bool, float]:
+    """倍率付きホイールを widget の縦スクロールへ適用する。
+
+    処理したら (True, 繰り越し端数)。1.0倍・Ctrl/Shift/Meta
+    付き（Ctrl+ホイールの文字サイズ変更や横スクロール）・
+    横方向が主のホイールでは何もせず (False, 0.0) を返し、
+    呼び出し側の既定処理に任せる。
+    """
+    multiplier = sanitize_wheel_scroll_multiplier(multiplier)
+    if multiplier == DEFAULT_WHEEL_SCROLL_MULTIPLIER:
+        return False, 0.0
+    from PySide6.QtCore import Qt
+    modifiers = event.modifiers()
+    if modifiers & (Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.ShiftModifier
+                    | Qt.KeyboardModifier.MetaModifier):
+        return False, 0.0
+    angle = event.angleDelta()
+    pixel = event.pixelDelta()
+    if abs(angle.x()) > abs(angle.y()) \
+            or abs(pixel.x()) > abs(pixel.y()):
+        return False, 0.0
+    if not angle.y() and not pixel.y():
+        return False, 0.0
+    from PySide6.QtWidgets import QAbstractItemView, QApplication
+    per_item = isinstance(widget, QAbstractItemView) and \
+        widget.verticalScrollMode() == \
+        QAbstractItemView.ScrollMode.ScrollPerItem
+    line_height = widget.fontMetrics().lineSpacing()
+    header = getattr(widget, "verticalHeader", None)
+    if callable(header):
+        try:
+            section = header().defaultSectionSize()
+        except Exception:  # noqa: BLE001 - 取れなければ行高で代用
+            section = 0
+        if section and section > 0:
+            line_height = section
+    viewport = widget.viewport()
+    step, new_remainder = wheel_scroll_delta(
+        angle_delta_y=angle.y(), pixel_delta_y=pixel.y(),
+        multiplier=multiplier,
+        lines_per_notch=QApplication.wheelScrollLines(),
+        line_height=line_height, per_item=per_item,
+        viewport_height=viewport.height() if viewport else 0,
+        remainder=remainder)
+    bar = widget.verticalScrollBar()
+    if step:
+        bar.setValue(max(bar.minimum(),
+                         min(bar.maximum(), bar.value() + step)))
+    # 端数だけのイベントでも親へ流さない（タッチパッドの
+    # 細かいスクロールが二重に効くのを防ぐ）
+    event.accept()
+    return True, new_remainder
