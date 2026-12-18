@@ -190,15 +190,22 @@ class InputOpsMixin:
         if event.type() != QEvent.Type.KeyPress:
             return super().eventFilter(obj, event)
         key = event.key()
+        # Ctrl+Enter（URLジャンプ）・Ctrl+↓（次のレス）等の
+        # 修飾キー付きは固定キーで奪わない
+        plain = not event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier)
         # 板一覧／お気に入りの検索窓: Escでクリア、
         # ↓・Enterで一覧の先頭の一致へ移る（開きはしない）
         for which in ("board", "fav"):
             if obj is getattr(self, f"{which}_search_edit", None):
-                if key == Qt.Key.Key_Escape:
+                if key == Qt.Key.Key_Escape and plain:
                     self._clear_left_search(which)
                     return True
-                if key in (Qt.Key.Key_Down, Qt.Key.Key_Return,
-                           Qt.Key.Key_Enter):
+                if plain and key in (Qt.Key.Key_Down,
+                                     Qt.Key.Key_Return,
+                                     Qt.Key.Key_Enter):
                     tree = getattr(self, f"{which}_tree")
                     for i in range(tree.topLevelItemCount()):
                         top = tree.topLevelItem(i)
@@ -206,13 +213,23 @@ class InputOpsMixin:
                         if which == "fav":
                             if not top.isHidden():
                                 target = top
-                        else:
+                        elif not top.isHidden():
                             for j in range(top.childCount()):
                                 if not top.child(j).isHidden():
                                     target = top.child(j)
                                     break
                         if target is not None:
+                            # 折りたたみカテゴリ配下の見えない板を
+                            # 現在項目にしない（開いてから移る）。
+                            # 選択も付けて、見た目と Delete／Enter
+                            # の対象を一致させる
+                            parent = target.parent()
+                            if parent is not None:
+                                parent.setExpanded(True)
+                            tree.clearSelection()
+                            target.setSelected(True)
                             tree.setCurrentItem(target)
+                            tree.scrollToItem(target)
                             tree.setFocus()
                             break
                     else:
@@ -221,23 +238,40 @@ class InputOpsMixin:
                     return True
                 break
         if obj is self.board_tree:
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if plain and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 item = self.board_tree.currentItem()
-                if item is not None and not item.isHidden():
-                    self.on_board_chosen(item, 0)
+                if item is not None and not \
+                        self._item_effectively_hidden(item):
+                    if item.childCount() and \
+                            item.data(0, 0x0100) is None:
+                        # カテゴリ行の Enter は開閉（無言の無反応に
+                        # しない）
+                        item.setExpanded(not item.isExpanded())
+                    else:
+                        self.on_board_chosen(item, 0)
+                return True
+            if plain and key == Qt.Key.Key_Escape:
+                edit = getattr(self, "board_search_edit", None)
+                if edit is not None and edit.text():
+                    self._clear_left_search("board")
+                else:
+                    self.board_tree.clearSelection()
                 return True
         if obj is getattr(self, "fav_tree", None):
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if plain and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 item = self.fav_tree.currentItem()
-                if item is not None and not item.isHidden():
+                if item is not None and not \
+                        self._item_effectively_hidden(item):
                     self.on_board_chosen(item, 0)
                 return True
-            if key == Qt.Key.Key_Delete:
+            if plain and key == Qt.Key.Key_Delete \
+                    and not event.modifiers() & \
+                    Qt.KeyboardModifier.ShiftModifier:
                 # 右クリックメニューと同じ削除経路
                 # （確認あり・保存失敗時は戻す）
                 self.delete_selected_favorites()
                 return True
-            if key == Qt.Key.Key_Escape:
+            if plain and key == Qt.Key.Key_Escape:
                 edit = getattr(self, "fav_search_edit", None)
                 if edit is not None and edit.text():
                     self._clear_left_search("fav")
@@ -289,11 +323,10 @@ class InputOpsMixin:
         if thread is None:
             return False
         if text == "A":
-            self.favorites.add_thread(thread.title, thread.board_url,
-                                      thread.dat_name)
-            self.favorites.save(self.log_dir / "favorites.json")
-            self.refresh_favorites_tree()
-            self.statusBar().showMessage("お気に入りに追加しました")
+            self._add_favorite_safely(
+                lambda: self.favorites.add_thread(
+                    thread.title, thread.board_url, thread.dat_name),
+                thread.title)
             return True
         if text == "M":
             item = self.thread_table.item(row, 1)
