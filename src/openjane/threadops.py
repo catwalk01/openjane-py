@@ -544,6 +544,10 @@ class ThreadOpsMixin:
         無指定時は表示中のスレ。対象なし・更新中は理由を出す
         （オートリロード時は notify_busy=False で静かにする）。
         """
+        # QAction.triggered(bool) から直接接続された経路では
+        # bool が thread に入る。指定なしとして扱う
+        if isinstance(thread, bool):
+            thread = None
         thread = thread if thread is not None else self.current_thread
         if thread is None:
             # オートリロード（notify_busy=False）では間隔ごとに
