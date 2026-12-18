@@ -748,7 +748,18 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # 最前面ポップアップがモーダルを覆わないよう閉じる
         self.close_popups()
         dialog = SettingsDialog(self, self.settings, window=self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        # 大きさと左ツリー幅はキャンセルでも覚える（次回も同じ
+        # 大きさで開く。設定値そのものはキャンセルでは変えない）
+        size, tree_width = dialog.capture_geometry()
+        if not accepted and (
+                size != self.settings.settings_dialog_size
+                or tree_width
+                != self.settings.settings_dialog_tree_width):
+            self.settings.settings_dialog_size = size
+            self.settings.settings_dialog_tree_width = tree_width
+            self.settings.save(self.log_dir / "config.json")
+        if accepted:
             dialog.apply_to(self.settings)
             self.settings.save(self.log_dir / "config.json")
             self.ng_filter.transparent = self.settings.ng_transparent
