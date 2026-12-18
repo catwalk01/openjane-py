@@ -76,7 +76,8 @@ class SearchDialog(QDialog):
         self.query_edit.addItems(window.search_history.items)
         self.query_edit.setCurrentText("")
         self.query_edit.lineEdit().setPlaceholderText(
-            "検索語（空白=AND、|=OR、!=NOT、title:〜、正規表現も可）")
+            "検索語（空白=AND、|=OR、!=NOT、title:〜／"
+            "正規表現チェック時は全体が1つの正規表現）")
         self.scope_combo = QComboBox(self)
         self.scope_combo.addItems(["本文＋タイトル", "本文のみ", "タイトルのみ"])
         self.regex_check = QCheckBox("正規表現", self)
