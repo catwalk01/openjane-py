@@ -591,6 +591,14 @@ class WindowOpsMixin:
         # 選択タブへ戻す（アドレスバー等のフォーカスは奪わない）
         focus_in_split = focus is not None and (
             focus is current or group_b.isAncestorOf(focus))
+        # ジェスチャ元が A 側の現在タブで、操作対象だけ B 側
+        # だった場合、解除後も A の選択は変わらないため
+        # currentChanged が出ず、アドレスバー・ステータス情報・
+        # 検索ハイライトが B 側のスレのまま残る。後で明示同期する
+        sync_current = current is not None \
+            and self.thread_tabs.currentWidget() is current \
+            and getattr(self, "active_group", None) \
+            is not self.thread_tabs
         while group_b.count():
             view = group_b.widget(0)
             title = group_b.tabText(0)
@@ -612,6 +620,9 @@ class WindowOpsMixin:
         # addTab し直したタブは文字色・●マークを引き継がないので
         # 即当て直す（定期タイマー任せだと最大1秒無色になる）
         self.refresh_tab_colors()
+        if sync_current and current is not None:
+            self.on_thread_tab_changed(
+                self.thread_tabs.indexOf(current))
         if not _collapse:
             self.statusBar().showMessage(
                 "分割を解除してタブを重ねて表示しました")
@@ -682,10 +693,16 @@ class WindowOpsMixin:
         空側を作らない）。
         """
         src_group = self._group_of(view)
-        if src_group is None or dst_group is None:
+        # 移動先はスレタブの2グループだけ（板タブ等へ
+        # スレ表示を挿し込まない）
+        if src_group is None or dst_group is None \
+                or dst_group not in (
+                    self.thread_tabs,
+                    getattr(self, "thread_tabs_b", None)):
             return False
         src_index = src_group.indexOf(view)
-        if index is None:
+        if isinstance(index, bool) \
+                or not isinstance(index, int):
             index = dst_group.count()
         index = max(0, min(index, dst_group.count()))
         if src_group is dst_group:
@@ -693,6 +710,13 @@ class WindowOpsMixin:
             # 移動では取り除いた分だけ1つ戻す
             target = index - 1 if index > src_index else index
             if target == src_index:
+                # 同じ位置へのドロップでも対象タブを前面化する
+                # （多段ボタンは押下で選択が変わらないため、
+                # ここで何もしないと読んでいたタブと食い違う）
+                dst_group.setCurrentWidget(view)
+                self.active_group = dst_group
+                self.refresh_tab_colors()
+                self._schedule_session_save()
                 return True
             dst_group.tabBar().moveTab(src_index, target)
             dst_group.setCurrentWidget(view)
@@ -723,20 +747,37 @@ class WindowOpsMixin:
         self._schedule_session_save()
         return True
 
-    def start_tab_drag(self, view, source) -> None:
+    def start_tab_drag(self, view, source) -> bool:
         """スレタブのドラッグを開始する（タブバー／多段ボタンから）。
 
         実体（ビュー）は self._dragging_tab_view に保持し、MIME
         には目印だけ入れる。ドロップ判定は inputops の
         eventFilter（DragEnter/Drop）側で行う。
+        開始できたら True（多段ボタン側がマウス移動を消費する
+        かどうかの判定に使う）。
         """
         if view is None or self._group_of(view) is None:
-            return
+            return False
         if not getattr(self.settings, "split_tab_drag", True):
-            return
+            return False
         from PySide6.QtCore import QMimeData
         from PySide6.QtGui import QDrag
         from .splitdrag import TAB_DRAG_MIME
+        # 押下中にキー操作で分割解除されると、ドラッグ元
+        # （B側タブバー/多段バー）が削除済みの場合がある。
+        # 現在生きているバー以外はメインウィンドウを元にする
+        valid_sources = {
+            tabs.tabBar() for tabs in (
+                self.thread_tabs,
+                getattr(self, "thread_tabs_b", None))
+            if tabs is not None}
+        valid_sources.update(
+            bar for bar in (
+                getattr(self, "thread_multi_bar", None),
+                getattr(self, "thread_multi_bar_b", None))
+            if bar is not None)
+        if source not in valid_sources:
+            source = self
         self._close_popups_for_layout()
         mime = QMimeData()
         mime.setData(TAB_DRAG_MIME, b"1")
@@ -747,6 +788,7 @@ class WindowOpsMixin:
             drag.exec(Qt.DropAction.MoveAction)
         finally:
             self._dragging_tab_view = None
+        return True
 
     def handle_tab_drop(self, dst_group, index=None,
                         edge_orientation=None) -> bool:
