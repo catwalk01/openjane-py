@@ -71,3 +71,24 @@ def test_search_threads(tmp_path):
     searcher = _make_logs(tmp_path)
     rows = searcher.search_threads("テスト")
     assert len(rows) == 1 and rows[0][2] == "テストスレ"
+
+
+def test_empty_alternatives_and_no_term_query(tmp_path):
+    # ログ検索でも空の選択肢で全件一致にしない（スレ内検索と
+    # 同じ正規化）。「|」「!」だけは理由付きで例外にし、
+    # ダイアログが検索エラーとして表示する
+    searcher = _make_logs(tmp_path)
+    hits = searcher.instant_search("本文|", regex_mode=True)
+    assert len(hits) == 1 and hits[0].res_number == 1
+    hits = searcher.instant_search("|話題", regex_mode=True)
+    assert len(hits) == 1 and hits[0].res_number == 3
+    hits = searcher.instant_search("話題|", regex_mode=False)
+    assert len(hits) == 1 and hits[0].res_number == 3
+    for query, regex_mode in (("|", True), ("｜", True),
+                              ("|", False), ("!", False)):
+        try:
+            parse_query(query, regex_mode=regex_mode)
+        except Exception as exc:
+            assert str(exc), query
+        else:
+            raise AssertionError(query)
