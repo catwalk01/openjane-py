@@ -32,10 +32,14 @@ def test_draft_store_survives_broken_entries(tmp_path):
 def test_open_draft_posts_to_saved_board_and_thread():
     app = _src("writeops.py")
     body = app[app.index("def open_draft"):app.index("def open_write_dialog")]
+    resolve = app[app.index("def _resolve_draft_target"):
+                  app.index("def post_draft_direct")]
     # 保存された板を正とし、開いている板へ流用しない
-    assert "if draft.board_url:" in body
-    assert "t.dat_name == draft.dat_name" in body
-    assert "Thread(board_url=board.url" in body
+    # （判定は直接投稿と共通の _resolve_draft_target 側）
+    assert "_resolve_draft_target(draft)" in body
+    assert "if draft.board_url:" in resolve
+    assert "t.dat_name == draft.dat_name" in resolve
+    assert "Thread(board_url=board.url" in resolve
     # 投稿せず閉じたら編集を下書きへ書き戻す
     assert "self.draft_store.update(draft)" in body
 
