@@ -80,6 +80,67 @@ class MenuMixin:
             "about": self.show_about,
             "quit": self.close,
             "aa_list": lambda: None,  # 書き込み画面内で処理
+            # 後から増えた主要操作。対象が無いときは各ハンドラが
+            # ステータスバーに理由を出す（無言の無反応にしない）
+            "delete_log": self.delete_log_action,
+            "close_tab_unread": self.close_tab_unread_action,
+            "close_other_tabs": self.close_other_tabs_action,
+            "close_right_tabs": self.close_right_tabs_action,
+            "close_duplicate_tabs": self.close_duplicate_tabs,
+            "close_board_tab": self.close_board_tab_action,
+            "open_thread_new_tab": self.open_thread_new_tab_action,
+            "open_selected_threads":
+                self.open_selected_threads_action,
+            "open_thread_board": self.open_thread_board_action,
+            "check_new_only": lambda: self.check_new_only(),
+            "check_all_tabs_new": self.check_all_tabs_new_action,
+            "copy_thread_title": self.copy_thread_title_action,
+            "copy_thread_url": self.copy_thread_url_action,
+            "open_thread_browser": self.open_thread_browser_action,
+            "toggle_tab_lock": self.toggle_tab_lock_action,
+            "scroll_top": self.scroll_top_action,
+            "scroll_bottom": self.scroll_bottom_action,
+            "font_bigger": lambda: self.change_thread_font(1),
+            "font_smaller": lambda: self.change_thread_font(-1),
+            "ng_add_word_selection":
+                self.ng_add_word_selection_action,
+            "ng_add_id_selection": self.ng_add_id_selection_action,
+            "ng_add_name_selection":
+                self.ng_add_name_selection_action,
+            "find_bar": self.toggle_find_bar,
+            "list_search_bar": self.toggle_list_search_bar_action,
+            "find_extract": lambda:
+                self.toggle_find_extract_from_menu("extract"),
+            "find_extract_tree": lambda:
+                self.toggle_find_extract_from_menu("extract_tree"),
+            "ref_tree_off": self.ref_tree_off_action,
+            "popular_toggle": self.toggle_popular_action,
+            "popular_threshold": self.set_popular_threshold,
+            "res_mode_normal": lambda: self.set_res_view_mode("normal"),
+            "res_mode_outline": lambda:
+                self.set_res_view_mode("outline"),
+            "res_mode_tree": lambda: self.set_res_view_mode("tree"),
+            "multi_row_board_toggle": lambda: self.set_multi_row_tabs(
+                not self.settings.multi_row_board_tabs, "board"),
+            "multi_row_thread_toggle": lambda: self.set_multi_row_tabs(
+                not self.settings.multi_row_thread_tabs, "thread"),
+            "tab_size_board": lambda: self.set_tab_size("board"),
+            "tab_size_thread": lambda: self.set_tab_size("thread"),
+            "unread_first_toggle": lambda:
+                self.set_unread_first(not self.settings.unread_first),
+            "theme_light": lambda: self.set_theme_action("light"),
+            "theme_dark": lambda: self.set_theme_action("dark"),
+            "theme_toggle": self.toggle_theme_action,
+            "always_on_top_toggle": self.toggle_always_on_top_action,
+            "id_colors": self.set_id_colors,
+            "follow_latest_toggle": self.toggle_follow_latest,
+            "auto_reload_toggle": self.toggle_auto_reload,
+            "gesture_edit": self.edit_gestures,
+            "drafts_reply": lambda: self.open_drafts("reply"),
+            "drafts_thread": lambda: self.open_drafts("thread"),
+            "close_image_viewer": self.close_image_viewer_action,
+            "close_video_player": self.close_video_player_action,
+            "save_session_now": self.save_session_now_action,
         }
         self.actions: dict[str, QAction] = {}
         for name, handler in handlers.items():
@@ -101,6 +162,9 @@ class MenuMixin:
         action = self.actions.get(name)
         if action is not None:
             action.trigger()
+        else:
+            self.statusBar().showMessage(
+                f"アクション {name} は未対応です")
 
     def _build_menus(self) -> None:
         """JaneXeno式メニュー: 板覧/スレ覧/スレ/お気に入り/検索/更新/
