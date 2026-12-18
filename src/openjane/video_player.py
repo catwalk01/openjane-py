@@ -169,6 +169,8 @@ class _VideoPage(QWidget):
         self.time_label = QLabel("0:00 / 0:00", self)
         controls.addWidget(self.time_label)
         self.rate_combo = QComboBox(self)
+        # ホイールが乗っただけで再生速度が変わらないように
+        self.rate_combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for choice in PLAYBACK_RATES:
             self.rate_combo.addItem(f"{choice:g}倍", choice)
         self.rate_combo.setCurrentIndex(
@@ -578,14 +580,20 @@ class VideoPlayerDialog(QDialog):
         # 画像ビューア窓と同型（リサイズ可・初回も画面内）
         from .dialogutil import (make_dialog_resizable,
                                  resize_dialog_clamped)
-        make_dialog_resizable(self, size_grip=False)
+        make_dialog_resizable(self, minimum=(200, 150),
+                                size_grip=False)
         self.setWindowTitle("動画プレイヤー")
-        resize_dialog_clamped(self, [880, 620], minimum=(0, 0))
+        resize_dialog_clamped(self, [880, 620],
+                              minimum=(200, 150))
         self.viewer = viewer
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(viewer)
         self._on_geometry_changed = None
+        # 小さい画面でクランプされて開いたまま閉じても、
+        # 元の保存ジオメトリを浸食しないための基準
+        self._saved_geometry_values = None
+        self._shown_geometry_values = None
         self._on_always_on_top_changed = None
         self._normal_geometry = None
         self._was_maximized = False
@@ -658,8 +666,15 @@ class VideoPlayerDialog(QDialog):
                 return
         else:
             geo = self.geometry()
-        self._on_geometry_changed(
-            [geo.x(), geo.y(), geo.width(), geo.height()])
+        values = [geo.x(), geo.y(), geo.width(), geo.height()]
+        saved = getattr(self, "_saved_geometry_values", None)
+        shown = getattr(self, "_shown_geometry_values", None)
+        if shown is not None and values == list(shown) \
+                and saved and list(saved) != list(shown):
+            return  # クランプ表示のまま未変更: 保存値を守る
+        self._saved_geometry_values = values
+        self._shown_geometry_values = values
+        self._on_geometry_changed(values)
 
     def moveEvent(self, event) -> None:  # noqa: N802
         super().moveEvent(event)
