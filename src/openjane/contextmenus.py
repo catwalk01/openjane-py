@@ -173,10 +173,9 @@ class ContextMenuMixin:
                 f"（ロック中の{locked}件は残しています）")
 
     def _add_board_favorite(self, board: Board) -> None:
-        self.favorites.add_board(board.name, board.url)
-        self.favorites.save(self.log_dir / "favorites.json")
-        self.refresh_favorites_tree()
-        self.statusBar().showMessage(f"お気に入りに追加: {board.name}")
+        self._add_favorite_safely(
+            lambda: self.favorites.add_board(board.name, board.url),
+            board.name)
 
     def _thread_tab_menu(self, group, pos) -> None:
         index = group.tabBar().tabAt(pos)
@@ -306,11 +305,10 @@ class ContextMenuMixin:
         self._schedule_session_save()
 
     def _add_thread_favorite(self, thread: Thread) -> None:
-        self.favorites.add_thread(thread.title, thread.board_url,
-                                  thread.dat_name)
-        self.favorites.save(self.log_dir / "favorites.json")
-        self.refresh_favorites_tree()
-        self.statusBar().showMessage(f"お気に入りに追加: {thread.title}")
+        self._add_favorite_safely(
+            lambda: self.favorites.add_thread(
+                thread.title, thread.board_url, thread.dat_name),
+            thread.title)
 
     def _open_thread_board(self, thread: Thread) -> None:
         if not thread.board_url \
