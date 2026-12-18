@@ -48,8 +48,10 @@ class MenuMixin:
             "detach_tab": self.detach_tab,
             "split_h": lambda: self.split_view(Qt.Orientation.Horizontal),
             "split_v": lambda: self.split_view(Qt.Orientation.Vertical),
-            "unsplit": self.unsplit_view,
-            "move_tab_other": self.move_tab_other,
+            # triggered(bool) を位置引数で受けないよう lambda 経由
+            "unsplit": lambda: self.unsplit_view(),
+            # triggered(bool) の bool を view として受け取らない
+            "move_tab_other": lambda: self.move_tab_other(),
             "detach_board_pane": lambda: self.toggle_detach_pane(
                 self.board_dock),
             "detach_list_pane": lambda: self.toggle_detach_pane(
