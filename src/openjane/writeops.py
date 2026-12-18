@@ -13,6 +13,9 @@ class WriteOpsMixin:
     # --- 書き込み ---
     def open_drafts(self, kind: str) -> None:
         from .dialogs import DraftDialog
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
         DraftDialog(self, self, kind).exec()
 
     def open_draft(self, draft) -> None:
@@ -80,6 +83,9 @@ class WriteOpsMixin:
                 self.statusBar().showMessage("下書きに保存しました")
 
     def open_write_dialog(self, new_thread: bool) -> None:
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
         if not new_thread and self.current_thread is None:
             QMessageBox.information(self, "書き込み",
                                     "先にスレッドを開いてください")
