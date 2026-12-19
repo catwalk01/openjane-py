@@ -75,6 +75,45 @@ class ViewOpsMixin:
             action.setChecked(checked)
         self.toggle_media(checked)
 
+    def toggle_link(self, checked: bool) -> None:
+        self.link_only = checked
+        # 人気・画像動画抽出と同じく全タブ共通の状態として
+        # 全タブへ反映（分割・分離・重複タブも _rerender_all_tabs
+        # が面倒を見る。非表示タブは表示時に描き直される）
+        self._rerender_all_tabs()
+        if not checked:
+            self.statusBar().showMessage("リンクレス抽出: OFF")
+            return
+        # 件数は描画側の注記（全条件適用後の最終表示数）が正。
+        # ジェスチャ元が分離・分割の反対側ならそのビューの注記
+        context = getattr(self, "_gesture_context", None) or {}
+        gesture_view = context.get("view")
+        if gesture_view is not None:
+            note = getattr(gesture_view, "_filter_note", "")
+            if note:
+                self.statusBar().showMessage(note)
+                return
+            gesture_thread = context.get("thread")
+            if gesture_thread is not None and (
+                    not gesture_thread.res_list
+                    or gesture_thread.notice):
+                self.statusBar().showMessage(
+                    "リンクレス抽出: ON"
+                    "（スレを開くと絞り込みます）")
+                return
+        thread = self.current_thread
+        if thread is None or not thread.res_list or thread.notice:
+            self.statusBar().showMessage(
+                "リンクレス抽出: ON（スレを開くと絞り込みます）")
+
+    def toggle_link_action(self) -> None:
+        """リンクレス抽出の切替（ジェスチャ／keyconf用）。"""
+        checked = not getattr(self, "link_only", False)
+        action = getattr(self, "link_action", None)
+        if action is not None:
+            action.setChecked(checked)
+        self.toggle_link(checked)
+
     def set_popular_threshold(self) -> None:
         from PySide6.QtWidgets import QInputDialog
         value, ok = QInputDialog.getInt(
