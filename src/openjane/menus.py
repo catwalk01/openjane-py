@@ -32,6 +32,11 @@ class MenuMixin:
                 "review_only"),
             "restore_closed_tab": self.restore_closed_tab,
             "favorites_board": self.open_favorites_board,
+            "favorites_check": self.check_favorites_action,
+            "favorites_check_cancel":
+                self.cancel_favorites_check_action,
+            "open_next_new_favorite":
+                self.open_next_new_favorite_action,
             "log_list": self.open_log_list,
             "open_one_new": self.open_one_new,
             "next_res": lambda: self.scroll_res(1),
@@ -224,6 +229,14 @@ class MenuMixin:
         fav_menu = menu_bar.addMenu("お気に入り(&F)")
         fav_menu.addAction(a["favorite"])
         fav_menu.addAction(a["favorites_board"])
+        fav_menu.addSeparator()
+        fav_menu.addAction(a["favorites_check"])
+        fav_menu.addAction(a["favorites_check_cancel"])
+        fav_menu.addAction(a["open_next_new_favorite"])
+        # 巡回中かどうかで有効／無効を合わせる
+        sync = getattr(self, "_fav_patrol_sync_actions", None)
+        if sync is not None:
+            sync()
 
         search_menu = menu_bar.addMenu("検索(&S)")
         search_menu.addAction(a["search_dialog"])
@@ -244,6 +257,7 @@ class MenuMixin:
         update_menu.addAction(
             "更新だけチェック", lambda: self.check_new_only())
         update_menu.addAction(a["list_reload"])
+        update_menu.addAction(a["favorites_check"])
         self.follow_latest_action = update_menu.addAction(
             "新着があったら最新レスへ移動",
             self.toggle_follow_latest)
