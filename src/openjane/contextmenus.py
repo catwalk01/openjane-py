@@ -119,7 +119,7 @@ class ContextMenuMixin:
         for name in load_custom_skins(self.skin_dir):
             seen_names.add(name.lower())
             skin_menu.addAction(
-                name, lambda n=name: self._set_board_skin(board, n))
+                name, lambda _checked=False, n=name: self._set_board_skin(board, n))
         if self.skin_dir.parent.is_dir():
             for folder in sorted(self.skin_dir.parent.iterdir()):
                 # res.html 等の大文字小文字違いもスキンとして拾う。
@@ -128,7 +128,7 @@ class ContextMenuMixin:
                         and folder.name.lower() not in seen_names:
                     skin_menu.addAction(
                         folder.name,
-                        lambda n=folder.name:
+                        lambda _checked=False, n=folder.name:
                         self._set_board_skin(board, n))
         menu.addSeparator()
         menu.addAction("ブラウザで開く(&Z)",
@@ -1132,7 +1132,7 @@ class ContextMenuMixin:
                 if not blocked:
                     menu.addAction(
                         f">>{number} へレス",
-                        lambda n=number, t=thread:
+                        lambda _checked=False, n=number, t=thread:
                         self.reply_to_res(t, n))
                 else:
                     act = menu.addAction(
@@ -1142,12 +1142,12 @@ class ContextMenuMixin:
                 if getattr(self, "_ref_tree", None) == key:
                     menu.addAction(
                         "返信ツリー表示を解除",
-                        lambda n=number, t=thread:
+                        lambda _checked=False, n=number, t=thread:
                         self.toggle_ref_tree(n, thread=t))
                 else:
                     menu.addAction(
                         f">>{number} の返信ツリー表示",
-                        lambda n=number, t=thread:
+                        lambda _checked=False, n=number, t=thread:
                         self.toggle_ref_tree(n, thread=t))
                 added = True
         if res is not None:
@@ -1165,25 +1165,25 @@ class ContextMenuMixin:
             elif masked:
                 menu.addAction(
                     "NGネームに追加（あぼーん中）",
-                    lambda n=name: self._add_ng_name(
+                    lambda _checked=False, n=name: self._add_ng_name(
                         n, masked=True))
             else:
                 suffix = "（共通名・確認あり）" \
                     if is_generic_ng_name(name) else ""
                 menu.addAction(
                     f"NGネームに追加「{short(name)}」{suffix}",
-                    lambda n=name: self._add_ng_name(n))
+                    lambda _checked=False, n=name: self._add_ng_name(n))
             ident = extract_id(res.date_id)
             existing_ident = ident or ""
             if ident and masked:
                 menu.addAction(
                     "NGIDに追加（あぼーん中）",
-                    lambda i=ident: self._add_ng_rule(
+                    lambda _checked=False, i=ident: self._add_ng_rule(
                         "id", i, masked=True))
             elif ident:
                 menu.addAction(
                     f"NGIDに追加「ID:{short(ident)}」",
-                    lambda i=ident: self._add_ng_rule("id", i))
+                    lambda _checked=False, i=ident: self._add_ng_rule("id", i))
             else:
                 reason = "IDなし（ID:???）" \
                     if "ID:" in (res.date_id or "") else "IDなし"
@@ -1198,7 +1198,7 @@ class ContextMenuMixin:
             if ident and set(ident) != {"?"}:
                 menu.addAction(
                     f"NGIDに追加「ID:{short(ident)}」",
-                    lambda i=ident: self._add_ng_rule("id", i))
+                    lambda _checked=False, i=ident: self._add_ng_rule("id", i))
             else:
                 act = menu.addAction(
                     "NGIDに追加（IDなし（ID:???））")
@@ -1212,7 +1212,7 @@ class ContextMenuMixin:
                 and anchor_number != ref_tree[2]:
             menu.addAction(
                 "返信ツリー表示を解除",
-                lambda n=ref_tree[2], t=thread:
+                lambda _checked=False, n=ref_tree[2], t=thread:
                 self.toggle_ref_tree(n, thread=t))
             added = True
         if selected:
@@ -1234,7 +1234,7 @@ class ContextMenuMixin:
                 menu.addAction(
                     f"NGワードに追加（本文）「{short(pattern)}」"
                     f"{suffix}",
-                    lambda w=pattern: self._add_ng_rule("word", w))
+                    lambda _checked=False, w=pattern: self._add_ng_rule("word", w))
             added = True
             # ID文字列の選択でも NGID にできる。レス番・ID上の
             # 右クリックで既に同じIDの項目がある場合だけ重ねず、
@@ -1245,7 +1245,7 @@ class ContextMenuMixin:
                     else "NGIDに追加"
                 menu.addAction(
                     f"{label}「ID:{short(ident)}」",
-                    lambda i=ident: self._add_ng_rule("id", i))
+                    lambda _checked=False, i=ident: self._add_ng_rule("id", i))
             elif id_error and not existing_ident:
                 act = menu.addAction(
                     f"NGIDに追加（{id_error}）")
