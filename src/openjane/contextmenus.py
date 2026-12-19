@@ -279,6 +279,10 @@ class ContextMenuMixin:
             self.read_state.clear_read(thread.board_url,
                                        thread.dat_name)
             self.read_state.save(self.log_dir / "readstate.json")
+            # 未読に戻った分、お気に入りの新着マークも戻す
+            note = getattr(self, "_fav_patrol_note_read_changed", None)
+            if note is not None:
+                note(thread)
             # 未取得に戻ったので一覧の取得・新着と上位表示も戻す
             self._sync_thread_list_row(thread)
 
