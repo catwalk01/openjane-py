@@ -160,6 +160,8 @@ class MenuMixin:
             "memo_panel_toggle": lambda: self.toggle_memo_panel(),
             # triggered(bool) の bool を受け取らない
             "proofread_toggle": lambda: self.toggle_proofread(),
+            "menu_customize": lambda: self.open_settings(),
+            "menu_icons_toggle": lambda: self.toggle_menu_icons(),
             "post_submit": self.post_submit_action,
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
@@ -399,6 +401,13 @@ class MenuMixin:
         tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
         for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
             tool_menu.addAction(a[name])
+        tool_menu.addAction(a["menu_customize"])
+        self.menu_icons_action = a["menu_icons_toggle"]
+        self.menu_icons_action.setCheckable(True)
+        self.menu_icons_action.setChecked(
+            getattr(self.settings, "menu_icons_enabled", True)
+            is not False)
+        tool_menu.addAction(self.menu_icons_action)
         if self.commands.commands:
             cmd_menu = tool_menu.addMenu("外部コマンド")
             for cmd in self.commands.commands:
@@ -423,6 +432,127 @@ class MenuMixin:
 
         help_menu = menu_bar.addMenu("ヘルプ(&H)")
         help_menu.addAction(a["about"])
+
+        # MenuConfig.ini（表示／順序）とメニューアイコンを適用。
+        # 履歴メニューは中身が動的なので対象外（アイコンも付けない）
+        self._main_menus = {
+            "main.board": board_menu, "main.list": list_menu,
+            "main.thread": thread_menu, "main.favorite": fav_menu,
+            "main.search": search_menu, "main.update": update_menu,
+            "main.view": view_menu, "main.tool": tool_menu,
+            "main.window": window_menu, "main.help": help_menu,
+        }
+        self.reload_menu_config()
+
+    # --- メニューカスタマイズ（MenuConfig.ini）・アイコン ---
+    def _menu_action_names(self) -> dict:
+        return {id(action): name
+                for name, action in self.actions.items()}
+
+    def reload_menu_config(self) -> None:
+        """MenuConfig.ini を読み直してメインメニューへ即反映する。"""
+        from .menuconfig import MenuConfig
+        self.menu_config = MenuConfig.load(
+            self.log_dir / "MenuConfig.ini")
+        self.apply_menu_customization()
+
+    def apply_menu_customization(self) -> None:
+        from .menuui import apply_to_menu
+        config = getattr(self, "menu_config", None)
+        if config is None:
+            from .menuconfig import MenuConfig
+            config = self.menu_config = MenuConfig()
+        icons = getattr(self.settings, "menu_icons_enabled", True) \
+            is not False
+        dark = getattr(self.settings, "theme", "light") == "dark"
+        names = self._menu_action_names()
+        for kind, menu in getattr(self, "_main_menus", {}).items():
+            apply_to_menu(menu, kind, config,
+                          icons_enabled=icons, dark=dark,
+                          action_names=names)
+        action = getattr(self, "menu_icons_action", None)
+        if action is not None and action.isChecked() != icons:
+            action.setChecked(icons)
+
+    def customize_context_menu(self, menu, kind: str) -> None:
+        """右クリックメニュー表示直前に表示／順序／アイコンを当てる。"""
+        from .menuui import apply_to_menu
+        config = getattr(self, "menu_config", None)
+        if config is None:
+            self.reload_menu_config()
+            config = self.menu_config
+        apply_to_menu(
+            menu, kind, config,
+            icons_enabled=getattr(
+                self.settings, "menu_icons_enabled", True)
+            is not False,
+            dark=getattr(self.settings, "theme", "light") == "dark",
+            action_names=self._menu_action_names())
+
+    def toggle_menu_icons(self) -> None:
+        self.settings.menu_icons_enabled = not (
+            getattr(self.settings, "menu_icons_enabled", True)
+            is not False)
+        self.apply_menu_customization()
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"メニューアイコン設定を保存できませんでした: {e}")
+            return
+        self.statusBar().showMessage(
+            "メニューアイコンを"
+            + ("表示します" if self.settings.menu_icons_enabled
+               else "表示しません"))
+
+    def menu_catalog(self) -> dict:
+        """設定画面のメニュー編集用カタログ。
+
+        メインメニューは実際の項目（アクション名優先、無ければ
+        ラベル）、右クリックは代表項目リスト。現在の
+        MenuConfig の並び・非表示を反映した順で返す。
+        """
+        from .menuconfig import (CONTEXT_CATALOG, MENU_KINDS,
+                                 arrange, label_candidates)
+        config = getattr(self, "menu_config", None)
+        catalog = {}
+        names = self._menu_action_names()
+        for kind in MENU_KINDS:
+            menu = getattr(self, "_main_menus", {}).get(kind)
+            if menu is not None:
+                original = getattr(
+                    menu, "_oj_menu_original", list(menu.actions()))
+                items = []
+                for action in original:
+                    if action.isSeparator():
+                        continue
+                    item_id = names.get(id(action)) or \
+                        label_candidates(action.text())[0]
+                    label = action.text().replace("&", "")
+                    if item_id not in [i for i, _l in items]:
+                        items.append((item_id, label))
+            else:
+                items = [(label, label) for label in
+                         dict.fromkeys(CONTEXT_CATALOG.get(kind, []))]
+            default_index = {item_id: i for i, (item_id, _l)
+                             in enumerate(items)}
+            if config is not None:
+                hidden = set(config.hidden.get(kind) or [])
+                ordered = arrange(
+                    [item_id for item_id, _l in items], kind,
+                    type(config)(order=config.order),
+                    lambda item_id: [item_id])
+                by_id = dict(items)
+                items = [(item_id, by_id[item_id])
+                         for item_id in ordered]
+                catalog[kind] = [
+                    (item_id, label, item_id in hidden,
+                     default_index[item_id])
+                    for item_id, label in items]
+            else:
+                catalog[kind] = [
+                    (i, l, False, default_index[i]) for i, l in items]
+        return catalog
 
     def _refresh_history_menu(self) -> None:
         self.history_menu.clear()
