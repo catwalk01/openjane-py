@@ -141,6 +141,7 @@ class ContextMenuMixin:
                             lambda: self._copy_text(board.url))
         menu.addSeparator()
         menu.addAction("再読み込み(&R)", lambda: self.load_board(board))
+        self.customize_context_menu(menu, "context.board_tab")
         menu.exec(global_pos)
 
     def _close_other_board_tabs(self, keep: int) -> None:
@@ -264,6 +265,7 @@ class ContextMenuMixin:
                                thread,
                                follow_latest=self.settings
                                .follow_latest_on_update))
+        self.customize_context_menu(menu, "context.thread_tab")
         menu.exec(global_pos)
 
     def _close_tab_unread(self, index, group, thread) -> None:
@@ -929,6 +931,7 @@ class ContextMenuMixin:
         else:
             menu.addAction("このログ削除(&D)",
                            lambda: self._delete_thread_log(thread))
+        self.customize_context_menu(menu, "context.thread_list")
         menu.exec(self.thread_table.viewport().mapToGlobal(pos))
 
     def _delete_selected_logs(self) -> None:
@@ -1520,6 +1523,7 @@ class ContextMenuMixin:
         # 最前面の重ねポップアップがメニューを覆って項目を
         # 押せなくしないよう、メニュー表示前に閉じる
         self._hide_ng_popup()
+        self.customize_context_menu(menu, "context.thread_view")
         menu.exec(view.mapToGlobal(pos))
 
 
