@@ -143,8 +143,20 @@ class ProofreadPanel(QWidget):
             self.list_widget.setVisible(False)
             self.fix_all_button.setVisible(False)
             self.summary_label.setText("")
+            # 「オフにする」ボタンや一覧にフォーカスがあるまま
+            # 欄を消すと、フォーカスが行き先不明になって
+            # そのまま打ち始められない（次のボタンへ移って
+            # Space／Enter が誤爆する恐れもある）。欄内に
+            # あった場合だけ本文欄へ戻す（設定保存等で
+            # 別の場所を見ていたときは奪わない）
+            from PySide6.QtWidgets import QApplication
+            focus = QApplication.focusWidget()
+            focus_in_panel = focus is not None and (
+                focus is self or self.isAncestorOf(focus))
             self.setVisible(False)
             self._edit.setExtraSelections([])
+            if focus_in_panel:
+                self._edit.setFocus()
             return
         self.setVisible(True)
         text = self._edit.toPlainText()
@@ -213,12 +225,20 @@ class ProofreadPanel(QWidget):
         self._edit.setExtraSelections(selections)
 
     def _toggle_panel(self) -> None:
+        if not self._enabled():
+            # オフ切替直後の遅延クリック等で一覧だけ復活させない
+            self.refresh()
+            return
         visible = not self.list_widget.isVisible()
         self.list_widget.setVisible(visible)
         self.refresh()
 
     # --- クリック・修正 ---
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        if not self._enabled():
+            # オフのまま古い指摘へ選択を飛ばさない
+            self.refresh()
+            return
         issue = item.data(Qt.ItemDataRole.UserRole)
         if issue is not None:
             self._select_issue(issue)
