@@ -107,6 +107,11 @@ class PopupOpsMixin:
         stack = self._popup_stack_list()
         for entry in stack[level:]:
             entry["widget"].hide()
+            # 選択ドラッグ中に閉じると release が届かず
+            # _popup_selecting が残り、次回表示で猶予クローズも
+            # 子ポップアップも効かなくなる。閉じるときに落とす
+            entry["widget"]._popup_selecting = False
+            entry["widget"]._popup_drag_selected = False
         del stack[level:]
         if level == 0:
             self._popup_hover_key = None
@@ -265,6 +270,16 @@ class PopupOpsMixin:
         stack = self._popup_stack_list()
         if not stack or stack[0]["key"] != key \
                 or stack[0].get("generation") != generation:
+            return
+        if getattr(self, "_popup_menu_open", False) or any(
+                getattr(e["widget"], "_popup_selecting", False)
+                for e in stack):
+            # 右クリックメニュー表示中・選択ドラッグ中は
+            # 失効タイマーでも閉じない（猶予クローズと揃える）。
+            # 終わった後の判定用に張り直す
+            QTimer.singleShot(
+                4000, lambda k=key, g=generation:
+                self._expire_res_popup(k, g))
             return
         # 中を見ている間は閉じない（子ポップアップ含む）
         pos = QCursor.pos()
@@ -552,12 +567,22 @@ class PopupOpsMixin:
         anchor = getattr(widget, "_popup_hover_url", "") or ""
         selected = ""
         if hasattr(widget, "selectedText"):
-            selected = widget.selectedText() or ""
+            # QLabel の段落区切りは U+2029/U+2028 で返る。
+            # コピー・NGワードのどちらでも普通の改行に揃える
+            selected = (widget.selectedText() or "").replace(
+                "\u2029", "\n").replace("\u2028", "\n")
+        # 選択ドラッグ誤爆防止の目印は左クリック用。右クリック
+        # メニューから明示的に「リンクを開く」を選んだ場合は
+        # 効かせない（無言で何も起きなくなっていた）
+        widget._popup_drag_selected = False
         plain = entry.get("plain_text") or getattr(
             widget, "_popup_plain_text", "") or ""
         copy_text = getattr(self, "_copy_text", None)
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
+        # addAction の lambda は先頭に _checked=False を置く。
+        # QAction.triggered(bool) が先頭の既定値引数（捕捉値）を
+        # False で上書きするため（PySide6で実測）
         # 最前面ポップアップにメニューが覆われないよう、
         # メニュー側も最前面にする（ポップアップは閉じない）
         menu.setWindowFlag(
@@ -573,17 +598,20 @@ class PopupOpsMixin:
             if selected:
                 menu.addAction(
                     "コピー(&C)",
-                    lambda t=selected: copy_text(t))
+                    lambda _checked=False, t=selected: copy_text(t))
             if plain and plain != selected:
                 menu.addAction(
                     "本文をコピー",
-                    lambda t=popup_copy_text("", plain):
+                    lambda _checked=False, t=popup_copy_text("", plain):
                     copy_text(t))
             if plain and not selected:
+                # plain は空白行圧縮済みでラベル実テキストより
+                # 短いことがある。HTML長を上限に渡して末尾まで
+                # 選択する（Qt側で実長に丸められる）
                 menu.addAction(
                     "すべて選択",
-                    lambda w=widget, t=plain:
-                    w.setSelection(0, len(t)))
+                    lambda _checked=False, w=widget:
+                    w.setSelection(0, len(w.text())))
             menu.addSeparator()
         # リンク上: URLコピーとクリック相当の「開く」
         link_url = anchor if anchor.lower().startswith(
@@ -595,29 +623,31 @@ class PopupOpsMixin:
         if link_url and copy_text is not None:
             menu.addAction(
                 "URLをコピー",
-                lambda u=link_url: copy_text(u))
+                lambda _checked=False, u=link_url: copy_text(u))
             if anchor:
                 menu.addAction(
                     "リンクを開く",
-                    lambda lv=level, u=anchor:
+                    lambda _checked=False, lv=level, u=anchor:
                     self._popup_link_clicked(lv, u))
             elif entry.get("kind") == "image":
                 menu.addAction(
                     "画像／動画を開く",
-                    lambda lv=level:
+                    lambda _checked=False, lv=level:
                     self._popup_plain_clicked(lv))
             menu.addSeparator()
         if thread is not None and copy_text is not None:
             copy_menu = menu.addMenu("コピー(&L)")
+            copy_menu.setWindowFlag(
+                Qt.WindowType.WindowStaysOnTopHint, True)
             copy_menu.addAction(
                 "スレタイをコピー",
-                lambda t=thread: copy_text(t.title))
+                lambda _checked=False, t=thread: copy_text(t.title))
             copy_thread_url = getattr(
                 self, "_copy_thread_url", None)
             if copy_thread_url is not None:
                 copy_menu.addAction(
                     "スレURLをコピー",
-                    lambda t=thread: copy_thread_url(t))
+                    lambda _checked=False, t=thread: copy_thread_url(t))
             menu.addSeparator()
         menu.addAction("ポップアップを閉じる", self.close_popups)
         # メニュー表示中は猶予クローズで消えないように止める
