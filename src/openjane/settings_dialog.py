@@ -181,6 +181,15 @@ class SettingsDialog(QDialog):
             _check = QCheckBox(_label, self)
             _check.setChecked(_proof_rules[_rule])
             self.proofread_rule_checks[_rule] = _check
+        from .proofread import sanitize_long_sentence_limit
+        self.proofread_long_sentence_limit = QSpinBox(self)
+        self.proofread_long_sentence_limit.setRange(50, 1000)
+        self.proofread_long_sentence_limit.setSingleStep(10)
+        self.proofread_long_sentence_limit.setSuffix(
+            " 文字（既定200）")
+        self.proofread_long_sentence_limit.setValue(
+            sanitize_long_sentence_limit(getattr(
+                settings, "proofread_long_sentence_limit", 200)))
         self.wait_adjust = QSpinBox(self)
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
@@ -221,6 +230,13 @@ class SettingsDialog(QDialog):
                 "ルール網羅ではなく簡易版です。", self)),
             *[("校正ルール", check)
               for check in self.proofread_rule_checks.values()],
+            ("長すぎる文の目安",
+             self.proofread_long_sentence_limit),
+            ("", QLabel(
+                "この文字数を超えた文だけを「長すぎる文」として"
+                "指摘します（既定200文字）。文の区切りは句点等と"
+                "改行で、空白は数えません。143文字程度の文は"
+                "既定では指摘されません。", self)),
             ("Sambaカウント補正（秒）", self.wait_adjust),
             ("", QLabel(
                 "固定ハンドルは書き込み画面でも板ごと／全体で"
@@ -1312,6 +1328,10 @@ class SettingsDialog(QDialog):
             rule: check.isChecked()
             for rule, check in
             self.proofread_rule_checks.items()})
+        from .proofread import sanitize_long_sentence_limit
+        settings.proofread_long_sentence_limit = \
+            sanitize_long_sentence_limit(
+                self.proofread_long_sentence_limit.value())
         settings.write_wait_adjust = self.wait_adjust.value()
         settings.account_id = self.account_id.text()
         settings.account_password = self.account_password.text()
