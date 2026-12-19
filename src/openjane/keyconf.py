@@ -136,6 +136,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "drafts_thread": ("", "スレ立て下書きを開く"),
     "memo_panel_toggle": ("", "メモ欄（下書き）の表示切替"),
     "proofread_toggle": ("", "簡易校正（書き込み欄・下書き）"),
+    "menu_customize": ("", "メニューカスタマイズ（設定）"),
+    "menu_icons_toggle": ("", "メニューアイコンの表示切替"),
     "favorites_check": ("", "お気に入り巡回（更新チェック）"),
     "favorites_check_cancel": ("", "お気に入り巡回をキャンセル"),
     "open_next_new_favorite": ("", "新着のあるお気に入りを1件開く"),
