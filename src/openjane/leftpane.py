@@ -398,4 +398,5 @@ class LeftPaneMixin:
             menu.addSeparator()
             menu.addAction("検索をクリア",
                            lambda: self._clear_left_search("fav"))
+        self.customize_context_menu(menu, "context.favorite")
         menu.exec(tree.viewport().mapToGlobal(pos))
