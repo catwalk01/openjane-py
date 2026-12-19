@@ -133,6 +133,8 @@ class Settings:
     proofread_rules: dict = field(default_factory=dict)
     # 長すぎる文の閾値（文字数。既定200、50〜1000）
     proofread_long_sentence_limit: int = 200
+    # メニューアイコン表示（項目の表示／順序は MenuConfig.ini）
+    menu_icons_enabled: bool = True
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -338,6 +340,8 @@ class Settings:
         obj.post_target_confirm = obj.post_target_confirm is not False
         # 簡易校正は既定オン。明示的に False のときだけオフ
         obj.proofread_enabled = obj.proofread_enabled is not False
+        # メニューアイコンも既定オン。明示的に False のときだけオフ
+        obj.menu_icons_enabled = obj.menu_icons_enabled is not False
         from .proofread import (sanitize_long_sentence_limit,
                                 sanitize_proofread_rules)
         obj.proofread_rules = sanitize_proofread_rules(
