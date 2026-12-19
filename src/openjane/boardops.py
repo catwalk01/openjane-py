@@ -29,6 +29,7 @@ from .dat import (
 )
 from .favorites import Favorite
 from .list_order import has_fetched_unread, unread_first_order
+from .listcolumns import (ListMetaStore, format_epoch, is_new_mark)
 from .loglayout import BoardLog, board_folder
 from .model import Board, Thread, resolve_board
 from .net import fetch
@@ -367,7 +368,7 @@ class BoardOpsMixin:
         self.board_log(board.url).save_subject(result.body,
                                                result.last_modified)
         self._fetch_board_files(board)
-        count = self._show_subject(board, result.body)
+        count = self._show_subject(board, result.body, fresh=True)
         self._play_sound("L_new")
         self.statusBar().showMessage(f"スレッド {count} 件")
 
@@ -401,8 +402,22 @@ class BoardOpsMixin:
         if board is not None and raw is not None:
             self._show_subject(board, raw)
 
-    def _show_subject(self, board: Board, raw: bytes) -> int:
-        """subject.txt の生データをスレッド一覧に表示する。"""
+    def _list_meta_store(self) -> ListMetaStore:
+        """増レス・最終書込推定・！の材料（板ごとスナップショット）。"""
+        store = getattr(self, "_list_meta", None)
+        if store is None:
+            store = self._list_meta = ListMetaStore.load(
+                self.log_dir / "listmeta.json")
+        return store
+
+    def _show_subject(self, board: Board, raw: bytes,
+                      fresh: bool = False) -> int:
+        """subject.txt の生データをスレッド一覧に表示する。
+
+        fresh=True は新しく取得した subject（板更新・お気に入り
+        巡回・次スレ検索）のときだけ。キャッシュ表示やNG反映で
+        差分を更新すると増レスが潰れるため、そこでは更新しない。
+        """
         # NGThread を消したときに一覧へ戻せるよう生データを保持
         # （表示済み一覧はNGで除かれた後なので材料にならない）
         cache = getattr(self, "_subject_raw_cache", None)
@@ -412,6 +427,18 @@ class BoardOpsMixin:
         while len(cache) > 8:
             cache.pop(next(iter(cache)))
         entries = parse_subject(raw)
+        if fresh and entries:
+            # 増レス・最終書込推定はNGで除く前の全件で比べる
+            import time as _time
+            store = self._list_meta_store()
+            if store.update(board.url,
+                            [(e.dat_name, e.res_count)
+                             for e in entries],
+                            int(_time.time())):
+                try:
+                    store.save(self.log_dir / "listmeta.json")
+                except OSError:
+                    pass  # 保存できなくても今回の表示は続ける
         # NGThread: タイトルがNGのスレッドは一覧から除く
         entries = [e for e in entries
                    if not self.ng_filter.is_ng_thread(e.title)]
@@ -456,7 +483,7 @@ class BoardOpsMixin:
             same_board = getattr(
                 self, "_thread_list_source", None) == board.url
             # キャッシュ表示→取得完了で同じ subject を二度詰め
-            # 直さない（600行×8列のセル生成がリロードのたびに
+            # 直さない（600行×12列のセル生成がリロードのたびに
             # 2回走っていた）。材料（生データ・NGThread・既読・
             # 板名・新着上位表示・勢いの時間バケット）が前回と
             # 同じときだけ詰め直しを省く。板名は一覧の「板」列が
@@ -476,6 +503,8 @@ class BoardOpsMixin:
                 getattr(self.read_state, "version", None),
                 bool(getattr(self.settings, "unread_first", False)),
                 int(time_mod.time()) // 3600,
+                # ！マークの時間設定を変えたら詰め直す
+                getattr(self.settings, "new_thread_mark_hours", 24),
             )
             shown = getattr(self, "_shown_subject_fingerprint", None)
             if same_board and shown == (board.url, fingerprint):
@@ -777,9 +806,13 @@ class BoardOpsMixin:
                         cand.res_count = res_count
                     unread = max(0, res_count - read) if read else 0
                     fetched_unread = has_fetched_unread(read, res_count)
+                    last_fetch = self.read_state.opened_at(
+                        thread.board_url, thread.dat_name)
                     values = {2: (str(res_count or ""), res_count or 0),
                               3: (str(read or ""), read or 0),
-                              4: (str(unread or ""), unread or 0)}
+                              4: (str(unread or ""), unread or 0),
+                              9: (format_epoch(last_fetch),
+                                  last_fetch)}
                     if res_count and thread.dat_name.isdigit():
                         # 勢いもレス数に連動するので一緒に当て直す
                         import time as time_mod
@@ -837,7 +870,7 @@ class BoardOpsMixin:
                            source: str | None = None) -> None:
         # 一覧の中身が変わったら古いホイール端数を混ぜない
         self.thread_table._wheel_scroll_remainder = 0.0
-        # 詰める間は再描画を止める（600行×8列のセル差し替えで
+        # 詰める間は再描画を止める（600行×12列のセル差し替えで
         # 描画が何度も走らないように。例外でも必ず戻す）
         self.thread_table.setUpdatesEnabled(False)
         try:
@@ -902,11 +935,30 @@ class BoardOpsMixin:
                     board_name = self.current_board.name
                 else:
                     board_name = ""
+                # 増レス・最終書込（推定）・！は前回 subject との
+                # 差分材料から。材料が無ければ空欄（捏造しない）
+                meta = self._list_meta_store().meta(
+                    t.board_url, t.dat_name)
+                delta = meta.get("delta") if meta else None
+                est = meta.get("est", 0) if meta else 0
+                last_fetch = self.read_state.opened_at(
+                    t.board_url, t.dat_name)
+                new_mark = is_new_mark(
+                    meta, created, int(time_mod.time()),
+                    getattr(self.settings,
+                            "new_thread_mark_hours", 24))
                 values = [str(row + 1), t.title, str(t.res_count or ""),
                           str(read or ""), str(unread or ""), since_text,
-                          ikioi_text, board_name]
+                          ikioi_text, board_name,
+                          "" if delta is None else
+                          (f"+{delta}" if delta > 0 else str(delta)),
+                          format_epoch(last_fetch),
+                          format_epoch(est),
+                          "！" if new_mark else ""]
                 sort_values = [row + 1, None, t.res_count or 0, read or 0,
-                               unread or 0, created, ikioi, None]
+                               unread or 0, created, ikioi, None,
+                               -1 if delta is None else delta,
+                               last_fetch, est, 1 if new_mark else 0]
                 fetched_unread = has_fetched_unread(read, t.res_count or 0)
                 for col, value in enumerate(values):
                     item = _SortItem(value)
@@ -922,10 +974,25 @@ class BoardOpsMixin:
                                      sort_values[col])
                     if col == 1:
                         item.setData(0x0100, t)
-                    if col in (0, 2, 3, 4, 6):
+                    if col in (0, 2, 3, 4, 6, 8):
                         item.setTextAlignment(
                             Qt.AlignmentFlag.AlignRight
                             | Qt.AlignmentFlag.AlignVCenter)
+                    if col == 11:
+                        item.setTextAlignment(
+                            Qt.AlignmentFlag.AlignCenter
+                            | Qt.AlignmentFlag.AlignVCenter)
+                    if col == 10 and est:
+                        item.setToolTip(
+                            "推定値です。レス数の増加を検知した時刻で、"
+                            "実際の最終書込時刻ではありません")
+                    if col == 8 and delta is not None:
+                        item.setToolTip("前回の一覧取得からの増減")
+                    if col == 11 and new_mark:
+                        item.setToolTip(
+                            "新規スレ、または作成から"
+                            f"{getattr(self.settings, 'new_thread_mark_hours', 24)}"
+                            "時間以内のスレ")
                     self.thread_table.setItem(row, col, item)
         finally:
             # 例外でも並べ替え無効のまま残さない
