@@ -24,7 +24,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .proofread import RULE_LABELS, lint
+from .proofread import (LONG_SENTENCE_LIMIT, RULE_LABELS, lint,
+                        sanitize_long_sentence_limit)
 
 
 class ProofreadPanel(QWidget):
@@ -94,6 +95,16 @@ class ProofreadPanel(QWidget):
         settings = self._settings_getter()
         return getattr(settings, "proofread_rules", None)
 
+    def _long_sentence_limit(self) -> int:
+        settings = self._settings_getter()
+        return sanitize_long_sentence_limit(getattr(
+            settings, "proofread_long_sentence_limit",
+            LONG_SENTENCE_LIMIT))
+
+    def _lint(self, text):
+        return lint(text, self._rules(),
+                    self._long_sentence_limit())
+
     # --- 校正・表示 ---
     def _schedule(self) -> None:
         if self._applying_fix:
@@ -109,7 +120,7 @@ class ProofreadPanel(QWidget):
             return
         self.setVisible(True)
         text = self._edit.toPlainText()
-        self._issues = lint(text, self._rules())
+        self._issues = self._lint(text)
         count = len(self._issues)
         self.toggle_button.setText(
             f"校正（{count}件）" if count else "校正（指摘なし）")
@@ -199,7 +210,7 @@ class ProofreadPanel(QWidget):
             return
         text = self._edit.toPlainText()
         # 校正後に本文が変わっていたら、ずれた位置を直さない
-        current = lint(text, self._rules())
+        current = self._lint(text)
         if issue not in current:
             self.refresh()
             return
@@ -209,7 +220,7 @@ class ProofreadPanel(QWidget):
     def _fix_all(self) -> None:
         """修正できる指摘を後ろから全部当てる（undo は1回分）。"""
         text = self._edit.toPlainText()
-        issues = [issue for issue in lint(text, self._rules())
+        issues = [issue for issue in self._lint(text)
                   if issue.fixable]
         if not issues:
             self.refresh()
