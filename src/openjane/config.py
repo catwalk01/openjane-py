@@ -131,6 +131,8 @@ class Settings:
     # 簡易校正（textlint相当の警告のみ。投稿はブロックしない）
     proofread_enabled: bool = True
     proofread_rules: dict = field(default_factory=dict)
+    # 長すぎる文の閾値（文字数。既定200、50〜1000）
+    proofread_long_sentence_limit: int = 200
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -334,9 +336,13 @@ class Settings:
         obj.post_target_confirm = obj.post_target_confirm is not False
         # 簡易校正は既定オン。明示的に False のときだけオフ
         obj.proofread_enabled = obj.proofread_enabled is not False
-        from .proofread import sanitize_proofread_rules
+        from .proofread import (sanitize_long_sentence_limit,
+                                sanitize_proofread_rules)
         obj.proofread_rules = sanitize_proofread_rules(
             obj.proofread_rules)
+        obj.proofread_long_sentence_limit = \
+            sanitize_long_sentence_limit(
+                obj.proofread_long_sentence_limit)
         from .dialogutil import (sanitize_dialog_size,
                                  sanitize_splitter_width)
         obj.settings_dialog_size = sanitize_dialog_size(
