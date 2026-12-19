@@ -352,8 +352,15 @@ _CHECKERS = {
     "spaces": _check_spaces,
 }
 
+# URL は ASCII の URL 文字だけで止める。\S+ だと空白なしで
+# 続く日本語（「https://example.comを見て」等）まで飲み込み、
+# その先の誤字等が全部マスクされて検出漏れになる。
+# 「https://example.com/」の閉じ括弧もマスクしない
 _ANCHOR_OR_URL_RE = re.compile(
-    r">>\d+(?:-\d+)?|https?://\S+|sssp://\S+")
+    r">>\d+(?:-\d+)?"
+    r"|(?:https?|sssp)://"
+    r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%"
+    r"Ａ-Ｚａ-ｚ０-９｡-ﾟ]+")
 
 
 def _mask_anchors_and_urls(text: str) -> str:
@@ -404,10 +411,17 @@ def lint(text: str, rules=None,
     result: list[ProofIssue] = []
     last_end = -1
     for issue in issues:
+        if issue.rule == "long_sentence":
+            # 長すぎる文は文全体が範囲なので、重なり除去に
+            # 入れると文内の誤字・空白等の指摘が全部潰れる。
+            # 長文警告と文内の指摘は両方出す
+            result.append(issue)
+            continue
         if issue.start < last_end:
             continue
         result.append(issue)
         last_end = issue.end
+    result.sort(key=lambda i: (i.start, -(i.end - i.start)))
     return result
 
 
@@ -415,6 +429,8 @@ def apply_fix(text: str, issue: ProofIssue) -> str:
     """指摘の自動修正を当てた本文を返す（修正なしはそのまま）。"""
     if issue.fix is None:
         return text
+    if not 0 <= issue.start <= issue.end <= len(text):
+        return text  # 範囲外の指摘で本文を切り貼りしない
     return text[:issue.start] + issue.fix + text[issue.end:]
 
 
