@@ -130,6 +130,30 @@ def has_image_or_video(body: str) -> bool:
     return bool(video_urls(body))
 
 
+def has_link(body: str) -> bool:
+    """本文に外部URLリンクを含むか（リンクレス抽出用）。
+
+    表示側のURLリンク化と同じ検出（_URL_RE＋末尾句読点切り分け
+    ＋タグ内URL除外）を使うので、抽出されたレスでは実際に
+    リンクとして見える。アンカー >>N だけのレスは対象外。
+    BEアイコン（sssp:// の画像）はほぼ全レスに付きうるので
+    画像・動画抽出と同じく対象外（sssp:// の非画像リンクは
+    表示でも https リンクになるので対象）。ホストの無い
+    「https://。」のような文字列はリンクとして数えない。
+    """
+    from urllib.parse import urlparse
+    for token in _URL_RE.findall(body_url_text(body)):
+        core, _suffix = split_url_trailing_punct(token)
+        if is_be_icon_url(core):
+            continue
+        try:
+            if urlparse(core).netloc:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def be_icon_urls(body: str) -> list[str]:
     """本文中の BE アイコンURL（https 読み替え済み）を抜き出す。"""
     return [https_url(u) for u in _body_image_urls(body)
