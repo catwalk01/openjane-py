@@ -131,5 +131,5 @@ def test_media_collapse_context():
         media=True)
     assert base != media
     threadops = _src("threadops.py")
-    assert '("popular", popular, media)' in threadops
-    assert '("ref", ref_tree[2], media)' in threadops
+    assert '("popular", popular, media, link)' in threadops
+    assert '("ref", ref_tree[2], media, link)' in threadops
