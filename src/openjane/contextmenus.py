@@ -372,7 +372,7 @@ class ContextMenuMixin:
             answer = QMessageBox.question(
                 self, "ログを削除",
                 f"「{thread.title or thread.dat_name}」のログを"
-                "削除しますか？\n既読・閲覧位置も消え、"
+                "削除しますか？\n既読・閲覧位置・しおりも消え、"
                 "元に戻せません。",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -571,7 +571,7 @@ class ContextMenuMixin:
             answer = QMessageBox.question(
                 self, "ログを削除",
                 f"選択した{len(selected)}件のスレのログを"
-                "削除しますか？\n既読・閲覧位置も消え、"
+                "削除しますか？\n既読・閲覧位置・しおりも消え、"
                 "元に戻せません。",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -1092,6 +1092,72 @@ class ContextMenuMixin:
             return False
         return self._add_ng_rule("name", name, masked=masked)
 
+    def set_manual_bookmark(self, thread: Thread,
+                            number) -> bool:
+        """手動「ここまで読んだ」しおりを設定／解除する。
+
+        number がレス番号ならそのレスの後へしおりを付け
+        （既に別の位置にあれば移動）、None なら解除して
+        既読位置の自動しおりに戻す。保存は readstate.json
+        （再起動保持）。保存に失敗したらメモリ側も戻して
+        理由を知らせる（再起動で消えるしおりが効いて
+        いるように見せない）。反映は全タブ再描画
+        （分割・分離・重複タブ含む、非表示は表示時）。
+        """
+        if not thread.board_url or not thread.dat_name \
+                or thread.board_url.startswith("local://"):
+            self.statusBar().showMessage(
+                "しおりを付けられません"
+                "（ログ検索結果など、保存先がありません）")
+            return False
+        if number is not None and (
+                isinstance(number, bool)
+                or not isinstance(number, int) or number < 1
+                or not any(r.number == number
+                           for r in thread.res_list)):
+            self.statusBar().showMessage(
+                "しおりを付けられません（そのレスがありません）")
+            return False
+        previous = self.read_state.bookmark(
+            thread.board_url, thread.dat_name)
+        if previous == number:
+            self.statusBar().showMessage(
+                f"しおりは既に >>{number} の後にあります"
+                if number is not None else "しおりはありません")
+            return False
+        self.read_state.set_bookmark(
+            thread.board_url, thread.dat_name, number)
+        try:
+            self.read_state.save(self.log_dir / "readstate.json")
+        except OSError as e:
+            self.read_state.set_bookmark(
+                thread.board_url, thread.dat_name, previous)
+            self.statusBar().showMessage(
+                f"しおりを保存できませんでした: {e}")
+            return False
+        # ポップアップから付けた場合も本文側へ即反映する。
+        # 再描画で例外が出ても保存自体は済んでいるので分けて知らせる
+        try:
+            self._rerender_all_tabs()
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(
+                "しおりを保存しました"
+                f"（再描画に失敗: {type(e).__name__}: {e}）")
+            return True
+        if number is None:
+            self.statusBar().showMessage(
+                "しおりを解除しました"
+                "（既読位置の自動しおりに戻ります）")
+        elif previous is not None:
+            self.statusBar().showMessage(
+                f"しおりを >>{previous} の後から "
+                f">>{number} の後へ移しました")
+        else:
+            self.statusBar().showMessage(
+                f">>{number} の後にしおり（ここまで読んだ）"
+                "を付けました")
+        return True
+
     def _ng_menu_items(self, menu, view, thread: Thread,
                        anchor: str, selected: str) -> bool:
         """NG関連項目をメニュー先頭へ足す。足したら True。
@@ -1157,6 +1223,45 @@ class ContextMenuMixin:
                         f">>{number} の返信ツリー表示",
                         lambda _checked=False, n=number, t=thread:
                         self.toggle_ref_tree(n, thread=t))
+                # 手動しおり（ここまで読んだ）。レス番号上でも
+                # 本文中の >>N アンカー上でも、ポップアップ内でも
+                # 同じ項目を出す（_ng_menu_items 共通経路）。
+                # ログ検索結果・存在しないレスは理由付きで無効
+                _bookmark_of = getattr(
+                    self.read_state, "bookmark", None)
+                manual = _bookmark_of(
+                    thread.board_url, thread.dat_name) \
+                    if _bookmark_of is not None else None
+                if not thread.board_url or not thread.dat_name \
+                        or thread.board_url.startswith("local://"):
+                    act = menu.addAction(
+                        "しおり（ここまで読んだ）"
+                        "（ログ検索結果では付けられません）")
+                    act.setEnabled(False)
+                elif res is None:
+                    act = menu.addAction(
+                        f">>{number} の後にしおり"
+                        "（そのレスがありません）")
+                    act.setEnabled(False)
+                elif manual == number:
+                    menu.addAction(
+                        f"しおりを解除（>>{number} の後）",
+                        lambda _checked=False, t=thread:
+                        self.set_manual_bookmark(t, None))
+                else:
+                    label = (
+                        f"しおりを >>{number} の後へ移す"
+                        if manual is not None else
+                        f">>{number} の後にしおり（ここまで読んだ）")
+                    menu.addAction(
+                        label,
+                        lambda _checked=False, n=number, t=thread:
+                        self.set_manual_bookmark(t, n))
+                    if manual is not None:
+                        menu.addAction(
+                            f"しおりを解除（>>{manual} の後）",
+                            lambda _checked=False, t=thread:
+                            self.set_manual_bookmark(t, None))
                 added = True
         if res is not None:
             # <b>名前</b> のタグは表示側と揃えて除く（メニュー
