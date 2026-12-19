@@ -50,6 +50,7 @@ from .popup_widget import HoverPopupLabel
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
+from .favpatrolops import FavPatrolMixin
 from .leftpane import LeftPaneMixin
 from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
@@ -160,6 +161,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
+                 FavPatrolMixin,
                  SessionOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path):
