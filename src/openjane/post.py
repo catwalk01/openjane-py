@@ -39,6 +39,9 @@ class PostResult:
     message: str = ""
     confirm_fields: dict[str, str] = field(default_factory=dict)
     confirm_text: str = ""  # 確認画面の同意文（表示用）
+    # X-Resnum ヘッダで分かった自分のレス番（無ければ None。
+    # その場合は再取得後の本文一致で探し、駄目なら手動指定）
+    res_number: int | None = None
 
 
 def _enc(text: str) -> str:
@@ -214,15 +217,22 @@ class Poster:
         req.add_header("User-Agent", USER_AGENT)
         req.add_header("Referer", referer)
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        headers = None
         try:
             with self.opener.open(req, timeout=30) as resp:
                 html_text = decode(resp.read())
                 status = resp.status
+                headers = getattr(resp, "headers", None)
         except urllib.error.HTTPError as e:
             if e.code == 302:
-                return PostResult(PostStatus.SUCCESS, "書き込めたかも（302）")
+                from .resmarks import parse_resnum_header
+                return PostResult(
+                    PostStatus.SUCCESS, "書き込めたかも（302）",
+                    res_number=parse_resnum_header(
+                        getattr(e, "headers", None)))
             html_text = decode(e.read())
             status = e.code
+            headers = getattr(e, "headers", None)
         except (urllib.error.URLError, OSError, EOFError,
                 http.client.HTTPException) as e:
             # 接続失敗で例外を投げると書き込みボタンが
@@ -230,6 +240,9 @@ class Poster:
             return PostResult(PostStatus.ERROR, f"接続に失敗しました: {e}")
         self.save_cookies()
         result = parse_response(html_text, status)
+        if result.status is PostStatus.SUCCESS:
+            from .resmarks import parse_resnum_header
+            result.res_number = parse_resnum_header(headers)
         if status >= 400:
             result.message = f"{result.message}（POST先: {url}）"
         return result
