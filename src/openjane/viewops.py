@@ -498,9 +498,19 @@ class ViewOpsMixin:
         self.fav_tree._wheel_scroll_remainder = 0.0
         self.fav_tree.clear()
         for fav in self.favorites.items:
-            label = fav.name if fav.kind == "board" else f"★ {fav.name}"
+            # 巡回結果の新着マーク付き表示（無ければ従来表示）
+            label_fn = getattr(self, "fav_patrol_label", None)
+            label = label_fn(fav) if label_fn is not None else (
+                fav.name if fav.kind == "board" else f"★ {fav.name}")
             item = QTreeWidgetItem([label])
             item.setData(0, 0x0100, fav)
+            tooltip_fn = getattr(self, "fav_patrol_tooltip", None)
+            if tooltip_fn is not None:
+                item.setToolTip(0, tooltip_fn(fav))
+            if label.startswith("●"):
+                font = item.font(0)
+                font.setBold(True)
+                item.setFont(0, font)
             self.fav_tree.addTopLevelItem(item)
         # 追加・削除で作り直しても絞り込みと件数を保つ
         apply_search = getattr(self, "apply_fav_search", None)
