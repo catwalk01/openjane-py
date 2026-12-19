@@ -161,7 +161,10 @@ class DraftEditorWidget(QWidget):
         from .proofread_ui import ProofreadPanel
         self.proofread_panel = ProofreadPanel(
             right_widget, self.message_edit,
-            lambda: getattr(self.window, "settings", None))
+            lambda: getattr(self.window, "settings", None),
+            on_disable=(lambda: self.window.set_proofread_enabled(
+                False)) if hasattr(
+                    self.window, "set_proofread_enabled") else None)
         right.addWidget(self.proofread_panel)
         right.addWidget(self.status_label)
         # 投稿・閉じるボタンは右下に固定（本文だけ伸縮する）。
