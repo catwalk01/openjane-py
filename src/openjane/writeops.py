@@ -16,6 +16,47 @@ class WriteOpsMixin:
         return getattr(self.settings, "memo_panel_enabled",
                        False) is True
 
+    # --- 簡易校正のオン／オフ ---
+    def proofread_enabled(self) -> bool:
+        return getattr(self.settings, "proofread_enabled",
+                       True) is not False
+
+    def _sync_proofread_action(self) -> None:
+        action = getattr(self, "proofread_action", None)
+        if action is not None:
+            action.setChecked(self.proofread_enabled())
+
+    def refresh_proofread_panels(self) -> None:
+        """開いている校正欄（メモ欄・下書き・書き込み画面）へ
+        現在の設定を即反映する。設定保存やメニュー切替の直後に
+        呼ぶ（本文を打ち直すまで古い表示が残らないように）。"""
+        from .proofread_ui import ProofreadPanel
+        # findChildren は型1つだけ（タプルは TypeError）
+        for panel in self.findChildren(ProofreadPanel):
+            panel.refresh()
+
+    def set_proofread_enabled(self, enabled: bool) -> None:
+        self.settings.proofread_enabled = bool(enabled)
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"校正のオン／オフを保存できませんでした: {e}")
+            # 保存できなくても今回の表示には反映する
+        self._sync_proofread_action()
+        self.refresh_proofread_panels()
+        if enabled:
+            self.statusBar().showMessage(
+                "簡易校正をオンにしました")
+        else:
+            self.statusBar().showMessage(
+                "簡易校正をオフにしました"
+                "（戻すときは設定→基本→校正か"
+                "スレメニューの「簡易校正」から）")
+
+    def toggle_proofread(self) -> None:
+        self.set_proofread_enabled(not self.proofread_enabled())
+
     def _update_status_bar_tooltip(self) -> None:
         if self._memo_panel_enabled():
             self.statusBar().setToolTip(
