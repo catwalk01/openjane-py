@@ -157,6 +157,12 @@ class DraftEditorWidget(QWidget):
         mail_row.addWidget(self.sage_check)
         right.addLayout(mail_row)
         right.addWidget(self.message_edit, 1)
+        # 簡易校正（警告のみ。投稿はブロックしない）
+        from .proofread_ui import ProofreadPanel
+        self.proofread_panel = ProofreadPanel(
+            right_widget, self.message_edit,
+            lambda: getattr(self.window, "settings", None))
+        right.addWidget(self.proofread_panel)
         right.addWidget(self.status_label)
         # 投稿・閉じるボタンは右下に固定（本文だけ伸縮する）。
         # メモ欄は高さが限られるので横並びにして本文を稼ぐ
@@ -243,6 +249,10 @@ class DraftEditorWidget(QWidget):
             self.list_widget, memo, "QListWidget",
             ("QListWidget::item",),
             theme=getattr(settings, "theme", "light"))
+        # 設定保存で校正のオン/オフ・ルールが変わったら当て直す
+        panel = getattr(self, "proofread_panel", None)
+        if panel is not None:
+            panel.refresh()
 
     def _refresh_identity_history(self) -> None:
         """名前・メール履歴の候補を最新へ差し替える。
