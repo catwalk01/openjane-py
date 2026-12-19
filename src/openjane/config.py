@@ -128,6 +128,9 @@ class Settings:
     # 誤爆防止: 表示中のスレと違うスレ（スレ立ては違う板）へ
     # 書き込む前に確認する（下書き直接投稿等）
     post_target_confirm: bool = True
+    # 簡易校正（textlint相当の警告のみ。投稿はブロックしない）
+    proofread_enabled: bool = True
+    proofread_rules: dict = field(default_factory=dict)
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -329,6 +332,11 @@ class Settings:
         obj.memo_panel_kind = sanitize_memo_kind(obj.memo_panel_kind)
         # 誤爆防止確認は既定オン。明示的に False のときだけオフ
         obj.post_target_confirm = obj.post_target_confirm is not False
+        # 簡易校正は既定オン。明示的に False のときだけオフ
+        obj.proofread_enabled = obj.proofread_enabled is not False
+        from .proofread import sanitize_proofread_rules
+        obj.proofread_rules = sanitize_proofread_rules(
+            obj.proofread_rules)
         from .dialogutil import (sanitize_dialog_size,
                                  sanitize_splitter_width)
         obj.settings_dialog_size = sanitize_dialog_size(
