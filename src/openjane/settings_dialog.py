@@ -166,6 +166,21 @@ class SettingsDialog(QDialog):
         self.post_target_confirm_check.setChecked(
             getattr(settings, "post_target_confirm", True)
             is not False)
+        # 簡易校正（textlint相当の警告のみ。投稿は止めない）
+        from .proofread import RULES, sanitize_proofread_rules
+        self.proofread_check = QCheckBox(
+            "書き込み欄・下書き・メモ欄で簡易校正する"
+            "（警告のみ）", self)
+        self.proofread_check.setChecked(
+            getattr(settings, "proofread_enabled", True)
+            is not False)
+        _proof_rules = sanitize_proofread_rules(
+            getattr(settings, "proofread_rules", None))
+        self.proofread_rule_checks = {}
+        for _rule, _label in RULES:
+            _check = QCheckBox(_label, self)
+            _check.setChecked(_proof_rules[_rule])
+            self.proofread_rule_checks[_rule] = _check
         self.wait_adjust = QSpinBox(self)
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
@@ -194,6 +209,18 @@ class SettingsDialog(QDialog):
                 "下書きとして残ります。オフのときは従来通り"
                 "ダイアログで開き、ステータスバーのクリックは"
                 "書き込み画面になります。", self)),
+            ("", self.proofread_check),
+            ("", QLabel(
+                "本文の誤字・表記ゆれ候補、二重助詞、ら抜き・"
+                "さ入れ、句読点・括弧の対応、長すぎる文、"
+                "半角／全角の混在、連続空白などを指摘します。"
+                "指摘箇所はハイライトされ、一覧クリックで"
+                "該当箇所へ移動、修正できるものは"
+                "ワンクリックで直せます。警告のみで投稿は"
+                "ブロックしません。本家textlintの辞書・"
+                "ルール網羅ではなく簡易版です。", self)),
+            *[("校正ルール", check)
+              for check in self.proofread_rule_checks.values()],
             ("Sambaカウント補正（秒）", self.wait_adjust),
             ("", QLabel(
                 "固定ハンドルは書き込み画面でも板ごと／全体で"
@@ -1278,6 +1305,13 @@ class SettingsDialog(QDialog):
             self.memo_panel_check.isChecked()
         settings.post_target_confirm = \
             self.post_target_confirm_check.isChecked()
+        settings.proofread_enabled = \
+            self.proofread_check.isChecked()
+        from .proofread import sanitize_proofread_rules
+        settings.proofread_rules = sanitize_proofread_rules({
+            rule: check.isChecked()
+            for rule, check in
+            self.proofread_rule_checks.items()})
         settings.write_wait_adjust = self.wait_adjust.value()
         settings.account_id = self.account_id.text()
         settings.account_password = self.account_password.text()
