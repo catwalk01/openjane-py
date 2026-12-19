@@ -1124,17 +1124,19 @@ class ContextMenuMixin:
                             if r.number == number), None)
                 # >>N へレス: アンカー入りの書き込み／下書き／
                 # メモ欄を開く。宛先は右クリックしたスレで確定
-                # （分割・分離の反対側でもそのスレ宛てになる）
-                if thread.board_url and not \
-                        thread.board_url.startswith("local://"):
+                # （分割・分離の反対側でもそのスレ宛てになる）。
+                # ログ検索結果・DAT落ち・1000レス到達・>>0 は
+                # 理由付きで無効化する（実行側でも同じ判定）
+                from .anchorreply import reply_blocked_reason
+                blocked = reply_blocked_reason(thread, number)
+                if not blocked:
                     menu.addAction(
                         f">>{number} へレス",
                         lambda n=number, t=thread:
                         self.reply_to_res(t, n))
                 else:
                     act = menu.addAction(
-                        f">>{number} へレス"
-                        "（このスレには書き込めません）")
+                        f">>{number} へレス（{blocked}）")
                     act.setEnabled(False)
                 key = (thread.board_url, thread.dat_name, number)
                 if getattr(self, "_ref_tree", None) == key:
@@ -1278,9 +1280,17 @@ class ContextMenuMixin:
         if selected:
             menu.addAction("コピー(&C)", view.copy)
             menu.addSeparator()
-        menu.addAction("レス(&R)...",
-                       lambda: self.open_write_dialog(
-                           False, thread=thread))
+        # >>N へレスだけ無効で通常レスが有効だと矛盾するので、
+        # 書けないスレではこちらも理由付きで無効化する
+        from .anchorreply import reply_blocked_reason
+        blocked = reply_blocked_reason(thread)
+        if blocked:
+            act = menu.addAction(f"レス(&R)...（{blocked}）")
+            act.setEnabled(False)
+        else:
+            menu.addAction("レス(&R)...",
+                           lambda: self.open_write_dialog(
+                               False, thread=thread))
         menu.addAction("新着チェック(&N)", lambda: self.load_thread(
             thread,
             follow_latest=self.settings.follow_latest_on_update))
