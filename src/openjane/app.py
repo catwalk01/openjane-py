@@ -234,6 +234,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.find_extract_mode = "none"
         # 画像・動画レスのみ抽出（表示メニュー、全タブ共通）
         self.media_only = False
+        # リンクを含むレスのみ抽出（表示メニュー、全タブ共通）
+        self.link_only = False
 
         self.list_search_bar = QToolBar("スレ一覧検索バー", self)
         self.list_search_bar.setObjectName("list_search_toolbar")
