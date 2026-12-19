@@ -124,12 +124,15 @@ def test_resolve_does_not_borrow_local_or_other_board_thread():
     _b, thread, reason = resolve(window, _draft())
     assert thread is None and "投稿しません" in reason
     assert "https://egg.5ch.io/applism/" in reason
-    # 同じ板（表記違い含む）なら表示中スレが宛先
+    # 宛先未指定の下書きは、同じ板の表示中スレへも無言で
+    # すり替えない（2026-12-19 再監査で仕様変更。宛先表示が
+    # 「未指定」のまま表示中スレへ投稿できてしまうため）
     current = _Thread("http://hayabusa9.5ch.io/news4vip",
                       "111", "表示中")
     window = _window(current_board=board, current_thread=current)
     _b, thread, reason = resolve(window, _draft())
-    assert reason == "" and thread is current
+    assert thread is None and "投稿しません" in reason
+    assert "宛先が未指定" in reason
 
 
 class _View:
