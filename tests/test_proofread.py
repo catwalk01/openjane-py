@@ -26,12 +26,19 @@ def _rules_of(text, rules=None):
 
 
 def test_typo_and_notation():
-    issues = lint("こんにちわ、ふいんきが凄い。見て下さい。")
+    issues = lint("こんにちわ、ふいんきが悪い。的を得る。")
     assert _rules_of("こんにちわ") == ["typo"]
     fixed, count = apply_all_fixes(
-        "こんにちわ、ふいんきが凄い。見て下さい。")
-    assert fixed == "こんにちは、ふんいきがすごい。見てください。"
-    assert count == len(issues) == 4
+        "こんにちわ、ふいんきが悪い。的を得る。")
+    assert fixed == "こんにちは、ふんいきが悪い。的を射る。"
+    assert count == len(issues) == 3
+    # 漢字表記（凄い・出来る・下さい等）は掲示板では普通なので
+    # 文体上の好みとして指摘しない。すいませんも口語として許容
+    assert lint("凄いし出来るし嬉しい。見て下さい。すいません") == []
+    # 役不足は正しい用法もあるため警告のみで自動修正しない
+    issues = lint("役不足だと思う")
+    assert [i.rule for i in issues] == ["typo"]
+    assert not issues[0].fixable
 
 
 def test_double_particle():
@@ -39,23 +46,35 @@ def test_double_particle():
     assert "double_particle" in _rules_of("猫がが好き")
     # 文頭の「はは」（母）は拾わない
     assert lint("ははが作ったご飯。") == []
+    # 名詞の「はは」「もも」や笑い声・早口言葉は拾わない
+    assert lint("私のははが作った") == []
+    assert lint("すもももももももものうち") == []
+    assert lint("あははは笑った") == []
     fixed, _ = apply_all_fixes("私の本はは面白い")
     assert fixed == "私の本は面白い"
 
 
 def test_ra_nuki_sa_ire():
-    fixed, _ = apply_all_fixes("食べれるし、読まさせて頂く。")
-    assert fixed == "食べられるし、読ませていただく。"
-    assert "ra_nuki" in _rules_of("見れない")
+    # 丁寧／文語調の文では指摘する
+    fixed, _ = apply_all_fixes(
+        "食べれます。読まさせてください。")
+    assert fixed == "食べられます。読ませてください。"
+    assert "ra_nuki" in _rules_of("見れないです")
+    # 口語文では普通の言い回しなので指摘しない
+    assert lint("見れるし食べれるし来れるじゃんw") == []
     # 正しい形は拾わない
-    assert lint("食べられる。読ませていただく。") == []
+    assert lint("食べられます。読ませてください。") == []
 
 
 def test_brackets_and_punctuation():
     assert "brackets" in _rules_of("「閉じてない")
-    assert "brackets" in _rules_of("閉じだけ」")
+    # 開き省略の閉じ括弧・顔文字・（笑 は掲示板では普通
+    assert lint("すごい」って言ってた") == []
+    assert lint("(´・ω・`)しょぼーん\n（笑") == []
     fixed, _ = apply_all_fixes("そうです。。次、、です")
     assert fixed == "そうです。次、です"
+    # 。。。・、、、 は間・省略の表現として許容
+    assert lint("そうなんだ。。。。\nまじか、、、") == []
     assert lint("「対応している（括弧）」") == []
 
 
@@ -81,6 +100,13 @@ def test_long_sentence():
     # 改行も文の区切り（行ごとに数える）
     two_lines = "あ" * 150 + "\n" + "い" * 150 + "。"
     assert "long_sentence" not in _rules_of(two_lines)
+    # 句読点なし・改行区切りの文体は合計が長くても警告なし。
+    # 句点がないこと自体も、読点の多さも指摘しない
+    bbs_style = "\n".join(
+        ["句読点なしで改行だけ、読点は使う、じゃんw"] * 20)
+    assert lint(bbs_style) == []
+    assert "long_sentence" not in _rules_of(
+        "あ" * 150 + "…" + "い" * 150)
     # 空白は数えない。URL・アンカーを含む長文も指摘は残る
     assert "long_sentence" not in _rules_of(
         "あ " * 150 + "。")
@@ -96,23 +122,25 @@ def test_long_sentence():
 
 
 def test_mixed_width_and_spaces():
-    fixed, _ = apply_all_fixes("ＡＢＣ１２３とｶﾀｶﾅが  混ざる  。")
+    fixed, _ = apply_all_fixes("ＡＢＣ１２３とｶﾀｶﾅが   混ざる  。")
     assert fixed == "ABC123とカタカナが 混ざる。"
-    fixed, _ = apply_all_fixes("行末空白 \n\n\n\n空行多い")
-    assert fixed == "行末空白\n\n空行多い"
+    # ｗｗｗ・空白2つ・空行2つは表現として許容
+    assert lint("ｗｗｗすごい\n一行目\n\n\n二行目  空白あけ") == []
+    fixed, _ = apply_all_fixes("行末空白 \n\n\n\n\n空行多い")
+    assert fixed == "行末空白\n\n\n空行多い"
     # 行頭の字下げ（AA等）は対象外
     assert lint("　　字下げ") == []
 
 
 def test_anchor_and_url_excluded():
-    text = ">>12 https://example.com/ＡＢＣ を見て下さい"
+    text = ">>12 https://example.com/ＡＢＣ こんにちわ"
     issues = lint(text)
     assert [i.rule for i in issues] == ["typo"]
-    assert text[issues[0].start:issues[0].end] == "下さい"
+    assert text[issues[0].start:issues[0].end] == "こんにちわ"
 
 
 def test_rule_toggle_and_sanitize():
-    text = "こんにちわ、食べれる。"
+    text = "こんにちわ、食べれます。"
     assert set(_rules_of(text)) == {"typo", "ra_nuki"}
     assert _rules_of(text, {"ra_nuki": False}) == ["typo"]
     assert lint(text, {rule: False for rule in RULE_IDS}) == []
@@ -178,3 +206,15 @@ def test_ui_wiring():
     assert "proofread_long_sentence_limit" in dialog
     assert "_long_sentence_limit" in panel
     assert "self._lint(text)" in panel
+
+
+def test_bbs_colloquial_style_no_warnings():
+    # 句読点なし・改行区切り・口語の典型文で警告が出ない
+    text = ("これマジで凄いじゃんw\n"
+            "出来るわけないし嬉しいけど難しい\n"
+            "見れるし食べれるし来れる\n"
+            "すもももももももものうち\n"
+            "そうなんだ。。。。まじか、、、\n"
+            "(´・ω・`)しょぼーん（笑\n"
+            "ｗｗｗ")
+    assert lint(text) == []
