@@ -152,6 +152,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         "editingFinished",  # QLineEdit（PySide6スタブで確認）
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
+        "itemActivated",  # QListWidget（PySide6スタブで確認）
         # QLabel.linkHovered/linkActivated(QString)（スタブで確認）
         "linkHovered", "linkActivated",
         "returnPressed", "sectionPressed", "sortIndicatorChanged",
