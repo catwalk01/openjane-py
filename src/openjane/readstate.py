@@ -11,6 +11,12 @@
 解除すると自動しおりに戻る。既読を進めても手動しおりは
 消えない。「未読として閉じる」・ログ削除（clear_read）では
 既読・閲覧位置と一緒に消える。
+
+自分のレス（my_posts）と重要レス（marked）も同じエントリに
+持つ（MYPOST/REPLY/MARK 判定用）。既読・閲覧位置・しおりの
+更新では消えず、ログ削除（clear_read）で一緒に消える。
+「未読として閉じる」では keep_marks=True で残す（未読に戻す
+だけで自分のレス・重要レスの記録まで失わないため）。
 """
 
 from __future__ import annotations
@@ -106,7 +112,9 @@ class ReadState:
     # key: "board_url|dat_name" →
     # {"read": 既読数, "opened": 最終閲覧時刻,
     #  "pos": 閲覧位置（sanitize_position 形式、無ければ省略）,
-    #  "bookmark": 手動しおりのレス番号（無ければ省略）}
+    #  "bookmark": 手動しおりのレス番号（無ければ省略）,
+    #  "my_posts": 自分のレス番号一覧（無ければ省略）,
+    #  "marked": 重要レス番号一覧（無ければ省略）}
     entries: dict[str, dict] = field(default_factory=dict)
     # 既読が変わるたびに増える版数。タブ色の板新着判定のように
     # 「材料が変わっていなければ再計算しない」側が使う
@@ -136,6 +144,12 @@ class ReadState:
         bookmark = sanitize_bookmark(prev.get("bookmark"))
         if bookmark is not None:
             entry["bookmark"] = bookmark
+        # 自分・重要レスの記録も既読を進めただけでは消さない
+        from .resmarks import sanitize_numbers
+        for field_name in ("my_posts", "marked"):
+            numbers = sanitize_numbers(prev.get(field_name))
+            if numbers:
+                entry[field_name] = numbers
         self.entries[key] = entry
         self.version += 1
 
@@ -178,13 +192,72 @@ class ReadState:
             return False
         if bookmark is None:
             entry.pop("bookmark", None)
-            if not entry.get("read") and entry.get("pos") is None:
+            if not entry.get("read") and entry.get("pos") is None \
+                    and not entry.get("my_posts") \
+                    and not entry.get("marked"):
                 # しおりだけのエントリだったら丸ごと消す
                 # （未読一覧等に幽霊エントリを残さない）
                 self.entries.pop(key, None)
         else:
             entry["bookmark"] = bookmark
         return True
+
+    def my_posts(self, board_url: str, dat_name: str) -> list[int]:
+        """自分のレス番号一覧。無ければ空。"""
+        from .resmarks import sanitize_numbers
+        entry = self.entries.get(self._key(board_url, dat_name))
+        return sanitize_numbers(entry.get("my_posts")) if entry else []
+
+    def marked(self, board_url: str, dat_name: str) -> list[int]:
+        """重要（チェック）レス番号一覧。無ければ空。"""
+        from .resmarks import sanitize_numbers
+        entry = self.entries.get(self._key(board_url, dat_name))
+        return sanitize_numbers(entry.get("marked")) if entry else []
+
+    def _set_mark(self, board_url: str, dat_name: str,
+                  field_name: str, number, on: bool) -> bool:
+        """my_posts / marked へ番号を足す／外す。変わったら True。"""
+        from .resmarks import sanitize_numbers
+        if not board_url or not dat_name:
+            return False
+        if isinstance(number, bool) or not isinstance(number, int) \
+                or number < 1:
+            return False
+        key = self._key(board_url, dat_name)
+        entry = self.entries.get(key)
+        current = sanitize_numbers(
+            entry.get(field_name)) if entry else []
+        if on == (number in current):
+            return False
+        updated = sanitize_numbers(
+            current + [number] if on
+            else [n for n in current if n != number])
+        if entry is None:
+            entry = {"read": 0, "opened": int(time.time())}
+            self.entries[key] = entry
+        if updated:
+            entry[field_name] = updated
+        else:
+            entry.pop(field_name, None)
+            if not entry.get("read") and entry.get("pos") is None \
+                    and entry.get("bookmark") is None \
+                    and not entry.get("my_posts") \
+                    and not entry.get("marked"):
+                # 記録だけのエントリだったら丸ごと消す
+                self.entries.pop(key, None)
+        return True
+
+    def set_my_post(self, board_url: str, dat_name: str,
+                    number, on: bool = True) -> bool:
+        """自分のレスとして記録／解除する。変わったら True。"""
+        return self._set_mark(board_url, dat_name, "my_posts",
+                              number, on)
+
+    def set_marked(self, board_url: str, dat_name: str,
+                   number, on: bool = True) -> bool:
+        """重要レスとして記録／解除する。変わったら True。"""
+        return self._set_mark(board_url, dat_name, "marked",
+                              number, on)
 
     def set_position(self, board_url: str, dat_name: str,
                      number, offset=0, pixel=0, h_pixel=0,
@@ -216,16 +289,28 @@ class ReadState:
             entry["pos"] = pos
         return True
 
-    def clear_read(self, board_url: str, dat_name: str) -> None:
-        """既読を消す（「未読として閉じる」用）。
+    def clear_read(self, board_url: str, dat_name: str,
+                   keep_marks: bool = False) -> None:
+        """既読を消す（「未読として閉じる」・ログ削除用）。
 
         mark_read は巻き戻らない仕様なので、消去は専用経路で
         行う。版数も進めて、省略判定側が古い材料で止まらない
         ようにする。閲覧位置も一緒に消す（未読として開き直した
         ときに途中へ飛ばず先頭から読めるように）。手動しおりも
-        エントリごと消える（ログ削除も同じ経路）。
+        エントリごと消える。keep_marks=True（「未読として
+        閉じる」）では自分のレス・重要レスの記録だけ残す。
+        ログ削除では残さない。
         """
-        self.entries.pop(self._key(board_url, dat_name), None)
+        key = self._key(board_url, dat_name)
+        entry = self.entries.pop(key, None)
+        if keep_marks and entry:
+            from .resmarks import sanitize_numbers
+            kept = {name: sanitize_numbers(entry.get(name))
+                    for name in ("my_posts", "marked")}
+            kept = {k: v for k, v in kept.items() if v}
+            if kept:
+                self.entries[key] = {
+                    "read": 0, "opened": int(time.time()), **kept}
         self.version += 1
 
     def save(self, path: str | Path) -> None:
@@ -269,5 +354,10 @@ class ReadState:
             bookmark = sanitize_bookmark(value.get("bookmark"))
             if bookmark is not None:
                 entry["bookmark"] = bookmark
+            from .resmarks import sanitize_numbers
+            for field_name in ("my_posts", "marked"):
+                numbers = sanitize_numbers(value.get(field_name))
+                if numbers:
+                    entry[field_name] = numbers
             entries[key] = entry
         return cls(entries=entries)
