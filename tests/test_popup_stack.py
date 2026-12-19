@@ -84,7 +84,7 @@ def test_popupops_stack_wiring():
     assert "levels_to_close(geometries" in ops
     # NGは子段でも伏せる（同じ描画経路を使う）
     assert ops.count("あぼーん") >= 3
-    assert "is_ng=self.ng_filter.matches" in ops
+    assert "is_ng=lambda r: self._is_ng_res(thread, r)" in ops
     # 画像・動画も段対応（YouTubeはサムネイル、再生しない）
     assert "def show_image_popup(self, url: str, level: int = 0" in ops
     assert "youtube_thumbnail_url(video_id)" in ops
