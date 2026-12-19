@@ -41,7 +41,8 @@ class WriteDialog(QDialog):
     def __init__(self, parent, poster: Poster, board: Board,
                  thread: Thread | None, time_value: int | None = None,
                  window=None, draft=None,
-                 initial_message: str = ""):
+                 initial_message: str = "",
+                 anchor_number: int | None = None):
         super().__init__(parent)
         self.poster = poster
         self.board = board
@@ -257,6 +258,21 @@ class WriteDialog(QDialog):
             # 反映済み。ここで上書きすると固定チェックとずれる
             self.subject_edit.setText(draft.subject)
             self.message_edit.setPlainText(draft.message)
+            if anchor_number is not None:
+                # >>N へレスで開いた場合はアンカー行の直後へ
+                # カーソルを置く。先頭のままだと打ち始めた文字が
+                # >>N の前へ入り、アンカー行が壊れてしまう
+                from .anchorreply import (find_anchor_line_end,
+                                          python_to_utf16_index)
+                pos = find_anchor_line_end(
+                    draft.message, anchor_number)
+                if pos is None:
+                    pos = len(draft.message)
+                cursor = self.message_edit.textCursor()
+                # QTextCursor は UTF-16 単位（絵文字でずれる）
+                cursor.setPosition(python_to_utf16_index(
+                    draft.message, pos))
+                self.message_edit.setTextCursor(cursor)
         elif initial_message:
             # >>N へレス等、本文の初期値。カーソルは末尾へ
             # 置いてすぐ続きを書けるようにする
