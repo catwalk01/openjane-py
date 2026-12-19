@@ -250,7 +250,7 @@ class MenuMixin:
         for seconds in (10, 15, 30, 60, 120):
             interval_menu.addAction(
                 f"{seconds}秒",
-                lambda s=seconds: self.set_auto_reload_interval(s))
+                lambda _checked=False, s=seconds: self.set_auto_reload_interval(s))
         update_menu.addAction(a["board_reload"])
 
         view_menu = menu_bar.addMenu("表示(&V)")
@@ -477,7 +477,7 @@ class MenuMixin:
         for seconds in (10, 15, 30, 60, 120):
             item = sub.addAction(
                 f"{seconds}秒",
-                lambda s=seconds: self.set_auto_reload_interval(s))
+                lambda _checked=False, s=seconds: self.set_auto_reload_interval(s))
             item.setCheckable(True)
             item.setChecked(
                 self.settings.auto_reload_interval == seconds)
