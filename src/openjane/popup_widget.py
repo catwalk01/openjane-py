@@ -36,13 +36,26 @@ class HoverPopupLabel(QLabel):
         self.setWordWrap(True)
         # リンクは自前で処理する（外部ブラウザを勝手に開かない）
         self.setOpenExternalLinks(False)
+        # リンクホバーに加えて本文を選択できるようにする
+        # （右クリックメニューのコピー・NGワード追加用。
+        # TextSelectableByMouse / selectedText は PySide6
+        # スタブで実在確認済み）
         self.setTextInteractionFlags(
-            Qt.TextInteractionFlag.LinksAccessibleByMouse)
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.TextSelectableByMouse)
         self.on_enter = lambda: None
         self.on_leave = lambda: None
         self.on_plain_click = lambda: None
         self.on_context_menu = lambda global_pos: None
+        self.on_select_end = lambda: None
         self._popup_hover_url = ""
+        # 左ボタン押下中（選択ドラッグ中）は子ポップアップ
+        # 展開と猶予クローズを止めるための目印
+        self._popup_selecting = False
+        self._popup_press_pos = None
+        # 選択ドラッグした直後の linkActivated を誤爆として
+        # 止める目印（次の左押下で解除）
+        self._popup_drag_selected = False
 
     def enterEvent(self, event):  # noqa: N802
         self.on_enter()
@@ -57,8 +70,28 @@ class HoverPopupLabel(QLabel):
         # リンクのクリックは linkActivated が処理する。画像
         # ポップアップ等リンクでない面のクリックだけ通知する
         if event.button() == Qt.MouseButton.LeftButton:
+            self._popup_selecting = True
+            self._popup_drag_selected = False
+            self._popup_press_pos = event.position().toPoint()
             self.on_plain_click()
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self._popup_selecting \
+                and self._popup_press_pos is not None:
+            delta = event.position().toPoint() \
+                - self._popup_press_pos
+            if delta.manhattanLength() > 4:
+                self._popup_drag_selected = True
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._popup_selecting = False
+            # 選択ドラッグで外へ出たまま離したら、猶予クローズ
+            # 判定を再開させる（押下中は止めてあった）
+            self.on_select_end()
+        super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
         # ポップアップ内のレス番／ID上でもNG追加メニューを
