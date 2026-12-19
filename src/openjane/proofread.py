@@ -43,7 +43,25 @@ RULES: tuple[tuple[str, str], ...] = (
 RULE_IDS = tuple(rule for rule, _label in RULES)
 RULE_LABELS = dict(RULES)
 
-LONG_SENTENCE_LIMIT = 100  # これを超えた文を指摘する（文字数）
+# 長すぎる文の既定閾値（これを超えた文を指摘。文字数）。
+# 掲示板の文体では100文字は厳しすぎる（143文字程度の文でも
+# 警告されていた）ため200文字とし、設定で変更できる。
+LONG_SENTENCE_LIMIT = 200
+LONG_SENTENCE_LIMIT_MIN = 50
+LONG_SENTENCE_LIMIT_MAX = 1000
+
+
+def sanitize_long_sentence_limit(value) -> int:
+    """長文警告の閾値を 50〜1000 文字へ寄せる。
+
+    壊れた値（文字列・bool・NaN 等）は既定の200へ戻す。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return LONG_SENTENCE_LIMIT
+    if value != value or value in (float("inf"), float("-inf")):
+        return LONG_SENTENCE_LIMIT
+    return max(LONG_SENTENCE_LIMIT_MIN,
+               min(LONG_SENTENCE_LIMIT_MAX, int(value)))
 
 
 def sanitize_proofread_rules(value) -> dict:
@@ -215,27 +233,33 @@ def _check_brackets(text: str) -> list[ProofIssue]:
 
 
 # --- 長すぎる文 ---
-_SENTENCE_END_RE = re.compile(r"[。！？!?]")
+# 文の区切りは句点等に加えて改行も含める（掲示板では改行で
+# 文を区切る書き方が普通で、行をまたいで数えると長く見える）。
+# 「、」は文の区切りではないので分割しない（読点が多い文は
+# それ自体が読みにくさの目安になる）。文字数は空白を除いて数える
+# （マスクしたアンカー・URL の空白で水増しされない）。
+_SENTENCE_END_RE = re.compile(r"[。！？!?\n]")
 
 
-def _check_long_sentence(text: str) -> list[ProofIssue]:
+def _check_long_sentence(text: str,
+                         limit: int = LONG_SENTENCE_LIMIT
+                         ) -> list[ProofIssue]:
+    limit = sanitize_long_sentence_limit(limit)
     issues = []
     start = 0
-    for match in _SENTENCE_END_RE.finditer(text):
-        end = match.end()
+    bounds = [match.end() for match in _SENTENCE_END_RE.finditer(text)]
+    bounds.append(len(text))
+    for end in bounds:
         sentence = text[start:end]
-        if len(sentence.strip()) > LONG_SENTENCE_LIMIT:
+        # 文末の句点等は文字数に入れない
+        length = len(re.sub(r"\s", "", sentence).rstrip("。！？!?"))
+        if length > limit:
             issues.append(ProofIssue(
                 "long_sentence", start, end,
-                f"文が長すぎます（{len(sentence.strip())}文字）。"
-                "句点で区切ることを検討してください"))
+                f"文が長すぎます（{length}文字、"
+                f"目安{limit}文字以下）。"
+                "句点や改行で区切ることを検討してください"))
         start = end
-    tail = text[start:]
-    if len(tail.strip()) > LONG_SENTENCE_LIMIT:
-        issues.append(ProofIssue(
-            "long_sentence", start, len(text),
-            f"文が長すぎます（{len(tail.strip())}文字）。"
-            "句点で区切ることを検討してください"))
     return issues
 
 
@@ -321,10 +345,13 @@ def _mask_anchors_and_urls(text: str) -> str:
     return "".join(chars)
 
 
-def lint(text: str, rules=None) -> list[ProofIssue]:
+def lint(text: str, rules=None,
+         long_sentence_limit: int = LONG_SENTENCE_LIMIT
+         ) -> list[ProofIssue]:
     """本文を校正し、位置順の指摘一覧を返す。
 
     rules は {rule_id: bool}（None は全部オン）。
+    long_sentence_limit は長すぎる文の閾値（文字数）。
     重なる指摘は先に始まる方（同位置なら長い方）を残す。
     >>N アンカー・URL は誤検出を避けるため対象外にする。
     """
@@ -334,11 +361,19 @@ def lint(text: str, rules=None) -> list[ProofIssue]:
     masked = _mask_anchors_and_urls(text)
     issues: list[ProofIssue] = []
     for rule in RULE_IDS:
-        if rule in enabled:
+        if rule not in enabled:
+            continue
+        if rule == "long_sentence":
+            issues.extend(_check_long_sentence(
+                masked, long_sentence_limit))
+        else:
             issues.extend(_CHECKERS[rule](masked))
-    # マスクで潰した範囲に掛かる指摘は捨てる（位置は元のまま）
+    # マスクで潰した範囲に掛かる指摘は捨てる（位置は元のまま）。
+    # 長すぎる文だけは文全体が対象で、URL・アンカーを含む文でも
+    # 指摘自体は有効（文字数はマスク後の空白を除いて数えている）
     issues = [issue for issue in issues
-              if text[issue.start:issue.end]
+              if issue.rule == "long_sentence"
+              or text[issue.start:issue.end]
               == masked[issue.start:issue.end]]
     issues.sort(key=lambda i: (i.start, -(i.end - i.start)))
     result: list[ProofIssue] = []
@@ -358,14 +393,16 @@ def apply_fix(text: str, issue: ProofIssue) -> str:
     return text[:issue.start] + issue.fix + text[issue.end:]
 
 
-def apply_all_fixes(text: str, rules=None) -> tuple[str, int]:
+def apply_all_fixes(text: str, rules=None,
+                    long_sentence_limit: int = LONG_SENTENCE_LIMIT
+                    ) -> tuple[str, int]:
     """修正可能な指摘を後ろから全部当て、(本文, 件数) を返す。"""
     total = 0
     # 重なって後回しになった指摘（連続空白＋句読点前の空白等）
     # も拾えるよう、直せるものが無くなるまで繰り返す
     for _ in range(5):
-        issues = [issue for issue in lint(text, rules)
-                  if issue.fixable]
+        issues = [issue for issue in lint(
+            text, rules, long_sentence_limit) if issue.fixable]
         if not issues:
             break
         for issue in reversed(issues):
