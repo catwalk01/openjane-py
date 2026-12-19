@@ -2,7 +2,10 @@
 
 本家 textlint は Node.js 依存で辞書・ルールも網羅的だが、
 ここでは書き込み欄／下書き／メモ欄の本文に対して、よくある
-指摘だけを Python の正規表現と小さな辞書で拾う。指摘は
+指摘だけを Python の正規表現と小さな辞書で拾う。
+掲示板の文体（句読点を使わず改行で区切る、口語・「w」等）を
+前提にし、句点がないこと自体や口語として普通の言い回しは
+指摘しない。指摘は
 警告のみで、投稿をブロックしない。自動修正できるものは
 fix（置換文字列）を持ち、ワンクリックで直せる。
 
@@ -81,10 +84,11 @@ def enabled_rule_ids(rules) -> set:
 
 
 # --- 誤字・表記ゆれ候補 ---
-# (誤り, 修正候補, 説明)。文脈で正しい場合もあるため警告のみ。
+# (誤り, 修正候補, 説明[, 自動修正])。漢字表記をひらがなへ寄せる
+# ような文体上の好み（凄い・出来る・下さい等）は掲示板では普通
+# なので拾わない。文脈で正しい場合もあるため警告のみ。
 _TYPO_PAIRS: tuple[tuple[str, str, str], ...] = (
     ("ふいんき", "ふんいき", "「雰囲気」の読みは「ふんいき」です"),
-    ("すいません", "すみません", "「すみません」の誤りかもしれません"),
     ("こんにちわ", "こんにちは", "助詞の「は」です"),
     ("こんばんわ", "こんばんは", "助詞の「は」です"),
     ("シュミレーション", "シミュレーション", "表記の誤りかもしれません"),
@@ -96,31 +100,15 @@ _TYPO_PAIRS: tuple[tuple[str, str, str], ...] = (
     ("永遠と", "延々と", "「延々と」の誤りかもしれません"),
     ("的を得る", "的を射る", "慣用句は「的を射る」です"),
     ("役不足", "力不足", "「役不足」は役目が軽い意。"
-     "力不足の意なら「力不足」です"),
-    ("下さい", "ください", "補助動詞はひらがな「ください」が一般的です"),
-    ("頂く", "いただく", "補助動詞はひらがな「いただく」が一般的です"),
-    ("出来る", "できる", "ひらがな「できる」が一般的です"),
-    ("出来ない", "できない", "ひらがな「できない」が一般的です"),
-    ("有り難う", "ありがとう", "ひらがなが一般的です"),
-    ("宜しく", "よろしく", "ひらがなが一般的です"),
-    ("沢山", "たくさん", "ひらがなが一般的です"),
-    ("殆ど", "ほとんど", "ひらがなが一般的です"),
-    ("既に", "すでに", "ひらがなが一般的です"),
-    ("更に", "さらに", "ひらがなが一般的です"),
-    ("是非", "ぜひ", "ひらがなが一般的です"),
-    ("何故", "なぜ", "ひらがなが一般的です"),
-    ("凄い", "すごい", "ひらがなが一般的です"),
-    ("嬉しい", "うれしい", "ひらがなが一般的です"),
-    ("楽しい", "たのしい", "ひらがなが一般的です"),
-    ("美味しい", "おいしい", "ひらがなが一般的です"),
-    ("難しい", "むずかしい", "ひらがなが一般的です"),
-    ("例えば", "たとえば", "ひらがなが一般的です"),
+     "力不足の意なら「力不足」です（正しい用法なら無視）", None),
 )
 
 
 def _check_typo(text: str) -> list[ProofIssue]:
     issues = []
-    for wrong, right, note in _TYPO_PAIRS:
+    for pair in _TYPO_PAIRS:
+        wrong, right, note = pair[:3]
+        fix = pair[3] if len(pair) > 3 else right
         start = 0
         while True:
             index = text.find(wrong, start)
@@ -128,7 +116,7 @@ def _check_typo(text: str) -> list[ProofIssue]:
                 break
             issues.append(ProofIssue(
                 "typo", index, index + len(wrong),
-                f"「{wrong}」→「{right}」: {note}", fix=right))
+                f"「{wrong}」→「{right}」: {note}", fix=fix))
             start = index + len(wrong)
     return issues
 
@@ -149,6 +137,15 @@ def _check_double_particle(text: str) -> list[ProofIssue]:
             if index < 0:
                 break
             before = text[index - 1] if index > 0 else ""
+            after = text[index + 2] if index + 2 < len(text) else ""
+            # 「はは」（母）「もも」（桃）等の名詞や笑い声
+            # （あははは・すももももも…）は二重助詞ではない。
+            # 名詞なら後ろに助詞・句読点・改行が来るか文末。
+            if pair in ("はは", "もも") and (
+                    before == pair[0] or after == pair[0]
+                    or not after or after in "がはをにのもとへ、。！？!?\n」』）)"):
+                start = index + 2
+                continue
             if before and (before.isalnum()
                            or "ぁ" <= before <= "ヶ"
                            or "一" <= before <= "鿿"):
@@ -175,9 +172,26 @@ _RA_NUKI_RE = re.compile(
 _SA_IRE_RE = re.compile(r"([かがさたなばまらわ])させ")
 
 
+# ら抜き・さ入れは口語では普通の言い回しなので、掲示板の
+# 口語文では指摘しない。です・ます等の丁寧／文語調の文でだけ
+# 指摘する（改行・句点で区切った文単位で判定）。
+_FORMAL_RE = re.compile(
+    r"です|ます|でした|ました|である|ください|下さい|ございます")
+
+
+def _formal_segment(text: str, index: int) -> bool:
+    start = max(text.rfind(c, 0, index) for c in "。！？!?\n") + 1
+    ends = [text.find(c, index) for c in "。！？!?\n"]
+    ends = [e for e in ends if e >= 0]
+    end = min(ends) if ends else len(text)
+    return bool(_FORMAL_RE.search(text[start:end]))
+
+
 def _check_ra_nuki(text: str) -> list[ProofIssue]:
     issues = []
     for match in _RA_NUKI_RE.finditer(text):
+        if not _formal_segment(text, match.start()):
+            continue
         stem, suffix = match.group(1), match.group(2)
         fixed = stem + "ら" + suffix
         issues.append(ProofIssue(
@@ -185,6 +199,8 @@ def _check_ra_nuki(text: str) -> list[ProofIssue]:
             f"ら抜き言葉かもしれません（「{fixed}」）",
             fix=fixed))
     for match in _SA_IRE_RE.finditer(text):
+        if not _formal_segment(text, match.start()):
+            continue
         fixed = match.group(1) + "せ"
         issues.append(ProofIssue(
             "ra_nuki", match.start(), match.end(),
@@ -194,10 +210,14 @@ def _check_ra_nuki(text: str) -> list[ProofIssue]:
 
 
 # --- 句読点・括弧 ---
-_BRACKET_PAIRS = {"「": "」", "『": "』", "（": "）",
-                  "【": "】", "(": ")", "[": "]"}
+# 丸括弧・角括弧は顔文字・AA・（笑 等で閉じない書き方が普通
+# なので対象外。引用括弧の閉じ忘れだけ拾う。開きのない閉じ
+# （「〜」って のように開きを省く書き方）も指摘しない。
+_BRACKET_PAIRS = {"「": "」", "『": "』", "【": "】"}
 _BRACKET_CLOSERS = {v: k for k, v in _BRACKET_PAIRS.items()}
-_PUNCT_REPEAT_RE = re.compile(r"([。、])\1+")
+# 。。。・、、、 のような3つ以上は間・省略の表現として許容し、
+# ちょうど2つの重なりだけ拾う。
+_PUNCT_REPEAT_RE = re.compile(r"(?<![。、])([。、])\1(?!\1)")
 _PUNCT_MIX_RE = re.compile(r"([。、])([、。])")
 
 
@@ -208,12 +228,13 @@ def _check_brackets(text: str) -> list[ProofIssue]:
         if char in _BRACKET_PAIRS:
             stack.append((char, index))
         elif char in _BRACKET_CLOSERS:
-            if stack and stack[-1][0] == _BRACKET_CLOSERS[char]:
-                stack.pop()
-            else:
-                issues.append(ProofIssue(
-                    "brackets", index, index + 1,
-                    f"対応する開き括弧のない「{char}」です"))
+            # 対応する開きがあればそこまで閉じる（入れ子の
+            # 順序違いは掲示板ではよくあるので指摘しない）。
+            # 開きがなければ開き省略として無視する。
+            for depth in range(len(stack) - 1, -1, -1):
+                if stack[depth][0] == _BRACKET_CLOSERS[char]:
+                    del stack[depth:]
+                    break
     for char, index in stack:
         issues.append(ProofIssue(
             "brackets", index, index + 1,
@@ -235,10 +256,11 @@ def _check_brackets(text: str) -> list[ProofIssue]:
 # --- 長すぎる文 ---
 # 文の区切りは句点等に加えて改行も含める（掲示板では改行で
 # 文を区切る書き方が普通で、行をまたいで数えると長く見える）。
-# 「、」は文の区切りではないので分割しない（読点が多い文は
-# それ自体が読みにくさの目安になる）。文字数は空白を除いて数える
+# 「、」は文の区切りではないので分割しないが、読点の多さ自体は
+# 指摘しない（句読点なし文体でも読点だけ使う書き方は普通）。
+# 句点がないこと自体も指摘しない。文字数は空白を除いて数える
 # （マスクしたアンカー・URL の空白で水増しされない）。
-_SENTENCE_END_RE = re.compile(r"[。！？!?\n]")
+_SENTENCE_END_RE = re.compile(r"[。！？!?…\n]")
 
 
 def _check_long_sentence(text: str,
@@ -252,13 +274,13 @@ def _check_long_sentence(text: str,
     for end in bounds:
         sentence = text[start:end]
         # 文末の句点等は文字数に入れない
-        length = len(re.sub(r"\s", "", sentence).rstrip("。！？!?"))
+        length = len(re.sub(r"\s", "", sentence).rstrip("。！？!?…"))
         if length > limit:
             issues.append(ProofIssue(
                 "long_sentence", start, end,
                 f"文が長すぎます（{length}文字、"
                 f"目安{limit}文字以下）。"
-                "句点や改行で区切ることを検討してください"))
+                "改行や句点で区切ることを検討してください"))
         start = end
     return issues
 
@@ -276,6 +298,8 @@ def _check_mixed_width(text: str) -> list[ProofIssue]:
             "mixed_width", match.start(), match.end(),
             "半角カタカナが混ざっています", fix=fixed))
     for match in _FULLWIDTH_ALNUM_RE.finditer(text):
+        if set(match.group(0)) <= {"ｗ", "Ｗ"}:
+            continue  # ｗｗｗ は笑い表現として普通
         fixed = unicodedata.normalize("NFKC", match.group(0))
         issues.append(ProofIssue(
             "mixed_width", match.start(), match.end(),
@@ -284,9 +308,10 @@ def _check_mixed_width(text: str) -> list[ProofIssue]:
 
 
 # --- 空白・改行 ---
-_SPACE_RUN_RE = re.compile(r"[ 　\t]{2,}")
+# 空白2つや空行2つは間を空ける表現として許容する
+_SPACE_RUN_RE = re.compile(r"[ 　\t]{3,}")
 _TRAILING_SPACE_RE = re.compile(r"[ 　\t]+(?=\n|$)")
-_BLANK_LINES_RE = re.compile(r"\n{3,}")
+_BLANK_LINES_RE = re.compile(r"\n{4,}")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"[ 　]+(?=[。、！？])")
 
 
@@ -309,7 +334,7 @@ def _check_spaces(text: str) -> list[ProofIssue]:
     for match in _BLANK_LINES_RE.finditer(text):
         issues.append(ProofIssue(
             "spaces", match.start(), match.end(),
-            "空行が多すぎます", fix="\n\n"))
+            "空行が多すぎます", fix="\n\n\n"))
     for match in _SPACE_BEFORE_PUNCT_RE.finditer(text):
         issues.append(ProofIssue(
             "spaces", match.start(), match.end(),
