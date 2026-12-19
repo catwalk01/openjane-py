@@ -298,6 +298,79 @@ class ThreadOpsMixin:
             "id_base_color": self.settings.id_base_color,
         }
 
+    def _res_mark_numbers(self, thread: Thread):
+        """(自分のレス, 返信, 重要レス) の番号集合。
+
+        自分・重要は readstate.json の保存値、返信は自分の
+        レスへのアンカーから導出する。ログ検索結果
+        （local://）は保存先が無いので全部空。
+        """
+        if not thread.board_url or not thread.dat_name \
+                or thread.board_url.startswith("local://"):
+            return set(), set(), set()
+        from .resmarks import reply_numbers
+        my_posts = set(self.read_state.my_posts(
+            thread.board_url, thread.dat_name))
+        marked = set(self.read_state.marked(
+            thread.board_url, thread.dat_name))
+        return my_posts, reply_numbers(thread.res_list, my_posts), marked
+
+    def _is_ng_res(self, thread: Thread, res) -> bool:
+        """NGで伏せるか。重要レスはあぼーん対象外。"""
+        if res.number in self._res_mark_numbers(thread)[2]:
+            return False
+        return self.ng_filter.matches(res)
+
+    def _resolve_pending_my_posts(self, thread: Thread) -> None:
+        """投稿成功後に保留した自分のレス特定を、取得結果で解く。
+
+        X-Resnum が無かった投稿は、再取得した dat の本文一致
+        （投稿前より後のレスだけ）で探す。新スレはタイトルと
+        1レス目本文の一致で解く。候補が複数なら特定しない
+        （同文の他人と区別できない。手動指定に委ねる）。
+        """
+        pending = getattr(self, "_pending_my_posts", None)
+        if not pending or not thread.res_list:
+            return
+        from .resmarks import find_my_res_number
+        remaining = []
+        changed = False
+        for item in pending:
+            if item["board_url"] != thread.board_url:
+                remaining.append(item)
+                continue
+            if item["dat_name"]:
+                if item["dat_name"] != thread.dat_name:
+                    remaining.append(item)
+                    continue
+                number = find_my_res_number(
+                    thread.res_list, item["message"],
+                    name=item["name"],
+                    after_number=item["after_number"])
+            else:
+                # 新スレ: タイトル一致＋1レス目本文一致のときだけ
+                first = thread.res_list[0]
+                number = 1 if (
+                    thread.title == item["subject"]
+                    and find_my_res_number(
+                        [first], item["message"],
+                        name=item["name"]) == 1) else None
+                if number is None:
+                    remaining.append(item)
+                    continue
+            if number is not None and self.read_state.set_my_post(
+                    thread.board_url, thread.dat_name, number):
+                changed = True
+            # 特定できなくても保留は捨てる（後の取得で同文の
+            # 他人レスを拾う方が誤判定になる）
+        self._pending_my_posts = remaining
+        if changed:
+            try:
+                self.read_state.save(
+                    self.log_dir / "readstate.json")
+            except OSError:
+                pass
+
     def add_favorite(self) -> None:
         # 対象はジェスチャ元スレ（分離・分割の反対側含む）。
         # 板URLはスレ自身のものを使う（一覧側で別板を開いた
@@ -748,6 +821,9 @@ class ThreadOpsMixin:
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
+        # 投稿直後の再取得なら自分のレス番をここで特定して
+        # 描画（MYPOST/REPLY）に間に合わせる
+        self._resolve_pending_my_posts(thread)
         # 既読管理: 前回既読+1 以降を新着として描き、既読を更新
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
@@ -844,6 +920,7 @@ class ThreadOpsMixin:
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
+        self._resolve_pending_my_posts(thread)
         # on_dat と同じく、follow_latest なら件数が増えていなくても
         # 最新へ（過去ログ再取得で上端レス基準に戻らないように）
         self.render_thread_tab(
@@ -1069,7 +1146,9 @@ class ThreadOpsMixin:
         # 次のアンカーへ繰り上がるため、抽出前の全レスで辿ると
         # 折りたたみ中の実際の親が展開されず無反応になる。
         # 絞り込み後集合は描画時にビューへ控えた表示レス番号
-        visible = self.ng_filter.apply(thread.res_list) \
+        visible = self.ng_filter.apply(
+            thread.res_list,
+            exempt_numbers=self._res_mark_numbers(thread)[2]) \
             if getattr(self, "ng_filter", None) is not None \
             else thread.res_list
         if view is None:
@@ -1196,7 +1275,10 @@ class ThreadOpsMixin:
             view.restore_scroll_anchor(
                 scroll_anchor, defer_if_no_anchor=True)
             return
-        visible = self.ng_filter.apply(thread.res_list)
+        # 自分／返信／重要レス判定。重要レスはNGあぼーん対象外
+        my_posts, replies, marked = self._res_mark_numbers(thread)
+        visible = self.ng_filter.apply(
+            thread.res_list, exempt_numbers=marked)
         # 被アンカー数は人気レス抽出と色分けで同じ数え方を共有する
         from .tree import anchor_counts
         counts = anchor_counts(thread.res_list)
@@ -1420,6 +1502,8 @@ class ThreadOpsMixin:
             id_counts=count_ids(thread.res_list),
             id_ordinals=self._id_ordinals(thread),
             anchor_counts=counts,
+            my_post_numbers=my_posts, reply_numbers=replies,
+            marked_numbers=marked,
             anchor_color_rules=self._anchor_color_rules(),
             link_color=self.settings.link_color,
             id_base_color=self.settings.id_base_color,
