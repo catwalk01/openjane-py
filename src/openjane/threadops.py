@@ -12,6 +12,7 @@ from .dat import parse_dat
 from .dialogs import NGDialog, ThreadView
 from .model import Board, Thread
 from .net import fetch, merge_diff
+from .readstate import effective_bookmark
 from .render import (body_to_html, body_to_text, has_image_or_video,
                      has_link)
 from .skin import (Skin, count_ids, find_child_dir, has_res_html,
@@ -1403,10 +1404,16 @@ class ThreadOpsMixin:
         view.set_skin_colors(view_bg or skin_bg, skin_fg)
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
+        # 手動しおりがあれば既読位置の自動しおりより優先。
+        # 解除すると自動しおりに戻る（readstate.effective_bookmark）
+        _bookmark_of = getattr(self.read_state, "bookmark", None)
+        manual_bookmark = _bookmark_of(
+            thread.board_url, thread.dat_name) \
+            if _bookmark_of is not None else None
         html = skin.render_thread(
             view_thread, body_html, new_from=new_from,
-            bookmark_at=prev_read if 0 < prev_read < thread.res_count
-            else None,
+            bookmark_at=effective_bookmark(
+                manual_bookmark, prev_read, thread.res_count),
             view_mode=view_mode,
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=self._id_color_rules(),
