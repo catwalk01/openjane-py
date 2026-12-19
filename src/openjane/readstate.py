@@ -128,6 +128,17 @@ class ReadState:
         entry = self.entries.get(self._key(board_url, dat_name))
         return entry["read"] if entry else 0
 
+    def opened_at(self, board_url: str, dat_name: str) -> int:
+        """最後に取得／閲覧した時刻（epoch秒）。無ければ 0。"""
+        entry = self.entries.get(self._key(board_url, dat_name))
+        if not entry:
+            return 0
+        opened = entry.get("opened", 0)
+        if isinstance(opened, bool) \
+                or not isinstance(opened, (int, float)):
+            return 0
+        return max(0, int(opened))
+
     def unread(self, board_url: str, dat_name: str, total: int) -> int:
         return max(0, total - self.read_count(board_url, dat_name))
 
