@@ -232,7 +232,7 @@ class FavPatrolMixin:
             # _show_subject 側が現在板のときだけ詰め直す）
             if entries:
                 try:
-                    self._show_subject(board, result.body)
+                    self._show_subject(board, result.body, fresh=True)
                 except Exception:  # noqa: BLE001 - 巡回は止めない
                     pass
         elif result.status == 304 and cached:
