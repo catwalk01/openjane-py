@@ -1122,6 +1122,20 @@ class ContextMenuMixin:
             if True:
                 res = next((r for r in thread.res_list
                             if r.number == number), None)
+                # >>N へレス: アンカー入りの書き込み／下書き／
+                # メモ欄を開く。宛先は右クリックしたスレで確定
+                # （分割・分離の反対側でもそのスレ宛てになる）
+                if thread.board_url and not \
+                        thread.board_url.startswith("local://"):
+                    menu.addAction(
+                        f">>{number} へレス",
+                        lambda n=number, t=thread:
+                        self.reply_to_res(t, n))
+                else:
+                    act = menu.addAction(
+                        f">>{number} へレス"
+                        "（このスレには書き込めません）")
+                    act.setEnabled(False)
                 key = (thread.board_url, thread.dat_name, number)
                 if getattr(self, "_ref_tree", None) == key:
                     menu.addAction(
@@ -1241,7 +1255,8 @@ class ContextMenuMixin:
         """スレッド表示欄の右クリックメニュー。
 
         anchor は右クリック位置のリンク（resnum:N / id:xxxx 等）。
-        レス番号上では返信ツリー表示とNGネーム／NGID追加、
+        レス番号上では >>N へレス・返信ツリー表示と
+        NGネーム／NGID追加、
         ID上ではNGID追加、文字列選択中はNGワード／NGID追加を
         先頭に出す（選択が無ければNGワード項目は出さない）。
         """
