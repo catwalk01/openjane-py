@@ -1081,7 +1081,7 @@ class Skin:
                         bookmark_at is not None
                         and bookmark_at in row["descendant_numbers"])
                     extra = ("・新着あり" if has_new else "") + \
-                        ("・既読ここまで含む" if has_bookmark else "")
+                        ("・しおり（ここまで読んだ）含む" if has_bookmark else "")
                     note = (f' <span style="color:#888">'
                             f'（返信{row["descendants"]}件を'
                             f'折りたたみ中{extra}）</span>'
