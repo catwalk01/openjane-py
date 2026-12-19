@@ -138,6 +138,10 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "favorites_check": ("", "お気に入り巡回（更新チェック）"),
     "favorites_check_cancel": ("", "お気に入り巡回をキャンセル"),
     "open_next_new_favorite": ("", "新着のあるお気に入りを1件開く"),
+    "next_thread_search": ("", "次スレ候補検索"),
+    "open_next_thread": ("", "次スレ候補を開く"),
+    "prev_thread_search": ("", "前スレ候補検索"),
+    "open_prev_thread": ("", "前スレ候補を開く"),
     # 書き込み欄・下書き／メモ欄の中だけで効く（メイン画面の
     # Shift+Enter＝検索の前へ等を奪わないよう全体には張らない）
     "post_submit": ("Shift+Return", "書き込み実行（書き込み欄・下書き）"),
