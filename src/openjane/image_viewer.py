@@ -422,9 +422,9 @@ class ImageViewerWidget(QWidget):
                            lambda: QGuiApplication.clipboard()
                            .setText(page.url))
             menu.addAction("画像をコピー",
-                           lambda p=page: self._copy_image(p))
+                           lambda _checked=False, p=page: self._copy_image(p))
             menu.addAction("画像を保存…",
-                           lambda p=page: self._save_image(p))
+                           lambda _checked=False, p=page: self._save_image(p))
             menu.addSeparator()
         menu.addAction("次の画像", lambda: self.move_tab(1))
         menu.addAction("前の画像", lambda: self.move_tab(-1))
