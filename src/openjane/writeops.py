@@ -845,8 +845,15 @@ class WriteOpsMixin:
 
     def on_post_success(self, board: Board, thread: Thread | None,
                         name: str, mail: str, message: str,
-                        subject: str = "") -> None:
-        """書き込み成功時の履歴記録（kakikomi.txt / RecentlyWrote 等）。"""
+                        subject: str = "",
+                        res_number: int | None = None) -> None:
+        """書き込み成功時の履歴記録（kakikomi.txt / RecentlyWrote 等）。
+
+        自分のレス番（MYPOST判定用）は X-Resnum があれば即保存し、
+        無ければ再取得後の本文一致で特定できるよう保留する
+        （直接投稿・下書き投稿もこの経路を通る）。新スレは
+        dat がまだ分からないので、タイトル＋1レス目本文で解く。
+        """
         from .write_identity import normalize_mail, normalize_name
         name = normalize_name(name)
         mail = normalize_mail(mail)
@@ -869,3 +876,24 @@ class WriteOpsMixin:
             self.recent_wrote.save(self.log_dir / "RecentlyWrote.dat")
             self._refresh_history_menu()
         self.write_wait.note_posted(board.url)
+        # 自分のレス記録。宛先は投稿先（board/thread）で確定
+        # しているので、表示中スレと違っても誤爆しない
+        if thread is not None and res_number is not None:
+            if self.read_state.set_my_post(
+                    board.url, thread.dat_name, res_number):
+                self.read_state.save(
+                    self.log_dir / "readstate.json")
+        else:
+            pending = getattr(self, "_pending_my_posts", None)
+            if pending is None:
+                pending = self._pending_my_posts = []
+            # 再取得されずに溜まり続けないよう上限を付ける
+            del pending[:-19]
+            pending.append({
+                "board_url": board.url,
+                "dat_name": thread.dat_name if thread else "",
+                "subject": subject,
+                "name": name, "message": message,
+                "after_number": (
+                    max((r.number for r in thread.res_list),
+                        default=0) if thread else 0)})
