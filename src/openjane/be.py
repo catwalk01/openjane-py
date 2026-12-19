@@ -29,6 +29,18 @@ class BEAccount:
 BE_COOKIE_NAMES = {"DMDM", "MDMD"}
 
 
+def be_applies_to_board(board_url: str | None) -> bool:
+    """BEが効く板か（5ch.io の板だけ）。
+
+    外部板（kenmo.org 等）へ書くときにBEログインを走らせると、
+    ログイン失敗だけで外部板への投稿まで止まってしまう。
+    BE Cookie（.5ch.io）も外部板へは送られない。
+    """
+    host = (urllib.parse.urlparse(board_url or "").hostname
+            or "").lower()
+    return host == "5ch.io" or host.endswith(".5ch.io")
+
+
 def be_checkout_due(last_used: float, minutes: int, now: float) -> bool:
     """最後にBEで書いてから指定分経過していたら自動チェックアウト対象。
 
