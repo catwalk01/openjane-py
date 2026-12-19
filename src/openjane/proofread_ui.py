@@ -64,6 +64,9 @@ class ProofreadPanel(QWidget):
         # currentRowChanged / itemClicked は QListWidget の
         # 実在シグナル（PySide6 スタブで確認済み）
         self.list_widget.itemClicked.connect(self._on_item_clicked)
+        # キーボードのEnterでも該当箇所へ飛べるように
+        self.list_widget.itemActivated.connect(
+            self._on_item_clicked)
         self.list_widget.setVisible(False)
 
         row = QHBoxLayout()
@@ -129,7 +132,11 @@ class ProofreadPanel(QWidget):
             fixable > 0 and self.list_widget.isVisible())
         self.summary_label.setText(
             f"自動修正できる指摘 {fixable}件" if fixable else "")
-        self._rebuild_list()
+        # 一覧が閉じている間は行ウィジェットを作らない
+        # （指摘が多い本文で入力のたびに重くなる）。
+        # 開くときは _toggle_panel が refresh し直す
+        if self.list_widget.isVisible():
+            self._rebuild_list()
         self._highlight(text)
 
     def _rebuild_list(self) -> None:
@@ -216,25 +223,35 @@ class ProofreadPanel(QWidget):
             return
         self._replace_range(issue.start, issue.end, issue.fix)
         self.refresh()
+        # 修正ボタンは再構築で消えるので、Ctrl+Z等が届くよう
+        # フォーカスを本文へ戻す
+        self._edit.setFocus()
 
     def _fix_all(self) -> None:
-        """修正できる指摘を後ろから全部当てる（undo は1回分）。"""
-        text = self._edit.toPlainText()
-        issues = [issue for issue in self._lint(text)
-                  if issue.fixable]
-        if not issues:
-            self.refresh()
-            return
+        """修正できる指摘を後ろから全部当てる（undo は1回分）。
+
+        重なって後回しになった指摘や、修正で新たに生まれた
+        指摘（連続空白→句読点前空白、半角カナ→「。。」等）も
+        拾えるよう、直せるものが無くなるまで繰り返す
+        （proofread.apply_all_fixes と同じ上限）。
+        """
         cursor = self._edit.textCursor()
         cursor.beginEditBlock()
         try:
-            for issue in reversed(issues):
-                self._replace_range(
-                    issue.start, issue.end, issue.fix,
-                    in_edit_block=True)
+            for _ in range(5):
+                text = self._edit.toPlainText()
+                issues = [issue for issue in self._lint(text)
+                          if issue.fixable]
+                if not issues:
+                    break
+                for issue in reversed(issues):
+                    self._replace_range(
+                        issue.start, issue.end, issue.fix,
+                        in_edit_block=True)
         finally:
             cursor.endEditBlock()
         self.refresh()
+        self._edit.setFocus()
 
     def _replace_range(self, start: int, end: int,
                        replacement: str,
