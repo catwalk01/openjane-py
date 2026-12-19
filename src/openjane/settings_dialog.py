@@ -475,6 +475,10 @@ class SettingsDialog(QDialog):
                 "すると分割します", self)),
             ("スキン名", self.skin_name)]))
 
+        # [外観] メニュー（表示／順序は MenuConfig.ini、アイコンは設定）
+        add_page("外観", "メニュー",
+                 self._build_menu_page(settings, window))
+
         # [外観] 色・フォント（Jane Style「色・フォント」相当）
         add_page("外観", "色・フォント",
                  self._build_color_font_page(settings), scroll=False)
@@ -1328,6 +1332,144 @@ class SettingsDialog(QDialog):
             self._shown_size, self._shown_tree_width,
             self._initial_dialog_size, self._initial_tree_width)
 
+    def _build_menu_page(self, settings, window) -> QWidget:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+        from .menuconfig import MENU_KINDS
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        self.menu_icons_check = QCheckBox(
+            "メニュー項目にアイコンを表示する", self)
+        self.menu_icons_check.setChecked(
+            getattr(settings, "menu_icons_enabled", True)
+            is not False)
+        layout.addWidget(self.menu_icons_check)
+        layout.addWidget(QLabel(
+            "メニューを選んで、チェックで表示／非表示、"
+            "上下ボタンで順序を変えられます。保存すると"
+            "MenuConfig.ini に書き出され、再起動なしで反映されます。"
+            "全項目を隠してもメニューが空にならないよう、"
+            "その場合は表示に戻ります。項目を隠しても"
+            "ショートカットキーやマウスジェスチャはそのまま使えます。",
+            self))
+        self.menu_kind_combo = QComboBox(self)
+        for kind, label in MENU_KINDS.items():
+            self.menu_kind_combo.addItem(label, kind)
+        layout.addWidget(self.menu_kind_combo)
+        catalog = {}
+        if window is not None and hasattr(window, "menu_catalog"):
+            try:
+                catalog = window.menu_catalog()
+            except Exception:  # noqa: BLE001
+                catalog = {}
+        # kind -> [[id, label, visible, default_index], ...]
+        self._menu_edit_state = {
+            kind: [list(entry) for entry in catalog.get(kind, [])]
+            for kind in MENU_KINDS}
+        self._menu_edit_kind = None
+        # カタログが取れなかったときは保存で既存の
+        # MenuConfig.ini を空で上書きしない
+        self._menu_catalog_available = any(
+            self._menu_edit_state.values())
+        self.menu_item_list = QListWidget(self)
+        layout.addWidget(self.menu_item_list)
+        buttons = QHBoxLayout()
+        up = QPushButton("上へ", self)
+        down = QPushButton("下へ", self)
+        reset = QPushButton("このメニューを既定に戻す", self)
+        buttons.addWidget(up)
+        buttons.addWidget(down)
+        buttons.addWidget(reset)
+        layout.addLayout(buttons)
+
+        def store_current():
+            if self._menu_edit_kind is None:
+                return
+            entries = []
+            for row in range(self.menu_item_list.count()):
+                item = self.menu_item_list.item(row)
+                entries.append([
+                    item.data(Qt.ItemDataRole.UserRole),
+                    item.text(),
+                    # entry[2] は hidden（チェックなし=非表示）
+                    item.checkState() != Qt.CheckState.Checked,
+                    item.data(Qt.ItemDataRole.UserRole + 1)])
+            self._menu_edit_state[self._menu_edit_kind] = entries
+
+        def show_kind(kind):
+            store_current()
+            self._menu_edit_kind = kind
+            self.menu_item_list.clear()
+            for item_id, label, hidden, default_index in \
+                    self._menu_edit_state.get(kind, []):
+                item = QListWidgetItem(label, self.menu_item_list)
+                item.setData(Qt.ItemDataRole.UserRole, item_id)
+                item.setData(Qt.ItemDataRole.UserRole + 1,
+                             default_index)
+                item.setFlags(item.flags()
+                              | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(
+                    Qt.CheckState.Unchecked if hidden
+                    else Qt.CheckState.Checked)
+
+        def move(delta):
+            row = self.menu_item_list.currentRow()
+            target = row + delta
+            if row < 0 or not 0 <= target < \
+                    self.menu_item_list.count():
+                return
+            item = self.menu_item_list.takeItem(row)
+            self.menu_item_list.insertItem(target, item)
+            self.menu_item_list.setCurrentRow(target)
+
+        def reset_kind():
+            kind = self._menu_edit_kind
+            if kind is None:
+                return
+            entries = sorted(
+                self._menu_edit_state.get(kind, []),
+                key=lambda e: e[3])
+            for entry in entries:
+                entry[2] = False
+            self._menu_edit_state[kind] = entries
+            self._menu_edit_kind = None
+            show_kind(kind)
+
+        # currentIndexChanged / clicked は実在シグナル
+        self.menu_kind_combo.currentIndexChanged.connect(
+            lambda _i: show_kind(
+                self.menu_kind_combo.currentData()))
+        up.clicked.connect(lambda: move(-1))
+        down.clicked.connect(lambda: move(1))
+        reset.clicked.connect(reset_kind)
+        self._menu_store_current = store_current
+        show_kind(self.menu_kind_combo.currentData())
+        return page
+
+    def menu_config_result(self):
+        """編集結果の MenuConfig（カタログ無しなら None）。"""
+        if not getattr(self, "_menu_catalog_available", False):
+            return None
+        from .menuconfig import MenuConfig
+        store = getattr(self, "_menu_store_current", None)
+        if store is not None:
+            store()
+        hidden: dict[str, list[str]] = {}
+        order: dict[str, list[str]] = {}
+        for kind, entries in getattr(
+                self, "_menu_edit_state", {}).items():
+            hid = [e[0] for e in entries if e[2]]
+            if hid and len(hid) < len(entries):
+                hidden[kind] = hid
+            # 既定順と違う場合だけ order を書く（先頭から
+            # 既定と食い違う範囲までで足りるが、単純に全順を書く）
+            ids = [e[0] for e in entries]
+            default_ids = [e[0] for e in sorted(
+                entries, key=lambda e: e[3])]
+            if ids != default_ids:
+                order[kind] = ids
+        return MenuConfig(hidden=hidden, order=order)
+
     def apply_to(self, settings: Settings) -> None:
         size, tree_width = self.capture_geometry()
         settings.settings_dialog_size = size
@@ -1357,6 +1499,8 @@ class SettingsDialog(QDialog):
             self.post_target_confirm_check.isChecked()
         settings.proofread_enabled = \
             self.proofread_check.isChecked()
+        settings.menu_icons_enabled = \
+            self.menu_icons_check.isChecked()
         from .proofread import sanitize_proofread_rules
         settings.proofread_rules = sanitize_proofread_rules({
             rule: check.isChecked()
