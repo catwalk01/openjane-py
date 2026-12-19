@@ -216,7 +216,9 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   anchor_color_rules: list | None = None,
                   link_color: str = "", anchor_link_color: str = "",
                   id_base_color: str = "",
-                  body_html_of=None) -> str | None:
+                  body_html_of=None,
+                  my_post_numbers=None, reply_numbers=None,
+                  marked_numbers=None) -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
@@ -250,7 +252,10 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                 id_counts=counts, id_ordinals=ordinals,
                 anchor_counts=anchor_counts,
                 anchor_color_rules=anchor_color_rules,
-                link_color=link_color, id_base_color=id_base_color))
+                link_color=link_color, id_base_color=id_base_color,
+                my_post=res.number in set(my_post_numbers or ()),
+                reply=res.number in set(reply_numbers or ()),
+                marked=res.number in set(marked_numbers or ())))
             continue
         name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         date = colorize_date(res.date_id, counts, rules,
@@ -1027,7 +1032,7 @@ class Skin:
         self._link_color = link_color or ""
         self._id_base_color = id_base_color or ""
         self._background_override = background_override or ""
-        # MYPOST/REPLY/MARK マーカー判定用（将来の自分/返信判定）。
+        # MYPOST/REPLY/MARK マーカー判定用（自分/返信/重要レス）。
         # 未指定なら通常レス扱いで NOMARK の中身だけ出す
         self._my_posts = set(my_post_numbers or ())
         self._replies = set(reply_numbers or ())
@@ -1124,7 +1129,9 @@ class Skin:
                          anchor_counts: dict | None = None,
                          anchor_color_rules: list | None = None,
                          link_color: str = "",
-                         id_base_color: str = "") -> str:
+                         id_base_color: str = "",
+                         my_post: bool = False, reply: bool = False,
+                         marked: bool = False) -> str:
         """1レスを PopupRes.html テンプレートで描く（包み無し）。
 
         ID色分けと [何回目/総数] は呼び出し側がスレ全体で数えた
@@ -1135,7 +1142,8 @@ class Skin:
             id_color_rules=id_color_rules, id_counts=id_counts,
             id_ordinals=id_ordinals, anchor_counts=anchor_counts,
             anchor_color_rules=anchor_color_rules,
-            link_color=link_color, id_base_color=id_base_color)
+            link_color=link_color, id_base_color=id_base_color,
+            my_post=my_post, reply=reply, marked=marked)
 
     def render_popup(self, res: Res, body_html: str, *,
                      id_color_rules: list | None = None,
@@ -1144,7 +1152,9 @@ class Skin:
                      anchor_counts: dict | None = None,
                      anchor_color_rules: list | None = None,
                      link_color: str = "",
-                     id_base_color: str = "") -> str:
+                     id_base_color: str = "",
+                     my_post: bool = False, reply: bool = False,
+                     marked: bool = False) -> str:
         """アンカー/数字キー用ポップアップHTML。
 
         PopupRes.html で描き、スキンの背景色・基本文字色を付ける。
@@ -1155,7 +1165,8 @@ class Skin:
             id_counts=id_counts, id_ordinals=id_ordinals,
             anchor_counts=anchor_counts,
             anchor_color_rules=anchor_color_rules,
-            link_color=link_color, id_base_color=id_base_color))
+            link_color=link_color, id_base_color=id_base_color,
+            my_post=my_post, reply=reply, marked=marked))
 
     def _render_res(self, tmpl: str, res: Res, body_html: str, *,
                     id_color_rules: list | None = None,
@@ -1164,7 +1175,10 @@ class Skin:
                     anchor_counts: dict | None = None,
                     anchor_color_rules: list | None = None,
                     link_color: str | None = None,
-                    id_base_color: str | None = None) -> str:
+                    id_base_color: str | None = None,
+                    my_post: bool | None = None,
+                    reply: bool | None = None,
+                    marked: bool | None = None) -> str:
         name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
         mail = html.escape(res.mail)
         link = link_color if link_color is not None \
@@ -1177,11 +1191,16 @@ class Skin:
         else:
             mailname = f"<b>{name}</b>"
         sage_mark = "sage" if res.is_sage else ""
+        # ポップアップは単体描画なので判定を引数で受け、本表示
+        # （render_thread が控えた集合）と食い違わせない
         out = apply_markers(
             tmpl,
-            my_post=res.number in getattr(self, "_my_posts", ()),
-            reply=res.number in getattr(self, "_replies", ()),
-            marked=res.number in getattr(self, "_marked", ()))
+            my_post=(res.number in getattr(self, "_my_posts", ())
+                     if my_post is None else my_post),
+            reply=(res.number in getattr(self, "_replies", ())
+                   if reply is None else reply),
+            marked=(res.number in getattr(self, "_marked", ())
+                    if marked is None else marked))
         # 被アンカー色分けでレス番号を色付けする（人気レス抽出と
         # 同じ数え方の anchor_counts を使う）。被アンカーが無い
         # 番号リンクはリンク色設定があればそちら。
