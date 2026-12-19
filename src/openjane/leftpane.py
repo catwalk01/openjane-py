@@ -368,7 +368,7 @@ class LeftPaneMixin:
                 # 消えるので、Favorite 実体で開き直す
                 fav = favs[0]
                 menu.addAction(
-                    "開く(&O)", lambda f=fav: self._open_favorite(f))
+                    "開く(&O)", lambda _checked=False, f=fav: self._open_favorite(f))
             label = ("お気に入りから削除(&D)" if len(favs) <= 1
                      else f"選択した{len(favs)}件をお気に入りから削除(&D)")
             act = menu.addAction(label, self.delete_selected_favorites)
