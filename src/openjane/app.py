@@ -881,6 +881,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.apply_area_styles()
             self.apply_wheel_scroll_multiplier()
             self.apply_memo_panel_setting(memo_was_enabled)
+            # 校正のオン／オフ・ルール変更を開いている
+            # メモ欄等へ即反映し、メニューのチェックも同期
+            self._sync_proofread_action()
+            self.refresh_proofread_panels()
             self.refresh_tab_colors()
             self.apply_column_visibility()
             if self._image_viewer is not None:
