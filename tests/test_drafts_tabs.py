@@ -156,6 +156,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QLabel.linkHovered/linkActivated(QString)（スタブで確認）
         "linkHovered", "linkActivated",
         "returnPressed", "sectionPressed", "sortIndicatorChanged",
+        "sectionResized",  # QHeaderView（PySide6スタブで確認）
         "started", "tabBarDoubleClicked", "tabCloseRequested",
         "tabMoved",
         # QTableWidget.itemSelectionChanged（スタブで確認）
