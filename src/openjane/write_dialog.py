@@ -319,6 +319,12 @@ class WriteDialog(QDialog):
         # 本文欄を含むフォームだけ伸縮させ、書き込むボタンは
         # 下部に固定する
         layout.addLayout(form, 1)
+        # 簡易校正（警告のみ。投稿はブロックしない）
+        from .proofread_ui import ProofreadPanel
+        self.proofread_panel = ProofreadPanel(
+            self, self.message_edit,
+            lambda: window.settings if window else settings)
+        layout.addWidget(self.proofread_panel)
         layout.addWidget(self.status_label)
         layout.addWidget(buttons)
 
