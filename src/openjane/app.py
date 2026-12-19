@@ -53,6 +53,8 @@ from .findops import FindOpsMixin
 from .favpatrolops import FavPatrolMixin
 from .nextthreadops import NextThreadMixin
 from .leftpane import LeftPaneMixin
+from .listcolumns import (DEFAULT_COLUMN_WIDTHS, THREAD_COLUMNS,
+                          sanitize_column_widths)
 from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
 from .commands import CommandSet
@@ -304,10 +306,15 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         self.board_tabs.tabBarDoubleClicked.connect(
             self._on_board_tab_double_clicked)
         self.open_boards: list[Board] = []
-        self.thread_table = QTableWidget(0, 8, self)
-        self.thread_table.setHorizontalHeaderLabels(
-            ["番号", "タイトル", "レス", "取得", "新着", "since", "勢い",
-             "板"])
+        self.thread_table = QTableWidget(0, len(THREAD_COLUMNS), self)
+        self.thread_table.setHorizontalHeaderLabels(THREAD_COLUMNS)
+        # 最終書込は subject から取れない推定値であることを
+        # 見出しツールチップでも明記する（実測に見せない）
+        _est_item = self.thread_table.horizontalHeaderItem(10)
+        if _est_item is not None:
+            _est_item.setToolTip(
+                "推定値です。レス数の増加を検知した時刻で、"
+                "実際の最終書込時刻ではありません")
         self.thread_table.setAlternatingRowColors(True)
         # カラム間の縦線が消えないようグリッド線は常に表示する
         # （色はテーマ既定か、色・フォント設定のグリッド線色）
@@ -335,9 +342,19 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # ずれないよう、押した時点で選択を覚え、並べ替え後に戻す
         header.sectionPressed.connect(self._remember_thread_selection)
         header.sortIndicatorChanged.connect(self._on_thread_sort_changed)
-        for col, width in ((0, 48), (2, 56), (3, 56), (4, 56),
-                           (5, 116), (6, 72), (7, 130)):
-            self.thread_table.setColumnWidth(col, width)
+        _saved_widths = sanitize_column_widths(
+            getattr(self.settings, "thread_column_widths", None))
+        for col, width in DEFAULT_COLUMN_WIDTHS.items():
+            self.thread_table.setColumnWidth(
+                col, _saved_widths.get(THREAD_COLUMNS[col], width))
+        # 列幅ドラッグを覚える（sectionResized は QHeaderView の
+        # 実在シグナル。保存は1秒デバウンスで config へ）
+        self._column_width_timer = QTimer(self)
+        self._column_width_timer.setSingleShot(True)
+        self._column_width_timer.timeout.connect(
+            self._save_column_widths)
+        header.sectionResized.connect(
+            lambda *_a: self._column_width_timer.start(1000))
         # スレ一覧はシングルクリックで開く。判定は eventFilter の
         # viewport 側で行う（itemClicked はボタン・修飾キーが分からず、
         # 右クリックや Shift/Ctrl の複数選択でも開いてしまうため）
@@ -892,6 +909,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             self.refresh_proofread_panels()
             self.refresh_tab_colors()
             self.apply_column_visibility()
+            # ！マークの時間設定等を現在の一覧へ即反映する
+            # （指紋に時間が入っているので変わったときだけ詰め直す）
+            self._refresh_thread_list_for_ng()
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page
                 self._image_viewer.right_to_left = \
@@ -954,6 +974,26 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         for col, name in enumerate(SettingsDialog.COLUMNS):
             self.thread_table.setColumnHidden(
                 col, name in self.settings.hidden_columns)
+
+    def _save_column_widths(self) -> None:
+        """スレ一覧の列幅を設定へ保存する（タイトル列は伸縮）。"""
+        widths = {}
+        for col, name in enumerate(THREAD_COLUMNS):
+            if name == "タイトル":
+                continue
+            width = self.thread_table.columnWidth(col)
+            if width >= 24 and \
+                    width != DEFAULT_COLUMN_WIDTHS.get(col):
+                widths[name] = width
+        if widths == sanitize_column_widths(
+                getattr(self.settings, "thread_column_widths", None)):
+            return
+        self.settings.thread_column_widths = widths
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"列幅を保存できませんでした: {e}")
 
     def manage_ng(self) -> None:
         self.close_popups()
