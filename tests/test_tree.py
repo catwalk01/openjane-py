@@ -144,11 +144,11 @@ def test_collapsed_note_bookmark_only_when_inside():
     html = skin.render_thread(
         thread, bodies, view_mode="tree", collapsed_numbers={1},
         bookmark_at=5)
-    assert "既読ここまで含む" not in html
+    assert "しおり（ここまで読んだ）含む" not in html
     html = skin.render_thread(
         thread, bodies, view_mode="tree", collapsed_numbers={1},
         bookmark_at=10)
-    assert "既読ここまで含む" in html
+    assert "しおり（ここまで読んだ）含む" in html
     assert ancestors_of(res, 10) == [1]
     assert ancestors_of(res, 5) == []
 
