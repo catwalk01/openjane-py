@@ -36,10 +36,13 @@ class ProofreadPanel(QWidget):
     """
 
     def __init__(self, parent, edit: QPlainTextEdit,
-                 settings_getter):
+                 settings_getter, on_disable=None):
         super().__init__(parent)
         self._edit = edit
         self._settings_getter = settings_getter
+        # 「オフにする」の入口。設定の保存・他パネルへの反映は
+        # 呼び出し側（MainWindow）が行う。無ければボタン自体出さない
+        self._on_disable = on_disable
         self._issues = []
         self._applying_fix = False
 
@@ -58,6 +61,17 @@ class ProofreadPanel(QWidget):
         self.fix_all_button.clicked.connect(self._fix_all)
         self.fix_all_button.setVisible(False)
         self.summary_label = QLabel("", self)
+        self.disable_button = QPushButton("オフにする", self)
+        self.disable_button.setAutoDefault(False)
+        self.disable_button.setDefault(False)
+        self.disable_button.setToolTip(
+            "校正機能をオフにします（校正欄とハイライトが消えます）。"
+            "戻すときは設定→基本→校正か、"
+            "スレメニューの「簡易校正」から")
+        # clicked(bool) をそのまま渡さない
+        self.disable_button.clicked.connect(
+            lambda _checked=False: self._disable())
+        self.disable_button.setVisible(on_disable is not None)
 
         self.list_widget = QListWidget(self)
         self.list_widget.setMaximumHeight(140)
@@ -74,6 +88,7 @@ class ProofreadPanel(QWidget):
         row.addWidget(self.toggle_button)
         row.addWidget(self.fix_all_button)
         row.addWidget(self.summary_label, 1)
+        row.addWidget(self.disable_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -114,10 +129,20 @@ class ProofreadPanel(QWidget):
             return
         self._timer.start()
 
+    def _disable(self) -> None:
+        if self._on_disable is not None:
+            self._on_disable()
+
     def refresh(self) -> None:
         """現在の本文を校正し直してボタン・一覧・ハイライト更新。"""
         if not self._enabled():
+            # オフ: 欄・一覧・ハイライトを確実に消し、予約済みの
+            # 自動校正も止める（後から復活しない）
+            self._timer.stop()
             self._issues = []
+            self.list_widget.setVisible(False)
+            self.fix_all_button.setVisible(False)
+            self.summary_label.setText("")
             self.setVisible(False)
             self._edit.setExtraSelections([])
             return
@@ -213,7 +238,7 @@ class ProofreadPanel(QWidget):
 
     def _apply_issue_fix(self, issue) -> None:
         """指摘1件をワンクリック修正する（undo 可能）。"""
-        if not issue.fixable:
+        if not self._enabled() or not issue.fixable:
             return
         text = self._edit.toPlainText()
         # 校正後に本文が変わっていたら、ずれた位置を直さない
@@ -235,6 +260,8 @@ class ProofreadPanel(QWidget):
         拾えるよう、直せるものが無くなるまで繰り返す
         （proofread.apply_all_fixes と同じ上限）。
         """
+        if not self._enabled():
+            return
         cursor = self._edit.textCursor()
         cursor.beginEditBlock()
         try:
