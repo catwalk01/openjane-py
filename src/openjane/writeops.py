@@ -37,22 +37,29 @@ class WriteOpsMixin:
 
     def set_proofread_enabled(self, enabled: bool) -> None:
         self.settings.proofread_enabled = bool(enabled)
+        save_error = None
         try:
             self.settings.save(self.log_dir / "config.json")
         except OSError as e:
-            self.statusBar().showMessage(
-                f"校正のオン／オフを保存できませんでした: {e}")
-            # 保存できなくても今回の表示には反映する
+            # 保存できなくても今回の表示には反映する。ただし
+            # 理由は最後の完了表示に含める（先に出すと直後の
+            # オン／オフ表示に上書きされて、保存できていない
+            # ことに気づけないまま再起動で戻ってしまう）
+            save_error = e
         self._sync_proofread_action()
         self.refresh_proofread_panels()
         if enabled:
-            self.statusBar().showMessage(
-                "簡易校正をオンにしました")
+            message = "簡易校正をオンにしました"
         else:
-            self.statusBar().showMessage(
+            message = (
                 "簡易校正をオフにしました"
                 "（戻すときは設定→基本→校正か"
                 "スレメニューの「簡易校正」から）")
+        if save_error is not None:
+            message += (
+                f"（ただし設定を保存できませんでした: "
+                f"{save_error}。再起動すると戻ります）")
+        self.statusBar().showMessage(message)
 
     def toggle_proofread(self) -> None:
         self.set_proofread_enabled(not self.proofread_enabled())
