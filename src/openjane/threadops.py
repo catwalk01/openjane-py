@@ -763,6 +763,10 @@ class ThreadOpsMixin:
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
+        # 既読が進んだ分、お気に入りの新着マークを消す
+        note = getattr(self, "_fav_patrol_note_read_changed", None)
+        if note is not None:
+            note(thread)
         # 取得中に作られた重複タブ（起動時復元含む）を
         # 真っ白のまま残さない
         self._sync_duplicate_thread_tabs(thread)
@@ -850,6 +854,10 @@ class ThreadOpsMixin:
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         self.read_state.save(self.log_dir / "readstate.json")
+        # 既読が進んだ分、お気に入りの新着マークを消す
+        note = getattr(self, "_fav_patrol_note_read_changed", None)
+        if note is not None:
+            note(thread)
         self._sync_duplicate_thread_tabs(thread)
         self._sync_thread_list_row(thread)
         self.refresh_tab_colors()
