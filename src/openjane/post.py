@@ -74,10 +74,34 @@ def build_params(board: str, *, name: str, mail: str, message: str,
 
 
 _XCODE_RE = re.compile(r"2ch_X:([^\s\-]+)")
-_HIDDEN_RE = re.compile(
-    r'<input[^>]*type="?hidden"?[^>]*>', re.IGNORECASE)
-_ATTR_RE = re.compile(r'(\w+)="?([^">\s]*)"?')
+_INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
+# 属性値は二重引用符・単一引用符・引用符なしのどれでも読む。
+# 外部板の確認画面は単一引用符や空白入り value のことがあり、
+# 読めないと code を落として確認の再POSTが必ず失敗する
+_ATTR_RE = re.compile(
+    r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
 _TAG_RE = re.compile(r"<[^>]+>")
+_SUCCESS_PHRASES = ("書きこみました", "書き込みました",
+                    "書きこみが終わりました")
+
+
+def _hidden_fields(html_text: str) -> dict[str, str]:
+    import html as _html
+    fields: dict[str, str] = {}
+    for tag in _INPUT_RE.findall(html_text):
+        attrs = {}
+        for name, dq, sq, bare in _ATTR_RE.findall(tag):
+            attrs[name.lower()] = _html.unescape(
+                dq or sq or bare)
+        if attrs.get("type", "").lower() == "hidden" \
+                and attrs.get("name"):
+            fields[attrs["name"]] = attrs.get("value", "")
+    # code フィールドは value の書き方が緩い場合がある（旧版の取得法）
+    if "code" not in fields:
+        cm = re.search(r"code value=([^\s>]+)", html_text)
+        if cm:
+            fields["code"] = cm.group(1).strip("\"'")
+    return fields
 
 
 def parse_response(html_text: str, http_status: int) -> PostResult:
@@ -95,41 +119,50 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
     xcode = m.group(1) if m else ""
     if xcode in ("true", "false"):
         return PostResult(PostStatus.SUCCESS, "書きこみました")
-    if "お茶でも" in html_text:
-        return PostResult(PostStatus.ERROR,
-                          "サーバの負荷が高いので書きこめません"
-                          "（お茶でも飲みましょう）")
-    # 成功文句があれば確認画面より先に成功と判定する。
-    # 外部板の成功ページ本文に「書き込み確認」という語が
-    # 含まれているだけで確認扱いになると、下書き直接投稿でも
-    # 書き込み画面が立ち上がり、承諾で二重投稿しかねない
-    if xcode not in ("check", "cookie") and (
-            "書きこみました" in html_text
-            or "書き込みました" in html_text
-            or "書きこみが終わりました" in html_text):
-        return PostResult(PostStatus.SUCCESS, "書きこみました")
     lines = html_text.split("\n")
     title_m = re.search(r"<title[^>]*>(.*?)</title>",
                         html_text, re.IGNORECASE | re.DOTALL)
     title = title_m.group(1) if title_m else ""
-    fields: dict[str, str] = {}
-    for tag in _HIDDEN_RE.findall(html_text):
-        attrs = dict(_ATTR_RE.findall(tag))
-        if "name" in attrs:
-            fields[attrs["name"]] = attrs.get("value", "")
-    # code フィールドは value の書き方が緩い場合がある（旧版の取得法）
-    if "code" not in fields:
-        cm = re.search(r"code value=([^\s>]+)", html_text)
-        if cm:
-            fields["code"] = cm.group(1).strip('"')
-    # 確認画面は 2ch_X / タイトル / 先頭付近の見出しで判定し、
-    # 本文のどこかに語があるだけでは確認扱いにしない。
-    # ただし承諾フォーム（隠しフィールド＋承諾ボタン文句）が
-    # 揃っていれば、タイトルが違う外部板でも確認として拾う
+    fields = _hidden_fields(html_text)
     head = "\n".join(lines[:3])
-    if xcode in ("check", "cookie") \
-            or "書き込み確認" in title \
-            or "書き込み確認" in head \
+    # タイトルが成功を名乗っていれば本文の語に惑わされない
+    if any(phrase in title for phrase in _SUCCESS_PHRASES) \
+            and xcode not in ("check", "cookie"):
+        return PostResult(PostStatus.SUCCESS, "書きこみました")
+    # 強い確認信号（タイトル／code隠しフィールド＋承諾文句や
+    # 先頭見出し）は本文中の成功文句より先に判定する。同意文や
+    # 引用本文に「書きこみました」が混ざった確認画面を成功と
+    # 誤判定すると、未投稿なのに下書きが消えてしまう
+    strong_confirm = xcode in ("check", "cookie") \
+        or "書き込み確認" in title \
+        or ("code" in fields and (
+            "全責任を負うことを承諾して書き込む" in html_text
+            or "書き込み確認" in head))
+    if strong_confirm:
+        text = _TAG_RE.sub(" ", html_text)
+        text = re.sub(r"\s+", " ", text).strip()
+        return PostResult(PostStatus.CONFIRM, "書き込み確認", fields,
+                          confirm_text=text[:2000])
+    # エラータイトルも本文中の成功文句（引用等）より優先する
+    if re.search(r"ＥＲＲＯＲ|ERROR|エラー", title, re.IGNORECASE):
+        bold = re.search(r"<b>(.*?)</b>", html_text,
+                         re.IGNORECASE | re.DOTALL)
+        text = _TAG_RE.sub(
+            " ", bold.group(1) if bold else html_text)
+        text = re.sub(r"\s+", " ", text).strip()
+        return PostResult(PostStatus.ERROR, text[:500] or title)
+    # 成功文句があれば弱い確認信号より先に成功と判定する。
+    # 外部板の成功ページ本文に「書き込み確認」という語が
+    # 含まれているだけで確認扱いになると、下書き直接投稿でも
+    # 書き込み画面が立ち上がり、承諾で二重投稿しかねない
+    if any(phrase in html_text for phrase in _SUCCESS_PHRASES):
+        return PostResult(PostStatus.SUCCESS, "書きこみました")
+    if "お茶でも" in html_text:
+        return PostResult(PostStatus.ERROR,
+                          "サーバの負荷が高いので書きこめません"
+                          "（お茶でも飲みましょう）")
+    # 弱い確認信号: 先頭付近の見出し／承諾フォーム
+    if "書き込み確認" in head \
             or (fields and "全責任を負うことを承諾して書き込む"
                 in html_text):
         text = _TAG_RE.sub(" ", html_text)
@@ -209,8 +242,18 @@ class Poster:
         /prefix/test/bbs.cgi。prefix を落としてホスト直下へ
         送ると、外部板宛てのはずが別掲示板へ書き込む。
         """
-        parts = urllib.parse.urlparse(board_url)
+        text = (board_url or "").strip()
+        if text and "://" not in text:
+            # スキーム無しの保存値でも投稿先を組み立てられるように
+            text = f"https://{text}"
+        parts = urllib.parse.urlparse(text)
         segments = [s for s in parts.path.split("/") if s]
+        # 板URLに index.html／subject.txt 等が付いたまま保存
+        # されていると、それを板キーと誤認して別所へ送ってしまう
+        if segments and segments[-1].lower() in (
+                "index.html", "index.htm", "subject.txt",
+                "head.txt", "setting.txt"):
+            segments = segments[:-1]
         board = segments[-1] if segments else ""
         prefix = "/".join(segments[:-1])
         origin = f"{parts.scheme}://{parts.netloc}"
@@ -222,10 +265,13 @@ class Poster:
                    mail: str, message: str,
                    time_value: int | None = None) -> PostResult:
         origin, board, _ = self._host_and_board(board_url)
+        # dat名が「123.dat」形式で保存されていてもキーは数字だけ
+        key = dat_name[:-4] if dat_name.endswith(".dat") else dat_name
         body = build_params(board, name=name, mail=mail, message=message,
-                            key=dat_name, time_value=time_value)
+                            key=key, time_value=time_value)
         # Referer は板のURL（仕様メモの要求例に準拠）
-        return self._post(f"{origin}/test/bbs.cgi", body, board_url)
+        referer = f"{origin}/{board}/" if board else board_url
+        return self._post(f"{origin}/test/bbs.cgi", body, referer)
 
     def post_new_thread(self, board_url: str, *, subject: str, name: str,
                         mail: str, message: str,
@@ -233,7 +279,8 @@ class Poster:
         origin, board, _ = self._host_and_board(board_url)
         body = build_params(board, name=name, mail=mail, message=message,
                             subject=subject, time_value=time_value)
-        return self._post(f"{origin}/test/bbs.cgi", body, board_url)
+        referer = f"{origin}/{board}/" if board else board_url
+        return self._post(f"{origin}/test/bbs.cgi", body, referer)
 
     def confirm(self, board_url: str, fields: dict[str, str], *,
                 name: str, mail: str, message: str,
@@ -253,7 +300,8 @@ class Poster:
         merged["submit"] = "全責任を負うことを承諾して書き込む"
         body = "&".join(f"{k}={_enc(v)}" for k, v in merged.items())
         # 確認画面の再POST先は同じ bbs.cgi（subbbs.cgi は現行仕様にない）
-        return self._post(f"{origin}/test/bbs.cgi", body, board_url)
+        referer = f"{origin}/{board}/" if board else board_url
+        return self._post(f"{origin}/test/bbs.cgi", body, referer)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
