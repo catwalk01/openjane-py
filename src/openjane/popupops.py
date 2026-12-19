@@ -22,7 +22,8 @@ from .model import Thread
 from .net import FetchResult, fetch
 from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
                           internal_res_number, is_image_popup_url,
-                          levels_to_close, popup_ancestor_allows)
+                          levels_to_close, popup_ancestor_allows,
+                          popup_copy_text, popup_plain_text)
 from .popup_widget import HoverPopupLabel
 from .render import be_icon_urls, body_to_html, image_urls
 from .video import (classify_video_url, is_video_url,
@@ -62,6 +63,7 @@ class PopupOpsMixin:
         widget.on_context_menu = \
             lambda pos, lv=level, w=widget: \
             self._popup_context_menu(lv, w, pos)
+        widget.on_select_end = self._schedule_popup_close
 
     def _popup_widget(self, level: int, kind: str):
         """level 段目のポップアップウィジェット（段ごとに再利用）。"""
@@ -168,6 +170,15 @@ class PopupOpsMixin:
         """
         stack = self._popup_stack_list()
         if not stack:
+            return
+        if getattr(self, "_popup_menu_open", False):
+            # 右クリックメニュー表示中。メニューへマウスが
+            # 移った leave でポップアップを閉じない
+            return
+        if any(getattr(e["widget"], "_popup_selecting", False)
+               for e in stack):
+            # 本文を選択ドラッグ中。外へはみ出しても閉じず、
+            # 離したとき（on_select_end）に判定を再開する
             return
         timer = getattr(self, "_popup_close_timer", None)
         if timer is None:
@@ -410,7 +421,12 @@ class PopupOpsMixin:
         if avail is not None:
             widget.setMaximumHeight(avail.height())
             widget.adjustSize()
-        self._set_popup_entry(level, widget, thread, key, "text")
+        entry = self._set_popup_entry(
+            level, widget, thread, key, "text")
+        # 右クリック「本文をコピー」用。表示済みHTMLから作る
+        # のでNGあぼーん・ReplaceStrで伏せた内容は漏れない
+        entry["plain_text"] = popup_plain_text(text)
+        widget._popup_plain_text = entry["plain_text"]
         self._move_popup_on_screen(widget)
         widget.show()
         widget.raise_()
@@ -506,41 +522,118 @@ class PopupOpsMixin:
 
     def _popup_link_hovered_widget(self, widget, level: int,
                                    url_text: str) -> None:
+        if getattr(widget, "_popup_selecting", False):
+            # 選択ドラッグ中にリンクを横切っても子段を開かず、
+            # 右クリック対象リンクも古いまま残さない
+            widget._popup_hover_url = ""
+            return
         # 右クリックメニューの対象リンクとして覚える
         widget._popup_hover_url = url_text or ""
         self._popup_link_hovered(level, url_text)
 
     def _popup_context_menu(self, level: int, widget,
                             global_pos) -> None:
-        """ポップアップ内右クリック: NG追加・URLコピー・閉じる。"""
+        """ポップアップ内右クリック: スレビューと同様のメニュー。
+
+        >>Nへレス・返信ツリー・NG追加（レス番／ID／選択ワード）、
+        コピー（選択範囲／本文全体）、すべて選択、リンクの
+        URLコピー・開く、スレタイ／スレURLコピー、閉じる。
+        右クリック自体ではポップアップを閉じない（メニューを
+        最前面にして覆われないようにし、閉じた後はカーソル
+        位置で通常の猶予クローズ判定に戻す）。重ねポップ
+        アップの各段でも同じ。
+        """
         stack = self._popup_stack_list()
         if not 0 <= level < len(stack) \
                 or stack[level]["widget"] is not widget:
             return
-        thread = stack[level].get("thread")
+        entry = stack[level]
+        thread = entry.get("thread")
         anchor = getattr(widget, "_popup_hover_url", "") or ""
+        selected = ""
+        if hasattr(widget, "selectedText"):
+            selected = widget.selectedText() or ""
+        plain = entry.get("plain_text") or getattr(
+            widget, "_popup_plain_text", "") or ""
+        copy_text = getattr(self, "_copy_text", None)
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
+        # 最前面ポップアップにメニューが覆われないよう、
+        # メニュー側も最前面にする（ポップアップは閉じない）
+        menu.setWindowFlag(
+            Qt.WindowType.WindowStaysOnTopHint, True)
         added = False
         ng_items = getattr(self, "_ng_menu_items", None)
         if thread is not None and ng_items is not None:
-            added = ng_items(menu, widget, thread, anchor, "")
-        if anchor.lower().startswith(("http://", "https://")):
-            if added:
-                menu.addSeparator()
-            copy_text = getattr(self, "_copy_text", None)
-            if copy_text is not None:
-                menu.addAction(
-                    "URLをコピー",
-                    lambda u=anchor: copy_text(u))
-                added = True
+            added = ng_items(menu, widget, thread, anchor,
+                             selected)
         if added:
             menu.addSeparator()
+        if copy_text is not None and (selected or plain):
+            if selected:
+                menu.addAction(
+                    "コピー(&C)",
+                    lambda t=selected: copy_text(t))
+            if plain and plain != selected:
+                menu.addAction(
+                    "本文をコピー",
+                    lambda t=popup_copy_text("", plain):
+                    copy_text(t))
+            if plain and not selected:
+                menu.addAction(
+                    "すべて選択",
+                    lambda w=widget, t=plain:
+                    w.setSelection(0, len(t)))
+            menu.addSeparator()
+        # リンク上: URLコピーとクリック相当の「開く」
+        link_url = anchor if anchor.lower().startswith(
+            ("http://", "https://", "mailto:")) else ""
+        if not link_url and entry.get("kind") == "image":
+            # 画像ポップアップ自体は表示／クリック先URLが対象
+            link_url = entry.get("click_url") \
+                or entry.get("url") or ""
+        if link_url and copy_text is not None:
+            menu.addAction(
+                "URLをコピー",
+                lambda u=link_url: copy_text(u))
+            if anchor:
+                menu.addAction(
+                    "リンクを開く",
+                    lambda lv=level, u=anchor:
+                    self._popup_link_clicked(lv, u))
+            elif entry.get("kind") == "image":
+                menu.addAction(
+                    "画像／動画を開く",
+                    lambda lv=level:
+                    self._popup_plain_clicked(lv))
+            menu.addSeparator()
+        if thread is not None and copy_text is not None:
+            copy_menu = menu.addMenu("コピー(&L)")
+            copy_menu.addAction(
+                "スレタイをコピー",
+                lambda t=thread: copy_text(t.title))
+            copy_thread_url = getattr(
+                self, "_copy_thread_url", None)
+            if copy_thread_url is not None:
+                copy_menu.addAction(
+                    "スレURLをコピー",
+                    lambda t=thread: copy_thread_url(t))
+            menu.addSeparator()
         menu.addAction("ポップアップを閉じる", self.close_popups)
-        # 最前面ポップアップがメニューを覆わないよう先に閉じる
-        # （NG登録・ツリー切替の lambda は対象を保持済み）
-        self.close_popups()
-        menu.exec(global_pos)
+        # メニュー表示中は猶予クローズで消えないように止める
+        timer = getattr(self, "_popup_close_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._popup_menu_open = True
+        try:
+            menu.exec(global_pos)
+        finally:
+            self._popup_menu_open = False
+        # NG登録・リンクを開く等で閉じた場合はそのまま。
+        # 残っていればカーソル位置判定で通常通り閉じる段を
+        # 決める（ポップアップ上に戻れば残る）
+        if self._popup_stack_list():
+            self._schedule_popup_close()
 
     def _popup_link_hovered(self, level: int, url_text: str) -> None:
         """ポップアップ内のリンクホバーで子ポップアップを重ねる。"""
@@ -655,6 +748,11 @@ class PopupOpsMixin:
         if not 0 <= level < len(stack) \
                 or not stack[level]["widget"].isVisible():
             return  # 閉じた直後の遅延クリックで開き直さない
+        if getattr(stack[level]["widget"],
+                   "_popup_drag_selected", False):
+            # 本文の選択ドラッグがリンク上で終わっただけ。
+            # ジャンプ／外部ブラウザへ誤爆させない
+            return
         thread = self._popup_entry_thread(level)
         if url_text.startswith("resnum:"):
             if thread is not None:
@@ -783,6 +881,7 @@ class PopupOpsMixin:
             return
         widget = self._popup_widget(level, "image")
         widget._popup_hover_url = ""
+        widget._popup_plain_text = ""
         widget.clear()
         widget.setStyleSheet(_IMAGE_POPUP_STYLE)
         # 文字段の再利用でも失敗文・読み込み中が旧フォント・
