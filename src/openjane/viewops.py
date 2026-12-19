@@ -886,6 +886,9 @@ class ViewOpsMixin:
         # おまかせのタブ色はテーマ既定なので切替に追随させる
         if getattr(self, "thread_tabs", None) is not None:
             self.refresh_tab_colors()
+        # メニューアイコンはテーマで線色が変わる
+        if getattr(self, "_main_menus", None):
+            self.apply_menu_customization()
 
     def set_theme_action(self, theme: str) -> None:
         self.apply_theme(theme)
