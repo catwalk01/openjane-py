@@ -907,6 +907,19 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             # メモ欄等へ即反映し、メニューのチェックも同期
             self._sync_proofread_action()
             self.refresh_proofread_panels()
+            # メニュー表示／順序（MenuConfig.ini）とアイコンを
+            # 即反映。保存失敗でも他の設定は保存済みなので、
+            # 理由だけ出してメニューは編集結果のままにする
+            menu_config = dialog.menu_config_result()
+            if menu_config is not None:
+                self.menu_config = menu_config
+                try:
+                    menu_config.save(
+                        self.log_dir / "MenuConfig.ini")
+                except OSError as e:
+                    self.statusBar().showMessage(
+                        f"MenuConfig.ini を保存できませんでした: {e}")
+            self.apply_menu_customization()
             self.refresh_tab_colors()
             self.apply_column_visibility()
             # ！マークの時間設定等を現在の一覧へ即反映する
