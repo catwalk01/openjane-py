@@ -592,6 +592,7 @@ class DraftEditorWidget(QWidget):
             # 前の下書きのメールが sage 解除で戻ってこないように
             self._mail_before_sage = ""
             self._update_target_label()
+            self._refresh_proofread()
 
     def _load(self, draft) -> None:
         # 同じ下書きの再表示（メモ欄を開き直す・右クリックで
@@ -627,6 +628,19 @@ class DraftEditorWidget(QWidget):
             self.message_edit.setPlainText(draft.message)
             self.message_edit.blockSignals(False)
         self._update_target_label()
+        self._refresh_proofread()
+
+    def _refresh_proofread(self) -> None:
+        """本文の入れ替えに校正パネルを追従させる。
+
+        _load／_refresh は自動保存を走らせないよう
+        blockSignals で本文を替えるため、パネルの
+        textChanged が発火せず、前の下書きの指摘件数・
+        ハイライトが残ってしまう。明示的に当て直す。
+        """
+        panel = getattr(self, "proofread_panel", None)
+        if panel is not None:
+            panel.refresh()
 
     def _on_select(self, row: int) -> None:
         drafts = self._drafts()
@@ -795,7 +809,11 @@ class DraftEditorWidget(QWidget):
                        self.kind_combo, self.list_widget,
                        self.subject_edit, self.name_edit,
                        self.mail_edit, self.sage_check,
-                       self.message_edit):
+                       self.message_edit,
+                       # 校正の修正ボタンも本文を変える経路。
+                       # 無効化した本文欄でもプログラム編集は
+                       # 通るので、パネルごと止める
+                       self.proofread_panel):
             widget.setEnabled(not posting)
         if message:
             self.status_label.setText(message)
