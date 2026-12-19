@@ -261,30 +261,53 @@ class WriteOpsMixin:
     def _resolve_draft_target(self, draft):
         """下書きの投稿先（板, スレ）を決める。無ければ理由付きで None。
 
-        下書きに保存された板・スレが正。開いている別スレへ
-        流用すると誤投稿しかねないため、保存先が無い場合だけ
-        現在の板・スレを使う（従来の open_draft と同じ判定）。
+        下書きに保存された板・スレが正。宛先が保存されていない
+        下書きを表示中スレ／現在の板へ勝手に寄せると誤投稿
+        しかねないため、宛先未指定は理由付きで止める
+        （板だけ保存されスレ未指定の場合は、宛先表示どおり
+        表示中スレがその板のときだけ投稿できる）。
         """
-        if draft.board_url and draft.board_url.startswith(
-                "local://"):
+        board_url = (draft.board_url or "").strip()
+        dat_name = (draft.dat_name or "").strip()
+        if dat_name.endswith(".dat"):
+            dat_name = dat_name[:-4]
+        if board_url.startswith("local://"):
             # ログ検索結果（local://）宛の下書きは投稿先が無い。
             # 直接投稿だけでなく書き込み画面経由でも止める
             return None, None, ("このスレには書き込めません"
                                 "（元の板から開き直してください）")
-        if draft.board_url:
+        if board_url:
+            # 宛先欄にスレURL・index.html付き・スキーム無しが
+            # 保存されていても板URLへ寄せる（そのまま使うと
+            # 板キーや投稿cgiのパスを取り違えて別所へ送る）
+            from .urlinput import parse_url_input
+            parsed = parse_url_input(board_url)
+            if parsed.kind == "thread":
+                if dat_name and dat_name != parsed.dat_name:
+                    return None, None, (
+                        "下書きの宛先が食い違っているため"
+                        "投稿しません"
+                        f"（宛先URLのスレ: {parsed.dat_name} / "
+                        f"保存されたdat: {dat_name}）")
+                dat_name = dat_name or parsed.dat_name
+                board_url = parsed.board_url
+            elif parsed.kind == "board":
+                board_url = parsed.board_url
+            elif "://" not in board_url:
+                board_url = f"https://{board_url}"
             from .postguard import normalize_board_url
-            board = self.board_registry.get(draft.board_url)
+            board = self.board_registry.get(board_url)
             if board is None:
                 # http/https・末尾スラッシュ違いの登録でも拾う
                 # （拾えないと別表記の板として重複タブが増える）
-                target = normalize_board_url(draft.board_url)
+                target = normalize_board_url(board_url)
                 board = next(
                     (b for b in self.board_registry.values()
                      if normalize_board_url(b.url) == target), None)
             if board is None:
                 board = Board(name=draft.board_name,
-                              url=draft.board_url)
-        elif draft.kind == "reply" and draft.dat_name:
+                              url=board_url)
+        elif draft.kind == "reply" and dat_name:
             # 板URLが無いのにdatだけある下書きを、現在の板と
             # 組み合わせない（同じdat番号の別板スレへ誤投稿
             # しかねない）。表示中スレとdatが一致する場合だけ
@@ -293,30 +316,43 @@ class WriteOpsMixin:
             if current is not None and current.board_url \
                     and not current.board_url.startswith(
                         "local://") \
-                    and current.dat_name == draft.dat_name:
+                    and current.dat_name == dat_name:
                 board = Board(name=draft.board_name,
                               url=current.board_url)
             else:
                 return None, None, (
                     "下書きの宛先URLが未指定のため投稿しません"
-                    f"（dat: {draft.dat_name}。宛先のスレを"
+                    f"（dat: {dat_name}。宛先のスレを"
                     "開いてから新規下書きを作り直してください）")
         else:
-            board = self.current_board
+            # 宛先情報の無い旧形式・未確定の下書きを、表示中
+            # スレ／現在の板（5chの板が残っていることもある）へ
+            # 無言ですり替えない。宛先表示も「未指定」のはず
+            current = getattr(self, "current_thread", None)
+            showing = ""
+            if current is not None and current.board_url:
+                showing = f"表示中: {current.board_url}。"
+            elif getattr(self, "current_board", None) is not None:
+                showing = (f"現在の板: "
+                           f"{self.current_board.url}。")
+            return None, None, (
+                "下書きの宛先が未指定のため投稿しません"
+                f"（{showing}宛先の板・スレを開いてから"
+                "新規下書きを作り直してください）")
         if board is None:
             return None, None, "先に板を開いてください"
         thread = None
         if draft.kind == "reply":
-            if draft.dat_name:
+            if dat_name:
                 from .postguard import thread_key
-                target_key = thread_key(board.url, draft.dat_name)
+                target_key = thread_key(board.url, dat_name)
                 thread = next(
                     (t for t, _v in self.tabs.values()
                      if thread_key(t.board_url, t.dat_name)
                      == target_key), None)
                 if thread is None:
                     thread = Thread(board_url=board.url,
-                                    dat_name=draft.dat_name,
+                                    dat_name=dat_name,
                                     title=draft.thread_title)
             else:
                 thread = self.current_thread
@@ -473,14 +509,27 @@ class WriteOpsMixin:
             self._direct_posting_draft = None
             try:
                 if ok:
-                    self.draft_store.remove(draft)
-                    if draft.kind == "thread":
-                        self.load_board(board)
-                    elif thread is not None:
-                        self.load_thread(
-                            thread,
-                            follow_latest=self.settings
-                            .follow_latest_on_update)
+                    try:
+                        self.draft_store.remove(draft)
+                    except OSError as exc:
+                        # 投稿は成功しているのに下書き削除の
+                        # 保存に失敗すると、再起動で下書きが
+                        # 復活して再投稿しかねないので警告する
+                        message = (
+                            f"{message}（ただし下書きの削除を"
+                            f"保存できませんでした: {exc}。"
+                            "再起動で下書きが残っていたら"
+                            "消してください）")
+                    try:
+                        if draft.kind == "thread":
+                            self.load_board(board)
+                        elif thread is not None:
+                            self.load_thread(
+                                thread,
+                                follow_latest=self.settings
+                                .follow_latest_on_update)
+                    except Exception:  # noqa: BLE001
+                        pass
                 self.statusBar().showMessage(message)
             finally:
                 # 後始末（下書き削除・再取得）で例外が出ても
@@ -518,6 +567,15 @@ class WriteOpsMixin:
                 "Shift+Enterを押してください")
 
     def open_draft(self, draft) -> None:
+        if getattr(self, "_direct_posting_draft", None) is draft:
+            # 直接投稿の送信中に別画面（メモ欄を隠して開いた
+            # 下書きダイアログ等）から同じ下書きを開いて
+            # 投稿すると二重投稿になる
+            QMessageBox.information(
+                self, "下書き",
+                "この下書きは送信中です"
+                "（結果が出るまで開けません）")
+            return
         board, thread, reason = self._resolve_draft_target(draft)
         if board is None:
             QMessageBox.information(self, "下書き", reason)
@@ -526,7 +584,15 @@ class WriteOpsMixin:
                              time_value=self.server_now(), window=self,
                              draft=draft)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.draft_store.remove(draft)
+            try:
+                self.draft_store.remove(draft)
+            except OSError as exc:
+                QMessageBox.warning(
+                    self, "下書き",
+                    "書き込みは成功しましたが、下書きの削除を"
+                    f"保存できませんでした: {exc}"
+                    "（再起動で下書きが残っていたら"
+                    "消してください）")
             if draft.kind == "thread":
                 self.load_board(board)
         else:
@@ -546,17 +612,84 @@ class WriteOpsMixin:
             draft.global_fixed = \
                 dialog.global_fixed_check.isChecked()
             draft.message = dialog.message_edit.toPlainText()
-            if not (draft.subject.strip() or draft.message.strip()
-                    or draft.name or draft.mail):
-                # 全部消して閉じたら下書き自体を捨てる
-                self.draft_store.remove(draft)
-                self.statusBar().showMessage("下書きを削除しました")
-            else:
+            try:
+                if not (draft.subject.strip()
+                        or draft.message.strip()
+                        or draft.name or draft.mail):
+                    # 全部消して閉じたら下書き自体を捨てる
+                    self.draft_store.remove(draft)
+                    self.statusBar().showMessage(
+                        "下書きを削除しました")
+                else:
+                    self.draft_store.update(draft)
+                    self.statusBar().showMessage(
+                        "下書きに保存しました")
+            except OSError as exc:
+                self.statusBar().showMessage(
+                    f"下書きを保存できませんでした: {exc}")
+
+    def reply_to_res(self, thread, number: int) -> None:
+        """>>N へのレスを、アンカー入りで開く。
+
+        レス番号（本文中の >>N アンカー含む）右クリック用。
+        宛先は右クリックしたスレで確定する。メモ欄オン時は
+        パネルで開き、同じスレ宛ての既存下書きがあれば
+        上書きせずアンカーを足す。オフ時は書き込み画面で、
+        既存下書きがあればその下書きへ足して開く。
+        """
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            number = 0
+        if thread is None or number <= 0:
+            self.statusBar().showMessage(
+                "レス先が分かりませんでした")
+            return
+        if not thread.board_url \
+                or thread.board_url.startswith("local://"):
+            self.statusBar().showMessage(
+                "このスレには書き込めません"
+                "（ログ検索結果など。元の板から開き直してください）")
+            return
+        if self._memo_panel_enabled():
+            self.show_memo_panel("reply")
+            editor = getattr(self, "memo_editor", None)
+            if editor is not None:
+                editor.open_reply_anchor(thread, number)
+            return
+        from .anchorreply import (anchor_line, find_reply_draft,
+                                  prepend_anchor)
+        draft = find_reply_draft(
+            self.draft_store.of_kind("reply"),
+            thread.board_url, thread.dat_name)
+        if draft is None:
+            self.open_write_dialog(
+                False, thread=thread,
+                initial_message=anchor_line(number) + "\n")
+            return
+        if getattr(self, "_direct_posting_draft", None) is draft:
+            # 送信中の下書きへ足すと、成功時の削除で
+            # アンカーごと消えてしまう
+            self.statusBar().showMessage(
+                "この下書きは送信中です"
+                "（結果が出るまでアンカーを追加できません）")
+            return
+        new_text, inserted = prepend_anchor(draft.message, number)
+        if inserted:
+            draft.message = new_text
+            try:
                 self.draft_store.update(draft)
-                self.statusBar().showMessage("下書きに保存しました")
+            except OSError as exc:
+                self.statusBar().showMessage(
+                    f"下書きを保存できませんでした: {exc}")
+        self.open_draft(draft)
 
     def open_write_dialog(self, new_thread: bool, thread=None,
-                          board=None) -> None:
+                          board=None,
+                          initial_message: str = "") -> None:
         """書き込み画面を開く。
 
         thread/board は右クリック元・ジェスチャ元の対象。
@@ -603,7 +736,8 @@ class WriteOpsMixin:
             return
         dialog = WriteDialog(self, self.poster, board,
                              None if new_thread else thread,
-                             time_value=self.server_now(), window=self)
+                             time_value=self.server_now(), window=self,
+                             initial_message=initial_message)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             if new_thread:
                 self.load_board(board)
