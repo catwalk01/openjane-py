@@ -285,6 +285,11 @@ class LeftPaneMixin:
             self.statusBar().showMessage(
                 f"お気に入りを削除できませんでした（保存失敗）: {e}")
             return
+        # 削除した分の巡回状態も落とす（再登録で古い新着
+        # マークが復活しないように）
+        prune = getattr(self, "_fav_patrol_prune", None)
+        if prune is not None:
+            prune()
         self.refresh_favorites_tree()
         # 現在項目が残っている場合は refresh 側の復元に任せる
         # （位置で寄せると、現在項目より前を消したときに
@@ -373,6 +378,21 @@ class LeftPaneMixin:
                      else f"選択した{len(favs)}件をお気に入りから削除(&D)")
             act = menu.addAction(label, self.delete_selected_favorites)
             act.setEnabled(bool(favs))
+        # 巡回は選択・絞り込みによらず全お気に入りが対象
+        menu.addSeparator()
+        running = bool(getattr(self, "_fav_patrol_running", False))
+        check_act = menu.addAction(
+            "お気に入り巡回（更新チェック）(&C)",
+            lambda _checked=False: self.check_favorites())
+        check_act.setEnabled(not running)
+        if running:
+            menu.addAction(
+                "巡回をキャンセル",
+                lambda _checked=False:
+                    self.cancel_favorites_check())
+        menu.addAction(
+            "新着のあるお気に入りを1件開く(&N)",
+            lambda _checked=False: self.open_next_new_favorite())
         edit = getattr(self, "fav_search_edit", None)
         if edit is not None and edit.text():
             menu.addSeparator()
