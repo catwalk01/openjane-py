@@ -323,7 +323,10 @@ class WriteDialog(QDialog):
         from .proofread_ui import ProofreadPanel
         self.proofread_panel = ProofreadPanel(
             self, self.message_edit,
-            lambda: window.settings if window else settings)
+            lambda: window.settings if window else settings,
+            on_disable=(lambda: window.set_proofread_enabled(
+                False)) if hasattr(
+                    window, "set_proofread_enabled") else None)
         layout.addWidget(self.proofread_panel)
         layout.addWidget(self.status_label)
         layout.addWidget(buttons)
