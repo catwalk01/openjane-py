@@ -566,7 +566,8 @@ class WriteOpsMixin:
                 "書き込み実行は書き込み欄・下書き／メモ欄の中で"
                 "Shift+Enterを押してください")
 
-    def open_draft(self, draft) -> None:
+    def open_draft(self, draft,
+                   anchor_number: int | None = None) -> None:
         if getattr(self, "_direct_posting_draft", None) is draft:
             # 直接投稿の送信中に別画面（メモ欄を隠して開いた
             # 下書きダイアログ等）から同じ下書きを開いて
@@ -582,7 +583,8 @@ class WriteOpsMixin:
             return
         dialog = WriteDialog(self, self.poster, board, thread,
                              time_value=self.server_now(), window=self,
-                             draft=draft)
+                             draft=draft,
+                             anchor_number=anchor_number)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             try:
                 self.draft_store.remove(draft)
@@ -644,15 +646,16 @@ class WriteOpsMixin:
             number = int(number)
         except (TypeError, ValueError):
             number = 0
-        if thread is None or number <= 0:
-            self.statusBar().showMessage(
-                "レス先が分かりませんでした")
-            return
-        if not thread.board_url \
-                or thread.board_url.startswith("local://"):
-            self.statusBar().showMessage(
-                "このスレには書き込めません"
-                "（ログ検索結果など。元の板から開き直してください）")
+        from .anchorreply import reply_blocked_reason
+        blocked = reply_blocked_reason(thread, number)
+        if blocked:
+            # メニュー側でも理由付きで無効化するが、表示後に
+            # DAT落ちが判明した等で古いメニューから来ても止める
+            suffix = ("（ログ検索結果など。"
+                      "元の板から開き直してください）"
+                      if blocked == "このスレには書き込めません"
+                      and thread is not None else "")
+            self.statusBar().showMessage(blocked + suffix)
             return
         if self._memo_panel_enabled():
             self.show_memo_panel("reply")
@@ -683,9 +686,15 @@ class WriteOpsMixin:
             try:
                 self.draft_store.update(draft)
             except OSError as exc:
-                self.statusBar().showMessage(
-                    f"下書きを保存できませんでした: {exc}")
-        self.open_draft(draft)
+                # ステータスバーだけだと直後のモーダル画面に
+                # 隠れて見えない。閉じるときに再保存を試みる
+                # ことも含めて知らせる
+                QMessageBox.warning(
+                    self, "下書き",
+                    f"下書きを保存できませんでした: {exc}"
+                    "（本文は画面に保持しています。"
+                    "閉じるときに再保存を試みます）")
+        self.open_draft(draft, anchor_number=number)
 
     def open_write_dialog(self, new_thread: bool, thread=None,
                           board=None,
@@ -717,6 +726,14 @@ class WriteOpsMixin:
                     self, "書き込み",
                     "このスレには書き込めません"
                     "（ログ検索結果など。元の板から開き直してください）")
+                return
+            from .anchorreply import reply_blocked_reason
+            blocked = reply_blocked_reason(thread)
+            if blocked:
+                # DAT落ち・1000レス到達は書いても投稿できない。
+                # >>N へレス側と判定を揃え、理由を出して止める
+                QMessageBox.information(
+                    self, "書き込み", blocked)
                 return
         # 書き込み先はスレの板URLから決める（お気に入り等から
         # 開いた場合も正確に）。新規スレはジェスチャ元スレの板を
@@ -753,20 +770,30 @@ class WriteOpsMixin:
             from .drafts import Draft
             from .write_identity import normalize_mail, normalize_name
             thread = None if new_thread else thread
-            self.draft_store.add(Draft(
-                kind="thread" if new_thread else "reply",
-                subject=dialog.subject_edit.text(),
-                name=normalize_name(dialog.name_edit.currentText()),
-                mail=normalize_mail(dialog.mail_edit.currentText()),
-                name_set=True, mail_set=True,
-                be_on=dialog.be_check.isChecked(),
-                board_fixed=dialog.board_fixed_check.isChecked(),
-                global_fixed=dialog.global_fixed_check.isChecked(),
-                message=dialog.message_edit.toPlainText(),
-                board_url=board.url, board_name=board.name,
-                dat_name=thread.dat_name if thread else "",
-                thread_title=thread.title if thread else ""))
-            self.statusBar().showMessage("下書きに保存しました")
+            try:
+                self.draft_store.add(Draft(
+                    kind="thread" if new_thread else "reply",
+                    subject=dialog.subject_edit.text(),
+                    name=normalize_name(
+                        dialog.name_edit.currentText()),
+                    mail=normalize_mail(
+                        dialog.mail_edit.currentText()),
+                    name_set=True, mail_set=True,
+                    be_on=dialog.be_check.isChecked(),
+                    board_fixed=dialog.board_fixed_check.isChecked(),
+                    global_fixed=dialog.global_fixed_check.isChecked(),
+                    message=dialog.message_edit.toPlainText(),
+                    board_url=board.url, board_name=board.name,
+                    dat_name=thread.dat_name if thread else "",
+                    thread_title=thread.title if thread else ""))
+            except OSError as exc:
+                # 例外で落とすと保存できたか分からない。下書きは
+                # メモリ上に残るので、次の保存で書けることも伝える
+                self.statusBar().showMessage(
+                    f"下書きを保存できませんでした: {exc}"
+                    "（下書き一覧には残しています）")
+            else:
+                self.statusBar().showMessage("下書きに保存しました")
 
     def on_post_success(self, board: Board, thread: Thread | None,
                         name: str, mail: str, message: str,
