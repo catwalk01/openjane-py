@@ -7,8 +7,9 @@ from openjane.popup_chain import (MAX_POPUP_DEPTH,
                                   internal_res_number,
                                   is_image_popup_url, levels_to_close,
                                   popup_ancestor_allows,
-                                  popup_chain_allows,
-                                  popup_key_identity)
+                                  popup_chain_allows, popup_copy_text,
+                                  popup_key_identity,
+                                  popup_plain_text)
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "openjane"
@@ -162,3 +163,63 @@ def test_popup_adjacent_wiring():
     # 画像の世代照合・失敗表示
     assert '"generation": generation' in ops
     assert "def _on_popup_image_error" in ops
+
+
+def test_popup_plain_text_for_copy():
+    # 表示済みHTMLからコピー用テキストを作る（タグ除去・
+    # 実体参照復元・<br>/ブロック区切りは改行）
+    html = ("<div><dt>1 <b>名無し</b> 投稿日：今日</dt>"
+            "<dd>本文&amp;続き<br>2行目 &gt;&gt;3</dd></div>")
+    assert popup_plain_text(html) == \
+        "1 名無し 投稿日：今日\n本文&続き\n2行目 >>3"
+    # style/script の中身はコピーに入れない
+    assert popup_plain_text(
+        "<style>.x{color:red}</style>本文") == "本文"
+    # 連続改行は詰め、行末空白は落とす
+    assert popup_plain_text("あ  <br><br><br>い") == "あ\n\nい"
+    assert popup_plain_text("") == ""
+    assert popup_plain_text(None) == ""
+    # コピー対象は選択優先、無ければ本文全体
+    assert popup_copy_text("選択", "本文全体") == "選択"
+    assert popup_copy_text("", "本文全体") == "本文全体"
+
+
+def test_popup_context_menu_copy_and_selection():
+    widget = _src("popup_widget.py")
+    # 本文を選択できる（リンクホバーと両立）
+    assert "TextSelectableByMouse" in widget
+    assert "LinksAccessibleByMouse" in widget
+    assert "_popup_selecting" in widget
+    assert "def mouseReleaseEvent" in widget
+    ops = _src("popupops.py")
+    # スレビュー同様: NG/返信（選択ワード含む）・コピー・
+    # すべて選択・URLコピー・リンクを開く・スレタイ/URL
+    assert "ng_items(menu, widget, thread, anchor," in ops
+    assert "selected)" in ops
+    assert '"コピー(&C)"' in ops
+    assert '"本文をコピー"' in ops
+    assert '"すべて選択"' in ops
+    assert '"URLをコピー"' in ops
+    assert '"リンクを開く"' in ops
+    assert '"スレタイをコピー"' in ops
+    assert '"スレURLをコピー"' in ops
+    assert '"ポップアップを閉じる"' in ops
+    # 表示HTMLからプレーンテキストを保持（伏せた内容は
+    # 表示HTMLに無いのでコピーでも漏れない）
+    assert 'entry["plain_text"] = popup_plain_text(text)' in ops
+    # 右クリックで閉じない: メニュー最前面＋表示中は
+    # 猶予クローズ停止、閉じた後はカーソル判定へ戻す。
+    # 旧「先に閉じる」経路が残っていないこと
+    assert "_popup_menu_open" in ops
+    assert "WindowStaysOnTopHint, True" in ops
+    menu_src = ops[ops.index("def _popup_context_menu"):]
+    menu_src = menu_src[:menu_src.index("def _popup_link_hovered")]
+    assert "self.close_popups()" not in menu_src.replace(
+        'menu.addAction("ポップアップを閉じる", '
+        "self.close_popups)", "")
+    # 選択ドラッグ中は子段展開・猶予クローズを止める
+    assert "widget.on_select_end = self._schedule_popup_close" \
+        in ops
+    # 選択ドラッグ終端のリンク誤爆防止
+    assert "_popup_drag_selected" in widget
+    assert "_popup_drag_selected" in ops
