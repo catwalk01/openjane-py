@@ -333,6 +333,102 @@ class DraftEditorWidget(QWidget):
     def focus_message(self) -> None:
         self.message_edit.setFocus()
 
+    def open_reply_anchor(self, thread, number: int) -> bool:
+        """>>N へのレス下書きを開き、アンカーを入れる。
+
+        宛先は右クリックしたスレで確定する（分割・分離で
+        表示中と違うスレを右クリックしても、そのスレ宛てに
+        なる）。同じスレ宛ての既存下書きがあれば上書きせず
+        アンカーを足し、無ければ新規下書きを作る。別宛先の
+        下書きへは混ぜない。
+        """
+        if getattr(self, "_direct_posting", False):
+            self.status_label.setText(
+                "送信中です（終わるまでアンカーを追加できません）")
+            return False
+        from .anchorreply import (anchor_line, find_reply_draft,
+                                  insert_anchor_at, prepend_anchor)
+        if self.kind != "reply":
+            self.set_kind("reply")
+        draft = find_reply_draft(
+            self.store.of_kind("reply"),
+            thread.board_url, thread.dat_name)
+        if draft is None:
+            from .drafts import Draft
+            draft = Draft(
+                kind="reply",
+                message=anchor_line(number) + "\n",
+                board_url=thread.board_url,
+                board_name=self._board_name_for(thread.board_url),
+                dat_name=thread.dat_name,
+                thread_title=thread.title)
+            try:
+                self.store.add(draft)
+            except OSError as exc:
+                self._store_failed(exc)
+            drafts = self._drafts()
+            self._refresh(
+                select=drafts.index(draft) if draft in drafts else 0)
+            self._move_cursor_after_anchor(number)
+            self.status_label.setText(
+                f"{anchor_line(number)} へのレス下書きです"
+                "（宛先表示を確認してください）")
+            self.message_edit.setFocus()
+            return True
+        if self._current is draft:
+            # 開いている下書きにはカーソル位置へ入れる
+            # （本文は自動保存で下書きへ反映される）
+            text = self.message_edit.toPlainText()
+            cursor = self.message_edit.textCursor()
+            new_text, pos, inserted = insert_anchor_at(
+                text, number, cursor.position())
+            if inserted:
+                self.message_edit.setPlainText(new_text)
+                cursor = self.message_edit.textCursor()
+                cursor.setPosition(pos)
+                self.message_edit.setTextCursor(cursor)
+            self.status_label.setText(
+                f"{anchor_line(number)} を追加しました"
+                if inserted else
+                f"{anchor_line(number)} は既に入っています")
+            self.message_edit.setFocus()
+            return True
+        # 別の下書きを開いている場合は、宛先一致の下書きへ
+        # 先頭に足してから切り替える（既存本文は残す）
+        new_text, inserted = prepend_anchor(draft.message, number)
+        if inserted:
+            draft.message = new_text
+            try:
+                self.store.update(draft)
+            except OSError as exc:
+                self._store_failed(exc)
+        drafts = self._drafts()
+        self._refresh(
+            select=drafts.index(draft) if draft in drafts else 0)
+        self._move_cursor_after_anchor(number)
+        self.status_label.setText(
+            f"{anchor_line(number)} を追加しました"
+            if inserted
+            else f"{anchor_line(number)} は既に入っています")
+        self.message_edit.setFocus()
+        return True
+
+    def _move_cursor_after_anchor(self, number: int) -> None:
+        """カーソルを >>N の行の直後へ置く（すぐ続きを書ける）。"""
+        from .anchorreply import anchor_line
+        text = self.message_edit.toPlainText()
+        target = anchor_line(number)
+        pos = 0
+        for line in text.splitlines(keepends=True):
+            pos += len(line)
+            if line.strip() == target:
+                break
+        else:
+            pos = len(text)
+        cursor = self.message_edit.textCursor()
+        cursor.setPosition(min(pos, len(text)))
+        self.message_edit.setTextCursor(cursor)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         # setSizes は表示前の幅に比例配分されてしまうため、
@@ -454,6 +550,18 @@ class DraftEditorWidget(QWidget):
         """
         board = getattr(self.window, "current_board", None)
         thread = getattr(self.window, "current_thread", None)
+        # 2ペインでスレ一覧側を表示中など、スレビューが隠れて
+        # いる場合は current_thread が「見ていないスレ」になる。
+        # その板・スレを宛先に固定すると、一覧で見ている板とは
+        # 別の板宛て下書きができてしまうので、表示中のときだけ使う
+        visible_fn = getattr(
+            self.window, "_visible_threads_for_post_guard", None)
+        if thread is not None and callable(visible_fn):
+            from .postguard import thread_key
+            key = thread_key(thread.board_url, thread.dat_name)
+            if all(thread_key(t.board_url, t.dat_name) != key
+                   for t in visible_fn()):
+                thread = None
         if thread is not None and thread.board_url \
                 and not thread.board_url.startswith("local://"):
             board_url = thread.board_url
