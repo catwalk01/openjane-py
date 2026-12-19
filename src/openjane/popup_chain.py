@@ -7,6 +7,8 @@ Jane のようにポップアップの中の >>N / ID / 画像・動画リンク
 
 from __future__ import annotations
 
+import html as _html
+import re
 from urllib.parse import urlparse
 
 # 親（スレ表示からの1段目）を含めた最大段数。これ以上は
@@ -116,3 +118,39 @@ def levels_to_close(geometries, pos, margin: int = 4) -> int:
     段数以上なら何も閉じない。
     """
     return deepest_level_at(geometries, pos, margin) + 1
+
+
+# ブロック要素の終わり・<br> はコピー時に改行として残す
+_POPUP_BLOCK_END = re.compile(
+    r"</(?:p|div|dd|dt|li|tr|h[1-6]|blockquote)>", re.IGNORECASE)
+_POPUP_BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_POPUP_TAG = re.compile(r"<[^>]*>")
+_POPUP_STYLE_SCRIPT = re.compile(
+    r"<(style|script)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+
+
+def popup_plain_text(html_text: str) -> str:
+    """ポップアップ表示HTMLをコピー用プレーンテキストへ。
+
+    表示済みHTML（NGあぼーん・ReplaceStr適用後）から作るので、
+    伏せた名前・本文・URLがコピーで漏れることはない。
+    <br>とブロック要素の区切りは改行にし、行末空白と
+    3つ以上の連続改行は詰める。
+    """
+    text = _POPUP_STYLE_SCRIPT.sub("", html_text or "")
+    text = _POPUP_BR.sub("\n", text)
+    text = _POPUP_BLOCK_END.sub("\n", text)
+    text = _POPUP_TAG.sub("", text)
+    text = _html.unescape(text)
+    lines = [line.rstrip() for line in text.split("\n")]
+    out: list[str] = []
+    for line in lines:
+        if not line.strip() and (not out or not out[-1].strip()):
+            continue
+        out.append(line)
+    return "\n".join(out).strip("\n")
+
+
+def popup_copy_text(selected: str, plain: str) -> str:
+    """コピー対象: 選択範囲があれば選択、無ければ本文全体。"""
+    return selected if selected else plain
