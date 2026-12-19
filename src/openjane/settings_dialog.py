@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config import Settings
+from .listcolumns import THREAD_COLUMNS, sanitize_new_mark_hours
 from .scrollspeed import (MAX_WHEEL_SCROLL_MULTIPLIER,
                           MIN_WHEEL_SCROLL_MULTIPLIER,
                           sanitize_wheel_scroll_multiplier)
@@ -45,8 +46,7 @@ class SettingsDialog(QDialog):
     [ビューア] キャッシュ
     """
 
-    COLUMNS = ["番号", "タイトル", "レス", "取得", "新着", "since",
-               "勢い", "板"]
+    COLUMNS = THREAD_COLUMNS
 
     def __init__(self, parent, settings: Settings, window=None):
         super().__init__(parent)
@@ -361,6 +361,16 @@ class SettingsDialog(QDialog):
             check.setEnabled(col != "タイトル")
             self.column_checks[col] = check
             column_rows.append(("", check))
+        self.new_thread_mark_hours = QSpinBox(self)
+        self.new_thread_mark_hours.setRange(1, 24 * 30)
+        self.new_thread_mark_hours.setSuffix(" 時間以内（既定24）")
+        self.new_thread_mark_hours.setValue(sanitize_new_mark_hours(
+            getattr(settings, "new_thread_mark_hours", 24)))
+        column_rows.append(
+            ("！マーク（作成から）", self.new_thread_mark_hours))
+        column_rows.append(("", QLabel(
+            "最終書込（推定）はレス数の増加を検知した時刻からの"
+            "推定で、実際の最終書込時刻ではありません")))
         add_page("外観", "スレ覧項目", form_page(column_rows))
 
         # [外観] 表示
@@ -1373,6 +1383,8 @@ class SettingsDialog(QDialog):
         settings.hidden_columns = [
             col for col, check in self.column_checks.items()
             if not check.isChecked()]
+        settings.new_thread_mark_hours = sanitize_new_mark_hours(
+            self.new_thread_mark_hours.value())
         settings.font_size = self.font_size.value()
         settings.font_size_board = self.font_size_board.value()
         settings.font_size_list = self.font_size_list.value()
