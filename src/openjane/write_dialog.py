@@ -734,7 +734,8 @@ class WriteDialog(QDialog):
                                      self.mail_edit.currentText()),
                         snapshot.get("message",
                                      self.message_edit.toPlainText()),
-                        subject=snapshot.get("subject", ""))
+                        subject=snapshot.get("subject", ""),
+                        res_number=result.res_number)
             except Exception as exc:  # noqa: BLE001
                 QMessageBox.warning(
                     self if self.isVisible()
