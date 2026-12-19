@@ -5,6 +5,12 @@
 閲覧位置（見ていたレス番号＋ずれ／末尾固定）は既読数とは別に
 持ち、次にスレを開いたとき・起動時にその位置へ戻すために使う
 （既読数は開いた時点で全レス分進むため、見ていた場所とは違う）。
+
+手動「ここまで読んだ」しおり（bookmark）は既読数とは別に持つ。
+描画では手動しおりが既読位置の自動しおりより優先され、
+解除すると自動しおりに戻る。既読を進めても手動しおりは
+消えない。「未読として閉じる」・ログ削除（clear_read）では
+既読・閲覧位置と一緒に消える。
 """
 
 from __future__ import annotations
@@ -68,11 +74,39 @@ def clamp_position(position: dict | None,
     return position, ""
 
 
+def sanitize_bookmark(value) -> int | None:
+    """保存された手動しおり（レス番号）を安全な形へ寄せる。"""
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or value < 1:
+        return None
+    return value
+
+
+def effective_bookmark(manual: int | None, prev_read: int,
+                       res_count: int) -> int | None:
+    """描画で BookMark.html を挟むレス番号を決める。
+
+    手動しおりがあればそれを優先する（最後のレスの後でも
+    出す。レスが減ってしおりが範囲外なら最後のレスの後へ
+    寄せ、保存値自体は変えない）。無ければ既読位置の
+    自動しおり（新着があるときだけ既読の後に出る従来動作）。
+    """
+    if res_count <= 0:
+        return None
+    manual = sanitize_bookmark(manual)
+    if manual is not None:
+        return min(manual, res_count)
+    if 0 < prev_read < res_count:
+        return prev_read
+    return None
+
+
 @dataclass
 class ReadState:
     # key: "board_url|dat_name" →
     # {"read": 既読数, "opened": 最終閲覧時刻,
-    #  "pos": 閲覧位置（sanitize_position 形式、無ければ省略）}
+    #  "pos": 閲覧位置（sanitize_position 形式、無ければ省略）,
+    #  "bookmark": 手動しおりのレス番号（無ければ省略）}
     entries: dict[str, dict] = field(default_factory=dict)
     # 既読が変わるたびに増える版数。タブ色の板新着判定のように
     # 「材料が変わっていなければ再計算しない」側が使う
@@ -98,6 +132,10 @@ class ReadState:
         # mark_read で前回の位置が失われると復元できない）
         if prev.get("pos") is not None:
             entry["pos"] = prev["pos"]
+        # 手動しおりも既読を進めただけでは消さない
+        bookmark = sanitize_bookmark(prev.get("bookmark"))
+        if bookmark is not None:
+            entry["bookmark"] = bookmark
         self.entries[key] = entry
         self.version += 1
 
@@ -107,6 +145,46 @@ class ReadState:
         if not entry:
             return None
         return sanitize_position(entry.get("pos"))
+
+    def bookmark(self, board_url: str,
+                 dat_name: str) -> int | None:
+        """手動しおりのレス番号。無ければ None。"""
+        entry = self.entries.get(self._key(board_url, dat_name))
+        if not entry:
+            return None
+        return sanitize_bookmark(entry.get("bookmark"))
+
+    def set_bookmark(self, board_url: str, dat_name: str,
+                     number) -> bool:
+        """手動しおりを設定／解除（number=None）する。
+
+        変わったら True（保存要否の判定用）。既読数・閲覧位置
+        は変えない。まだ既読が無いスレでもしおりだけ持てる。
+        解除して他に何も無いエントリは残さない。
+        """
+        if not board_url or not dat_name:
+            return False
+        bookmark = sanitize_bookmark(number)
+        key = self._key(board_url, dat_name)
+        entry = self.entries.get(key)
+        if entry is None:
+            if bookmark is None:
+                return False
+            self.entries[key] = {"read": 0,
+                                 "opened": int(time.time()),
+                                 "bookmark": bookmark}
+            return True
+        if sanitize_bookmark(entry.get("bookmark")) == bookmark:
+            return False
+        if bookmark is None:
+            entry.pop("bookmark", None)
+            if not entry.get("read") and entry.get("pos") is None:
+                # しおりだけのエントリだったら丸ごと消す
+                # （未読一覧等に幽霊エントリを残さない）
+                self.entries.pop(key, None)
+        else:
+            entry["bookmark"] = bookmark
+        return True
 
     def set_position(self, board_url: str, dat_name: str,
                      number, offset=0, pixel=0, h_pixel=0,
@@ -144,7 +222,8 @@ class ReadState:
         mark_read は巻き戻らない仕様なので、消去は専用経路で
         行う。版数も進めて、省略判定側が古い材料で止まらない
         ようにする。閲覧位置も一緒に消す（未読として開き直した
-        ときに途中へ飛ばず先頭から読めるように）。
+        ときに途中へ飛ばず先頭から読めるように）。手動しおりも
+        エントリごと消える（ログ削除も同じ経路）。
         """
         self.entries.pop(self._key(board_url, dat_name), None)
         self.version += 1
@@ -187,5 +266,8 @@ class ReadState:
             pos = sanitize_position(value.get("pos"))
             if pos is not None:
                 entry["pos"] = pos
+            bookmark = sanitize_bookmark(value.get("bookmark"))
+            if bookmark is not None:
+                entry["bookmark"] = bookmark
             entries[key] = entry
         return cls(entries=entries)
