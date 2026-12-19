@@ -132,6 +132,7 @@ class MenuMixin:
             "ref_tree_off": self.ref_tree_off_action,
             "popular_toggle": self.toggle_popular_action,
             "media_toggle": self.toggle_media_action,
+            "link_toggle": self.toggle_link_action,
             "popular_threshold": self.set_popular_threshold,
             "res_mode_normal": lambda: self.set_res_view_mode("normal"),
             "res_mode_outline": lambda:
@@ -373,6 +374,10 @@ class MenuMixin:
         self.media_action.setCheckable(True)
         self.media_action.triggered.connect(self.toggle_media)
         view_menu.addAction(self.media_action)
+        self.link_action = QAction("リンクを含むレスのみ抽出", self)
+        self.link_action.setCheckable(True)
+        self.link_action.triggered.connect(self.toggle_link)
+        view_menu.addAction(self.link_action)
         view_menu.addAction("ID色分けの設定…", self.set_id_colors)
         view_menu.addAction(self.list_search_bar.toggleViewAction())
         find_act = QAction("スレ内検索バー (Ctrl+F)", self)
