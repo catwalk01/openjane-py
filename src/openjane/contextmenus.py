@@ -253,6 +253,8 @@ class ContextMenuMixin:
             copy_menu.addAction("URLをコピー", lambda:
                                 self._copy_thread_url(thread))
             menu.addSeparator()
+            self._add_next_thread_menu(menu, thread)
+            menu.addSeparator()
             menu.addAction("この板を開く(&B)",
                            lambda: self._open_thread_board(thread))
             menu.addAction("このログ削除(&D)",
@@ -914,6 +916,8 @@ class ContextMenuMixin:
         copy_menu.addAction("URLをコピー", lambda:
                             self._copy_thread_url(thread))
         menu.addSeparator()
+        self._add_next_thread_menu(menu, thread)
+        menu.addSeparator()
         if len(selected) > 1:
             # 複数選択中の右クリックでは、開く操作と揃えて
             # 選択分全部を対象にする（確認は1回・既定いいえ）
@@ -1313,6 +1317,8 @@ class ContextMenuMixin:
                             lambda: self._copy_text(thread.title))
         copy_menu.addAction("URLをコピー", lambda:
                             self._copy_thread_url(thread))
+        menu.addSeparator()
+        self._add_next_thread_menu(menu, thread)
         menu.addSeparator()
         menu.addAction("この板を開く(&B)",
                        lambda: self._open_thread_board(thread))
