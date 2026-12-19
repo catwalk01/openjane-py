@@ -182,6 +182,8 @@ class Settings:
     # タブ色（Xeno式。状態別の色・おまかせ/カスタム・文字色/マーク）
     tab_colors: dict = field(default_factory=dict)
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
+    thread_column_widths: dict = field(default_factory=dict)  # スレ覧列幅 {列名:px}
+    new_thread_mark_hours: int = 24  # ！マーク（作成から何時間以内か）
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
     external_browser: str = ""          # 外部ブラウザのパス（空=既定）
@@ -374,6 +376,12 @@ class Settings:
             value = getattr(obj, field_name)
             if not isinstance(value, bool):
                 setattr(obj, field_name, default)
+        from .listcolumns import (sanitize_column_widths,
+                                  sanitize_new_mark_hours)
+        obj.thread_column_widths = sanitize_column_widths(
+            obj.thread_column_widths)
+        obj.new_thread_mark_hours = sanitize_new_mark_hours(
+            obj.new_thread_mark_hours)
         obj.hidden_columns = [
             col for col in obj.hidden_columns
             if isinstance(col, str)] \
