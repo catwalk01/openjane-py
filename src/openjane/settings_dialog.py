@@ -169,8 +169,11 @@ class SettingsDialog(QDialog):
         # 簡易校正（textlint相当の警告のみ。投稿は止めない）
         from .proofread import RULES, sanitize_proofread_rules
         self.proofread_check = QCheckBox(
-            "書き込み欄・下書き・メモ欄で簡易校正する"
-            "（警告のみ）", self)
+            "校正機能を使う（オン／オフ）", self)
+        self.proofread_check.setToolTip(
+            "オフにすると書き込み画面・下書き・メモ欄の"
+            "校正欄とハイライトが消えます。"
+            "スレメニューの「簡易校正」でも切り替えられます")
         self.proofread_check.setChecked(
             getattr(settings, "proofread_enabled", True)
             is not False)
@@ -218,7 +221,38 @@ class SettingsDialog(QDialog):
                 "下書きとして残ります。オフのときは従来通り"
                 "ダイアログで開き、ステータスバーのクリックは"
                 "書き込み画面になります。", self)),
+            ("Sambaカウント補正（秒）", self.wait_adjust),
+            ("", QLabel(
+                "固定ハンドルは書き込み画面でも板ごと／全体で"
+                "設定できます。メールに sage と入れると"
+                "sage投稿になります。名前・メールの履歴は"
+                "書き込み画面のドロップダウンから選べます。"
+                "ここで名前・メールを両方空にして保存すると"
+                "全体固定は解除されます（空のまま固定したい"
+                "場合は書き込み画面の固定チェックを使って"
+                "ください）。", self))]))
+
+        # [基本] 校正（書き込みページの奥に埋もれて見つけにくかった
+        # ため専用ページ。オン／オフはここが正で、スレメニューと
+        # 校正欄の「オフにする」も同じ設定を切り替える）
+        def _sync_proofread_controls(checked=None):
+            on = self.proofread_check.isChecked()
+            for check in self.proofread_rule_checks.values():
+                check.setEnabled(on)
+            self.proofread_long_sentence_limit.setEnabled(on)
+        # toggled は QCheckBox の実在シグナル
+        self.proofread_check.toggled.connect(
+            _sync_proofread_controls)
+        _sync_proofread_controls()
+        add_page("基本", "校正", form_page([
             ("", self.proofread_check),
+            ("", QLabel(
+                "書き込み画面・下書き・メモ欄の本文を校正します。"
+                "オフにすると校正欄とハイライトが消え、"
+                "開いているメモ欄にも保存と同時に反映されます。"
+                "再起動後も保持されます。スレメニューの"
+                "「簡易校正（書き込み欄・下書き）」や校正欄の"
+                "「オフにする」でも切り替えられます。", self)),
             ("", QLabel(
                 "本文の誤字・表記ゆれ候補、二重助詞、ら抜き・"
                 "さ入れ、句読点・括弧の対応、長すぎる文、"
@@ -236,17 +270,7 @@ class SettingsDialog(QDialog):
                 "この文字数を超えた文だけを「長すぎる文」として"
                 "指摘します（既定200文字）。文の区切りは句点等と"
                 "改行で、空白は数えません。143文字程度の文は"
-                "既定では指摘されません。", self)),
-            ("Sambaカウント補正（秒）", self.wait_adjust),
-            ("", QLabel(
-                "固定ハンドルは書き込み画面でも板ごと／全体で"
-                "設定できます。メールに sage と入れると"
-                "sage投稿になります。名前・メールの履歴は"
-                "書き込み画面のドロップダウンから選べます。"
-                "ここで名前・メールを両方空にして保存すると"
-                "全体固定は解除されます（空のまま固定したい"
-                "場合は書き込み画面の固定チェックを使って"
-                "ください）。", self))]))
+                "既定では指摘されません。", self))]))
 
         # [基本] User
         self.account_id = QLineEdit(settings.account_id, self)
