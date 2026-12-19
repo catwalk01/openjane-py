@@ -143,6 +143,8 @@ class MenuMixin:
             "drafts_thread": lambda: self.open_drafts("thread"),
             # triggered(bool) の bool を受け取らない
             "memo_panel_toggle": lambda: self.toggle_memo_panel(),
+            # triggered(bool) の bool を受け取らない
+            "proofread_toggle": lambda: self.toggle_proofread(),
             "post_submit": self.post_submit_action,
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
@@ -205,6 +207,12 @@ class MenuMixin:
         thread_menu.addAction(a["drafts_reply"])
         thread_menu.addAction(a["drafts_thread"])
         thread_menu.addAction(a["memo_panel_toggle"])
+        self.proofread_action = a["proofread_toggle"]
+        self.proofread_action.setCheckable(True)
+        self.proofread_action.setChecked(
+            getattr(self.settings, "proofread_enabled", True)
+            is not False)
+        thread_menu.addAction(self.proofread_action)
         thread_menu.addAction(a["check_new"])
         thread_menu.addAction(a["close_tab"])
         thread_menu.addAction(a["restore_closed_tab"])
