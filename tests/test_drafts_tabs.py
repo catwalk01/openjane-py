@@ -37,7 +37,7 @@ def test_open_draft_posts_to_saved_board_and_thread():
     # 保存された板を正とし、開いている板へ流用しない
     # （判定は直接投稿と共通の _resolve_draft_target 側）
     assert "_resolve_draft_target(draft)" in body
-    assert "if draft.board_url:" in resolve
+    assert "if board_url:" in resolve
     # 板URLの表記違い（http/https等）でも同一スレとして拾う
     assert "thread_key(t.board_url, t.dat_name)" in resolve
     assert "Thread(board_url=board.url" in resolve
