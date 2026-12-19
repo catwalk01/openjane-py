@@ -37,6 +37,15 @@ class MenuMixin:
                 self.cancel_favorites_check_action,
             "open_next_new_favorite":
                 self.open_next_new_favorite_action,
+            # triggered(bool) の bool を対象スレとして受け取らない
+            "next_thread_search": lambda:
+                self.next_thread_search_action(),
+            "open_next_thread": lambda:
+                self.open_next_thread_action(),
+            "prev_thread_search": lambda:
+                self.prev_thread_search_action(),
+            "open_prev_thread": lambda:
+                self.open_prev_thread_action(),
             "log_list": self.open_log_list,
             "open_one_new": self.open_one_new,
             "next_res": lambda: self.scroll_res(1),
@@ -219,6 +228,12 @@ class MenuMixin:
             is not False)
         thread_menu.addAction(self.proofread_action)
         thread_menu.addAction(a["check_new"])
+        thread_menu.addSeparator()
+        thread_menu.addAction(a["next_thread_search"])
+        thread_menu.addAction(a["open_next_thread"])
+        thread_menu.addAction(a["prev_thread_search"])
+        thread_menu.addAction(a["open_prev_thread"])
+        thread_menu.addSeparator()
         thread_menu.addAction(a["close_tab"])
         thread_menu.addAction(a["restore_closed_tab"])
         thread_menu.addAction(a["detach_tab"])
