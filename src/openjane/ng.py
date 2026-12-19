@@ -127,16 +127,20 @@ class NGFilter:
         return any(r.kind == "thread" and r.pattern in title
                    for r in self.rules)
 
-    def apply(self, res_list: list[Res]) -> list[Res]:
+    def apply(self, res_list: list[Res],
+              exempt_numbers=None) -> list[Res]:
         """NG レスをあぼーん化したリストを返す（元は変更しない）。
 
         描画のたび（全タブ再描画・重複タブ・折りたたみ判定でも）
         呼ばれるので、ここではヒット数を数えない。check() で
         数えると再描画回数ぶん水増しされて保存されてしまう。
+        exempt_numbers（重要レス）は NG に当たっても伏せない
+        （Jane の重要レスはあぼーん対象外）。
         """
+        exempt = set(exempt_numbers or ())
         out: list[Res] = []
         for res in res_list:
-            if not self.matches(res):
+            if res.number in exempt or not self.matches(res):
                 out.append(res)
             elif self.transparent:
                 continue
