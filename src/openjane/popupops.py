@@ -670,6 +670,7 @@ class PopupOpsMixin:
             timer.stop()
         self._popup_menu_open = True
         try:
+            self.customize_context_menu(menu, "context.popup")
             menu.exec(global_pos)
         finally:
             self._popup_menu_open = False
