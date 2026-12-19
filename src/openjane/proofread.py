@@ -1,0 +1,374 @@
+"""簡易校正（textlint 相当のルールを外部依存なしで実装）。
+
+本家 textlint は Node.js 依存で辞書・ルールも網羅的だが、
+ここでは書き込み欄／下書き／メモ欄の本文に対して、よくある
+指摘だけを Python の正規表現と小さな辞書で拾う。指摘は
+警告のみで、投稿をブロックしない。自動修正できるものは
+fix（置換文字列）を持ち、ワンクリックで直せる。
+
+位置は Python 文字列基準の [start, end)。Qt 側で
+UTF-16 へ変換してハイライト・選択する。
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ProofIssue:
+    rule: str
+    start: int
+    end: int
+    message: str
+    fix: str | None = None  # 置換文字列（None は自動修正なし）
+
+    @property
+    def fixable(self) -> bool:
+        return self.fix is not None
+
+
+# ルール一覧（id, 設定画面に出す名前）
+RULES: tuple[tuple[str, str], ...] = (
+    ("typo", "誤字・表記ゆれ候補"),
+    ("double_particle", "二重助詞"),
+    ("ra_nuki", "ら抜き・さ入れ言葉"),
+    ("brackets", "句読点・括弧の対応"),
+    ("long_sentence", "長すぎる文"),
+    ("mixed_width", "半角／全角の混在"),
+    ("spaces", "連続空白・改行、行末空白"),
+)
+RULE_IDS = tuple(rule for rule, _label in RULES)
+RULE_LABELS = dict(RULES)
+
+LONG_SENTENCE_LIMIT = 100  # これを超えた文を指摘する（文字数）
+
+
+def sanitize_proofread_rules(value) -> dict:
+    """ルール個別オン/オフを {rule_id: bool} へ寄せる。
+
+    既定は全部オン。明示的に False のルールだけオフにする
+    （手編集 config の文字列等で勝手に切れない）。
+    """
+    if not isinstance(value, dict):
+        return {rule: True for rule in RULE_IDS}
+    return {rule: value.get(rule) is not False for rule in RULE_IDS}
+
+
+def enabled_rule_ids(rules) -> set:
+    sanitized = sanitize_proofread_rules(rules)
+    return {rule for rule, on in sanitized.items() if on}
+
+
+# --- 誤字・表記ゆれ候補 ---
+# (誤り, 修正候補, 説明)。文脈で正しい場合もあるため警告のみ。
+_TYPO_PAIRS: tuple[tuple[str, str, str], ...] = (
+    ("ふいんき", "ふんいき", "「雰囲気」の読みは「ふんいき」です"),
+    ("すいません", "すみません", "「すみません」の誤りかもしれません"),
+    ("こんにちわ", "こんにちは", "助詞の「は」です"),
+    ("こんばんわ", "こんばんは", "助詞の「は」です"),
+    ("シュミレーション", "シミュレーション", "表記の誤りかもしれません"),
+    ("コミニュケーション", "コミュニケーション", "表記の誤りかもしれません"),
+    ("バッテリィ", "バッテリー", "表記の誤りかもしれません"),
+    ("アボガド", "アボカド", "表記の誤りかもしれません"),
+    ("ずらい", "づらい", "「〜づらい」の誤りかもしれません"),
+    ("あいずち", "あいづち", "「相づち」の誤りかもしれません"),
+    ("永遠と", "延々と", "「延々と」の誤りかもしれません"),
+    ("的を得る", "的を射る", "慣用句は「的を射る」です"),
+    ("役不足", "力不足", "「役不足」は役目が軽い意。"
+     "力不足の意なら「力不足」です"),
+    ("下さい", "ください", "補助動詞はひらがな「ください」が一般的です"),
+    ("頂く", "いただく", "補助動詞はひらがな「いただく」が一般的です"),
+    ("出来る", "できる", "ひらがな「できる」が一般的です"),
+    ("出来ない", "できない", "ひらがな「できない」が一般的です"),
+    ("有り難う", "ありがとう", "ひらがなが一般的です"),
+    ("宜しく", "よろしく", "ひらがなが一般的です"),
+    ("沢山", "たくさん", "ひらがなが一般的です"),
+    ("殆ど", "ほとんど", "ひらがなが一般的です"),
+    ("既に", "すでに", "ひらがなが一般的です"),
+    ("更に", "さらに", "ひらがなが一般的です"),
+    ("是非", "ぜひ", "ひらがなが一般的です"),
+    ("何故", "なぜ", "ひらがなが一般的です"),
+    ("凄い", "すごい", "ひらがなが一般的です"),
+    ("嬉しい", "うれしい", "ひらがなが一般的です"),
+    ("楽しい", "たのしい", "ひらがなが一般的です"),
+    ("美味しい", "おいしい", "ひらがなが一般的です"),
+    ("難しい", "むずかしい", "ひらがなが一般的です"),
+    ("例えば", "たとえば", "ひらがなが一般的です"),
+)
+
+
+def _check_typo(text: str) -> list[ProofIssue]:
+    issues = []
+    for wrong, right, note in _TYPO_PAIRS:
+        start = 0
+        while True:
+            index = text.find(wrong, start)
+            if index < 0:
+                break
+            issues.append(ProofIssue(
+                "typo", index, index + len(wrong),
+                f"「{wrong}」→「{right}」: {note}", fix=right))
+            start = index + len(wrong)
+    return issues
+
+
+# --- 二重助詞 ---
+# 「はは」（母）のように語として正しい場合があるため、
+# 前に漢字・かな・カタカナがあり、文頭・句読点直後でない
+# ものだけ拾う。それでも誤検出はあり得る（警告のみ）。
+_DOUBLE_PARTICLES = ("はは", "がが", "をを", "にに", "へへ", "もも")
+
+
+def _check_double_particle(text: str) -> list[ProofIssue]:
+    issues = []
+    for pair in _DOUBLE_PARTICLES:
+        start = 0
+        while True:
+            index = text.find(pair, start)
+            if index < 0:
+                break
+            before = text[index - 1] if index > 0 else ""
+            if before and (before.isalnum()
+                           or "ぁ" <= before <= "ヶ"
+                           or "一" <= before <= "鿿"):
+                issues.append(ProofIssue(
+                    "double_particle", index, index + 2,
+                    f"助詞「{pair[0]}」が重なっています",
+                    fix=pair[0]))
+            start = index + 2
+    return issues
+
+
+# --- ら抜き・さ入れ ---
+# 一段動詞の語幹＋れる（ら抜き）。語幹を列挙する簡易版。
+_RA_NUKI_STEMS = (
+    "食べ", "見", "寝", "起き", "出", "受け", "開け", "閉め",
+    "覚え", "忘れ", "教え", "考え", "答え", "変え", "増え",
+    "集め", "始め", "終え", "続け", "比べ", "調べ",
+    "着", "借り", "降り", "足り", "信じ", "感じ", "来",
+)
+_RA_NUKI_RE = re.compile(
+    "(" + "|".join(map(re.escape, _RA_NUKI_STEMS)) + ")"
+    r"(れる|れた|れない|れます|れました|れて|れよう|れれば)")
+# さ入れ: 五段動詞の未然形（あ段）＋させ → せ
+_SA_IRE_RE = re.compile(r"([かがさたなばまらわ])させ")
+
+
+def _check_ra_nuki(text: str) -> list[ProofIssue]:
+    issues = []
+    for match in _RA_NUKI_RE.finditer(text):
+        stem, suffix = match.group(1), match.group(2)
+        fixed = stem + "ら" + suffix
+        issues.append(ProofIssue(
+            "ra_nuki", match.start(), match.end(),
+            f"ら抜き言葉かもしれません（「{fixed}」）",
+            fix=fixed))
+    for match in _SA_IRE_RE.finditer(text):
+        fixed = match.group(1) + "せ"
+        issues.append(ProofIssue(
+            "ra_nuki", match.start(), match.end(),
+            f"さ入れ言葉かもしれません（「{fixed}」）",
+            fix=fixed))
+    return issues
+
+
+# --- 句読点・括弧 ---
+_BRACKET_PAIRS = {"「": "」", "『": "』", "（": "）",
+                  "【": "】", "(": ")", "[": "]"}
+_BRACKET_CLOSERS = {v: k for k, v in _BRACKET_PAIRS.items()}
+_PUNCT_REPEAT_RE = re.compile(r"([。、])\1+")
+_PUNCT_MIX_RE = re.compile(r"([。、])([、。])")
+
+
+def _check_brackets(text: str) -> list[ProofIssue]:
+    issues = []
+    stack: list[tuple[str, int]] = []
+    for index, char in enumerate(text):
+        if char in _BRACKET_PAIRS:
+            stack.append((char, index))
+        elif char in _BRACKET_CLOSERS:
+            if stack and stack[-1][0] == _BRACKET_CLOSERS[char]:
+                stack.pop()
+            else:
+                issues.append(ProofIssue(
+                    "brackets", index, index + 1,
+                    f"対応する開き括弧のない「{char}」です"))
+    for char, index in stack:
+        issues.append(ProofIssue(
+            "brackets", index, index + 1,
+            f"「{char}」に対応する「{_BRACKET_PAIRS[char]}」"
+            "がありません"))
+    for match in _PUNCT_REPEAT_RE.finditer(text):
+        issues.append(ProofIssue(
+            "brackets", match.start(), match.end(),
+            f"「{match.group(1)}」が重なっています",
+            fix=match.group(1)))
+    for match in _PUNCT_MIX_RE.finditer(text):
+        if match.group(1) != match.group(2):
+            issues.append(ProofIssue(
+                "brackets", match.start(), match.end(),
+                "句読点が連続しています", fix=match.group(1)))
+    return issues
+
+
+# --- 長すぎる文 ---
+_SENTENCE_END_RE = re.compile(r"[。！？!?]")
+
+
+def _check_long_sentence(text: str) -> list[ProofIssue]:
+    issues = []
+    start = 0
+    for match in _SENTENCE_END_RE.finditer(text):
+        end = match.end()
+        sentence = text[start:end]
+        if len(sentence.strip()) > LONG_SENTENCE_LIMIT:
+            issues.append(ProofIssue(
+                "long_sentence", start, end,
+                f"文が長すぎます（{len(sentence.strip())}文字）。"
+                "句点で区切ることを検討してください"))
+        start = end
+    tail = text[start:]
+    if len(tail.strip()) > LONG_SENTENCE_LIMIT:
+        issues.append(ProofIssue(
+            "long_sentence", start, len(text),
+            f"文が長すぎます（{len(tail.strip())}文字）。"
+            "句点で区切ることを検討してください"))
+    return issues
+
+
+# --- 半角／全角の混在 ---
+_HALFWIDTH_KANA_RE = re.compile(r"[｡-ﾟ]+")
+_FULLWIDTH_ALNUM_RE = re.compile(r"[Ａ-Ｚａ-ｚ０-９]+")
+
+
+def _check_mixed_width(text: str) -> list[ProofIssue]:
+    issues = []
+    for match in _HALFWIDTH_KANA_RE.finditer(text):
+        fixed = unicodedata.normalize("NFKC", match.group(0))
+        issues.append(ProofIssue(
+            "mixed_width", match.start(), match.end(),
+            "半角カタカナが混ざっています", fix=fixed))
+    for match in _FULLWIDTH_ALNUM_RE.finditer(text):
+        fixed = unicodedata.normalize("NFKC", match.group(0))
+        issues.append(ProofIssue(
+            "mixed_width", match.start(), match.end(),
+            "全角英数字が混ざっています", fix=fixed))
+    return issues
+
+
+# --- 空白・改行 ---
+_SPACE_RUN_RE = re.compile(r"[ 　\t]{2,}")
+_TRAILING_SPACE_RE = re.compile(r"[ 　\t]+(?=\n|$)")
+_BLANK_LINES_RE = re.compile(r"\n{3,}")
+_SPACE_BEFORE_PUNCT_RE = re.compile(r"[ 　]+(?=[。、！？])")
+
+
+def _check_spaces(text: str) -> list[ProofIssue]:
+    issues = []
+    for match in _SPACE_RUN_RE.finditer(text):
+        # 行頭の字下げ（AA等）は対象外
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        if line_start == match.start():
+            continue
+        issues.append(ProofIssue(
+            "spaces", match.start(), match.end(),
+            "空白が連続しています", fix=" "))
+    for match in _TRAILING_SPACE_RE.finditer(text):
+        if match.start() == 0 or text[match.start() - 1] == "\n":
+            continue  # 空行の空白は連続空白側で拾う
+        issues.append(ProofIssue(
+            "spaces", match.start(), match.end(),
+            "行末に空白があります", fix=""))
+    for match in _BLANK_LINES_RE.finditer(text):
+        issues.append(ProofIssue(
+            "spaces", match.start(), match.end(),
+            "空行が多すぎます", fix="\n\n"))
+    for match in _SPACE_BEFORE_PUNCT_RE.finditer(text):
+        issues.append(ProofIssue(
+            "spaces", match.start(), match.end(),
+            "句読点の前に空白があります", fix=""))
+    return issues
+
+
+_CHECKERS = {
+    "typo": _check_typo,
+    "double_particle": _check_double_particle,
+    "ra_nuki": _check_ra_nuki,
+    "brackets": _check_brackets,
+    "long_sentence": _check_long_sentence,
+    "mixed_width": _check_mixed_width,
+    "spaces": _check_spaces,
+}
+
+_ANCHOR_OR_URL_RE = re.compile(
+    r">>\d+(?:-\d+)?|https?://\S+|sssp://\S+")
+
+
+def _mask_anchors_and_urls(text: str) -> str:
+    """アンカー・URL を同じ長さの空白へ置き換える。
+
+    URL 内の連続記号や英数字を校正対象にしないため。
+    改行は残して文の区切りを保つ。
+    """
+    chars = list(text)
+    for match in _ANCHOR_OR_URL_RE.finditer(text):
+        for index in range(match.start(), match.end()):
+            if chars[index] != "\n":
+                chars[index] = " "
+    return "".join(chars)
+
+
+def lint(text: str, rules=None) -> list[ProofIssue]:
+    """本文を校正し、位置順の指摘一覧を返す。
+
+    rules は {rule_id: bool}（None は全部オン）。
+    重なる指摘は先に始まる方（同位置なら長い方）を残す。
+    >>N アンカー・URL は誤検出を避けるため対象外にする。
+    """
+    if not isinstance(text, str) or not text:
+        return []
+    enabled = enabled_rule_ids(rules)
+    masked = _mask_anchors_and_urls(text)
+    issues: list[ProofIssue] = []
+    for rule in RULE_IDS:
+        if rule in enabled:
+            issues.extend(_CHECKERS[rule](masked))
+    # マスクで潰した範囲に掛かる指摘は捨てる（位置は元のまま）
+    issues = [issue for issue in issues
+              if text[issue.start:issue.end]
+              == masked[issue.start:issue.end]]
+    issues.sort(key=lambda i: (i.start, -(i.end - i.start)))
+    result: list[ProofIssue] = []
+    last_end = -1
+    for issue in issues:
+        if issue.start < last_end:
+            continue
+        result.append(issue)
+        last_end = issue.end
+    return result
+
+
+def apply_fix(text: str, issue: ProofIssue) -> str:
+    """指摘の自動修正を当てた本文を返す（修正なしはそのまま）。"""
+    if issue.fix is None:
+        return text
+    return text[:issue.start] + issue.fix + text[issue.end:]
+
+
+def apply_all_fixes(text: str, rules=None) -> tuple[str, int]:
+    """修正可能な指摘を後ろから全部当て、(本文, 件数) を返す。"""
+    total = 0
+    # 重なって後回しになった指摘（連続空白＋句読点前の空白等）
+    # も拾えるよう、直せるものが無くなるまで繰り返す
+    for _ in range(5):
+        issues = [issue for issue in lint(text, rules)
+                  if issue.fixable]
+        if not issues:
+            break
+        for issue in reversed(issues):
+            text = apply_fix(text, issue)
+        total += len(issues)
+    return text, total
