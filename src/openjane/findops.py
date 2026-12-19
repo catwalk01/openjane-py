@@ -348,6 +348,7 @@ class FindOpsMixin:
             # 「全レス表示」と言わない（再描画の注記が正）
             other_filter = bool(
                 getattr(self, "media_only", False)
+                or getattr(self, "link_only", False)
                 or getattr(self, "popular_only", False)
                 or getattr(self, "_ref_tree", None))
             self.statusBar().showMessage(
