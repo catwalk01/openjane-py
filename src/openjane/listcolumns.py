@@ -1,0 +1,220 @@
+"""スレ一覧カラム（増レス・最終取得・最終書込推定・！）の純粋ロジック。
+
+subject.txt から取れるのはレス数だけなので、
+- 増レス: 前回取得した subject とのレス数差分
+- 最終書込（推定）: レス数が増えたことを検知した時刻。
+  実際の最終書込時刻ではなく「その時刻までに書かれていた」
+  上限の推定値。列名・ツールチップで推定と明記し、
+  実測のように見せない。初回取得時は材料が無いので空欄。
+- ！: 前回 subject に無かった新規スレ、または作成から
+  指定時間以内のスレ
+を板ごとに保持し、再起動後も残るよう listmeta.json に保存する。
+最終取得は既読管理（readstate）の opened（最後に取得／閲覧した
+実測時刻）を使うので、ここでは保持しない。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+# 既存列のインデックス（タイトル=1 等）を壊さないよう新列は末尾へ足す
+THREAD_COLUMNS = ["番号", "タイトル", "レス", "取得", "新着", "since",
+                  "勢い", "板", "増レス", "最終取得",
+                  "最終書込（推定）", "！"]
+DEFAULT_COLUMN_WIDTHS = {0: 48, 2: 56, 3: 56, 4: 56, 5: 116, 6: 72,
+                         7: 130, 8: 56, 9: 116, 10: 116, 11: 32}
+COL_DELTA = 8
+COL_LAST_FETCH = 9
+COL_LAST_WRITE_EST = 10
+COL_NEW_MARK = 11
+
+DEFAULT_NEW_MARK_HOURS = 24
+_MAX_BOARDS = 200
+
+
+def sanitize_new_mark_hours(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or (isinstance(value, float) and not math.isfinite(value)):
+        return DEFAULT_NEW_MARK_HOURS
+    return max(1, min(24 * 30, int(value)))
+
+
+def sanitize_column_widths(value) -> dict:
+    """{列名: 幅px} を安全な形へ寄せる（未知列・壊れた値は落とす）。"""
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for name, width in value.items():
+        if name not in THREAD_COLUMNS or name == "タイトル":
+            continue
+        if isinstance(width, bool) \
+                or not isinstance(width, (int, float)) \
+                or (isinstance(width, float)
+                    and not math.isfinite(width)):
+            continue
+        out[name] = max(24, min(800, int(width)))
+    return out
+
+
+def format_epoch(epoch) -> str:
+    if not epoch:
+        return ""
+    try:
+        return time.strftime("%y/%m/%d %H:%M",
+                             time.localtime(int(epoch)))
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def _sanitize_thread_meta(value) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    count = value.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) \
+            or count < 0:
+        return None
+    delta = value.get("delta")
+    if isinstance(delta, bool) or not isinstance(delta, int):
+        delta = None
+    est = value.get("est")
+    if isinstance(est, bool) or not isinstance(est, (int, float)) \
+            or (isinstance(est, float) and not math.isfinite(est)) \
+            or est < 0:
+        est = 0
+    return {"count": count, "delta": delta, "est": int(est),
+            "new": value.get("new") is True}
+
+
+def update_board_snapshot(prev: dict | None, entries, now: int) -> dict:
+    """新しい subject から板のスナップショットを作る。
+
+    entries は (dat_name, res_count) の列。prev が無い初回は
+    差分の材料が無いので増レス・推定とも空（全件！にもしない）。
+    """
+    prev_threads = {}
+    if isinstance(prev, dict) and isinstance(prev.get("threads"), dict):
+        prev_threads = prev["threads"]
+    baseline = not prev_threads
+    threads = {}
+    for dat_name, res_count in entries:
+        count = max(0, int(res_count or 0))
+        old = _sanitize_thread_meta(prev_threads.get(dat_name))
+        if baseline or old is None:
+            # 新規スレ（初回取得の全件は新規扱いしない）。
+            # 最終書込は検知時刻までの推定として now を入れるが、
+            # 初回は材料が無いので空欄のままにする
+            threads[dat_name] = {
+                "count": count,
+                "delta": None,
+                "est": 0 if baseline else now,
+                "new": not baseline,
+            }
+            continue
+        delta = count - old["count"]
+        threads[dat_name] = {
+            "count": count,
+            "delta": delta,
+            # 増えていたら検知時刻を推定上限として更新。
+            # 増えていなければ前回の推定を保つ
+            "est": now if delta > 0 else old["est"],
+            "new": False,
+        }
+    return {"at": int(now), "threads": threads}
+
+
+def is_new_mark(meta: dict | None, created: int, now: int,
+                hours: int) -> bool:
+    """！マークを付けるか（新規スレ／作成から指定時間以内）。"""
+    if meta and meta.get("new"):
+        return True
+    if created and 0 <= now - created <= sanitize_new_mark_hours(
+            hours) * 3600:
+        return True
+    return False
+
+
+class ListMetaStore:
+    """板ごとの subject スナップショット（listmeta.json）。"""
+
+    def __init__(self, boards: dict | None = None):
+        self.boards: dict[str, dict] = boards or {}
+
+    def meta(self, board_url: str, dat_name: str) -> dict | None:
+        board = self.boards.get(board_url)
+        if not isinstance(board, dict):
+            return None
+        threads = board.get("threads")
+        if not isinstance(threads, dict):
+            return None
+        return _sanitize_thread_meta(threads.get(dat_name))
+
+    def update(self, board_url: str, entries, now: int) -> bool:
+        """新しく取得した subject で差分を更新する。変わったら True。
+
+        同じ内容の再取得（304 相当を 200 で受けた等）で増レスが
+        0 に潰れないよう、レス数が前回と完全一致したら何もしない。
+        """
+        entries = [(str(dat), int(count or 0))
+                   for dat, count in entries]
+        if not board_url or not entries:
+            return False
+        prev = self.boards.get(board_url)
+        if isinstance(prev, dict) \
+                and isinstance(prev.get("threads"), dict):
+            prev_counts = {
+                dat: meta.get("count")
+                for dat, meta in prev["threads"].items()
+                if isinstance(meta, dict)}
+            if prev_counts == dict(entries):
+                return False
+        self.boards[board_url] = update_board_snapshot(
+            prev, entries, now)
+        # 板が増え続けないよう古い板から落とす
+        while len(self.boards) > _MAX_BOARDS:
+            oldest = min(self.boards,
+                         key=lambda url: self.boards[url].get("at", 0)
+                         if isinstance(self.boards[url], dict) else 0)
+            del self.boards[oldest]
+        return True
+
+    def save(self, path: str | Path) -> None:
+        p = Path(path)
+        tmp = Path(f"{p}.tmp")
+        tmp.write_text(json.dumps(self.boards, ensure_ascii=False),
+                       encoding="utf-8")
+        os.replace(tmp, p)
+
+    @classmethod
+    def load(cls, path: str | Path) -> "ListMetaStore":
+        p = Path(path)
+        if not p.exists():
+            return cls()
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            return cls()
+        if not isinstance(data, dict):
+            return cls()
+        boards = {}
+        for url, board in data.items():
+            if not isinstance(url, str) or not isinstance(board, dict):
+                continue
+            threads = {}
+            raw_threads = board.get("threads")
+            if isinstance(raw_threads, dict):
+                for dat, meta in raw_threads.items():
+                    clean = _sanitize_thread_meta(meta)
+                    if isinstance(dat, str) and clean is not None:
+                        threads[dat] = clean
+            at = board.get("at")
+            if isinstance(at, bool) \
+                    or not isinstance(at, (int, float)) \
+                    or (isinstance(at, float)
+                        and not math.isfinite(at)):
+                at = 0
+            boards[url] = {"at": int(at), "threads": threads}
+        return cls(boards)
