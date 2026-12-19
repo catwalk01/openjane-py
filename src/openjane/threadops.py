@@ -12,7 +12,8 @@ from .dat import parse_dat
 from .dialogs import NGDialog, ThreadView
 from .model import Board, Thread
 from .net import fetch, merge_diff
-from .render import body_to_html, body_to_text, has_image_or_video
+from .render import (body_to_html, body_to_text, has_image_or_video,
+                     has_link)
 from .skin import (Skin, count_ids, find_child_dir, has_res_html,
                    inject_style_block, skin_for_thread)
 
@@ -962,10 +963,11 @@ class ThreadOpsMixin:
         """
         from .tree import PLAIN_CONTEXT
         media = bool(getattr(self, "media_only", False))
+        link = bool(getattr(self, "link_only", False))
         ref_tree = getattr(self, "_ref_tree", None)
         if ref_tree is not None and ref_tree[:2] == \
                 (thread.board_url, thread.dat_name):
-            return ("ref", ref_tree[2], media), "tree"
+            return ("ref", ref_tree[2], media, link), "tree"
         extract_mode = getattr(self, "find_extract_mode", "none")
         popular = self.settings.popular_threshold \
             if getattr(self, "popular_only", False) else None
@@ -989,11 +991,11 @@ class ThreadOpsMixin:
                 options.multiword if options is not None else "and",
                 options.width_insensitive
                 if options is not None else False,
-                media=media)
+                media=media, link=link)
             view_mode = "tree" if extract_mode == "extract_tree" \
                 else self.settings.res_view_mode
-        elif popular is not None or media:
-            context = ("popular", popular, media)
+        elif popular is not None or media or link:
+            context = ("popular", popular, media, link)
             view_mode = self.settings.res_view_mode
         else:
             context = PLAIN_CONTEXT
@@ -1233,6 +1235,19 @@ class ThreadOpsMixin:
                 if has_image_or_video(
                     replacer.apply(r.body) if replacer is not None
                     else r.body)]
+        # リンクレス抽出。人気・画像動画・返信ツリー・検索抽出と
+        # AND で併用でき、NGで隠れたレスは復活しない。判定は
+        # ReplaceStr 適用後の本文（表示と同じ材料）で行うので、
+        # 伏せたURLのレスは残らず、補完でリンク化したURLは拾う。
+        # アンカー >>N だけのレスは has_link が対象外にする
+        link_only = bool(getattr(self, "link_only", False))
+        if link_only:
+            replacer = getattr(self, "replacer", None)
+            visible = [
+                r for r in visible
+                if has_link(
+                    replacer.apply(r.body) if replacer is not None
+                    else r.body)]
         # 検索抽出（抽出／抽出＋ツリー）。NG・人気レス抽出と併用でき、
         # NGで隠れたレスは抽出でも復活しない
         extract_mode = getattr(self, "find_extract_mode", "none")
@@ -1297,6 +1312,7 @@ class ThreadOpsMixin:
             # 途中の数だと併用時に実表示と食い違い、交わりが
             # 0件のときに「画像レスが無い」と誤って帰属する
             combined = ref_root is not None or popular_applied \
+                or link_only \
                 or extract_mode in ("extract", "extract_tree")
             shown = displayed_count()
             if shown:
@@ -1313,6 +1329,27 @@ class ThreadOpsMixin:
                     "レスはありません")
             extract_note = (f"{extract_note}／{media_note}"
                             if extract_note else media_note)
+        if link_only:
+            # 件数・0件理由は全条件適用後の最終表示基準
+            # （メディア注記と同じ考え方）
+            combined = ref_root is not None or popular_applied \
+                or media_only \
+                or extract_mode in ("extract", "extract_tree")
+            shown = displayed_count()
+            if shown:
+                link_note = (
+                    f"リンクレス抽出: 表示{shown}レス"
+                    + ("（他条件とのAND）" if combined else ""))
+            elif combined:
+                link_note = (
+                    "リンクレス抽出: 現在の条件に合う"
+                    "リンクを含むレスはありません（他条件とのAND）")
+            else:
+                link_note = (
+                    "リンクレス抽出: リンクを含む"
+                    "レスはありません")
+            extract_note = (f"{extract_note}／{link_note}"
+                            if extract_note else link_note)
         # 人気レスの理由表示は、それが空の原因のときだけ
         # （返信ツリー・抽出・メディアで空なのに人気レスの
         # せいにしない）
@@ -1429,7 +1466,8 @@ class ThreadOpsMixin:
         # 明示ジャンプ（検索・アンカー）は描画後に来て上書きする
         filtered = ref_root is not None or extract_mode in (
             "extract", "extract_tree") or bool(
-                getattr(self, "popular_only", False)) or media_only
+                getattr(self, "popular_only", False)) or media_only \
+            or link_only
         if scroll_to_latest:
             self._cancel_view_position_restore(view)
             # 最新レスへ移動して固定する（画像読み込み完了や
