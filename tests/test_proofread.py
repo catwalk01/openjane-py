@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.config import Settings  # noqa: E402
 from openjane.proofread import (  # noqa: E402
-    RULE_IDS, apply_all_fixes, apply_fix, lint,
+    LONG_SENTENCE_LIMIT, RULE_IDS, apply_all_fixes, apply_fix,
+    lint, sanitize_long_sentence_limit,
     sanitize_proofread_rules)
 
 
@@ -59,12 +60,39 @@ def test_brackets_and_punctuation():
 
 
 def test_long_sentence():
-    long_text = "あ" * 120 + "。短い。"
+    # 既定200文字超だけ指摘。143文字程度では出ない
+    assert LONG_SENTENCE_LIMIT == 200
+    assert "long_sentence" not in _rules_of("あ" * 143 + "。")
+    assert "long_sentence" not in _rules_of("あ" * 200 + "。")
+    long_text = "あ" * 201 + "。短い。"
     issues = [i for i in lint(long_text)
               if i.rule == "long_sentence"]
     assert len(issues) == 1
     assert not issues[0].fixable
+    assert "201文字" in issues[0].message
     assert lint("短い文です。") == []
+    # 閾値は変更できる（小さくすれば143文字でも出る）
+    assert "long_sentence" in [
+        i.rule for i in lint("あ" * 143 + "。",
+                             long_sentence_limit=100)]
+    assert "long_sentence" not in [
+        i.rule for i in lint("あ" * 300 + "。",
+                             long_sentence_limit=1000)]
+    # 改行も文の区切り（行ごとに数える）
+    two_lines = "あ" * 150 + "\n" + "い" * 150 + "。"
+    assert "long_sentence" not in _rules_of(two_lines)
+    # 空白は数えない。URL・アンカーを含む長文も指摘は残る
+    assert "long_sentence" not in _rules_of(
+        "あ " * 150 + "。")
+    assert "long_sentence" in _rules_of(
+        ">>12 " + "あ" * 210 + " https://example.com/x 。")
+    # 壊れた閾値は既定200へ、範囲外は寄せる
+    assert sanitize_long_sentence_limit("x") == 200
+    assert sanitize_long_sentence_limit(True) == 200
+    assert sanitize_long_sentence_limit(float("nan")) == 200
+    assert sanitize_long_sentence_limit(1) == 50
+    assert sanitize_long_sentence_limit(99999) == 1000
+    assert sanitize_long_sentence_limit(150.9) == 150
 
 
 def test_mixed_width_and_spaces():
@@ -111,18 +139,23 @@ def test_config_roundtrip(tmp_path):
     assert settings.proofread_enabled is True
     settings.proofread_enabled = False
     settings.proofread_rules = {"typo": False}
+    assert settings.proofread_long_sentence_limit == 200
+    settings.proofread_long_sentence_limit = 150
     settings.save(path)
     loaded = Settings.load(path)
     assert loaded.proofread_enabled is False
     assert loaded.proofread_rules["typo"] is False
     assert loaded.proofread_rules["ra_nuki"] is True
+    assert loaded.proofread_long_sentence_limit == 150
     # 手編集で壊れていても既定オンへ寄せる
     path.write_text(json.dumps(
-        {"proofread_enabled": "no", "proofread_rules": "x"}),
+        {"proofread_enabled": "no", "proofread_rules": "x",
+         "proofread_long_sentence_limit": "x"}),
         encoding="utf-8")
     loaded = Settings.load(path)
     assert loaded.proofread_enabled is True
     assert all(loaded.proofread_rules.values())
+    assert loaded.proofread_long_sentence_limit == 200
 
 
 def test_ui_wiring():
@@ -141,3 +174,7 @@ def test_ui_wiring():
     dialog = _src("settings_dialog.py")
     assert "proofread_check" in dialog
     assert "proofread_rule_checks" in dialog
+    # 長文閾値のスピンと、UIへの受け渡し
+    assert "proofread_long_sentence_limit" in dialog
+    assert "_long_sentence_limit" in panel
+    assert "self._lint(text)" in panel
