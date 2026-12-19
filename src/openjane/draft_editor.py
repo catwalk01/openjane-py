@@ -48,6 +48,9 @@ class DraftEditorWidget(QWidget):
         self._on_post = on_post
         self._on_direct_post = on_direct_post
         self._direct_posting = False
+        # 直近の自動保存がファイルへ書けたか（アンカー追加の
+        # 完了表示で保存失敗を上書きして隠さないため）
+        self._last_autosave_ok = True
         self._on_close = on_close
         self._close_on_escape = close_on_escape
         self._on_list_width_changed = on_list_width_changed
@@ -333,6 +336,28 @@ class DraftEditorWidget(QWidget):
     def focus_message(self) -> None:
         self.message_edit.setFocus()
 
+    def _anchor_status(self, base: str,
+                       save_error: OSError | None = None) -> None:
+        """アンカー追加の結果を表示する（保存失敗を隠さない）。
+
+        自動保存・追加保存に失敗した直後に「追加しました」
+        だけ出すと、再起動でアンカーが消えることに気づけない。
+        失敗理由が既に出ていればそれも残す。
+        """
+        existing = self.status_label.text()
+        if save_error is not None:
+            existing = f"下書きを保存できませんでした: {save_error}"
+        elif getattr(self, "_last_autosave_ok", True):
+            # 直近の自動保存が成功しているなら、残っている
+            # 失敗表示は古いものなので引き継がない
+            existing = ""
+        if existing.startswith("下書きを保存できませんでした"):
+            self.status_label.setText(
+                f"{base}。ただし{existing}"
+                "（次の入力で再保存を試みます）")
+        else:
+            self.status_label.setText(base)
+
     def open_reply_anchor(self, thread, number: int) -> bool:
         """>>N へのレス下書きを開き、アンカーを入れる。
 
@@ -343,16 +368,25 @@ class DraftEditorWidget(QWidget):
         下書きへは混ぜない。
         """
         if getattr(self, "_direct_posting", False):
-            self.status_label.setText(
+            self._anchor_status(
                 "送信中です（終わるまでアンカーを追加できません）")
             return False
-        from .anchorreply import (anchor_line, find_reply_draft,
-                                  insert_anchor_at, prepend_anchor)
+        from .anchorreply import (anchor_line, draft_matches_thread,
+                                  find_reply_draft, insert_anchor_at,
+                                  prepend_anchor, python_to_utf16_index,
+                                  text_replacement,
+                                  utf16_to_python_index)
         if self.kind != "reply":
             self.set_kind("reply")
-        draft = find_reply_draft(
-            self.store.of_kind("reply"),
-            thread.board_url, thread.dat_name)
+        # 編集中の下書き自体が宛先一致ならそちらへ入れる。
+        # 同じ宛先の新しい下書きが別にあると、編集中の文脈を
+        # 離れてそちらへ切り替わってしまうため
+        draft = self._current
+        if draft is None or not draft_matches_thread(
+                draft, thread.board_url, thread.dat_name):
+            draft = find_reply_draft(
+                self.store.of_kind("reply"),
+                thread.board_url, thread.dat_name)
         if draft is None:
             from .drafts import Draft
             draft = Draft(
@@ -362,32 +396,70 @@ class DraftEditorWidget(QWidget):
                 board_name=self._board_name_for(thread.board_url),
                 dat_name=thread.dat_name,
                 thread_title=thread.title)
+            save_error = None
             try:
                 self.store.add(draft)
             except OSError as exc:
-                self._store_failed(exc)
+                save_error = exc
             drafts = self._drafts()
             self._refresh(
                 select=drafts.index(draft) if draft in drafts else 0)
             self._move_cursor_after_anchor(number)
-            self.status_label.setText(
+            self._anchor_status(
                 f"{anchor_line(number)} へのレス下書きです"
-                "（宛先表示を確認してください）")
+                "（宛先表示を確認してください）",
+                save_error=save_error)
             self.message_edit.setFocus()
             return True
         if self._current is draft:
             # 開いている下書きにはカーソル位置へ入れる
-            # （本文は自動保存で下書きへ反映される）
+            # （本文は自動保存で下書きへ反映される）。
+            # QTextCursor の位置は UTF-16 単位なので、絵文字等が
+            # 前にあると Python 文字列基準とずれる。変換してから
+            # 挿入し、戻すときも変換する。選択範囲がある場合は
+            # 選択の先頭へ入れ、選択自体は残す
             text = self.message_edit.toPlainText()
             cursor = self.message_edit.textCursor()
-            new_text, pos, inserted = insert_anchor_at(
-                text, number, cursor.position())
+            has_selection = cursor.hasSelection()
+            sel_start = utf16_to_python_index(
+                text, cursor.selectionStart())
+            sel_end = utf16_to_python_index(
+                text, cursor.selectionEnd())
+            insert_at = sel_start if has_selection else \
+                utf16_to_python_index(text, cursor.position())
+            new_text, pos, inserted, insert_pos = insert_anchor_at(
+                text, number, insert_at)
             if inserted:
-                self.message_edit.setPlainText(new_text)
+                # setPlainText は undo 履歴と選択を消すので、
+                # 差分だけをカーソル操作で当てる（undo 可能に）
+                start, end, replacement = text_replacement(
+                    text, new_text)
+                from PySide6.QtGui import QTextCursor
+                edit_cursor = self.message_edit.textCursor()
+                edit_cursor.setPosition(
+                    python_to_utf16_index(text, start))
+                edit_cursor.setPosition(
+                    python_to_utf16_index(text, end),
+                    QTextCursor.MoveMode.KeepAnchor)
+                edit_cursor.insertText(replacement)
                 cursor = self.message_edit.textCursor()
-                cursor.setPosition(pos)
+                if has_selection:
+                    delta = len(new_text) - len(text)
+                    if insert_pos <= sel_start:
+                        sel_start += delta
+                        sel_end += delta
+                    elif insert_pos < sel_end:
+                        sel_end += delta
+                    cursor.setPosition(python_to_utf16_index(
+                        new_text, sel_start))
+                    cursor.setPosition(
+                        python_to_utf16_index(new_text, sel_end),
+                        QTextCursor.MoveMode.KeepAnchor)
+                else:
+                    cursor.setPosition(
+                        python_to_utf16_index(new_text, pos))
                 self.message_edit.setTextCursor(cursor)
-            self.status_label.setText(
+            self._anchor_status(
                 f"{anchor_line(number)} を追加しました"
                 if inserted else
                 f"{anchor_line(number)} は既に入っています")
@@ -396,37 +468,37 @@ class DraftEditorWidget(QWidget):
         # 別の下書きを開いている場合は、宛先一致の下書きへ
         # 先頭に足してから切り替える（既存本文は残す）
         new_text, inserted = prepend_anchor(draft.message, number)
+        save_error = None
         if inserted:
             draft.message = new_text
             try:
                 self.store.update(draft)
             except OSError as exc:
-                self._store_failed(exc)
+                save_error = exc
         drafts = self._drafts()
         self._refresh(
             select=drafts.index(draft) if draft in drafts else 0)
         self._move_cursor_after_anchor(number)
-        self.status_label.setText(
+        self._anchor_status(
             f"{anchor_line(number)} を追加しました"
             if inserted
-            else f"{anchor_line(number)} は既に入っています")
+            else f"{anchor_line(number)} は既に入っています",
+            save_error=save_error)
         self.message_edit.setFocus()
         return True
 
     def _move_cursor_after_anchor(self, number: int) -> None:
         """カーソルを >>N の行の直後へ置く（すぐ続きを書ける）。"""
-        from .anchorreply import anchor_line
+        from .anchorreply import (find_anchor_line_end,
+                                  python_to_utf16_index)
         text = self.message_edit.toPlainText()
-        target = anchor_line(number)
-        pos = 0
-        for line in text.splitlines(keepends=True):
-            pos += len(line)
-            if line.strip() == target:
-                break
-        else:
+        pos = find_anchor_line_end(text, number)
+        if pos is None:
             pos = len(text)
         cursor = self.message_edit.textCursor()
-        cursor.setPosition(min(pos, len(text)))
+        # QTextCursor は UTF-16 単位。絵文字が前にあると
+        # Python 基準のままではカーソルが前へずれる
+        cursor.setPosition(python_to_utf16_index(text, pos))
         self.message_edit.setTextCursor(cursor)
 
     def showEvent(self, event) -> None:
@@ -512,23 +584,38 @@ class DraftEditorWidget(QWidget):
             self._update_target_label()
 
     def _load(self, draft) -> None:
+        # 同じ下書きの再表示（メモ欄を開き直す・右クリックで
+        # アンカーを足す前段の refresh 等）では、内容が同じ
+        # 欄へ setPlainText し直さない。し直すとカーソル位置・
+        # 選択範囲・undo 履歴が消え、「カーソル位置へアンカー
+        # 挿入」が先頭挿入になってしまう。別下書きへの切替では
+        # 従来どおり入れ替える（undo で前の下書きへ戻らない）
+        same = draft is self._current
         self._current = draft
-        self.subject_edit.blockSignals(True)
-        self.subject_edit.setText(draft.subject)
-        self.subject_edit.blockSignals(False)
+        if not (same and self.subject_edit.text() == draft.subject):
+            self.subject_edit.blockSignals(True)
+            self.subject_edit.setText(draft.subject)
+            self.subject_edit.blockSignals(False)
         for edit, value in ((self.name_edit, draft.name),
                             (self.mail_edit, draft.mail)):
+            if same and edit.currentText() == value:
+                continue
             edit.blockSignals(True)
             edit.setCurrentText(value)
             edit.blockSignals(False)
-        self._mail_before_sage = "" if self._is_sage(draft.mail) \
-            else draft.mail
+        if not same:
+            # 同じ下書きの再表示で sage 前のメールを忘れると、
+            # 開き直した後に sage を外しても戻らなくなる
+            self._mail_before_sage = "" if self._is_sage(draft.mail) \
+                else draft.mail
         self.sage_check.blockSignals(True)
         self.sage_check.setChecked(self._is_sage(draft.mail))
         self.sage_check.blockSignals(False)
-        self.message_edit.blockSignals(True)
-        self.message_edit.setPlainText(draft.message)
-        self.message_edit.blockSignals(False)
+        if not (same and self.message_edit.toPlainText()
+                == draft.message):
+            self.message_edit.blockSignals(True)
+            self.message_edit.setPlainText(draft.message)
+            self.message_edit.blockSignals(False)
         self._update_target_label()
 
     def _on_select(self, row: int) -> None:
@@ -612,7 +699,12 @@ class DraftEditorWidget(QWidget):
         self.status_label.setText(
             f"下書きを保存できませんでした: {exc}")
 
-    def _autosave(self, identity: str | None = None) -> None:
+    def _autosave(self, identity: str | None = None) -> bool:
+        """自動保存する。ファイルへ書けたら True。
+
+        呼び出し側が完了表示で保存失敗を隠さないよう、
+        成否を _last_autosave_ok にも残す。
+        """
         if self._current is None:
             # 下書き0件の画面で直接打ち始めても消えないよう新規作成する
             # （名前・メール・sageだけ先に入れた場合も消さない）
@@ -620,13 +712,15 @@ class DraftEditorWidget(QWidget):
                     or self.message_edit.toPlainText().strip()
                     or self.name_edit.currentText().strip()
                     or self.mail_edit.currentText().strip()):
-                return
+                self._last_autosave_ok = True
+                return True
             from .drafts import Draft
             self._current = Draft(
                 kind=self.kind, **self._new_draft_target())
             try:
                 self.store.add(self._current)
             except OSError as exc:
+                # 後段の update（全件保存）で書ければ回復する
                 self._store_failed(exc)
             self.list_widget.blockSignals(True)
             self.list_widget.clear()
@@ -651,9 +745,13 @@ class DraftEditorWidget(QWidget):
             self.store.update(self._current)
         except OSError as exc:
             self._store_failed(exc)
+            self._last_autosave_ok = False
+        else:
+            self._last_autosave_ok = True
         row = self.list_widget.currentRow()
         if row >= 0 and self.list_widget.item(row) is not None:
             self.list_widget.item(row).setText(self._current.label)
+        return self._last_autosave_ok
 
     def _new(self) -> None:
         from .drafts import Draft
