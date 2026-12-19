@@ -339,14 +339,19 @@ class PopupOpsMixin:
             self._close_popups_from(level)
             return False
         skin = self._skin_for_thread(thread)
-        if self.ng_filter.matches(res):
+        if self._is_ng_res(thread, res):
             text = skin.popup_wrap(f"<b>{number}</b> あぼーん")
         else:
+            my_posts, replies, marked = \
+                self._res_mark_numbers(thread)
             text = skin.render_popup(
                 res, self._popup_body_html(res.body),
                 id_color_rules=self._id_color_rules(),
                 id_counts=count_ids(thread.res_list),
                 id_ordinals=id_ordinals(thread.res_list),
+                my_post=res.number in my_posts,
+                reply=res.number in replies,
+                marked=res.number in marked,
                 **self._res_color_kwargs(thread))
         self._show_popup(text, 560, skin=skin, level=level,
                          thread=thread, key=key)
@@ -459,10 +464,14 @@ class PopupOpsMixin:
         # 画面に収まる件数まで減らす（収まらないと末尾の
         # 「…他 n 件」ごと画面外へ消えてしまう）
         for limit in (20, 10, 5, 2, 1):
+            my_posts, replies, marked = \
+                self._res_mark_numbers(thread)
             text = id_popup_html(
                 thread.res_list, ident,
                 self._id_color_rules(),
-                is_ng=self.ng_filter.matches,
+                is_ng=lambda r: self._is_ng_res(thread, r),
+                my_post_numbers=my_posts, reply_numbers=replies,
+                marked_numbers=marked,
                 limit=limit, skin=skin,
                 anchor_link_color=self.settings.anchor_link_color,
                 body_html_of=self._popup_body_html,
@@ -503,9 +512,11 @@ class PopupOpsMixin:
         for limit in (20, 10, 5, 2, 1):
             parts = [f"<b>&gt;&gt;{number} へのアンカー元 "
                      f"({len(source_numbers)}件)</b>"]
+            my_posts, replies, marked = \
+                self._res_mark_numbers(thread)
             for src_number in source_numbers[:limit]:
                 res = by_number[src_number]
-                if self.ng_filter.matches(res):
+                if self._is_ng_res(thread, res):
                     parts.append(f"<b>{res.number}</b> あぼーん")
                     continue
                 parts.append(skin.render_popup_res(
@@ -513,6 +524,9 @@ class PopupOpsMixin:
                     id_color_rules=self._id_color_rules(),
                     id_counts=count_ids(thread.res_list),
                     id_ordinals=id_ordinals(thread.res_list),
+                    my_post=res.number in my_posts,
+                    reply=res.number in replies,
+                    marked=res.number in marked,
                     **self._res_color_kwargs(thread)))
             if len(source_numbers) > limit:
                 parts.append(
