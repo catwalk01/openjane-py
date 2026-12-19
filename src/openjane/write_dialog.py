@@ -40,7 +40,8 @@ class WriteDialog(QDialog):
 
     def __init__(self, parent, poster: Poster, board: Board,
                  thread: Thread | None, time_value: int | None = None,
-                 window=None, draft=None):
+                 window=None, draft=None,
+                 initial_message: str = ""):
         super().__init__(parent)
         self.poster = poster
         self.board = board
@@ -198,7 +199,11 @@ class WriteDialog(QDialog):
             self.be_accounts.insert(
                 0, BEAccount(settings.be_mail, settings.be_password))
         self.be_check = QCheckBox("BE", self)
-        be_on = bool(self.be_accounts)
+        # BEは5ch.ioの板だけに効く。外部板の下書き直接投稿で
+        # BEログイン失敗に巻き込まれて投稿が止まらないようにする
+        from .be import be_applies_to_board
+        self._be_applies = be_applies_to_board(board.url)
+        be_on = bool(self.be_accounts) and self._be_applies
         # 下書きでBEを外して閉じた意図を復元する（付けて
         # 閉じた場合も。ただし下の自動チェックアウトが優先）
         draft_be_on = getattr(draft, "be_on", None) \
@@ -219,7 +224,12 @@ class WriteDialog(QDialog):
             clear_be_cookies(self.poster.jar)
             self.poster.save_cookies()
         self.be_check.setChecked(be_on)
-        if not self.be_accounts:
+        if not self._be_applies:
+            self.be_check.setEnabled(False)
+            self.be_check.setToolTip(
+                "BEは5ch.ioの板にだけ使えます"
+                f"（この板: {board.url}）")
+        elif not self.be_accounts:
             # アカウントが無いのに付けられると、無言でBEなし
             # 投稿になるのでチェック自体を無効にする
             self.be_check.setEnabled(False)
@@ -247,6 +257,14 @@ class WriteDialog(QDialog):
             # 反映済み。ここで上書きすると固定チェックとずれる
             self.subject_edit.setText(draft.subject)
             self.message_edit.setPlainText(draft.message)
+        elif initial_message:
+            # >>N へレス等、本文の初期値。カーソルは末尾へ
+            # 置いてすぐ続きを書けるようにする
+            self.message_edit.setPlainText(initial_message)
+            from PySide6.QtGui import QTextCursor
+            cursor = self.message_edit.textCursor()
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            self.message_edit.setTextCursor(cursor)
         form.addRow("本文", self.message_edit)
         # 既定フォーカスは名前欄でなく本文欄（すぐ書き始められる）
         self.message_edit.setFocus()
@@ -593,8 +611,12 @@ class WriteDialog(QDialog):
             if settings is not None and settings.be_confirm \
                     and self._be_confirmed_label != be_account.label:
                 from PySide6.QtWidgets import QMessageBox
+                # 直接投稿中はこの画面が非表示なので、確認は
+                # メインウィンドウ側に出す（隠れた親だと
+                # 画面外・背面に出て気づけないことがある）
                 answer = QMessageBox.question(
-                    self, "BE確認",
+                    self if self.isVisible()
+                    else (self.window or self), "BE確認",
                     f"BE（{be_account.label}）付きで書き込みますか？")
                 if answer != QMessageBox.StandardButton.Yes:
                     self.post_button.setEnabled(True)
@@ -639,12 +661,15 @@ class WriteDialog(QDialog):
                         "BEログインに失敗しました（書き込みはしていません）")
                 self.poster.save_cookies()
                 return inner_job()
-        else:
+        elif getattr(self, "_be_applies", True):
             def job(inner_job=inner_job):
                 # チェックを外したら前回のBE Cookieも消してから書く
                 clear_be_cookies(self.poster.jar)
                 self.poster.save_cookies()
                 return inner_job()
+        else:
+            # 外部板への投稿で5chのBEセッションまで消さない
+            job = inner_job
         def on_error(message: str) -> None:
             # 例外で終わっても送信中状態を残さず再試行できるように
             self._posting = False
@@ -687,7 +712,8 @@ class WriteDialog(QDialog):
                         subject=snapshot.get("subject", ""))
             except Exception as exc:  # noqa: BLE001
                 QMessageBox.warning(
-                    self, "書き込み",
+                    self if self.isVisible()
+                    else (self.window or self), "書き込み",
                     "書き込みは成功しましたが、固定ハンドル・"
                     f"履歴などの保存に失敗しました: {exc}")
             self.accept()
