@@ -197,7 +197,7 @@ class NextThreadMixin:
                     pass  # キャッシュ保存失敗でも検索は続ける
                 # 開いている板・タブ側の既知レス数も追随させる
                 try:
-                    self._show_subject(board, result.body)
+                    self._show_subject(board, result.body, fresh=True)
                 except Exception:  # noqa: BLE001 - 検索は止めない
                     pass
             else:
