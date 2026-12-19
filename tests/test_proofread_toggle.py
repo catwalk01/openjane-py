@@ -83,3 +83,37 @@ def test_off_state_survives_restart(tmp_path=None):
         settings.save(path)
         loaded = Settings.load(path)
     assert loaded.proofread_enabled is False
+
+
+def test_toggle_save_failure_not_clobbered():
+    # 保存失敗の理由を先に出すと直後のオン／オフ表示に
+    # 上書きされて消え、保存できていないことに気づけない
+    # まま再起動で戻ってしまう。最後の表示に含めること
+    writeops = _src("writeops.py")
+    body = writeops.split("def set_proofread_enabled")[1]
+    body = body.split("def toggle_proofread")[0]
+    assert "save_error = e" in body
+    assert "ただし設定を保存できませんでした" in body
+    assert "再起動すると戻ります" in body
+    # showMessage は最後の1回だけ（途中表示で上書きしない）
+    assert body.count("showMessage") == 1
+
+
+def test_off_restores_focus_and_guards_stale_clicks():
+    panel = _src("proofread_ui.py")
+    # 「オフにする」／一覧にフォーカスがあるまま欄を消すと
+    # フォーカスが行き先不明になる。欄内にあった場合だけ
+    # 本文欄へ戻し、別の場所を見ていたときは奪わない
+    off = panel.split("if not self._enabled():", 1)[1]
+    off = off.split("self.setVisible(True)")[0]
+    assert "focus_in_panel" in off
+    assert "self.isAncestorOf(focus)" in off
+    assert "self._edit.setFocus()" in off
+    # オフ切替直後の遅延クリックで一覧復活・古い指摘への
+    # 選択ジャンプをしない（修正ボタン側のガードと揃える）
+    toggle = panel.split("def _toggle_panel")[1]
+    toggle = toggle.split("def _on_item_clicked")[0]
+    assert "if not self._enabled():" in toggle
+    clicked = panel.split("def _on_item_clicked")[1]
+    clicked = clicked.split("def _select_issue")[0]
+    assert "if not self._enabled():" in clicked
