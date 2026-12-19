@@ -278,8 +278,10 @@ class ContextMenuMixin:
         if thread is not None:
             self._suppress_position_recording(thread)
             # mark_read(0) は巻き戻らないので専用の消去を使う
+            # 未読に戻すだけでは自分のレス・重要レスの記録は残す
             self.read_state.clear_read(thread.board_url,
-                                       thread.dat_name)
+                                       thread.dat_name,
+                                       keep_marks=True)
             self.read_state.save(self.log_dir / "readstate.json")
             # 未読に戻った分、お気に入りの新着マークも戻す
             note = getattr(self, "_fav_patrol_note_read_changed", None)
@@ -372,7 +374,7 @@ class ContextMenuMixin:
             answer = QMessageBox.question(
                 self, "ログを削除",
                 f"「{thread.title or thread.dat_name}」のログを"
-                "削除しますか？\n既読・閲覧位置・しおりも消え、"
+                "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
                 "元に戻せません。",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -571,7 +573,7 @@ class ContextMenuMixin:
             answer = QMessageBox.question(
                 self, "ログを削除",
                 f"選択した{len(selected)}件のスレのログを"
-                "削除しますか？\n既読・閲覧位置・しおりも消え、"
+                "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
                 "元に戻せません。",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
@@ -1158,6 +1160,58 @@ class ContextMenuMixin:
                 "を付けました")
         return True
 
+    def toggle_res_mark(self, thread: Thread, number: int,
+                        kind: str) -> bool:
+        """自分のレス／重要レスの手動指定を切り替える。
+
+        kind は "my"（自分の書き込み）か "marked"（重要）。
+        保存は readstate.json（再起動保持、ログ削除で消える）。
+        保存失敗時はメモリ側も戻して理由を知らせる。反映は
+        全タブ再描画（分割・分離・重複タブ含む）。
+        """
+        label = "自分の書き込み" if kind == "my" else "重要レス"
+        if not thread.board_url or not thread.dat_name \
+                or thread.board_url.startswith("local://"):
+            self.statusBar().showMessage(
+                f"{label}にできません"
+                "（ログ検索結果など、保存先がありません）")
+            return False
+        if not any(r.number == number for r in thread.res_list):
+            self.statusBar().showMessage(
+                f"{label}にできません（そのレスがありません）")
+            return False
+        getter = self.read_state.my_posts if kind == "my" \
+            else self.read_state.marked
+        setter = self.read_state.set_my_post if kind == "my" \
+            else self.read_state.set_marked
+        on = number not in getter(thread.board_url, thread.dat_name)
+        setter(thread.board_url, thread.dat_name, number, on)
+        try:
+            self.read_state.save(self.log_dir / "readstate.json")
+        except OSError as e:
+            setter(thread.board_url, thread.dat_name, number, not on)
+            self.statusBar().showMessage(
+                f"{label}を保存できませんでした: {e}")
+            return False
+        try:
+            self._rerender_all_tabs()
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(
+                f"{label}を保存しました"
+                f"（再描画に失敗: {type(e).__name__}: {e}）")
+            return True
+        if kind == "my":
+            self.statusBar().showMessage(
+                f">>{number} を自分の書き込みにしました"
+                "（返信レスに REPLY 表示が付きます）" if on else
+                f">>{number} の自分の書き込み指定を解除しました")
+        else:
+            self.statusBar().showMessage(
+                f">>{number} を重要レスにしました"
+                "（NGあぼーんの対象外になります）" if on else
+                f">>{number} の重要レス指定を解除しました")
+        return True
+
     def _ng_menu_items(self, menu, view, thread: Thread,
                        anchor: str, selected: str) -> bool:
         """NG関連項目をメニュー先頭へ足す。足したら True。
@@ -1262,6 +1316,39 @@ class ContextMenuMixin:
                             f"しおりを解除（>>{manual} の後）",
                             lambda _checked=False, t=thread:
                             self.set_manual_bookmark(t, None))
+                # 自分／重要レスの手動指定（MYPOST/MARK）。
+                # ポップアップ内でも同じ項目を出す
+                if not thread.board_url or not thread.dat_name \
+                        or thread.board_url.startswith("local://"):
+                    for label in ("自分の書き込みにする",
+                                  "このレスをチェック（重要）"):
+                        act = menu.addAction(
+                            f"{label}"
+                            "（ログ検索結果ではできません）")
+                        act.setEnabled(False)
+                elif res is None:
+                    for label in ("自分の書き込みにする",
+                                  "このレスをチェック（重要）"):
+                        act = menu.addAction(
+                            f"{label}（そのレスがありません）")
+                        act.setEnabled(False)
+                else:
+                    is_mine = number in self.read_state.my_posts(
+                        thread.board_url, thread.dat_name)
+                    menu.addAction(
+                        f">>{number} の自分の書き込み指定を解除"
+                        if is_mine else
+                        f">>{number} を自分の書き込みにする",
+                        lambda _checked=False, n=number, t=thread:
+                        self.toggle_res_mark(t, n, "my"))
+                    is_marked = number in self.read_state.marked(
+                        thread.board_url, thread.dat_name)
+                    menu.addAction(
+                        f">>{number} の重要レス指定を解除"
+                        if is_marked else
+                        f">>{number} をチェック（重要レス）",
+                        lambda _checked=False, n=number, t=thread:
+                        self.toggle_res_mark(t, n, "marked"))
                 added = True
         if res is not None:
             # <b>名前</b> のタグは表示側と揃えて除く（メニュー
@@ -1270,7 +1357,8 @@ class ContextMenuMixin:
             # あぼーん済みレスは元の名前・IDをメニューで再表示
             # しない（伏せた内容を右クリックで漏らさない）。
             # 追加自体はNGを強める用途として選べる
-            masked = self.ng_filter.matches(res)
+            # 重要レスはNG対象外で表示されているので伏せ扱いにしない
+            masked = self._is_ng_res(thread, res)
             if not name or name == "あぼーん":
                 act = menu.addAction(
                     "NGネームに追加（名前がありません）")
