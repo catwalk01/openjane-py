@@ -39,6 +39,9 @@ class Query:
     # OR グループのリスト。各グループは AND 条件のリスト
     groups: list[list[Term]] = field(default_factory=list)
     regex: re.Pattern | None = None
+    # 正規表現でない通常検索でも大文字小文字を区別するか
+    # （ダイアログのチェックが正規表現時だけ効く状態にしない）
+    case_sensitive: bool = False
 
     def matches(self, fields: dict[str, str]) -> bool:
         """fields: title/board/name/id/body/ext 等のテキスト辞書。"""
@@ -49,13 +52,16 @@ class Query:
                 return True
         return not self.groups
 
-    @staticmethod
-    def _term_matches(term: Term, fields: dict[str, str]) -> bool:
+    def _term_matches(self, term: Term,
+                      fields: dict[str, str]) -> bool:
         if term.field:
             haystack = fields.get(term.field, "")
         else:
             haystack = " ".join(fields.values())
-        found = term.text.lower() in haystack.lower()
+        if self.case_sensitive:
+            found = term.text in haystack
+        else:
+            found = term.text.lower() in haystack.lower()
         return not found if term.negate else found
 
 
@@ -93,4 +99,4 @@ def parse_query(text: str, regex_mode: bool = False,
         # 「|」「!」だけ等。空グループは全件一致の意味になる
         # ので、検索語が無いことを理由として返す
         raise ValueError("検索語がありません")
-    return Query(groups=groups)
+    return Query(groups=groups, case_sensitive=case_sensitive)
