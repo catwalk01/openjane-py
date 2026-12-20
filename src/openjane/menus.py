@@ -470,9 +470,23 @@ class MenuMixin:
             "main.view": view_menu, "main.tool": tool_menu,
             "main.window": window_menu, "main.help": help_menu,
         }
+        # 同じアクションを共有するメニューでも文字を
+        # メニューごとに変えられるよう、表示直前に当て直す
+        # （aboutToShow は QMenu の実在シグナル。スタブで確認）
+        from functools import partial
+        for kind, menu in self._main_menus.items():
+            menu.aboutToShow.connect(
+                partial(self._relabel_main_menu, kind, menu))
         self.reload_menu_config()
 
     # --- メニューカスタマイズ（MenuConfig.ini）・アイコン ---
+    def _relabel_main_menu(self, kind: str, menu) -> None:
+        from .menuui import relabel_menu
+        config = getattr(self, "menu_config", None)
+        if config is None:
+            return
+        relabel_menu(menu, kind, config,
+                     action_names=self._menu_action_names())
     def _menu_action_names(self) -> dict:
         return {id(action): name
                 for name, action in self.actions.items()}
@@ -503,7 +517,7 @@ class MenuMixin:
             action.setChecked(icons)
 
     def customize_context_menu(self, menu, kind: str) -> None:
-        """右クリックメニュー表示直前に表示／順序／アイコンを当てる。"""
+        """右クリックメニュー表示直前に表示／順序／文字／アイコンを当てる。"""
         from .menuui import apply_to_menu
         config = getattr(self, "menu_config", None)
         if config is None:
@@ -541,7 +555,8 @@ class MenuMixin:
         MenuConfig の並び・非表示を反映した順で返す。
         """
         from .menuconfig import (CONTEXT_CATALOG, MENU_KINDS,
-                                 arrange, label_candidates,
+                                 arrange, find_custom_label,
+                                 label_candidates, plain_label,
                                  wanted_variants)
         config = getattr(self, "menu_config", None)
         catalog = {}
@@ -561,9 +576,14 @@ class MenuMixin:
                 for action in original:
                     if action.isSeparator():
                         continue
+                    # 既定文字は控えた元の文字（表示文字を
+                    # 変えた後でも設定画面では既定が見える）
+                    original_text = getattr(
+                        action, "_oj_original_text", None) \
+                        or action.text()
                     item_id = names.get(id(action)) or \
-                        label_candidates(action.text())[0]
-                    label = action.text().replace("&", "")
+                        label_candidates(original_text)[0]
+                    label = plain_label(original_text)
                     if item_id not in [i for i, _l in items]:
                         items.append((item_id, label))
             else:
@@ -590,11 +610,16 @@ class MenuMixin:
                          for item_id in ordered]
                 catalog[kind] = [
                     (item_id, label, item_id in hidden,
-                     default_index[item_id])
+                     default_index[item_id],
+                     (find_custom_label(
+                         config, kind,
+                         [item_id] + label_candidates(label))
+                      or (None, ""))[1])
                     for item_id, label in items]
             else:
                 catalog[kind] = [
-                    (i, l, False, default_index[i]) for i, l in items]
+                    (i, l, False, default_index[i], "")
+                    for i, l in items]
         return catalog
 
     def _refresh_history_menu(self) -> None:
