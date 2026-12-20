@@ -274,12 +274,16 @@ def display_custom_label(text: str, original: str = "",
     if quoted and "{q}" not in text:
         suffix.append(quoted[0])
     # 無効理由などの末尾括弧（NGIDに追加（IDなし）等）も
-    # 改名で消さない。項目名自体の括弧はキーに含まれる
+    # 改名で消さない。ただしアクション名で当たった項目
+    # （お気に入り巡回（更新チェック）等）は括弧が項目名
+    # 自体の一部なので補わない。ラベル由来のキーで、
+    # キーに括弧が含まれていないときだけ動的部分とみなす
     base = _strip_trailing_paren(original)
     if base != original:
         paren = original[len(base):].strip()
-        if paren and paren not in str(matched_key) \
-                and paren not in text:
+        key = str(matched_key or "")
+        if paren and key and key in original \
+                and paren not in key and paren not in text:
             suffix.append(paren)
     if suffix:
         label = f"{label}（{' '.join(suffix)}）"
@@ -380,7 +384,14 @@ class MenuConfig:
                 if item and text:
                     lines.append(f"label.{item} = {text}")
             lines.append("")
-        Path(path).write_text("\n".join(lines), encoding="utf-8")
+        # 書き込み途中のクラッシュで手編集分まで切り詰め
+        # られないよう、一時ファイルへ書いてから置き換える
+        # （config.json 等の保存と同方式）
+        import os
+        p = Path(path)
+        tmp = Path(f"{p}.tmp")
+        tmp.write_text("\n".join(lines), encoding="utf-8")
+        os.replace(tmp, p)
 
     def is_empty(self) -> bool:
         return not any(self.hidden.values()) \
