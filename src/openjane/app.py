@@ -1144,9 +1144,19 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
     def on_hit_chosen(self, item) -> None:
         hit = item.data(0x0100)
-        candidates = list(self.log_dir.rglob(f"{hit.dat_name}.dat"))
-        path = next((p for p in candidates if p.parent.name == hit.board),
-                    candidates[0] if candidates else None)
+        # 板選択で絞った結果は board_path で板フォルダが確定
+        # する。同名板・同datでも別の板のログを開かない
+        board_path = getattr(hit, "board_path", "")
+        path = None
+        if board_path:
+            exact = self.log_dir / board_path / f"{hit.dat_name}.dat"
+            if exact.exists():
+                path = exact
+        if path is None:
+            candidates = list(self.log_dir.rglob(f"{hit.dat_name}.dat"))
+            path = next(
+                (p for p in candidates if p.parent.name == hit.board),
+                candidates[0] if candidates else None)
         if path is None:
             self.statusBar().showMessage("datファイルが見つかりません")
             return

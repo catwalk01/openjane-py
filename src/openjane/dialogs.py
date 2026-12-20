@@ -11,7 +11,6 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -46,6 +45,7 @@ BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 # 分割したダイアログの再エクスポート（互換用）
 from .gesture_dialog import GestureCanvas, GestureDialog
 from .image_viewer import ImageViewerDialog, ImageViewerWidget
+from .search_dialog import SearchDialog
 from .settings_dialog import SettingsDialog
 from .write_dialog import WriteDialog
 
@@ -55,202 +55,6 @@ __all__ = ["DetachedThreadWindow", "DraftDialog",
            "NGDialog", "NGManagerDialog",
            "SearchDialog", "SettingsDialog", "ThreadView",
            "WriteDialog", "set_window_on_top"]
-
-
-class SearchDialog(QDialog):
-    """ログ検索（datフォルダ内のみ）。
-
-    入力するそばから即時検索。演算子: 空白=AND、|=OR、!=NOT、
-    "フレーズ"、title:/board:/name:/id: フィールド指定、正規表現切替。
-    """
-
-    def __init__(self, parent, window: "object"):
-        super().__init__(parent)
-        self.window = window
-        self.setWindowTitle("ログ検索（datフォルダ内）")
-        make_dialog_resizable(self, minimum=(520, 360))
-        resize_dialog_clamped(self, [860, 560], minimum=(520, 360))
-        self.query_edit = QComboBox(self)
-        self.query_edit.setEditable(True)
-        self.query_edit.addItems(window.search_history.items)
-        self.query_edit.setCurrentText("")
-        self.query_edit.lineEdit().setPlaceholderText(
-            "検索語（空白=AND、|=OR、!=NOT、title:〜／"
-            "正規表現チェック時は全体が1つの正規表現）")
-        self.scope_combo = QComboBox(self)
-        self.scope_combo.addItems(["本文＋タイトル", "本文のみ", "タイトルのみ"])
-        self.regex_check = QCheckBox("正規表現", self)
-        self.case_check = QCheckBox("大文字小文字を区別", self)
-        self.count_label = QLabel("", self)
-        self.results = QListWidget(self)
-        self.results.itemDoubleClicked.connect(self._open_hit)
-        self.query_edit.setMinimumWidth(0)
-        top = QHBoxLayout()
-        top.addWidget(self.query_edit, 1)
-        top.addWidget(self.scope_combo)
-        top.addWidget(self.regex_check)
-        top.addWidget(self.case_check)
-        # 時期の絞り込み（年/月/日/期間）
-        from PySide6.QtCore import QDate
-        from PySide6.QtWidgets import QDateEdit
-        self.period_combo = QComboBox(self)
-        self.period_combo.addItems(
-            ["全期間", "年単位", "月単位", "日単位", "期間指定"])
-        today = QDate.currentDate()
-        self.date_from = QDateEdit(today.addMonths(-1), self)
-        self.date_to = QDateEdit(today, self)
-        for edit in (self.date_from, self.date_to):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("yyyy/MM/dd")
-        period_row = QHBoxLayout()
-        period_row.addWidget(QLabel("時期:", self))
-        period_row.addWidget(self.period_combo)
-        period_row.addWidget(self.date_from)
-        period_row.addWidget(QLabel("〜", self))
-        period_row.addWidget(self.date_to)
-        period_row.addStretch(1)
-        layout = QVBoxLayout(self)
-        layout.addLayout(top)
-        layout.addLayout(period_row)
-        layout.addWidget(self.count_label)
-        # 結果だけ伸縮させ、閉じるボタンは下部に固定する
-        layout.addWidget(self.results, 1)
-        close_button = QPushButton("閉じる", self)
-        # Enterは検索確定用。閉じるが既定ボタンになると
-        # チェック欄等でEnterを押しただけで閉じてしまう
-        close_button.setAutoDefault(False)
-        close_button.setDefault(False)
-        close_button.clicked.connect(self.accept)
-        bottom = QHBoxLayout()
-        bottom.addStretch(1)
-        bottom.addWidget(close_button)
-        layout.addLayout(bottom)
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(120)
-        self._timer.timeout.connect(self._run_search)
-        # 色・フォント設定（抽出）。メイン側の絞込み欄・検索結果と
-        # 同じ領域で、ログ検索ダイアログだけ効かない状態にしない
-        settings = getattr(window, "settings", None)
-        # 結果項目ラベル（項目ウィジェット）へも抽出領域の
-        # 文字色を当てるため保持する（暗い背景に暗い文字で
-        # 読めなくならないように）
-        self._extract_font_color = ""
-        self._extract_theme = "light"
-        if settings is not None:
-            from .colors import apply_style_to_widget, area_style
-            extract = area_style(settings.area_styles, "extract")
-            self._extract_font_color = extract.get("font_color", "")
-            self._extract_theme = getattr(settings, "theme", "light")
-            apply_style_to_widget(self.query_edit, extract,
-                                  "QComboBox")
-            apply_style_to_widget(
-                self.results, extract, "QListWidget",
-                ("QListWidget::item",),
-                theme=getattr(settings, "theme", "light"))
-            apply_style_to_widget(self.count_label, extract,
-                                  "QLabel")
-        self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
-        # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
-        self.query_edit.lineEdit().returnPressed.connect(
-            self._record_history_and_search)
-        self.regex_check.toggled.connect(lambda _c: self._timer.start())
-        self.scope_combo.currentIndexChanged.connect(
-            lambda _i: self._timer.start())
-        self.case_check.toggled.connect(lambda _c: self._timer.start())
-        self.period_combo.currentIndexChanged.connect(
-            lambda _i: self._timer.start())
-        self.date_from.dateChanged.connect(lambda _d: self._timer.start())
-        self.date_to.dateChanged.connect(lambda _d: self._timer.start())
-        # 開いた時点で差分インデックスを更新しておく
-        guard_wheel_focus(self)
-        run_async(self, window.searcher.index_all,
-                  lambda _n: self._timer.start())
-
-    def _period_range(self):
-        """時期指定 → (date_from, date_to)。全期間は (None, None)。"""
-        import calendar
-        import datetime
-        mode = self.period_combo.currentText()
-        start = self.date_from.date().toPython()
-        end = self.date_to.date().toPython()
-        if mode == "全期間":
-            return None, None
-        if mode == "年単位":
-            return (datetime.date(start.year, 1, 1),
-                    datetime.date(start.year, 12, 31))
-        if mode == "月単位":
-            last = calendar.monthrange(start.year, start.month)[1]
-            return (datetime.date(start.year, start.month, 1),
-                    datetime.date(start.year, start.month, last))
-        if mode == "日単位":
-            return start, start
-        return start, end
-
-    def _run_search(self) -> None:
-        query = self.query_edit.currentText().strip()
-        if not query:
-            self.results.clear()
-            self.count_label.setText("")
-            return
-        try:
-            date_from, date_to = self._period_range()
-            hits = self.window.searcher.instant_search(
-                query, regex_mode=self.regex_check.isChecked(),
-                case_sensitive=self.case_check.isChecked(),
-                date_from=date_from, date_to=date_to,
-                scope=("all", "body", "title")[
-                    self.scope_combo.currentIndex()])
-        except Exception as exc:  # 正規表現エラー等
-            # 前の検索結果を残すと、エラー表示の下で古い結果が
-            # そのまま開けてしまう（空クエリ時と同じく消す）
-            self.results.clear()
-            self.count_label.setText(f"検索エラー: {exc}")
-            return
-        self.results.clear()
-        import html as _html
-        import re as _re
-        terms = [t for t in _re.split(r"[\s|]+", query) if t]
-        for hit in hits:
-            snippet = " ".join(hit.snippet.split())
-            text = (f"[{hit.board}] {hit.title} >>{hit.res_number} "
-                    f"{hit.name}: {snippet}")
-            item = QListWidgetItem(text)
-            item.setData(0x0100, hit)
-            self.results.addItem(item)
-            label = QLabel(_html.escape(text), self.results)
-            # 項目ウィジェットは一覧の QSS ::item が効かないので
-            # フォントと文字色を直接当てる（抽出領域の指定に追随。
-            # 文字色未指定はテーマ前景色）。フォントは QSS の
-            # 後で当てる（polish で既定へ戻る経路に備える。
-            # sizeHint を取る前に当てること）
-            from .colors import table_theme_defaults
-            foreground = getattr(self, "_extract_font_color", "") \
-                or table_theme_defaults(
-                    getattr(self, "_extract_theme", "light"))["foreground"]
-            label.setStyleSheet(f"color:{foreground}")
-            label.setFont(self.results.font())
-            label.setWordWrap(True)
-            for term in terms:
-                label.setText(_re.sub(
-                    _re.escape(_html.escape(term)),
-                    lambda m: "<b style='background:#ffe58a;"
-                              f"color:#1c1e21'>{m.group(0)}</b>",
-                    label.text(), flags=_re.IGNORECASE))
-            self.results.setItemWidget(item, label)
-            item.setSizeHint(label.sizeHint())
-        self.count_label.setText(f"{len(hits)} 件")
-
-    def _record_history_and_search(self) -> None:
-        self.window._record_search_history(
-            self.query_edit.currentText())
-        self._run_search()
-
-    def _open_hit(self, item) -> None:
-        # 結果を開いた検索語は確定済みとして履歴へ残す
-        self.window._record_search_history(
-            self.query_edit.currentText())
-        self.window.on_hit_chosen(item)
 
 
 class ThreadView(QTextBrowser):

@@ -1,0 +1,586 @@
+"""ログ検索ダイアログ — 板選択で横断検索できる。
+
+Jane系「ログから検索」相当: 左に板ツリー（追加候補）、中央に
+検索対象リスト、右に簡易選択（アクティブな板／タブで開いて
+いる板／お気に入りの板／全取得ログ／アクティブなスレの板）。
+検索範囲（本文＋タイトル等）・日付指定・正規表現・履歴は従来
+通りで、対象板の絞り込みと併用できる。対象が空のときは
+全件検索へ広げず理由を表示する。
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QRadioButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .asyncutil import run_async
+from .dialogutil import (guard_wheel_focus,
+                         make_dialog_resizable,
+                         resize_dialog_clamped)
+from .model import Board
+from .searchboards import (EMPTY_REASONS, MODE_ALL, MODE_CUSTOM,
+                           SIMPLE_MODES, BoardChoice, choice_for_board,
+                           dedupe_choices, log_board_choices,
+                           simple_selection, target_keys)
+
+__all__ = ["SearchDialog"]
+
+
+class SearchDialog(QDialog):
+    """ログ検索（datフォルダ内のみ、板選択で横断可）。
+
+    入力するそばから即時検索。演算子: 空白=AND、|=OR、!=NOT、
+    "フレーズ"、title:/board:/name:/id: フィールド指定、正規表現切替。
+    対象板は簡易選択（アクティブな板／開いている板／お気に入り
+    の板／全取得ログ／アクティブなスレの板）か、板ツリーから
+    追加／削除して手動で決める。既定は従来通り全取得ログ。
+    """
+
+    def __init__(self, parent, window: "object"):
+        super().__init__(parent)
+        self.window = window
+        self.setWindowTitle("ログ検索（datフォルダ内）")
+        make_dialog_resizable(self, minimum=(640, 480))
+        resize_dialog_clamped(self, [980, 700], minimum=(640, 480))
+        # 板選択の状態。_target_choices=None は全取得ログ、
+        # 空リストは対象なし（理由表示して検索しない）
+        self._board_mode = MODE_ALL
+        self._target_choices = None
+        self.query_edit = QComboBox(self)
+        self.query_edit.setEditable(True)
+        self.query_edit.addItems(window.search_history.items)
+        self.query_edit.setCurrentText("")
+        self.query_edit.lineEdit().setPlaceholderText(
+            "検索語（空白=AND、|=OR、!=NOT、title:〜／"
+            "正規表現チェック時は全体が1つの正規表現）")
+        self.scope_combo = QComboBox(self)
+        self.scope_combo.addItems(["本文＋タイトル", "本文のみ", "タイトルのみ"])
+        self.regex_check = QCheckBox("正規表現", self)
+        self.case_check = QCheckBox("大文字小文字を区別", self)
+        self.count_label = QLabel("", self)
+        self.results = QListWidget(self)
+        self.results.itemDoubleClicked.connect(self._open_hit)
+        self.query_edit.setMinimumWidth(0)
+        top = QHBoxLayout()
+        top.addWidget(self.query_edit, 1)
+        top.addWidget(self.scope_combo)
+        top.addWidget(self.regex_check)
+        top.addWidget(self.case_check)
+        # 時期の絞り込み（年/月/日/期間）
+        from PySide6.QtCore import QDate
+        from PySide6.QtWidgets import QDateEdit
+        self.period_combo = QComboBox(self)
+        self.period_combo.addItems(
+            ["全期間", "年単位", "月単位", "日単位", "期間指定"])
+        today = QDate.currentDate()
+        self.date_from = QDateEdit(today.addMonths(-1), self)
+        self.date_to = QDateEdit(today, self)
+        for edit in (self.date_from, self.date_to):
+            edit.setCalendarPopup(True)
+            edit.setDisplayFormat("yyyy/MM/dd")
+        period_row = QHBoxLayout()
+        period_row.addWidget(QLabel("時期:", self))
+        period_row.addWidget(self.period_combo)
+        period_row.addWidget(self.date_from)
+        period_row.addWidget(QLabel("〜", self))
+        period_row.addWidget(self.date_to)
+        period_row.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addLayout(period_row)
+        layout.addWidget(self._build_board_panel())
+        layout.addWidget(self.count_label)
+        # 結果だけ伸縮させ、閉じるボタンは下部に固定する
+        layout.addWidget(self.results, 1)
+        close_button = QPushButton("閉じる", self)
+        # Enterは検索確定用。閉じるが既定ボタンになると
+        # チェック欄等でEnterを押しただけで閉じてしまう
+        close_button.setAutoDefault(False)
+        close_button.setDefault(False)
+        close_button.clicked.connect(self.accept)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        bottom.addWidget(close_button)
+        layout.addLayout(bottom)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(120)
+        self._timer.timeout.connect(self._run_search)
+        # 色・フォント設定（抽出）。メイン側の絞込み欄・検索結果と
+        # 同じ領域で、ログ検索ダイアログだけ効かない状態にしない
+        settings = getattr(window, "settings", None)
+        # 結果項目ラベル（項目ウィジェット）へも抽出領域の
+        # 文字色を当てるため保持する（暗い背景に暗い文字で
+        # 読めなくならないように）
+        self._extract_font_color = ""
+        self._extract_theme = "light"
+        if settings is not None:
+            from .colors import apply_style_to_widget, area_style
+            extract = area_style(settings.area_styles, "extract")
+            self._extract_font_color = extract.get("font_color", "")
+            self._extract_theme = getattr(settings, "theme", "light")
+            apply_style_to_widget(self.query_edit, extract,
+                                  "QComboBox")
+            apply_style_to_widget(
+                self.results, extract, "QListWidget",
+                ("QListWidget::item",),
+                theme=getattr(settings, "theme", "light"))
+            apply_style_to_widget(self.count_label, extract,
+                                  "QLabel")
+        self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
+        # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
+        self.query_edit.lineEdit().returnPressed.connect(
+            self._record_history_and_search)
+        self.regex_check.toggled.connect(lambda _c: self._timer.start())
+        self.scope_combo.currentIndexChanged.connect(
+            lambda _i: self._timer.start())
+        self.case_check.toggled.connect(lambda _c: self._timer.start())
+        self.period_combo.currentIndexChanged.connect(
+            lambda _i: self._timer.start())
+        self.date_from.dateChanged.connect(lambda _d: self._timer.start())
+        self.date_to.dateChanged.connect(lambda _d: self._timer.start())
+        # 前回開いたときの板選択を引き継ぐ（無ければ全取得ログ）
+        saved = getattr(window, "_search_board_selection", None)
+        if isinstance(saved, tuple) and len(saved) == 2:
+            mode, choices = saved
+            if mode == MODE_CUSTOM:
+                self._set_targets(list(choices), MODE_CUSTOM)
+            elif mode in dict(SIMPLE_MODES):
+                self._apply_simple_mode(mode)
+            else:
+                self._apply_simple_mode(MODE_ALL)
+        else:
+            self._apply_simple_mode(MODE_ALL)
+        # 開いた時点で差分インデックスを更新しておく
+        guard_wheel_focus(self)
+        run_async(self, window.searcher.index_all,
+                  lambda _n: self._timer.start())
+
+    # --- 板選択（追加候補ツリー／検索対象／簡易選択） ---
+    def _choice(self, board) -> BoardChoice | None:
+        if board is None:
+            return None
+        resolve = getattr(self.window, "_resolve_board", None)
+        if callable(resolve):
+            try:
+                board = resolve(board)
+            except Exception:  # noqa: BLE001 - 仮Boardのまま使う
+                pass
+        log_dir = getattr(self.window, "log_dir", None)
+        if log_dir is None:
+            return BoardChoice(name=board.name, category=board.category,
+                               url=board.url)
+        choice = choice_for_board(board, log_dir)
+        if (log_dir / choice.board_path).is_dir():
+            return choice
+        # カテゴリ・正式名が欠けた仮Board（お気に入りのスレ等）は
+        # 計算フォルダが実在しないことがある。板URLが一致する
+        # 取得済みログのフォルダへ寄せる（寄せられないと対象に
+        # 入れてもその板のログだけ当たらない）
+        url = (board.url or "").rstrip("/") + "/"
+        for log_choice in self._cached_log_choices():
+            if log_choice.url and \
+                    log_choice.url.rstrip("/") + "/" == url:
+                return BoardChoice(
+                    name=board.name or log_choice.name,
+                    category=log_choice.category, url=board.url,
+                    board_path=log_choice.board_path)
+        return choice
+
+    def _cached_log_choices(self) -> list[BoardChoice]:
+        cached = getattr(self, "_log_choices_cache", None)
+        if cached is None:
+            log_dir = getattr(self.window, "log_dir", None)
+            cached = log_board_choices(log_dir) if log_dir else []
+            self._log_choices_cache = cached
+        return cached
+
+    def _favorite_choices(self) -> list[BoardChoice]:
+        """お気に入りの板（板お気に入り＋スレお気に入りの板）。"""
+        favorites = getattr(self.window, "favorites", None)
+        items = getattr(favorites, "items", []) or []
+        choices = []
+        for fav in items:
+            board = Board(
+                name=fav.name if fav.kind == "board" else "",
+                url=fav.board_url)
+            choice = self._choice(board)
+            if choice is not None:
+                choices.append(choice)
+        return dedupe_choices(choices)
+
+    def _thread_board_choice(self) -> BoardChoice | None:
+        thread = getattr(self.window, "current_thread", None)
+        if thread is None or not getattr(thread, "board_url", ""):
+            return None
+        if thread.board_url.startswith("local://"):
+            # ログ検索結果タブは実板ではない。板名から
+            # 取得済みログのフォルダへ寄せられればそれを使う
+            name = thread.board_url[len("local://"):].strip("/")
+            for choice in self._cached_log_choices():
+                if choice.name == name:
+                    return choice
+            return None
+        return self._choice(Board(name="", url=thread.board_url))
+
+    def _simple_choices(self, mode: str):
+        return simple_selection(
+            mode,
+            active=self._choice(
+                getattr(self.window, "current_board", None)),
+            open_boards=[self._choice(b) for b in
+                         getattr(self.window, "open_boards", []) or []],
+            favorite_boards=self._favorite_choices(),
+            thread_board=self._thread_board_choice())
+
+    def _build_board_panel(self) -> QWidget:
+        panel = QWidget(self)
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(0, 0, 0, 0)
+        # 左: 追加候補（板ツリー）
+        left = QVBoxLayout()
+        left.addWidget(QLabel("追加候補(S)", panel))
+        self.board_filter_edit = QLineEdit(panel)
+        self.board_filter_edit.setPlaceholderText("板名で絞り込み")
+        self.board_filter_edit.setClearButtonEnabled(True)
+        self.board_filter_edit.textChanged.connect(
+            lambda _t: self._filter_board_tree())
+        left.addWidget(self.board_filter_edit)
+        self.board_tree = QTreeWidget(panel)
+        self.board_tree.setHeaderHidden(True)
+        self.board_tree.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.board_tree.itemDoubleClicked.connect(
+            self._on_board_tree_double_clicked)
+        self.board_tree.itemSelectionChanged.connect(
+            self._sync_board_buttons)
+        left.addWidget(self.board_tree, 1)
+        self.add_board_button = QPushButton("追加(A)", panel)
+        self.add_board_button.setAutoDefault(False)
+        self.add_board_button.clicked.connect(
+            lambda _checked=False: self._add_selected_boards())
+        left.addWidget(self.add_board_button)
+        row.addLayout(left, 2)
+        # 中央: 検索対象リスト
+        middle = QVBoxLayout()
+        self.target_label = QLabel("検索対象(L)", panel)
+        middle.addWidget(self.target_label)
+        self.target_list = QListWidget(panel)
+        self.target_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.target_list.itemDoubleClicked.connect(
+            lambda _item: self._remove_selected_boards())
+        self.target_list.itemSelectionChanged.connect(
+            self._sync_board_buttons)
+        middle.addWidget(self.target_list, 1)
+        self.remove_board_button = QPushButton("削除(D)", panel)
+        self.remove_board_button.setAutoDefault(False)
+        self.remove_board_button.clicked.connect(
+            lambda _checked=False: self._remove_selected_boards())
+        middle.addWidget(self.remove_board_button)
+        row.addLayout(middle, 2)
+        # 右: 簡易選択
+        simple_box = QGroupBox("簡易選択", panel)
+        simple_layout = QVBoxLayout(simple_box)
+        self._simple_group = QButtonGroup(self)
+        self._simple_radios: dict[str, QRadioButton] = {}
+        for mode, label in SIMPLE_MODES:
+            radio = QRadioButton(label, simple_box)
+            radio.toggled.connect(
+                lambda checked, m=mode: checked
+                and self._apply_simple_mode(m))
+            self._simple_group.addButton(radio)
+            self._simple_radios[mode] = radio
+            simple_layout.addWidget(radio)
+        simple_layout.addStretch(1)
+        row.addWidget(simple_box, 1)
+        self._fill_board_tree()
+        panel.setMaximumHeight(260)
+        return panel
+
+    def _fill_board_tree(self) -> None:
+        self.board_tree.clear()
+        registry = getattr(self.window, "board_registry", {}) or {}
+        known_keys: set[str] = set()
+
+        def add_category(title: str, choices) -> None:
+            choices = dedupe_choices(choices)
+            if not choices:
+                return
+            cat = QTreeWidgetItem([title])
+            self.board_tree.addTopLevelItem(cat)
+            for choice in choices:
+                known_keys.add(choice.key)
+                item = QTreeWidgetItem([choice.name])
+                item.setData(0, 0x0100, choice)
+                item.setToolTip(0, choice.url or choice.board_path)
+                cat.addChild(item)
+
+        # お気に入りは先頭（Janeの板ツリーと同じ並び）
+        add_category("お気に入り", self._favorite_choices())
+        categories: dict[str, list[BoardChoice]] = {}
+        for board in registry.values():
+            choice = self._choice(board)
+            if choice is not None:
+                categories.setdefault(
+                    board.category or "その他", []).append(choice)
+        for title, choices in categories.items():
+            add_category(title, choices)
+        # 板一覧に無い取得済みログ（外部板・消えた板）も選べる
+        rest = [c for c in self._cached_log_choices()
+                if c.key not in known_keys]
+        add_category("取得済みログ", rest)
+        self._filter_board_tree()
+
+    def _filter_board_tree(self) -> None:
+        query = self.board_filter_edit.text().strip().lower()
+        for i in range(self.board_tree.topLevelItemCount()):
+            cat = self.board_tree.topLevelItem(i)
+            cat_match = bool(query) and query in cat.text(0).lower()
+            visible = 0
+            for j in range(cat.childCount()):
+                item = cat.child(j)
+                choice = item.data(0, 0x0100)
+                haystack = " ".join([
+                    item.text(0),
+                    getattr(choice, "category", ""),
+                    getattr(choice, "url", ""),
+                    getattr(choice, "board_path", "")]).lower()
+                show = not query or cat_match or query in haystack
+                item.setHidden(not show)
+                visible += bool(show)
+            cat.setHidden(visible == 0)
+            if query and visible:
+                cat.setExpanded(True)
+
+    def _sync_board_buttons(self) -> None:
+        self.add_board_button.setEnabled(
+            bool(self.board_tree.selectedItems()))
+        self.remove_board_button.setEnabled(
+            self._target_choices is not None
+            and bool(self.target_list.selectedItems()))
+
+    def _set_targets(self, choices, mode: str) -> None:
+        """対象リストを差し替え、表示・保存・再検索まで行う。"""
+        self._board_mode = mode
+        self._target_choices = (None if choices is None
+                                else dedupe_choices(choices))
+        # ラジオのチェック状態をモードへ合わせる（手動選択は
+        # どれも選ばれていない状態にする）
+        # setChecked の toggled で _apply_simple_mode が再入して
+        # 対象を作り直さないよう、反映中はシグナルを止める
+        self._simple_group.setExclusive(False)
+        for radio_mode, radio in self._simple_radios.items():
+            radio.blockSignals(True)
+            radio.setChecked(radio_mode == mode)
+            radio.blockSignals(False)
+        self._simple_group.setExclusive(True)
+        self.target_list.clear()
+        if self._target_choices is None:
+            item = QListWidgetItem("全取得ログ（全板）")
+            item.setFlags(item.flags()
+                          & ~Qt.ItemFlag.ItemIsSelectable)
+            self.target_list.addItem(item)
+            self.target_label.setText("検索対象(L): 全取得ログ")
+        elif not self._target_choices:
+            self.target_label.setText(
+                f"検索対象(L): {EMPTY_REASONS.get(mode, '対象なし')}")
+        else:
+            for choice in self._target_choices:
+                item = QListWidgetItem(choice.label)
+                item.setData(0x0100, choice)
+                item.setToolTip(choice.url or choice.board_path)
+                self.target_list.addItem(item)
+            self.target_label.setText(
+                f"検索対象(L): {len(self._target_choices)}板")
+        # 次に開いたときも同じ対象で探せるよう窓側へ覚える
+        self.window._search_board_selection = (
+            mode, list(self._target_choices or []))
+        self._sync_board_buttons()
+        timer = getattr(self, "_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _apply_simple_mode(self, mode: str) -> None:
+        self._set_targets(self._simple_choices(mode), mode)
+
+    def _selected_tree_choices(self) -> list[BoardChoice]:
+        choices: list[BoardChoice] = []
+        for item in self.board_tree.selectedItems():
+            choice = item.data(0, 0x0100)
+            if isinstance(choice, BoardChoice):
+                choices.append(choice)
+            else:
+                # カテゴリ選択は表示中の子板を全部追加する
+                for j in range(item.childCount()):
+                    child = item.child(j)
+                    if child.isHidden():
+                        continue
+                    child_choice = child.data(0, 0x0100)
+                    if isinstance(child_choice, BoardChoice):
+                        choices.append(child_choice)
+        return dedupe_choices(choices)
+
+    def _add_selected_boards(self) -> None:
+        picked = self._selected_tree_choices()
+        if not picked:
+            return
+        # 全取得ログから1板足したら、その板だけが対象になる
+        base = list(self._target_choices or [])
+        self._set_targets(base + picked, MODE_CUSTOM)
+
+    def _on_board_tree_double_clicked(self, item, _column) -> None:
+        choice = item.data(0, 0x0100)
+        if isinstance(choice, BoardChoice):
+            base = list(self._target_choices or [])
+            self._set_targets(base + [choice], MODE_CUSTOM)
+        else:
+            self._add_selected_boards()
+
+    def _remove_selected_boards(self) -> None:
+        if self._target_choices is None:
+            return
+        remove_keys = {
+            item.data(0x0100).key
+            for item in self.target_list.selectedItems()
+            if isinstance(item.data(0x0100), BoardChoice)}
+        if not remove_keys:
+            return
+        self._set_targets(
+            [c for c in self._target_choices
+             if c.key not in remove_keys], MODE_CUSTOM)
+
+    def _empty_target_reason(self) -> str:
+        if self._target_choices is not None \
+                and not self._target_choices:
+            return EMPTY_REASONS.get(
+                self._board_mode, EMPTY_REASONS[MODE_CUSTOM])
+        return ""
+
+    def keyPressEvent(self, event) -> None:
+        # 検索対象リストでDelete＝削除ボタンと同じ
+        if event.key() == Qt.Key.Key_Delete \
+                and self.target_list.hasFocus():
+            self._remove_selected_boards()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _period_range(self):
+        """時期指定 → (date_from, date_to)。全期間は (None, None)。"""
+        import calendar
+        import datetime
+        mode = self.period_combo.currentText()
+        start = self.date_from.date().toPython()
+        end = self.date_to.date().toPython()
+        if mode == "全期間":
+            return None, None
+        if mode == "年単位":
+            return (datetime.date(start.year, 1, 1),
+                    datetime.date(start.year, 12, 31))
+        if mode == "月単位":
+            last = calendar.monthrange(start.year, start.month)[1]
+            return (datetime.date(start.year, start.month, 1),
+                    datetime.date(start.year, start.month, last))
+        if mode == "日単位":
+            return start, start
+        return start, end
+
+    def _run_search(self) -> None:
+        query = self.query_edit.currentText().strip()
+        # 対象板が空なら全件検索へ広げず理由を出す
+        reason = self._empty_target_reason()
+        if reason:
+            self.results.clear()
+            self.count_label.setText(reason)
+            return
+        if not query:
+            self.results.clear()
+            self.count_label.setText("")
+            return
+        try:
+            date_from, date_to = self._period_range()
+            hits = self.window.searcher.instant_search(
+                query, regex_mode=self.regex_check.isChecked(),
+                case_sensitive=self.case_check.isChecked(),
+                date_from=date_from, date_to=date_to,
+                scope=("all", "body", "title")[
+                    self.scope_combo.currentIndex()],
+                boards=target_keys(self._target_choices))
+        except Exception as exc:  # 正規表現エラー等
+            # 前の検索結果を残すと、エラー表示の下で古い結果が
+            # そのまま開けてしまう（空クエリ時と同じく消す）
+            self.results.clear()
+            self.count_label.setText(f"検索エラー: {exc}")
+            return
+        self.results.clear()
+        import html as _html
+        import re as _re
+        terms = [t for t in _re.split(r"[\s|]+", query) if t]
+        for hit in hits:
+            snippet = " ".join(hit.snippet.split())
+            text = (f"[{hit.board}] {hit.title} >>{hit.res_number} "
+                    f"{hit.name}: {snippet}")
+            item = QListWidgetItem(text)
+            item.setData(0x0100, hit)
+            self.results.addItem(item)
+            label = QLabel(_html.escape(text), self.results)
+            # 項目ウィジェットは一覧の QSS ::item が効かないので
+            # フォントと文字色を直接当てる（抽出領域の指定に追随。
+            # 文字色未指定はテーマ前景色）。フォントは QSS の
+            # 後で当てる（polish で既定へ戻る経路に備える。
+            # sizeHint を取る前に当てること）
+            from .colors import table_theme_defaults
+            foreground = getattr(self, "_extract_font_color", "") \
+                or table_theme_defaults(
+                    getattr(self, "_extract_theme", "light"))["foreground"]
+            label.setStyleSheet(f"color:{foreground}")
+            label.setFont(self.results.font())
+            label.setWordWrap(True)
+            for term in terms:
+                label.setText(_re.sub(
+                    _re.escape(_html.escape(term)),
+                    lambda m: "<b style='background:#ffe58a;"
+                              f"color:#1c1e21'>{m.group(0)}</b>",
+                    label.text(), flags=_re.IGNORECASE))
+            self.results.setItemWidget(item, label)
+            item.setSizeHint(label.sizeHint())
+        if self._target_choices is None:
+            self.count_label.setText(f"{len(hits)} 件")
+        elif hits:
+            self.count_label.setText(
+                f"{len(hits)} 件（対象 {len(self._target_choices)}板）")
+        else:
+            self.count_label.setText(
+                f"0 件（対象 {len(self._target_choices)}板に一致なし）")
+
+    def _record_history_and_search(self) -> None:
+        self.window._record_search_history(
+            self.query_edit.currentText())
+        self._run_search()
+
+    def _open_hit(self, item) -> None:
+        # 結果を開いた検索語は確定済みとして履歴へ残す
+        self.window._record_search_history(
+            self.query_edit.currentText())
+        self.window.on_hit_chosen(item)
+
+
