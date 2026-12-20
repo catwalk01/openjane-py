@@ -120,6 +120,7 @@ class Settings:
     video_rate: float = 1.0             # 動画プレイヤーの再生速度（0.5〜2）
     video_viewer_always_on_top: bool = False  # 動画プレイヤー最前面
     video_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
+    video_viewer_in_window: bool = False  # 別ウィンドウで開く（ドックより優先）
     # 書き込み
     default_name: str = ""   # 全体固定ハンドル（名前）
     default_mail: str = ""   # 全体固定ハンドル（メール。sage可）
@@ -318,6 +319,8 @@ class Settings:
             obj.video_viewer_always_on_top is True
         obj.video_viewer_geometry = _sanitize_geometry(
             obj.video_viewer_geometry)
+        obj.video_viewer_in_window = \
+            obj.video_viewer_in_window is True
         from .scrollspeed import sanitize_wheel_scroll_multiplier
         obj.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(
