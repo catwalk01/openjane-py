@@ -366,9 +366,10 @@ class ContextMenuMixin:
         """ログ（dat/idx）と既読・閲覧位置を消す。消したら True。
 
         右クリック・Deleteキー・マウスジェスチャの共通経路。
-        ジェスチャは誤爆しやすいので、どの経路でも確認を挟む
-        （既定は「いいえ」）。複数件まとめて消す場合は呼び出し側で
-        1回確認して confirm=False で渡す。
+        確認ダイアログは既定で表示し既定ボタンは「やめる」。
+        設定で非表示にした場合は確認なしで消し、結果は
+        ステータスバーに出す。複数件まとめて消す場合は
+        呼び出し側で1回確認して confirm=False で渡す。
         """
         if not thread.board_url or not thread.dat_name:
             self.statusBar().showMessage(
@@ -382,18 +383,13 @@ class ContextMenuMixin:
                 "ログ検索結果からは削除できません"
                 "（元の板のスレ一覧から削除してください）")
             return False
+        confirm_note = ""
         if confirm:
-            from PySide6.QtWidgets import QMessageBox
-            self._hide_ng_popup()
-            answer = QMessageBox.question(
-                self, "ログを削除",
+            proceed, confirm_note = self._confirm_log_delete(
                 f"「{thread.title or thread.dat_name}」のログを"
                 "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
-                "元に戻せません。",
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
+                "元に戻せません。")
+            if not proceed:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return False
         log = self.board_log(thread.board_url)
@@ -414,7 +410,8 @@ class ContextMenuMixin:
             # 「削除しました」と出さない（複数件削除でも
             # 残りを止めず、件数に数えない）
             self.statusBar().showMessage(
-                f"ログを削除できませんでした: {dat_error}")
+                f"ログを削除できませんでした: {dat_error}"
+                f"{confirm_note}")
             return False
         idx_note = (f"（idxは削除できませんでした: {idx_error}）"
                     if idx_error is not None else "")
@@ -451,7 +448,7 @@ class ContextMenuMixin:
             refresh()
         notes = idx_note + (
             f"（履歴を保存できませんでした: {history_error}）"
-            if history_error is not None else "")
+            if history_error is not None else "") + confirm_note
         self.read_state.clear_read(thread.board_url, thread.dat_name)
         try:
             self.read_state.save(self.config_dir / "readstate.json")
@@ -582,17 +579,11 @@ class ContextMenuMixin:
             if len(selected) == 1:
                 self._delete_thread_log(selected[0])
                 return
-            from PySide6.QtWidgets import QMessageBox
-            self._hide_ng_popup()
-            answer = QMessageBox.question(
-                self, "ログを削除",
+            proceed, confirm_note = self._confirm_log_delete(
                 f"選択した{len(selected)}件のスレのログを"
                 "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
-                "元に戻せません。",
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
+                "元に戻せません。")
+            if not proceed:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return
             deleted = sum(1 for t in selected
@@ -601,7 +592,8 @@ class ContextMenuMixin:
                     "削除できませんでした）"
                     if deleted < len(selected) else "")
             self.statusBar().showMessage(
-                f"{deleted}件のログを削除しました{note}")
+                f"{deleted}件のログを削除しました{note}"
+                f"{confirm_note}")
             return
         thread = self._current_thread_or_reason()
         if thread is not None:

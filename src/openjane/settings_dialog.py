@@ -125,6 +125,17 @@ class SettingsDialog(QDialog):
         self.embed_check = QCheckBox(
             "画像・動画サムネイルを埋め込む", self)
         self.embed_check.setChecked(settings.embed_images)
+        self.log_delete_confirm_check = QCheckBox(
+            "ログ削除の前に確認ダイアログを表示する", self)
+        self.log_delete_confirm_check.setChecked(
+            getattr(settings, "log_delete_confirm", True)
+            is not False)
+        self.log_clean_confirm_check = QCheckBox(
+            "datログ一括削除（まっさら化）の前に"
+            "確認ダイアログを表示する", self)
+        self.log_clean_confirm_check.setChecked(
+            getattr(settings, "log_clean_confirm", True)
+            is not False)
         self.theme_combo = QComboBox(self)
         self.theme_combo.addItems(["ライト", "ダーク"])
         self.theme_combo.setCurrentIndex(
@@ -142,7 +153,20 @@ class SettingsDialog(QDialog):
                 "新着チェックの最新レス追従や検索・アンカー"
                 "ジャンプが優先されます。", self)),
             ("", self.sound_check),
-            ("", self.embed_check), ("テーマ", self.theme_combo)]))
+            ("", self.embed_check),
+            ("", self.log_delete_confirm_check),
+            ("", self.log_clean_confirm_check),
+            ("", QLabel(
+                "オフにすると確認なしで削除し、削除件数などの"
+                "結果はステータスバーに表示されます。単体／"
+                "複数選択のログ削除と一括削除は別々に切り替え"
+                "られます。各確認ダイアログの「次回から表示"
+                "しない」でもオフにできます。一括削除を非表示"
+                "にした場合、画像キャッシュ・外部板登録・"
+                "お気に入り・タブを閉じるかは、最後に"
+                "ダイアログで選んだ内容で実行されます。",
+                self)),
+            ("テーマ", self.theme_combo)]))
 
         # [基本] 書き込み
         self.default_name = QLineEdit(settings.default_name, self)
@@ -1641,6 +1665,10 @@ class SettingsDialog(QDialog):
             self.restore_position_check.isChecked()
         settings.sound_on_update = self.sound_check.isChecked()
         settings.embed_images = self.embed_check.isChecked()
+        settings.log_delete_confirm = \
+            self.log_delete_confirm_check.isChecked()
+        settings.log_clean_confirm = \
+            self.log_clean_confirm_check.isChecked()
         settings.theme = "dark" if self.theme_combo.currentIndex() else "light"
         from .write_identity import (global_fixed_set_after_settings,
                                      normalize_mail, normalize_name)

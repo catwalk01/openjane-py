@@ -53,6 +53,7 @@ from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
 from .favpatrolops import FavPatrolMixin
 from .logcleanops import LogCleanOpsMixin
+from .logdeleteconfirm import LogDeleteConfirmMixin
 from .nextthreadops import NextThreadMixin
 from .leftpane import LeftPaneMixin
 from .listcolumns import THREAD_COLUMNS
@@ -169,6 +170,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
                  FavPatrolMixin, NextThreadMixin, LogCleanOpsMixin,
+                 LogDeleteConfirmMixin,
                  SessionOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,

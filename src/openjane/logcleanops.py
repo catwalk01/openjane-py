@@ -1,8 +1,10 @@
 """datログ一括削除（まっさら化）ダイアログと実行。
 
 ツールメニュー／keyconf／マウスジェスチャ（既定未割り当て）
-から開く。対象件数・容量を見せ、既定は「いいえ」で、
-ユーザーが選んだ分だけ消す。設定（config.json等）は
+から開く。対象件数・容量を見せ、既定は「やめる」で、
+ユーザーが選んだ分だけ消す。確認ダイアログを非表示に
+した場合は、最後に選んだ選択肢でそのまま実行し、結果は
+ステータスバーに出す。設定（config.json等）は
 どの選択でも消さない。検索索引は消したdatの本文が残らない
 ようチェックによらず常に空にする。
 """
@@ -15,6 +17,9 @@ from .logclean import (delete_legacy_state_copies, delete_scanned,
                        format_bytes, is_external_board_url,
                        is_safe_log_dir, scan_log_dir,
                        strip_external_boards)
+from .logdeleteconfirm import (DONT_SHOW_AGAIN_LABEL,
+                               LOG_CLEAN_CONFIRM_FIELD,
+                               confirm_enabled, log_clean_options)
 from .paths import default_app_dir
 
 
@@ -57,6 +62,16 @@ class LogCleanOpsMixin:
         favorites_count = len(getattr(
             getattr(self, "favorites", None), "items", []) or [])
         open_tabs = len(getattr(self, "tabs", {}) or {})
+        options = log_clean_options(
+            getattr(self, "settings", None))
+        if not confirm_enabled(
+                getattr(self, "settings", None),
+                LOG_CLEAN_CONFIRM_FIELD):
+            # 非表示設定: 最後に選んだ選択肢で確認なしに実行。
+            # 件数・容量・失敗は実行後のステータスバー／
+            # 失敗一覧で分かる
+            self._execute_log_clean(scan, **options)
+            return
 
         dialog = QDialog(self)
         dialog.setWindowTitle("datログを一括削除（まっさら化）")
@@ -90,28 +105,35 @@ class LogCleanOpsMixin:
 
         cache_check = QCheckBox(
             "画像キャッシュも空にする", dialog)
-        cache_check.setChecked(True)
+        cache_check.setChecked(options["include_cache"])
         layout.addWidget(cache_check)
 
         external_check = QCheckBox(
             "外部掲示板の登録も消す"
             f"（外部板登録 {external_count}件＋"
             f"板一覧内の外部板 {brd_external}件）", dialog)
-        # 「外部掲示板もまっさらに」という要望に合わせ既定オン。
-        # 残したい場合はチェックを外せばよい
-        external_check.setChecked(True)
+        # 初回は「外部掲示板もまっさらに」に合わせ既定オン。
+        # 以後は最後に選んだ内容を覚える
+        external_check.setChecked(options["clear_external"])
         layout.addWidget(external_check)
 
         favorites_check = QCheckBox(
             f"お気に入りも消す（{favorites_count}件）"
             " ※既定では残します", dialog)
-        favorites_check.setChecked(False)
+        favorites_check.setChecked(options["clear_favorites"])
         layout.addWidget(favorites_check)
 
         tabs_check = QCheckBox(
             f"開いているスレタブも閉じる（{open_tabs}件、"
             "ロック中は残ります）", dialog)
-        tabs_check.setChecked(True)
+        tabs_check.setChecked(options["close_tabs"])
+
+        dont_show_check = QCheckBox(DONT_SHOW_AGAIN_LABEL, dialog)
+        dont_show_check.setToolTip(
+            "次回からはこのダイアログを出さず、今回選んだ"
+            "選択肢のまま一括削除します。設定→基本→一般で"
+            "再び表示できます")
+        layout.addWidget(dont_show_check)
         layout.addWidget(tabs_check)
 
         note = QLabel(
@@ -148,12 +170,16 @@ class LogCleanOpsMixin:
             self.statusBar().showMessage(
                 "datログ一括削除をやめました")
             return
+        chosen = {
+            "include_cache": cache_check.isChecked(),
+            "clear_external": external_check.isChecked(),
+            "clear_favorites": favorites_check.isChecked(),
+            "close_tabs": tabs_check.isChecked(),
+        }
+        setting_note = self._remember_log_clean_choices(
+            chosen, dont_show_check.isChecked())
         self._execute_log_clean(
-            scan,
-            include_cache=cache_check.isChecked(),
-            clear_external=external_check.isChecked(),
-            clear_favorites=favorites_check.isChecked(),
-            close_tabs=tabs_check.isChecked())
+            scan, setting_note=setting_note, **chosen)
 
     def _invalidate_inflight_for_log_clean(self) -> None:
         """削除前に始めた非同期取得が結果を書き戻さないようにする。"""
@@ -175,7 +201,8 @@ class LogCleanOpsMixin:
     def _execute_log_clean(self, scan, *, include_cache: bool,
                            clear_external: bool,
                            clear_favorites: bool,
-                           close_tabs: bool) -> None:
+                           close_tabs: bool,
+                           setting_note: str = "") -> None:
         errors: list[str] = []
         self._invalidate_inflight_for_log_clean()
         # ダイアログ表示中（モーダルでも非同期完了は走る）に
@@ -393,6 +420,8 @@ class LogCleanOpsMixin:
                 f"既に消えていた{result.missing_files}件")
         if errors:
             notes.append(f"{len(errors)}件失敗")
+        if setting_note:
+            notes.append(setting_note.strip("（）"))
         note = "／".join(notes)
         headline = "datログを一括削除しました" if not errors \
             else "datログを一括削除しました（一部失敗）"

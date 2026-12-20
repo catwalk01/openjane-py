@@ -1,0 +1,109 @@
+"""ログ削除の確認ダイアログ表示／非表示設定。
+
+単体（複数選択含む）ログ削除と datログ一括削除で設定を
+分ける。一方を非表示にしても他方は従来通り確認する。
+一括削除はダイアログで選んだ選択肢も覚え、非表示時は
+最後に選んだ内容でそのまま実行する。
+"""
+
+from __future__ import annotations
+
+LOG_DELETE_CONFIRM_FIELD = "log_delete_confirm"
+LOG_CLEAN_CONFIRM_FIELD = "log_clean_confirm"
+
+# 一括削除ダイアログの選択肢 -> Settings のフィールドと既定値
+LOG_CLEAN_OPTION_FIELDS = {
+    "include_cache": ("log_clean_include_cache", True),
+    "clear_external": ("log_clean_clear_external", True),
+    "clear_favorites": ("log_clean_clear_favorites", False),
+    "close_tabs": ("log_clean_close_tabs", True),
+}
+
+DONT_SHOW_AGAIN_LABEL = (
+    "次回から表示しない"
+    "（設定→基本→一般で再び表示できます）")
+
+
+def confirm_enabled(settings, field: str) -> bool:
+    """明示的に False のときだけ非表示（壊れた値は表示へ）。"""
+    return getattr(settings, field, True) is not False
+
+
+def log_clean_options(settings) -> dict:
+    """一括削除の選択肢（覚えた値、壊れた値は既定）。"""
+    options = {}
+    for key, (field, default) in LOG_CLEAN_OPTION_FIELDS.items():
+        value = getattr(settings, field, default)
+        options[key] = value if isinstance(value, bool) else default
+    return options
+
+
+class LogDeleteConfirmMixin:
+    def _save_confirm_setting(self, updates: dict) -> str:
+        """設定を保存する。失敗したら元へ戻して注記を返す。
+
+        保存できないのにメモリだけ非表示にすると、再起動で
+        ダイアログが戻る理由が分からなくなるため、表示側へ
+        戻して結果表示に理由を添える（削除自体は続行する）。
+        """
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return "（表示設定を保存できませんでした: 設定がありません）"
+        previous = {field: getattr(settings, field, None)
+                    for field in updates}
+        for field, value in updates.items():
+            setattr(settings, field, value)
+        try:
+            settings.save(self.config_dir / "config.json")
+        except (OSError, AttributeError) as e:
+            for field, value in previous.items():
+                setattr(settings, field, value)
+            return f"（表示設定を保存できませんでした: {e}）"
+        return ""
+
+    def _confirm_log_delete(self, text: str) -> tuple[bool, str]:
+        """単体／複数選択ログ削除の確認。(実行するか, 注記)。
+
+        非表示設定なら確認なしで True。表示時は既定「いいえ」
+        で、「次回から表示しない」を選んで削除した場合だけ
+        設定へ保存する（やめた場合は保存しない）。
+        """
+        settings = getattr(self, "settings", None)
+        if not confirm_enabled(settings, LOG_DELETE_CONFIRM_FIELD):
+            return True, ""
+        from PySide6.QtWidgets import QCheckBox, QMessageBox
+        hide = getattr(self, "_hide_ng_popup", None)
+        if hide is not None:
+            hide()
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("ログを削除")
+        box.setText(text)
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No)
+        box.button(QMessageBox.StandardButton.Yes).setText("削除する")
+        box.button(QMessageBox.StandardButton.No).setText("やめる")
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        dont_show = QCheckBox(DONT_SHOW_AGAIN_LABEL, box)
+        # setCheckBox は QMessageBox の実在メソッド（スタブ確認済み）
+        box.setCheckBox(dont_show)
+        box.exec()
+        if box.clickedButton() is not box.button(
+                QMessageBox.StandardButton.Yes):
+            return False, ""
+        note = ""
+        if dont_show.isChecked():
+            note = self._save_confirm_setting(
+                {LOG_DELETE_CONFIRM_FIELD: False})
+        return True, note
+
+    def _remember_log_clean_choices(
+            self, options: dict, dont_show_again: bool) -> str:
+        """一括削除の選択肢（と非表示指定）を保存して注記を返す。"""
+        updates = {
+            LOG_CLEAN_OPTION_FIELDS[key][0]: bool(options[key])
+            for key in LOG_CLEAN_OPTION_FIELDS if key in options}
+        if dont_show_again:
+            updates[LOG_CLEAN_CONFIRM_FIELD] = False
+        return self._save_confirm_setting(updates)

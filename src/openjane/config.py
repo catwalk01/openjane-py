@@ -73,6 +73,17 @@ class Settings:
     # スレを開いたとき前回見ていたレス位置へジャンプする
     # （位置自体はオフでも記録し、オンに戻したとき最新位置へ飛ぶ）
     restore_view_position: bool = True
+    # ログ削除の確認ダイアログ。単体／複数選択と一括削除で
+    # 別々に切り替える（既定はどちらも表示。一方を非表示に
+    # しても他方は確認する）
+    log_delete_confirm: bool = True
+    log_clean_confirm: bool = True
+    # 一括削除ダイアログで最後に選んだ選択肢。非表示時は
+    # この内容でそのまま実行する
+    log_clean_include_cache: bool = True
+    log_clean_clear_external: bool = True
+    log_clean_clear_favorites: bool = False
+    log_clean_close_tabs: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像・動画サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
@@ -250,6 +261,18 @@ class Settings:
         obj.restore_session = obj.restore_session is not False
         obj.restore_view_position = \
             obj.restore_view_position is not False
+        # ログ削除確認も既定オン。明示的に False のときだけ
+        # 非表示（手編集の文字列等で確認なし削除にならない）
+        obj.log_delete_confirm = obj.log_delete_confirm is not False
+        obj.log_clean_confirm = obj.log_clean_confirm is not False
+        for field_name, default in (
+                ("log_clean_include_cache", True),
+                ("log_clean_clear_external", True),
+                ("log_clean_clear_favorites", False),
+                ("log_clean_close_tabs", True)):
+            value = getattr(obj, field_name)
+            if not isinstance(value, bool):
+                setattr(obj, field_name, default)
         # レス表示モードは互換のため normal/outline/tree のまま。
         # 未知の値は通常表示へ寄せる（メニューでどれも選択されて
         # いない状態にしない）

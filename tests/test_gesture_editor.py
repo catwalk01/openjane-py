@@ -198,12 +198,15 @@ def test_every_action_has_a_handler():
 def test_delete_log_confirms_and_reports_reason():
     root = Path(__file__).resolve().parents[1] / "src" / "openjane"
     ctx = (root / "contextmenus.py").read_text(encoding="utf-8")
-    # 確認ダイアログ（既定は「いいえ」）を通してから消す
-    assert "QMessageBox.question" in ctx
+    # 確認ダイアログ（既定は「やめる」、非表示設定あり）を
+    # 通してから消す。共通ヘルパー側で既定ボタンを固定する
+    assert "_confirm_log_delete" in ctx
     assert "削除しますか" in ctx
+    helper = (root / "logdeleteconfirm.py").read_text(
+        encoding="utf-8")
+    assert "setDefaultButton(QMessageBox.StandardButton.No)" in helper
     body = ctx.split("def _delete_thread_log")[1] \
         .split("def delete_log_action")[0]
-    assert "StandardButton.No" in body
     assert "板URL/キーがありません" in body
     # 一覧側は選択中、そうでなければ現在のスレが対象
     action = ctx.split("def delete_log_action")[1] \

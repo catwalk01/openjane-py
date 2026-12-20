@@ -174,8 +174,10 @@ def test_clean_action_wiring():
     ops = (ROOT / "src/openjane/logcleanops.py").read_text(
         encoding="utf-8")
     assert "setDefault(True)" in ops  # やめるが既定
-    assert "favorites_check.setChecked(False)" in ops
-    assert "external_check.setChecked(True)" in ops
+    # 選択肢は最後に選んだ内容を覚える（初回既定は
+    # お気に入り残す・外部板消す。config側で固定）
+    assert 'favorites_check.setChecked(options["clear_favorites"])' in ops
+    assert 'external_check.setChecked(options["clear_external"])' in ops
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
     assert "LogCleanOpsMixin" in app
 
