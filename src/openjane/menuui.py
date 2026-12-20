@@ -43,7 +43,7 @@ _ACTION_ICONS: dict[str, str] = {
     "board_info": "info", "about": "info",
     "quit": "exit",
     "copy_thread_title": "copy", "copy_thread_url": "copy",
-    "delete_log": "trash",
+    "delete_log": "trash", "clean_all_logs": "trash",
     "log_list": "folder",
     "jump_url": "link",
     "next_thread_search": "search", "prev_thread_search": "search",

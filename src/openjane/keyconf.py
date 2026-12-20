@@ -86,6 +86,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     # 保存済み mouse.dat / keyconf.ini の割り当ては変わらない。
     # ジェスチャ編集画面（と keyconf.ini）で割り当てて使う
     "delete_log": ("", "ログを削除"),
+    "clean_all_logs": ("", "datログを一括削除（まっさら化）"),
     "close_tab_unread": ("", "未読として閉じる"),
     "close_other_tabs": ("", "他のタブを全て閉じる"),
     "close_right_tabs": ("", "右側のタブを閉じる"),

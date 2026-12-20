@@ -99,6 +99,7 @@ class MenuMixin:
             # 後から増えた主要操作。対象が無いときは各ハンドラが
             # ステータスバーに理由を出す（無言の無反応にしない）
             "delete_log": self.delete_log_action,
+            "clean_all_logs": self.clean_all_logs_action,
             "close_tab_unread": self.close_tab_unread_action,
             "close_other_tabs": self.close_other_tabs_action,
             "close_right_tabs": self.close_right_tabs_action,
@@ -427,6 +428,7 @@ class MenuMixin:
 
         tool_menu = menu_bar.addMenu("ツール(&O)")
         tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
+        tool_menu.addAction(a["clean_all_logs"])
         for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
             tool_menu.addAction(a[name])
         tool_menu.addAction(a["menu_customize"])

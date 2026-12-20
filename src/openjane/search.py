@@ -142,6 +142,19 @@ class LogSearch:
             "(board_path = ? OR (board_path = '' AND board = ?))",
             (dat_name, board_path, board))
 
+    def clear_all(self) -> None:
+        """索引を空にする（datログ一括削除用）。
+
+        DBファイル自体は開いたままなので消さず、中身だけ
+        落とす。索引更新・検索と競合しないよう両ロックを取る。
+        """
+        with self._index_lock, self._search_lock:
+            self.db.execute("DELETE FROM files")
+            self.db.execute("DELETE FROM res_fts")
+            self.db.execute("DELETE FROM res_meta")
+            self.db.execute("DELETE FROM threads")
+            self.db.commit()
+
     def index_all(self) -> int:
         """変更のあった dat だけ再インデックスする。処理したファイル数を返す。
 
