@@ -339,11 +339,15 @@ class PopupOpsMixin:
             self._close_popups_from(level)
             return False
         skin = self._skin_for_thread(thread)
+        my_posts, replies, marked = \
+            self._res_mark_numbers(thread)
         if self._is_ng_res(thread, res):
-            text = skin.popup_wrap(f"<b>{number}</b> あぼーん")
+            from .skin import aboon_label
+            text = skin.popup_wrap(aboon_label(
+                number, my_post=number in my_posts,
+                reply=number in replies,
+                marked=number in marked))
         else:
-            my_posts, replies, marked = \
-                self._res_mark_numbers(thread)
             text = skin.render_popup(
                 res, self._popup_body_html(res.body),
                 id_color_rules=self._id_color_rules(),
@@ -517,7 +521,12 @@ class PopupOpsMixin:
             for src_number in source_numbers[:limit]:
                 res = by_number[src_number]
                 if self._is_ng_res(thread, res):
-                    parts.append(f"<b>{res.number}</b> あぼーん")
+                    from .skin import aboon_label
+                    parts.append(aboon_label(
+                        res.number,
+                        my_post=res.number in my_posts,
+                        reply=res.number in replies,
+                        marked=res.number in marked))
                     continue
                 parts.append(skin.render_popup_res(
                     res, self._popup_body_html(res.body),
