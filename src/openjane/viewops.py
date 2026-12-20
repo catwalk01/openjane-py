@@ -694,7 +694,17 @@ class ViewOpsMixin:
         needed = QFontMetrics(table.font()).horizontalAdvance(
             "99/99/99 99:99") + 16
         if table.columnWidth(5) < needed:
-            table.setColumnWidth(5, needed)
+            # フォント由来の自動拡大をユーザーのドラッグ幅として
+            # 保存しない（sectionResized の保存予約を止める）。
+            # 自動幅のタイトルは明示的に当て直す
+            self._applying_column_widths = True
+            try:
+                table.setColumnWidth(5, needed)
+            finally:
+                self._applying_column_widths = False
+            fit = getattr(self, "_fit_title_column", None)
+            if fit is not None:
+                fit()
 
     def apply_font_sizes(self) -> None:
         from PySide6.QtGui import QFont
