@@ -154,6 +154,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "post_submit": ("Shift+Return", "書き込み実行（書き込み欄・下書き）"),
     "close_image_viewer": ("", "画像ビューアを閉じる"),
     "close_video_player": ("", "動画プレイヤーを閉じる"),
+    "toggle_video_window": ("", "動画プレイヤーを別ウィンドウ／ドック切替"),
     "save_session_now": ("", "現在の状態を保存（次回起動復元用）"),
 }
 
