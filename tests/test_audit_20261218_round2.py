@@ -179,7 +179,9 @@ def test_dialog_wheel_and_enter_guards():
     # 設定画面以外（検索・外部板・NG・NG管理・下書き・
     # 書き込み・ジェスチャ）にも配線されている
     # 下書き編集はメモ欄と共通の draft_editor.py へ移した
-    assert _src("dialogs.py").count("guard_wheel_focus(self)") == 4
+    # ログ検索は search_dialog.py へ分割済み
+    assert _src("dialogs.py").count("guard_wheel_focus(self)") == 3
+    assert "guard_wheel_focus(self)" in _src("search_dialog.py")
     assert "guard_wheel_focus(self)" in _src("draft_editor.py")
     assert "guard_wheel_focus(self)" in _src("write_dialog.py")
     assert "guard_wheel_focus(self)" in _src("gesture_dialog.py")
