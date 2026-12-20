@@ -27,6 +27,9 @@ class Hit:
     title: str
     name: str
     snippet: str
+    # ログフォルダ相対パス（板選択の絞り込み・結果ジャンプ用。
+    # 同名板がカテゴリ違いである場合もこちらで区別する）
+    board_path: str = ""
 
 
 class LogSearch:
@@ -42,28 +45,96 @@ class LogSearch:
                 tokenize = 'trigram');
             CREATE TABLE IF NOT EXISTS res_meta (
                 rowid INTEGER PRIMARY KEY, res_number INTEGER,
-                date_id TEXT DEFAULT '');
+                date_id TEXT DEFAULT '', board_path TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS threads (
                 board TEXT, dat_name TEXT, title TEXT,
-                res_count INTEGER, PRIMARY KEY (board, dat_name));
+                res_count INTEGER, board_path TEXT DEFAULT '',
+                PRIMARY KEY (board_path, dat_name));
             """)
         # 旧DBへの列追加
         cols = [r[1] for r in self.db.execute("PRAGMA table_info(res_meta)")]
         if "date_id" not in cols:
             self.db.execute(
                 "ALTER TABLE res_meta ADD COLUMN date_id TEXT DEFAULT ''")
-        # v2: 名前・タイトルの実体参照（&quot; / &#127994; 等）をほどいて
-        # 索引するようになった。旧索引のままだと絵文字・引用符で
-        # 検索しても当たらないので、差分判定を捨てて再索引させる。
+        # v3: 板選択の絞り込み用に board_path（ログフォルダ相対
+        # パス）を持つ。旧threadsは主キーが (board, dat_name) で
+        # 同名板・同datが衝突するので、列追加と主キー付け替えを
+        # してから差分判定を捨てて再索引させる（v2の再索引理由
+        # ＝名前・タイトルの実体参照をほどく変更もこれで兼ねる）。
+        meta_cols = [r[1] for r in
+                     self.db.execute("PRAGMA table_info(res_meta)")]
+        if "board_path" not in meta_cols:
+            self.db.execute(
+                "ALTER TABLE res_meta ADD COLUMN "
+                "board_path TEXT DEFAULT ''")
+        thread_cols = [r[1] for r in
+                       self.db.execute("PRAGMA table_info(threads)")]
+        if "board_path" not in thread_cols:
+            self.db.executescript(
+                """
+                CREATE TABLE threads_new (
+                    board TEXT, dat_name TEXT, title TEXT,
+                    res_count INTEGER, board_path TEXT DEFAULT '',
+                    PRIMARY KEY (board_path, dat_name));
+                INSERT OR REPLACE INTO threads_new
+                    (board, dat_name, title, res_count, board_path)
+                    SELECT board, dat_name, title, res_count, ''
+                    FROM threads;
+                DROP TABLE threads;
+                ALTER TABLE threads_new RENAME TO threads;
+                """)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version < 2:
+        if version < 3:
             self.db.execute("DELETE FROM files")
-            self.db.execute("PRAGMA user_version = 2")
+            self.db.execute("PRAGMA user_version = 3")
             self.db.commit()
 
+    def _board_path(self, dat_path: Path) -> str:
+        """dat の親フォルダをログルート相対パス（posix）で返す。"""
+        try:
+            return dat_path.parent.relative_to(self.log_root).as_posix()
+        except ValueError:
+            return dat_path.parent.name
+
+    def _delete_index(self, board: str, board_path: str,
+                      dat_name: str) -> None:
+        """1スレ分の索引を消す。
+
+        board_path 未記録の旧行（v3移行直後）は板名＋datで拾う。
+        ただし同名板の新行まで消さないよう、旧行は
+        board_path='' のものだけに限る。
+        """
+        old = self.db.execute(
+            "SELECT f.rowid FROM res_fts AS f "
+            "JOIN res_meta AS m ON m.rowid = f.rowid "
+            "WHERE f.dat_name = ? AND (m.board_path = ? OR "
+            "(m.board_path = '' AND f.board = ?))",
+            (dat_name, board_path, board)).fetchall()
+        for (rowid,) in old:
+            self.db.execute("DELETE FROM res_fts WHERE rowid = ?", (rowid,))
+            self.db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
+        self.db.execute(
+            "DELETE FROM threads WHERE dat_name = ? AND "
+            "(board_path = ? OR (board_path = '' AND board = ?))",
+            (dat_name, board_path, board))
+
     def index_all(self) -> int:
-        """変更のあった dat だけ再インデックスする。処理したファイル数を返す。"""
+        """変更のあった dat だけ再インデックスする。処理したファイル数を返す。
+
+        消えた dat の索引も掃除する（残すと板選択で絞っても
+        実在しないスレが当たり、ジャンプで失敗する）。
+        """
         changed = 0
+        for (path_text,) in self.db.execute(
+                "SELECT path FROM files").fetchall():
+            if Path(path_text).exists():
+                continue
+            dat_path = Path(path_text)
+            self._delete_index(dat_path.parent.name,
+                               self._board_path(dat_path), dat_path.stem)
+            self.db.execute("DELETE FROM files WHERE path = ?",
+                            (path_text,))
+            changed += 1
         for dat_path in sorted(self.log_root.rglob("*.dat")):
             stat = dat_path.stat()
             row = self.db.execute(
@@ -81,43 +152,61 @@ class LogSearch:
 
     def _index_file(self, dat_path: Path) -> None:
         board = dat_path.parent.name
+        board_path = self._board_path(dat_path)
         dat_name = dat_path.stem
-        # 旧インデックスを消す
-        old = self.db.execute(
-            "SELECT rowid FROM res_fts WHERE board = ? AND dat_name = ?",
-            (board, dat_name)).fetchall()
-        for (rowid,) in old:
-            self.db.execute("DELETE FROM res_fts WHERE rowid = ?", (rowid,))
-            self.db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
+        # 旧インデックスを消す（同名板の別カテゴリは残す）
+        self._delete_index(board, board_path, dat_name)
         res_list = parse_dat(dat_path.read_bytes())
         title = res_list[0].title if res_list else ""
         self.db.execute(
-            "INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?)",
-            (board, dat_name, title, len(res_list)))
+            "INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?)",
+            (board, dat_name, title, len(res_list), board_path))
         for res in res_list:
             cur = self.db.execute(
                 "INSERT INTO res_fts (board, dat_name, title, name, body) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (board, dat_name, title, res.name, body_to_text(res.body)))
-            self.db.execute("INSERT INTO res_meta VALUES (?, ?, ?)",
-                            (cur.lastrowid, res.number, res.date_id))
+            self.db.execute(
+                "INSERT INTO res_meta VALUES (?, ?, ?, ?)",
+                (cur.lastrowid, res.number, res.date_id, board_path))
 
-    def search(self, query: str, limit: int = 200) -> list[Hit]:
-        """部分文字列検索。空白区切りは AND。"""
+    @staticmethod
+    def _board_filter(boards, board_expr: str, path_expr: str):
+        """対象板の絞り込みSQL断片とパラメータ。
+
+        boards=None は全板（断片なし）、空集合は対象なし。
+        キーは board_path（相対パス）が正だが、板名だけの
+        指定も受け付ける（旧配置・手書き指定用）。
+        """
+        if boards is None:
+            return "", []
+        keys = sorted({str(b) for b in boards if str(b)})
+        if not keys:
+            return " AND 1 = 0", []
+        marks = ", ".join("?" for _ in keys)
+        return (f" AND ({path_expr} IN ({marks}) "
+                f"OR {board_expr} IN ({marks}))", keys + keys)
+
+    def search(self, query: str, limit: int = 200,
+               boards=None) -> list[Hit]:
+        """部分文字列検索。空白区切りは AND。boards で対象板を絞る。"""
         terms = [t for t in query.split() if t]
         if not terms:
             return []
         match = " AND ".join(f'"{t}"' for t in terms)
+        board_sql, board_params = self._board_filter(
+            boards, "f.board", "m.board_path")
         rows = self.db.execute(
-            """
+            f"""
             SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
-                   snippet(res_fts, 4, '[', ']', '…', 24)
+                   snippet(res_fts, 4, '[', ']', '…', 24), m.board_path
             FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
-            WHERE res_fts MATCH ?
+            WHERE res_fts MATCH ?{board_sql}
             ORDER BY rank LIMIT ?
-            """, (match, limit)).fetchall()
+            """, (match, *board_params, limit)).fetchall()
         return [Hit(board=r[0], dat_name=r[1], res_number=r[2],
-                    title=r[3], name=r[4], snippet=r[5]) for r in rows]
+                    title=r[3], name=r[4], snippet=r[5],
+                    board_path=r[6] or "") for r in rows]
 
     @staticmethod
     def _res_date(dat_name: str, date_id: str):
@@ -140,26 +229,32 @@ class LogSearch:
                        case_sensitive: bool = False,
                        limit: int = 300,
                        date_from=None, date_to=None,
-                       scope: str = "all") -> list[Hit]:
+                       scope: str = "all", boards=None) -> list[Hit]:
         """検索。演算子・フィールド指定・正規表現対応。
 
         単純なAND検索はFTS5で即答し、複雑なクエリは
         インデックス済みテキストを走査する（dat再読込なし）。
+        boards は対象板キーの集合（None=全板、空=対象なし）で、
+        検索範囲・日付指定と併用できる。
         """
         query = parse_query(query_text, regex_mode, case_sensitive)
         if not regex_mode and len(query.groups) == 1 and all(
                 not t.field and not t.negate and len(t.text) >= 3
                 for t in query.groups[0]):
             if date_from is None and date_to is None and scope == "all":
-                return self.search(query_text, limit)
+                return self.search(query_text, limit, boards=boards)
         hits: list[Hit] = []
+        board_sql, board_params = self._board_filter(
+            boards, "f.board", "m.board_path")
         rows = self.db.execute(
-            """
+            f"""
             SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
-                   f.body, m.date_id
+                   f.body, m.date_id, m.board_path
             FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
-            """)
-        for board, dat_name, number, title, name, body, date_id in rows:
+            WHERE 1 = 1{board_sql}
+            """, board_params)
+        for (board, dat_name, number, title, name, body, date_id,
+             board_path) in rows:
             fields = {"title": title, "board": board, "name": name,
                       "id": date_id, "body": body, "ext": "dat"}
             if scope == "body":
@@ -178,7 +273,8 @@ class LogSearch:
             if query.matches(fields):
                 hits.append(Hit(board=board, dat_name=dat_name,
                                 res_number=number, title=title, name=name,
-                                snippet=self._snippet(body, query)))
+                                snippet=self._snippet(body, query),
+                                board_path=board_path or ""))
                 if len(hits) >= limit:
                     break
         return hits
@@ -200,10 +296,17 @@ class LogSearch:
         start = max(0, pos - width // 3)
         return ("…" if start else "") + flat[start:start + width] + "…"
 
-    def search_threads(self, query_text: str) -> list[tuple[str, str, str, int]]:
-        """スレッドタイトルの即時検索（board, dat_name, title, res_count）。"""
+    def search_threads(self, query_text: str,
+                       boards=None) -> list[tuple[str, str, str, int]]:
+        """スレッドタイトルの即時検索（board, dat_name, title, res_count）。
+
+        boards で対象板を絞れる（instant_search と同じキー）。
+        """
         query = parse_query(query_text)
+        board_sql, board_params = self._board_filter(
+            boards, "board", "board_path")
         rows = self.db.execute(
-            "SELECT board, dat_name, title, res_count FROM threads")
+            "SELECT board, dat_name, title, res_count FROM threads "
+            f"WHERE 1 = 1{board_sql}", board_params)
         return [r for r in rows
                 if query.matches({"title": r[2], "board": r[0]})]
