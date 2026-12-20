@@ -321,7 +321,8 @@ class ThreadOpsMixin:
             return False
         return self.ng_filter.matches(res)
 
-    def _resolve_pending_my_posts(self, thread: Thread) -> None:
+    def _resolve_pending_my_posts(self, thread: Thread,
+                                  fresh: bool = True) -> None:
         """投稿成功後に保留した自分のレス特定を、取得結果で解く。
 
         X-Resnum が無かった投稿は、再取得した dat の本文一致
@@ -361,8 +362,14 @@ class ThreadOpsMixin:
             if number is not None and self.read_state.set_my_post(
                     thread.board_url, thread.dat_name, number):
                 changed = True
-            # 特定できなくても保留は捨てる（後の取得で同文の
-            # 他人レスを拾う方が誤判定になる）
+            elif number is None and not fresh:
+                # 304・取得失敗で古いローカルログを表示した
+                # だけの場合は、自分のレスがまだ入っていない
+                # のが当然なので保留を捨てない。次の新鮮な
+                # 取得で解く
+                remaining.append(item)
+            # 新鮮な取得で特定できなければ保留は捨てる
+            # （後の取得で同文の他人レスを拾う方が誤判定になる）
         self._pending_my_posts = remaining
         if changed:
             try:
@@ -823,7 +830,9 @@ class ThreadOpsMixin:
         thread.res_count = len(thread.res_list)
         # 投稿直後の再取得なら自分のレス番をここで特定して
         # 描画（MYPOST/REPLY）に間に合わせる
-        self._resolve_pending_my_posts(thread)
+        self._resolve_pending_my_posts(
+            thread,
+            fresh=result.status in (200, 206) and not fail_note)
         # 既読管理: 前回既読+1 以降を新着として描き、既読を更新
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
@@ -840,7 +849,13 @@ class ThreadOpsMixin:
         self._allow_position_recording(thread)
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
-        self.read_state.save(self.log_dir / "readstate.json")
+        try:
+            self.read_state.save(self.log_dir / "readstate.json")
+        except OSError as e:
+            # 保存失敗で後続（重複タブ同期・一覧同期・履歴）を
+            # 止めない。メモリ上の既読は保持される
+            fail_note = (f"{fail_note}／" if fail_note else "") + \
+                f"既読を保存できませんでした: {e}"
         # 既読が進んだ分、お気に入りの新着マークを消す
         note = getattr(self, "_fav_patrol_note_read_changed", None)
         if note is not None:
@@ -932,7 +947,13 @@ class ThreadOpsMixin:
         self._allow_position_recording(thread)
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
-        self.read_state.save(self.log_dir / "readstate.json")
+        try:
+            self.read_state.save(self.log_dir / "readstate.json")
+        except OSError as e:
+            # 保存失敗で後続（重複タブ同期・一覧同期・履歴）を
+            # 止めない。メモリ上の既読は保持される
+            self.statusBar().showMessage(
+                f"既読を保存できませんでした: {e}")
         # 既読が進んだ分、お気に入りの新着マークを消す
         note = getattr(self, "_fav_patrol_note_read_changed", None)
         if note is not None:
@@ -1042,11 +1063,33 @@ class ThreadOpsMixin:
         from .tree import PLAIN_CONTEXT
         media = bool(getattr(self, "media_only", False))
         link = bool(getattr(self, "link_only", False))
+        extract_mode = getattr(self, "find_extract_mode", "none")
         ref_tree = getattr(self, "_ref_tree", None)
         if ref_tree is not None and ref_tree[:2] == \
                 (thread.board_url, thread.dat_name):
-            return ("ref", ref_tree[2], media, link), "tree"
-        extract_mode = getattr(self, "find_extract_mode", "none")
+            # 返信ツリーと検索抽出はANDで併用されるので、抽出の
+            # 語・モード・オプションも文脈に入れる。入れないと
+            # 語を変えたとき前の一致集合で畳んだ枝が新しい
+            # 一致レスを隠したままになる
+            extract_part = None
+            if extract_mode in ("extract", "extract_tree"):
+                extract_query = getattr(
+                    self, "_extract_query", None)
+                query = extract_query() \
+                    if callable(extract_query) else ""
+                options = self.find_options() \
+                    if callable(getattr(
+                        self, "find_options", None)) else None
+                extract_part = (
+                    extract_mode, query,
+                    options.mode if options is not None
+                    else "normal",
+                    options.multiword if options is not None
+                    else "and",
+                    options.width_insensitive
+                    if options is not None else False)
+            return ("ref", ref_tree[2], media, link,
+                    extract_part), "tree"
         # 折りたたみ文脈には選択段階の実効閾値を入れる
         # （段階を変えたら前の文脈の折りたたみを引き継がない）
         popular = self.settings.popular_extract_threshold() \
