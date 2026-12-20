@@ -13,10 +13,13 @@ class InputOpsMixin:
     # --- 固定キー・マウスジェスチャ ---
     def eventFilter(self, obj, event) -> bool:
         from PySide6.QtCore import QEvent
-        # スレ一覧のリサイズで自動幅のタイトル列を残り幅へ追随
-        # （固定幅のときは _fit_title_column 側で触らない）
-        if event.type() == QEvent.Type.Resize and \
-                obj is getattr(self, "thread_table", None):
+        # スレ一覧／viewport のリサイズで自動幅のタイトル列を
+        # 残り幅へ追随（縦スクロールバーの出現でも viewport
+        # 幅は変わる。固定幅のときは _fit_title_column 側で
+        # 触らない）
+        _table = getattr(self, "thread_table", None)
+        if event.type() == QEvent.Type.Resize and _table is not None \
+                and (obj is _table or obj is _table.viewport()):
             fit = getattr(self, "_fit_title_column", None)
             if fit is not None:
                 fit()
