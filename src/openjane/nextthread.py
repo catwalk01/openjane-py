@@ -33,7 +33,8 @@ _PART_PATTERNS = [
     re.compile(rf"[★☆#＃]\s*({_NUM})"),
     re.compile(rf"[\[【(（]\s*({_NUM})\s*[\]】)）]"),
     re.compile(rf"[-ー~〜]\s*({_NUM})\s*$"),
-    re.compile(r"(\d{1,3})\s*$"),
+    # 数字境界が無いと「2025」の末尾3桁を連番25と誤認する
+    re.compile(r"(?<!\d)(\d{1,3})\s*$"),
 ]
 
 # 装飾・区切りとして落とす文字（括弧の中身は残す）
