@@ -66,3 +66,43 @@ def test_wiring_and_adjacent_paths():
         encoding="utf-8")
     assert "close_write_ng_tabs" in sample
     assert "close_no_new_tabs" in sample
+
+
+def test_write_ng_res_limit_only_5ch():
+    # 外部板（上限が1000でない）では1000超でも書き込み不可に
+    # しない（>>Nへレス可否と一致）。DAT落ちはホストによらない
+    assert is_write_ng(False, "", 1000, "https://hayabusa9.5ch.io/news/")
+    assert not is_write_ng(False, "", 1500, "https://example.com/board/")
+    assert is_write_ng(True, "", 1500, "https://example.com/board/")
+    thread = SimpleNamespace(
+        dat_dropped=False, notice="", res_count=1500, res_list=[],
+        board_url="https://example.com/board/")
+    assert not thread_is_write_ng(thread)
+    # 既知総数（subject/巡回）が先行していればそちらで判定
+    thread.board_url = "https://hayabusa9.5ch.io/news/"
+    thread.res_count = 999
+    assert thread_is_write_ng(thread, total=1000)
+
+
+def test_close_matching_adjacent_paths():
+    ctx = _src("contextmenus.py")
+    body = ctx.split("def _close_tabs_matching")[1] \
+        .split("def check_all_tabs_new")[0]
+    # 既知総数は重複・subject・巡回・一覧の最大値
+    assert "_board_thread_counts" in body
+    assert "_fav_patrol_state" in body
+    assert "board_threads" in body
+    # local:// は対象外＋件数表示（戻せないため）
+    assert "ログ検索結果の{local_excluded}件は対象外です" in body
+    # 手動しおり未到達・板/巡回更新中は新着なしで閉じない
+    assert "bookmark" in body
+    assert "_loading_boards" in body
+    assert "_fav_patrol_checking" in body
+    # 現在タブの閲覧位置を最後に記録し直す／保存失敗で止まらない
+    assert "current_anchor" in body
+    assert "except OSError" in body
+    # subject更新は重複タブ全枚へ当てる
+    boardops = _src("boardops.py")
+    assert "open_by_dat.setdefault" in boardops
+    # タブ色も board_url 付きで共通判定
+    assert 'getattr(thread, "board_url", "")' in _src("tabcolorops.py")
