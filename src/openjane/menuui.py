@@ -291,6 +291,10 @@ def relabel_actions(actions, kind: str, config: MenuConfig,
     動的に変わる項目を既定へ巻き戻さない）。
     """
     names = action_names or {}
+    # 既定文字のアクセスキーを先に予約する。カスタム側が
+    # 先に来ると、後ろの既定項目と重複したままになるため
+    # （既定同士の重複は元のメニューのまま触らない）
+    prepared = []
     used_mnemonics: set[str] = set()
     for action in actions:
         if action.isSeparator():
@@ -298,12 +302,17 @@ def relabel_actions(actions, kind: str, config: MenuConfig,
         original = _original_text(action)
         found = find_custom_label(
             config, kind, _action_ids(action, names))
+        prepared.append((action, original, found))
+        if found is None:
+            # 既定は「レス(&R)...」のように末尾でない形もある
+            mnemonic = custom_label_mnemonic(
+                original.rstrip(".… "))
+            if mnemonic:
+                used_mnemonics.add(mnemonic)
+    for action, original, found in prepared:
         if found is None:
             if action.text() != original:
                 action.setText(original)
-            mnemonic = custom_label_mnemonic(original)
-            if mnemonic:
-                used_mnemonics.add(mnemonic)
             continue
         key, custom = found
         text = display_custom_label(custom, original, key)
