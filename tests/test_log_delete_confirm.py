@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from openjane.config import Settings
 from openjane.logdeleteconfirm import (LogDeleteConfirmMixin,
                                        confirm_enabled,
-                                       log_clean_options)
+                                       log_clean_options,
+                                       message_box_yes,
+                                       multi_delete_summary)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -121,10 +123,86 @@ def test_wiring_all_entry_points():
     helper = (ROOT / "src/openjane/logdeleteconfirm.py").read_text(
         encoding="utf-8")
     assert "box.setCheckBox(dont_show)" in helper
-    assert "setDefaultButton(QMessageBox.StandardButton.No)" in helper
+    assert "box.setDefaultButton(no_button)" in helper
 
 
 def test_options_from_broken_settings_object():
     broken = SimpleNamespace(log_clean_include_cache="x")
     assert log_clean_options(broken)["include_cache"] is True
     assert confirm_enabled(None, "log_delete_confirm") is True
+
+
+def test_message_box_yes_judged_by_value_not_identity():
+    # QMessageBox.StandardButton.Yes=0x4000 / No=0x10000。
+    # exec() の戻り値が int でも enum でも Yes だけ実行側
+    assert message_box_yes(0x4000)
+    assert message_box_yes(0, 0x4000)
+    assert not message_box_yes(0x10000)
+    assert not message_box_yes(0, 0x10000)
+    assert not message_box_yes(None, None)
+    assert not message_box_yes("yes", object())
+
+
+def test_confirm_uses_exec_result_and_bulk_buttons_direct():
+    helper = (ROOT / "src/openjane/logdeleteconfirm.py").read_text(
+        encoding="utf-8")
+    # clickedButton() の同一性（is）で判定しない
+    assert "clickedButton() is" not in helper
+    assert "message_box_yes(result, clicked_standard)" in helper
+    assert "box.standardButton(clicked)" in helper
+    ops = (ROOT / "src/openjane/logcleanops.py").read_text(
+        encoding="utf-8")
+    # 一括削除は Yes/No ボタン自体の clicked でも確定する
+    assert "yes_button.clicked.connect(dialog.accept)" in ops
+    assert "no_button.clicked.connect(dialog.reject)" in ops
+
+
+def test_delete_closes_tabs_and_close_tab_survives_save_error():
+    ctx = (ROOT / "src/openjane/contextmenus.py").read_text(
+        encoding="utf-8")
+    body = ctx.split("def _delete_thread_log")[1].split(
+        "def delete_log_action")[0]
+    assert "_close_tabs_for_deleted_thread(thread)" in body
+    assert "ロック中タブ" in body
+    threadops = (ROOT / "src/openjane/threadops.py").read_text(
+        encoding="utf-8")
+    close = threadops.split("def close_tab(")[1].split(
+        "def restore_closed_tab")[0]
+    # 履歴保存失敗で例外を上げてタブが閉じない経路が無い
+    assert "raise" not in close
+    assert "history_save_error" in close
+
+
+def test_multi_delete_summary_keeps_partial_and_locked():
+    # 個別表示が上書きされても、部分失敗・ロック中タブの
+    # 残し・閉じたタブ数が最終表示に残る
+    text = multi_delete_summary(
+        2, 3, {"partial": 1, "closed_tabs": 2, "locked_tabs": 1},
+        "（表示設定を保存できませんでした: x）")
+    assert text.startswith("2件のログを削除しました")
+    assert "1件は削除できませんでした" in text
+    assert "1件は一部保存できませんでした" in text
+    assert "タブ2件を閉じました" in text
+    assert "ロック中タブ1件は残しました" in text
+    assert "保存できませんでした" in text
+    assert multi_delete_summary(3, 3, {}) == \
+        "3件のログを削除しました"
+
+
+def test_multi_delete_collects_stats_and_bulk_notes():
+    ctx = (ROOT / "src/openjane/contextmenus.py").read_text(
+        encoding="utf-8")
+    # 複数削除は集計を受け取って最終表示に使う
+    assert "stats=stats" in ctx
+    assert "multi_delete_summary(" in ctx
+    assert 'stats["locked_tabs"]' in ctx
+    assert 'stats["partial"]' in ctx
+    # 確認文はタブも閉じることを知らせる（単体・複数とも）
+    assert ctx.count("開いているタブも閉じます") == 2
+    ops = (ROOT / "src/openjane/logcleanops.py").read_text(
+        encoding="utf-8")
+    # 非表示時もキャッシュ対象外の理由が結果に残る
+    assert "notes.append(scan.cache_skipped_reason)" in ops
+    # 「次回から表示しない」は削除内容の選択肢の後
+    assert ops.index("layout.addWidget(tabs_check)") < \
+        ops.index("layout.addWidget(dont_show_check)")
