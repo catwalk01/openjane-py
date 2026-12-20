@@ -603,6 +603,9 @@ class SettingsDialog(QDialog):
         self._anchor_colors = (
             list(settings.anchor_colors)
             + ["#e91e63", "#c62828", "#ffffff"])[:3]
+        from .popular import sanitize_stage
+        self._popular_stage = sanitize_stage(
+            getattr(settings, "popular_stage", 2))
         self._link_color = settings.link_color
         self._anchor_link_color = settings.anchor_link_color
         self._id_base_color = settings.id_base_color
@@ -933,12 +936,27 @@ class SettingsDialog(QDialog):
         res_section = QWidget(page)
         res_layout = _VBox(res_section)
         res_layout.addWidget(QLabel(
-            "被アンカー色分け（レス番号の色。2段階目の閾値は"
-            "人気レス抽出の閾値と共通）・リンク色・ID基本色"
+            "被アンカー色分け（レス番号の色。三段階の閾値は"
+            "人気レス抽出の各段階と共通。2段階目はタブ色の"
+            "重要レス判定にも使います）・リンク色・ID基本色"
             "（スキン使用時もインライン指定で効きます）:", res_section))
+        # 人気レス抽出で使う段階。閾値自体は下の三段階スピン
+        popular_row = QWidget(res_section)
+        popular_layout = QHBoxLayout(popular_row)
+        popular_layout.setContentsMargins(0, 0, 0, 0)
+        popular_layout.addWidget(QLabel(
+            "人気レス抽出の段階:", popular_row))
+        self._popular_stage_combo = QComboBox(popular_row)
+        self._popular_stage_combo.addItems([
+            "1段階目以上", "2段階目以上（既定）", "3段階目以上"])
+        self._popular_stage_combo.setCurrentIndex(
+            self._popular_stage - 1)
+        popular_layout.addWidget(self._popular_stage_combo)
+        popular_layout.addStretch(1)
+        res_layout.addWidget(popular_row)
         res_grid_widget = QWidget(res_section)
         res_grid = _Grid(res_grid_widget)
-        stage_labels = ["1段階目", "2段階目（人気レス）", "3段階目"]
+        stage_labels = ["1段階目", "2段階目", "3段階目"]
         self._anchor_spins = []
         self._anchor_previews = []
         self._anchor_color_buttons = []
@@ -1085,11 +1103,15 @@ class SettingsDialog(QDialog):
                 spin.blockSignals(True)
                 spin.setValue(self._anchor_thresholds[j])
                 spin.blockSignals(False)
+            self._popular_stage = 2
+            combo = getattr(self, "_popular_stage_combo", None)
+            if combo is not None:
+                combo.setCurrentIndex(1)
             refresh_res_preview()
 
         res_reset = QPushButton(
             "被アンカー・リンク・ID色を既定に戻す"
-            "（人気レス閾値も3に戻ります）", res_section)
+            "（人気レス閾値も1/3/10・2段階目に戻ります）", res_section)
         res_reset.clicked.connect(reset_res_colors)
         res_layout.addWidget(res_grid_widget)
         res_layout.addWidget(res_reset)
@@ -1580,8 +1602,14 @@ class SettingsDialog(QDialog):
         settings.anchor_color_thresholds = list(
             self._anchor_thresholds)
         settings.anchor_colors = list(self._anchor_colors)
-        # 人気レス閾値は被アンカー色の2段階目と共通
+        # 人気レス閾値は被アンカー色の2段階目と共通。
+        # 抽出で使う段階は別に保存する（既定2＝従来通り）
         settings.popular_threshold = self._anchor_thresholds[1]
+        combo = getattr(self, "_popular_stage_combo", None)
+        if combo is not None:
+            from .popular import sanitize_stage
+            settings.popular_stage = sanitize_stage(
+                combo.currentIndex() + 1)
         settings.link_color = self._link_color
         settings.anchor_link_color = self._anchor_link_color
         settings.id_base_color = self._id_base_color
