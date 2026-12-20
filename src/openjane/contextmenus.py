@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication
 
 from .dialogs import DetachedThreadWindow, ThreadView
+from .logdeleteconfirm import multi_delete_summary
 from .model import Board, Thread
 
 
@@ -361,8 +362,33 @@ class ContextMenuMixin:
         self.show_pane_right_side("list")
         self.load_board(board)
 
+    def _close_tabs_for_deleted_thread(
+            self, thread: Thread) -> tuple[int, int]:
+        """削除したスレの開いているタブを閉じる。(閉じた数, ロック数)。
+
+        重複・抽出タブや分離ウィンドウも対象。ロック中は
+        残して数だけ返す（ステータスバーで知らせるため、
+        _close_thread_view の理由表示で上書きしない）。
+        """
+        closed = locked = 0
+        locked_views = getattr(self, "locked_views", set())
+        for tab_thread, view in list(
+                getattr(self, "tabs", {}).values()):
+            if tab_thread.board_url != thread.board_url \
+                    or tab_thread.dat_name != thread.dat_name:
+                continue
+            if view in locked_views:
+                locked += 1
+                continue
+            before = len(self.tabs)
+            self._close_thread_view(view)
+            if len(self.tabs) < before:
+                closed += 1
+        return closed, locked
+
     def _delete_thread_log(self, thread: Thread,
-                           confirm: bool = True) -> bool:
+                           confirm: bool = True,
+                           stats: dict | None = None) -> bool:
         """ログ（dat/idx）と既読・閲覧位置を消す。消したら True。
 
         右クリック・Deleteキー・マウスジェスチャの共通経路。
@@ -388,6 +414,7 @@ class ContextMenuMixin:
             proceed, confirm_note = self._confirm_log_delete(
                 f"「{thread.title or thread.dat_name}」のログを"
                 "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
+                "開いているタブも閉じます（ロック中は残ります）。"
                 "元に戻せません。")
             if not proceed:
                 self.statusBar().showMessage("ログ削除をやめました")
@@ -450,15 +477,36 @@ class ContextMenuMixin:
             f"（履歴を保存できませんでした: {history_error}）"
             if history_error is not None else "") + confirm_note
         self.read_state.clear_read(thread.board_url, thread.dat_name)
+        read_error = None
         try:
             self.read_state.save(self.config_dir / "readstate.json")
         except OSError as e:
+            read_error = e
+        self._sync_thread_list_row(thread)
+        # 消したログのタブが開いたままだと「削除できていない」
+        # ように見え、再取得で復活する入口にもなるので閉じる
+        # （ロック中は残して件数を知らせる）
+        closed_tabs, locked_tabs = \
+            self._close_tabs_for_deleted_thread(thread)
+        if closed_tabs:
+            notes += f"（タブ{closed_tabs}件を閉じました）"
+        if locked_tabs:
+            notes += (f"（ロック中タブ{locked_tabs}件は"
+                      "残しました）")
+        if stats is not None:
+            # 複数削除の最終表示用（個別表示は上書きされる）
+            stats["closed_tabs"] = \
+                stats.get("closed_tabs", 0) + closed_tabs
+            stats["locked_tabs"] = \
+                stats.get("locked_tabs", 0) + locked_tabs
+            if idx_error is not None or history_error is not None \
+                    or read_error is not None:
+                stats["partial"] = stats.get("partial", 0) + 1
+        if read_error is not None:
             self.statusBar().showMessage(
                 "ログは削除しましたが既読を保存できませんでした: "
-                f"{e}{notes}")
-            self._sync_thread_list_row(thread)
+                f"{read_error}{notes}")
             return True
-        self._sync_thread_list_row(thread)
         self.statusBar().showMessage(
             f"ログを削除: {thread.title}{notes}")
         return True
@@ -582,18 +630,17 @@ class ContextMenuMixin:
             proceed, confirm_note = self._confirm_log_delete(
                 f"選択した{len(selected)}件のスレのログを"
                 "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
+                "開いているタブも閉じます（ロック中は残ります）。"
                 "元に戻せません。")
             if not proceed:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return
+            stats: dict = {}
             deleted = sum(1 for t in selected
-                          if self._delete_thread_log(t, confirm=False))
-            note = (f"（{len(selected) - deleted}件は"
-                    "削除できませんでした）"
-                    if deleted < len(selected) else "")
-            self.statusBar().showMessage(
-                f"{deleted}件のログを削除しました{note}"
-                f"{confirm_note}")
+                          if self._delete_thread_log(
+                              t, confirm=False, stats=stats))
+            self.statusBar().showMessage(multi_delete_summary(
+                deleted, len(selected), stats, confirm_note))
             return
         thread = self._current_thread_or_reason()
         if thread is not None:
