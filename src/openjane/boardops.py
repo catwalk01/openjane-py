@@ -485,13 +485,17 @@ class BoardOpsMixin:
         # タブ色用: 開いているスレタブの既知レス数を subject で
         # 更新する（未取得あり/新着ありを板更新で判定できるように。
         # 取得済みレス数より小さくはしない）
-        open_by_dat = {
-            open_thread.dat_name: open_thread
-            for open_thread, _view in list(self.tabs.values())
-            if open_thread.board_url == board.url}
+        # 重複タブは別Threadオブジェクトなので全枚に当てる
+        # （1枚だけ更新するとタブ色・一括クローズ判定が
+        # 重複間で食い違う）
+        open_by_dat: dict[str, list] = {}
+        for open_thread, _view in list(self.tabs.values()):
+            if open_thread.board_url == board.url:
+                open_by_dat.setdefault(
+                    open_thread.dat_name, []).append(open_thread)
         for entry_thread in threads:
-            open_thread = open_by_dat.get(entry_thread.dat_name)
-            if open_thread is not None:
+            for open_thread in open_by_dat.get(
+                    entry_thread.dat_name, ()):
                 open_thread.res_count = max(
                     open_thread.res_count or 0,
                     entry_thread.res_count,
