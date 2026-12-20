@@ -170,17 +170,29 @@ class FavPatrolMixin:
             return
         board_url, favs = queue.pop(0)
         self._fav_patrol_active += 1
-        board = self._resolve_board(Board(name="", url=board_url))
-        if not board.name:
-            # subject.idb の板名を空で上書きしないよう板キーで代用
-            board = Board(
-                name=board_url.rstrip("/").rsplit("/", 1)[-1],
-                url=board_url, category=board.category)
-        log = self.board_log(board_url)
-        ims = (self.subject_modified.get(board_url)
-               or log.subject_last_modified())
-        cached = log.load_subject()
+        board = Board(name=board_url, url=board_url)
+        try:
+            board = self._resolve_board(
+                Board(name="", url=board_url))
+            if not board.name:
+                # subject.idb の板名を空で上書きしないよう
+                # 板キーで代用
+                board = Board(
+                    name=board_url.rstrip("/").rsplit("/", 1)[-1],
+                    url=board_url, category=board.category)
+            log = self.board_log(board_url)
+            ims = (self.subject_modified.get(board_url)
+                   or log.subject_last_modified())
+            cached = log.load_subject()
+        except Exception as e:  # noqa: BLE001
+            # 壊れたキャッシュ等で開始に失敗しても「巡回中」の
+            # まま止まらないよう、この板は失敗として次へ進む
+            self._fav_patrol_board_done(
+                generation, board, favs, None, None,
+                error=f"巡回を開始できませんでした: {e}")
+            return
         proxy = self.settings.proxy_url
+        seq = self._subject_fetch_begin(board_url)
 
         def job():
             return fetch(board.subject_url,
@@ -188,17 +200,35 @@ class FavPatrolMixin:
 
         def done(result):
             self._fav_patrol_board_done(
-                generation, board, favs, result, cached)
+                generation, board, favs, result, cached, seq=seq)
 
         def failed(message):
             self._fav_patrol_board_done(
                 generation, board, favs, None, cached,
-                error=message)
+                error=message, seq=seq)
 
         run_async(self, job, done, on_error=failed)
 
     def _fav_patrol_board_done(self, generation, board, favs,
-                               result, cached, error="") -> None:
+                               result, cached, error="",
+                               seq=None) -> None:
+        try:
+            self._fav_patrol_board_done_inner(
+                generation, board, favs, result, cached,
+                error=error, seq=seq)
+        except Exception as e:  # noqa: BLE001
+            # 完了処理の例外で「巡回中」のまま止まらないよう
+            # 次の板（無ければ完了）へ進める
+            if generation == getattr(
+                    self, "_fav_patrol_generation", 0) and \
+                    getattr(self, "_fav_patrol_running", False):
+                self.statusBar().showMessage(
+                    f"お気に入り巡回でエラー: {e}")
+                self._fav_patrol_start_next(generation)
+
+    def _fav_patrol_board_done_inner(self, generation, board, favs,
+                                     result, cached, error="",
+                                     seq=None) -> None:
         if generation != getattr(self, "_fav_patrol_generation", 0):
             return  # キャンセル／次の巡回の結果と混ぜない
         self._fav_patrol_active = max(
@@ -210,16 +240,30 @@ class FavPatrolMixin:
             store.entries.update(error_entries(
                 favs, error or "取得に失敗しました", store.entries))
         elif result.status == 200:
-            if result.last_modified:
-                self.subject_modified[board.url] = \
-                    result.last_modified
-            try:
-                self.board_log(board.url).save_subject(
-                    result.body, result.last_modified)
-            except OSError:
-                pass  # キャッシュ保存失敗でも判定は続ける
             entries = parse_subject(result.body)
-            if entries:
+            if entries and not self._subject_apply_fresh(
+                    board.url, seq):
+                # 新しい取得が既に反映済み。古い subject で
+                # 巡回結果・キャッシュを巻き戻さず、反映済みの
+                # 新しい一覧で判定する
+                raw = (getattr(self, "_subject_raw_cache", None)
+                       or {}).get(board.url)
+                newer = parse_subject(raw) if raw else []
+                if newer:
+                    store.entries.update(
+                        evaluate_board(favs, newer))
+                entries = []
+            elif entries:
+                # 解析できたときだけキャッシュと時刻を更新する。
+                # 移転HTMLで壊すと次回304で空のまま戻らない
+                if result.last_modified:
+                    self.subject_modified[board.url] = \
+                        result.last_modified
+                try:
+                    self.board_log(board.url).save_subject(
+                        result.body, result.last_modified)
+                except OSError:
+                    pass  # キャッシュ保存失敗でも判定は続ける
                 store.entries.update(evaluate_board(favs, entries))
             else:
                 # 移転ページ等のHTMLが200で返ると全件「一覧に
@@ -240,6 +284,13 @@ class FavPatrolMixin:
             entries = parse_subject(cached)
             if entries:
                 store.entries.update(evaluate_board(favs, entries))
+                # 板タブ未読点灯の材料も作る（fresh=Falseなので
+                # 増レス差分は更新しない。表示中一覧が別物なら
+                # _show_subject 側で詰め直しをしない）
+                try:
+                    self._show_subject(board, cached)
+                except Exception:  # noqa: BLE001 - 巡回は止めない
+                    pass
             else:
                 store.entries.update(error_entries(
                     favs, "キャッシュの subject.txt を"
@@ -343,7 +394,11 @@ class FavPatrolMixin:
         self.current_board = board
         self.board_registry[board.url] = board
         self.show_pane_right_side("review")
-        self.load_thread(Thread(board_url=fav.board_url,
-                                dat_name=fav.dat_name,
-                                title=fav.name))
+        thread = Thread(board_url=fav.board_url,
+                        dat_name=fav.dat_name, title=fav.name)
+        # 重複タブだけ残っている場合に通常タブをもう1枚
+        # 増やさない（既存タブへ移動して取り直す）
+        existing = self._existing_tab_thread(thread)
+        self.load_thread(existing if existing is not None
+                         else thread)
         return True
