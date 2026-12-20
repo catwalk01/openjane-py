@@ -457,7 +457,7 @@ def test_option_toggle_to_invalid_regex_announces_reason(tmp_path):
 def test_log_search_error_clears_stale_results():
     # ログ検索で不正な正規表現になると、エラー表示の下に
     # 前の検索結果が残ってそのまま開けてしまっていた
-    body = _body("dialogs.py", "def _run_search",
+    body = _body("search_dialog.py", "def _run_search",
                  "def _record_history_and_search")
     error = body[body.index("except Exception"):]
     assert error.index("self.results.clear()") < \
