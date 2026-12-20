@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,7 +36,23 @@ class Hit:
 class LogSearch:
     def __init__(self, log_root: str | Path, db_path: str | Path):
         self.log_root = Path(log_root)
-        self.db = sqlite3.connect(str(db_path), check_same_thread=False)
+        self.db_path = str(db_path)
+        # 索引更新（ワーカースレッド）と検索（GUIスレッド）が
+        # 同じ接続を共有すると、未コミットの削除・挿入が検索に
+        # 見えたり database disk image is malformed になったり
+        # する。索引側は専用接続＋WALで分け、検索は更新前の
+        # スナップショットを読む。索引同士はロックで直列化する
+        # （並行すると重複行が残る）。:memory: は接続を分け
+        # られないので共有接続＋ロックで直列化する
+        self._index_lock = threading.Lock()
+        self._search_lock = threading.RLock()
+        self.db = sqlite3.connect(self.db_path,
+                                  check_same_thread=False)
+        if self.db_path != ":memory:":
+            try:
+                self.db.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.Error:
+                pass  # WAL不可の置き場所でも従来動作で続ける
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS files (
@@ -85,7 +102,13 @@ class LogSearch:
                 """)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version < 3:
+            # files だけ消して再索引させると、移行前に削除済みの
+            # dat の行が孤児として残り全板検索に幽霊ヒットが出る。
+            # 索引全体を捨てて作り直す
             self.db.execute("DELETE FROM files")
+            self.db.execute("DELETE FROM res_fts")
+            self.db.execute("DELETE FROM res_meta")
+            self.db.execute("DELETE FROM threads")
             self.db.execute("PRAGMA user_version = 3")
             self.db.commit()
 
@@ -96,7 +119,7 @@ class LogSearch:
         except ValueError:
             return dat_path.parent.name
 
-    def _delete_index(self, board: str, board_path: str,
+    def _delete_index(self, db, board: str, board_path: str,
                       dat_name: str) -> None:
         """1スレ分の索引を消す。
 
@@ -104,16 +127,16 @@ class LogSearch:
         ただし同名板の新行まで消さないよう、旧行は
         board_path='' のものだけに限る。
         """
-        old = self.db.execute(
+        old = db.execute(
             "SELECT f.rowid FROM res_fts AS f "
             "JOIN res_meta AS m ON m.rowid = f.rowid "
             "WHERE f.dat_name = ? AND (m.board_path = ? OR "
             "(m.board_path = '' AND f.board = ?))",
             (dat_name, board_path, board)).fetchall()
         for (rowid,) in old:
-            self.db.execute("DELETE FROM res_fts WHERE rowid = ?", (rowid,))
-            self.db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
-        self.db.execute(
+            db.execute("DELETE FROM res_fts WHERE rowid = ?", (rowid,))
+            db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
+        db.execute(
             "DELETE FROM threads WHERE dat_name = ? AND "
             "(board_path = ? OR (board_path = '' AND board = ?))",
             (dat_name, board_path, board))
@@ -123,50 +146,93 @@ class LogSearch:
 
         消えた dat の索引も掃除する（残すと板選択で絞っても
         実在しないスレが当たり、ジャンプで失敗する）。
+        索引同士は直列化し、検索とは接続を分ける（WAL）。
+        途中で消えた／読めない dat はそのファイルだけ飛ばし、
+        全体を未コミットのまま中断しない。
         """
+        if not self.log_root.is_dir():
+            return 0
+        with self._index_lock:
+            if self.db_path == ":memory:":
+                with self._search_lock:
+                    return self._index_all(self.db)
+            db = sqlite3.connect(self.db_path,
+                                 check_same_thread=False)
+            try:
+                db.execute("PRAGMA busy_timeout = 5000")
+                return self._index_all(db)
+            finally:
+                db.close()
+
+    def _index_all(self, db) -> int:
         changed = 0
-        for (path_text,) in self.db.execute(
+        for (path_text,) in db.execute(
                 "SELECT path FROM files").fetchall():
             if Path(path_text).exists():
                 continue
             dat_path = Path(path_text)
-            self._delete_index(dat_path.parent.name,
+            self._delete_index(db, dat_path.parent.name,
                                self._board_path(dat_path), dat_path.stem)
-            self.db.execute("DELETE FROM files WHERE path = ?",
-                            (path_text,))
+            db.execute("DELETE FROM files WHERE path = ?",
+                       (path_text,))
             changed += 1
+        seen_keys: set[tuple[str, str]] = set()
         for dat_path in sorted(self.log_root.rglob("*.dat")):
-            stat = dat_path.stat()
-            row = self.db.execute(
-                "SELECT mtime, size FROM files WHERE path = ?",
-                (str(dat_path),)).fetchone()
-            if row and row[0] == stat.st_mtime and row[1] == stat.st_size:
-                continue
-            self._index_file(dat_path)
-            self.db.execute(
+            seen_keys.add((self._board_path(dat_path), dat_path.stem))
+            try:
+                stat = dat_path.stat()
+                row = db.execute(
+                    "SELECT mtime, size FROM files WHERE path = ?",
+                    (str(dat_path),)).fetchone()
+                if row and row[0] == stat.st_mtime \
+                        and row[1] == stat.st_size:
+                    continue
+                self._index_file(db, dat_path)
+            except OSError:
+                continue  # 索引中に消えた／読めない分は次回に回す
+            db.execute(
                 "INSERT OR REPLACE INTO files VALUES (?, ?, ?)",
                 (str(dat_path), stat.st_mtime, stat.st_size))
             changed += 1
-        self.db.commit()
+        # files と実datがずれた孤児行（移行・ログフォルダ移動等）
+        # も掃除する。実在する dat のキーに無い行は幽霊ヒットになる
+        orphans = [(board_path, dat_name) for board_path, dat_name
+                   in db.execute(
+                       "SELECT DISTINCT board_path, dat_name "
+                       "FROM threads").fetchall()
+                   if (board_path, dat_name) not in seen_keys]
+        for board_path, dat_name in orphans:
+            board = board_path.rsplit("/", 1)[-1] if board_path else ""
+            self._delete_index(db, board, board_path, dat_name)
+            changed += 1
+        # threads に無い res 行だけの孤児も落とす
+        stray = [rowid for (rowid,) in db.execute(
+            "SELECT m.rowid FROM res_meta AS m "
+            "LEFT JOIN res_fts AS f ON f.rowid = m.rowid "
+            "WHERE f.rowid IS NULL").fetchall()]
+        for rowid in stray:
+            db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
+        db.commit()
         return changed
 
-    def _index_file(self, dat_path: Path) -> None:
+    def _index_file(self, db, dat_path: Path) -> None:
         board = dat_path.parent.name
         board_path = self._board_path(dat_path)
         dat_name = dat_path.stem
-        # 旧インデックスを消す（同名板の別カテゴリは残す）
-        self._delete_index(board, board_path, dat_name)
+        # 先に読んでから旧索引を消す（読めないときに旧索引だけ
+        # 消えて検索から丸ごと消えないように）
         res_list = parse_dat(dat_path.read_bytes())
+        self._delete_index(db, board, board_path, dat_name)
         title = res_list[0].title if res_list else ""
-        self.db.execute(
+        db.execute(
             "INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?)",
             (board, dat_name, title, len(res_list), board_path))
         for res in res_list:
-            cur = self.db.execute(
+            cur = db.execute(
                 "INSERT INTO res_fts (board, dat_name, title, name, body) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (board, dat_name, title, res.name, body_to_text(res.body)))
-            self.db.execute(
+            db.execute(
                 "INSERT INTO res_meta VALUES (?, ?, ?, ?)",
                 (cur.lastrowid, res.number, res.date_id, board_path))
 
@@ -175,17 +241,20 @@ class LogSearch:
         """対象板の絞り込みSQL断片とパラメータ。
 
         boards=None は全板（断片なし）、空集合は対象なし。
-        キーは board_path（相対パス）が正だが、板名だけの
-        指定も受け付ける（旧配置・手書き指定用）。
+        キーは board_path（ログフォルダ相対パス）だけを見る。
+        板名でも当てると、旧配置（board_path=板名）を選んだ
+        ときにカテゴリ違いの同名板まで漏れてしまう。
+        board_expr は旧呼び出し互換のため残すが使わない。
         """
         if boards is None:
             return "", []
+        if isinstance(boards, str):
+            boards = {boards}
         keys = sorted({str(b) for b in boards if str(b)})
         if not keys:
             return " AND 1 = 0", []
         marks = ", ".join("?" for _ in keys)
-        return (f" AND ({path_expr} IN ({marks}) "
-                f"OR {board_expr} IN ({marks}))", keys + keys)
+        return f" AND {path_expr} IN ({marks})", keys
 
     def search(self, query: str, limit: int = 200,
                boards=None) -> list[Hit]:
@@ -196,14 +265,15 @@ class LogSearch:
         match = " AND ".join(f'"{t}"' for t in terms)
         board_sql, board_params = self._board_filter(
             boards, "f.board", "m.board_path")
-        rows = self.db.execute(
-            f"""
-            SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
-                   snippet(res_fts, 4, '[', ']', '…', 24), m.board_path
-            FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
-            WHERE res_fts MATCH ?{board_sql}
-            ORDER BY rank LIMIT ?
-            """, (match, *board_params, limit)).fetchall()
+        with self._search_lock:
+            rows = self.db.execute(
+                f"""
+                SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
+                       snippet(res_fts, 4, '[', ']', '…', 24), m.board_path
+                FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
+                WHERE res_fts MATCH ?{board_sql}
+                ORDER BY rank LIMIT ?
+                """, (match, *board_params, limit)).fetchall()
         return [Hit(board=r[0], dat_name=r[1], res_number=r[2],
                     title=r[3], name=r[4], snippet=r[5],
                     board_path=r[6] or "") for r in rows]
@@ -246,13 +316,14 @@ class LogSearch:
         hits: list[Hit] = []
         board_sql, board_params = self._board_filter(
             boards, "f.board", "m.board_path")
-        rows = self.db.execute(
-            f"""
-            SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
-                   f.body, m.date_id, m.board_path
-            FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
-            WHERE 1 = 1{board_sql}
-            """, board_params)
+        with self._search_lock:
+            rows = self.db.execute(
+                f"""
+                SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
+                       f.body, m.date_id, m.board_path
+                FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
+                WHERE 1 = 1{board_sql}
+                """, board_params).fetchall()
         for (board, dat_name, number, title, name, body, date_id,
              board_path) in rows:
             fields = {"title": title, "board": board, "name": name,
@@ -305,8 +376,9 @@ class LogSearch:
         query = parse_query(query_text)
         board_sql, board_params = self._board_filter(
             boards, "board", "board_path")
-        rows = self.db.execute(
-            "SELECT board, dat_name, title, res_count FROM threads "
-            f"WHERE 1 = 1{board_sql}", board_params)
+        with self._search_lock:
+            rows = self.db.execute(
+                "SELECT board, dat_name, title, res_count FROM threads "
+                f"WHERE 1 = 1{board_sql}", board_params).fetchall()
         return [r for r in rows
                 if query.matches({"title": r[2], "board": r[0]})]
