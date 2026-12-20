@@ -40,6 +40,7 @@ from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .brd import BrdStore
 from .boardops import BoardOpsMixin
+from .columnops import ColumnOpsMixin
 from .contextmenus import ContextMenuMixin
 from .menus import MenuMixin
 from .viewops import ViewOpsMixin
@@ -53,8 +54,7 @@ from .findops import FindOpsMixin
 from .favpatrolops import FavPatrolMixin
 from .nextthreadops import NextThreadMixin
 from .leftpane import LeftPaneMixin
-from .listcolumns import (DEFAULT_COLUMN_WIDTHS, THREAD_COLUMNS,
-                          sanitize_column_widths)
+from .listcolumns import THREAD_COLUMNS
 from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
 from .commands import CommandSet
@@ -160,7 +160,8 @@ def install_crash_log(log_dir: Path) -> None:
         pass
 
 
-class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
+class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
+                 WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
                  PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
@@ -331,10 +332,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
             QTableWidget.SelectionMode.ExtendedSelection)
         self.thread_table.verticalHeader().setVisible(False)
         self.thread_table.setSortingEnabled(True)
-        # タイトル列を残り幅いっぱいに広げる
-        from PySide6.QtWidgets import QHeaderView
         header = self.thread_table.horizontalHeader()
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         # Qt既定の並べ替え表示は番号の降順で、起動直後の一覧が
         # 逆順になってしまう。番号の昇順（1番から）を既定にする
         header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
@@ -342,19 +340,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         # ずれないよう、押した時点で選択を覚え、並べ替え後に戻す
         header.sectionPressed.connect(self._remember_thread_selection)
         header.sortIndicatorChanged.connect(self._on_thread_sort_changed)
-        _saved_widths = sanitize_column_widths(
-            getattr(self.settings, "thread_column_widths", None))
-        for col, width in DEFAULT_COLUMN_WIDTHS.items():
-            self.thread_table.setColumnWidth(
-                col, _saved_widths.get(THREAD_COLUMNS[col], width))
-        # 列幅ドラッグを覚える（sectionResized は QHeaderView の
-        # 実在シグナル。保存は1秒デバウンスで config へ）
-        self._column_width_timer = QTimer(self)
-        self._column_width_timer.setSingleShot(True)
-        self._column_width_timer.timeout.connect(
-            self._save_column_widths)
-        header.sectionResized.connect(
-            lambda *_a: self._column_width_timer.start(1000))
+        # 列幅（タイトル列含むドラッグ可・自動幅へ戻せる）は
+        # columnops 側で設定する
+        self._setup_thread_columns(header)
         # スレ一覧はシングルクリックで開く。判定は eventFilter の
         # viewport 側で行う（itemClicked はボタン・修飾キーが分からず、
         # 右クリックや Shift/Ctrl の複数選択でも開いてしまうため）
@@ -751,10 +739,28 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         """お気に入りを板として開く（スレッド一覧に表示）。"""
         self.show_pane_right_side("list")
         entries = [f for f in self.favorites.items if f.kind == "thread"]
+        # レス数・新着列が常に空にならないよう、巡回結果の
+        # 総レス数（無ければ listmeta の件数）を入れる
+        patrol = {}
+        store_fn = getattr(self, "_fav_patrol_store", None)
+        if store_fn is not None:
+            try:
+                patrol = store_fn().entries
+            except Exception:  # noqa: BLE001
+                patrol = {}
+        threads = []
+        for f in entries:
+            entry = patrol.get((f.board_url, f.dat_name))
+            count = entry.total if entry is not None else 0
+            if not count:
+                meta = self._list_meta_store().meta(
+                    f.board_url, f.dat_name)
+                count = (meta or {}).get("count", 0) or 0
+            threads.append(Thread(board_url=f.board_url,
+                                  dat_name=f.dat_name,
+                                  title=f.name, res_count=count))
         self._fill_thread_table(
-            [Thread(board_url=f.board_url, dat_name=f.dat_name,
-                    title=f.name) for f in entries],
-            preserve_scroll=False, source="")
+            threads, preserve_scroll=False, source="")
         self.statusBar().showMessage(f"お気に入り {len(entries)} 件")
 
     def open_log_list(self) -> None:
@@ -987,26 +993,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, WindowOpsMixin,
         for col, name in enumerate(SettingsDialog.COLUMNS):
             self.thread_table.setColumnHidden(
                 col, name in self.settings.hidden_columns)
-
-    def _save_column_widths(self) -> None:
-        """スレ一覧の列幅を設定へ保存する（タイトル列は伸縮）。"""
-        widths = {}
-        for col, name in enumerate(THREAD_COLUMNS):
-            if name == "タイトル":
-                continue
-            width = self.thread_table.columnWidth(col)
-            if width >= 24 and \
-                    width != DEFAULT_COLUMN_WIDTHS.get(col):
-                widths[name] = width
-        if widths == sanitize_column_widths(
-                getattr(self.settings, "thread_column_widths", None)):
-            return
-        self.settings.thread_column_widths = widths
-        try:
-            self.settings.save(self.log_dir / "config.json")
-        except OSError as e:
-            self.statusBar().showMessage(
-                f"列幅を保存できませんでした: {e}")
+        # 列を隠す／戻すと残り幅が変わるので自動幅を当て直す
+        # （タイトル列を固定している場合は触らない）
+        self._fit_title_column()
 
     def manage_ng(self) -> None:
         self.close_popups()
