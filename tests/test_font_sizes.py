@@ -156,10 +156,8 @@ def test_tab_bar_qss_merges_tab_size_and_area():
 def test_popup_and_search_dialog_font_wiring():
     popupops = (ROOT / "popupops.py").read_text(encoding="utf-8")
     assert "strip_skin_font_attrs" in popupops
-    dialogs = (ROOT / "dialogs.py").read_text(encoding="utf-8")
     # ログ検索ダイアログにも抽出領域を当てる
-    search = dialogs[dialogs.index("class SearchDialog"):]
-    search = search[:search.index("class ThreadView")]
+    search = (ROOT / "search_dialog.py").read_text(encoding="utf-8")
     assert '"extract"' in search
     assert "label.setFont(self.results.font())" in search
     viewops = (ROOT / "viewops.py").read_text(encoding="utf-8")
@@ -264,7 +262,7 @@ def test_font_qss_order_adjacent_surfaces():
     assert popup.index("widget.setFont(font)") < \
         popup.index("widget.adjustSize()")
     # ログ検索の結果項目ラベル（検索のたびに生成される）
-    search = _method_source("dialogs.py", "SearchDialog",
+    search = _method_source("search_dialog.py", "SearchDialog",
                             "_run_search")
     assert search.index("label.setStyleSheet(") < \
         search.index("label.setFont(self.results.font())") < \
