@@ -308,9 +308,17 @@ class LogSearch:
         検索範囲・日付指定と併用できる。
         """
         query = parse_query(query_text, regex_mode, case_sensitive)
-        if not regex_mode and len(query.groups) == 1 and all(
-                not t.field and not t.negate and len(t.text) >= 3
-                for t in query.groups[0]):
+        # 高速経路（FTS）は大文字小文字を区別できず、
+        # フレーズ（"..."）も空白分割で壊れる。その場合は
+        # 走査経路へ回す（区別指定・フレーズが黙って
+        # 無視／0件にならないように）
+        if not regex_mode and not case_sensitive \
+                and len(query.groups) == 1 and all(
+                    not t.field and not t.negate
+                    and len(t.text) >= 3 and '"' not in t.text
+                    for t in query.groups[0]) \
+                and [t.text for t in query.groups[0]] \
+                == query_text.split():
             if date_from is None and date_to is None and scope == "all":
                 return self.search(query_text, limit, boards=boards)
         hits: list[Hit] = []
