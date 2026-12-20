@@ -87,9 +87,9 @@ def test_settings_dialog_wiring():
 
 def test_other_dialogs_resizable():
     dialogs = _src("dialogs.py")
-    # 検索・外部板・NG追加・NG管理・下書き
-    assert dialogs.count("make_dialog_resizable") >= 5
-    assert "layout.addWidget(self.results, 1)" in dialogs
+    # 外部板・NG追加・NG管理・下書き（検索は search_dialog.py）
+    assert dialogs.count("make_dialog_resizable") >= 4
+    assert "layout.addWidget(self.results, 1)" in _src("search_dialog.py")
     assert "layout.addWidget(self.list_widget, 1)" in dialogs
     # 下書きの一覧／編集の幅調整は共通編集ウィジェット側
     assert "QSplitter" in _src("draft_editor.py")
@@ -175,14 +175,19 @@ def test_no_custom_dialog_left_unresizable():
     assert "resize_dialog_clamped(self, [900, 700]" \
         in _src("dialogs.py")  # 分離スレッド窓
     # 外部板・NG追加も初期サイズをクランプする
-    assert _src("dialogs.py").count("resize_dialog_clamped") >= 6
+    # ログ検索分は search_dialog.py へ分割済み
+    assert _src("dialogs.py").count("resize_dialog_clamped") >= 5
+    assert "resize_dialog_clamped" in _src("search_dialog.py")
 
 
 def test_enter_does_not_trigger_close_buttons():
     # 追加した「閉じる」等がEnterの既定ボタンにならない
     # （検索Enter確定・NG追加・下書き・AA選択を壊さない）
     dialogs = _src("dialogs.py")
-    assert dialogs.count("setAutoDefault(False)") >= 3
+    # ログ検索の閉じる／追加／削除は search_dialog.py 側
+    assert dialogs.count("setAutoDefault(False)") >= 2
+    assert _src("search_dialog.py").count(
+        "setAutoDefault(False)") >= 3
     assert "self.pattern_edit.returnPressed.connect(self.add_rule)" \
         in dialogs
     assert "setAutoDefault(False)" in _src("write_dialog.py")
