@@ -491,7 +491,7 @@ def test_preview_labels_selection_and_dialog_initial():
     # フォント残留・見出し・グリッド線も選択中テーマへ追随
     assert "_refresh_area_previews" in dialog
     assert "preview_table.setFont(self.font())" in dialog
-    assert "QHeaderView::section" in dialog
+    assert "apply_header_style" in dialog
     # ログ検索の項目ラベルへ抽出領域の文字色を当てる
     dialogs = _source("search_dialog.py")
     assert "_extract_font_color" in dialogs
