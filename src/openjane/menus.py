@@ -601,13 +601,16 @@ class MenuMixin:
                 hidden |= {item_id for item_id, label in items
                            if hidden.intersection(
                                label_candidates(label))}
+                # order の手編集がラベル別名でも効くよう、
+                # 照合IDにラベル候補も含める（含めないと
+                # カタログが既定順のまま出て、設定保存で
+                # ラベル指定の順序が黙って消える）
                 ordered = arrange(
-                    [item_id for item_id, _l in items], kind,
+                    items, kind,
                     type(config)(order=config.order),
-                    lambda item_id: [item_id])
-                by_id = dict(items)
-                items = [(item_id, by_id[item_id])
-                         for item_id in ordered]
+                    lambda item: [item[0]]
+                    + label_candidates(item[1]))
+                items = ordered
                 catalog[kind] = [
                     (item_id, label, item_id in hidden,
                      default_index[item_id],
