@@ -874,16 +874,14 @@ class SettingsDialog(QDialog):
                     + defaults["gridline"] + "}")
             # 見出しも実物と同じく一覧の背景・文字色を当てる
             # （未指定は選択中テーマ既定）
-            header_bg = style["background"] or defaults["row_odd"]
-            header_fg = style["font_color"] or defaults["foreground"]
-            preview_table.horizontalHeader().setStyleSheet(
-                "QHeaderView::section{"
-                f"background-color:{header_bg};color:{header_fg}" + "}")
+            # 見出しは実物と同じタイトな余白・小さい文字・
+            # 全体背景（右端の余白も同じ色）で見せる
+            from .colors import apply_header_style
+            apply_header_style(
+                preview_table.horizontalHeader(), style, theme,
+                effective_font.pixelSize() or 13)
             preview_table.setFont(effective_font)
             preview_table.viewport().setFont(effective_font)
-            preview_table.horizontalHeader().setFont(effective_font)
-            preview_table.horizontalHeader().viewport().setFont(
-                effective_font)
             filter_bg, filter_fg = list_filter_match_colors(
                 style, theme)
             for r in range(preview_table.rowCount()):
