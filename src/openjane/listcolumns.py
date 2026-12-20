@@ -92,15 +92,19 @@ def header_font_size(list_font_size) -> int:
 def title_display_width(viewport_width: int, other_widths,
                         title_auto: bool,
                         fixed_width: int | None = None) -> int:
-    """表示するタイトル列幅。列合計が viewport に届かないときは
-    固定幅でもタイトルを広げて右端まで埋める（最後の列の右に
-    ヘッダーだけ色の違う余白が残り、下の行と揃わなくなるため）。
-    固定幅は下限として保ち、保存値は呼び出し側で別に持つ。"""
-    fill = auto_title_width(viewport_width, other_widths)
+    """表示するタイトル列幅。
+
+    自動幅のときだけ残り幅いっぱいに広げる。ドラッグで固定した
+    幅はそのまま表示する（下限として右端まで広げ直すと、
+    狭めるドラッグが sectionResized のたびに即座に戻されて
+    サイズ変更できなくなる）。固定で列合計が viewport に
+    届かないとき右に余白が残るが、見出し全体の背景は
+    QHeaderView 自体に当ててあるので色は揃う。"""
     if title_auto:
-        return fill
-    fixed = clamp_dragged_width("タイトル", fixed_width or fill)
-    return max(fixed, fill)
+        return auto_title_width(viewport_width, other_widths)
+    if fixed_width is None:
+        return auto_title_width(viewport_width, other_widths)
+    return clamp_dragged_width("タイトル", fixed_width)
 
 
 def clamp_dragged_width(name: str, width: int) -> int:

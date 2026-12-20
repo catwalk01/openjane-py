@@ -124,12 +124,15 @@ def test_tight_header_and_right_edge_alignment():
     assert header_font_size(13) == 11
     assert header_font_size(8) == 10
     assert header_font_size("x") == 11
-    # 固定幅でも列合計が届かなければ右端まで埋める
+    # ドラッグで固定した幅はそのまま表示する（右端まで広げ直すと
+    # 狭めるドラッグが即座に戻されてサイズ変更できなくなる回帰）
     others = [40, 44, 44, 44, 104, 52]
-    assert title_display_width(1200, others, False, 420) == \
-        1200 - sum(others)
-    # 狭い画面では固定幅を下限として保つ（横スクロール）
+    assert title_display_width(1200, others, False, 420) == 420
+    assert title_display_width(1200, others, False, 300) == 300
+    # 広げるドラッグもそのまま（viewport を超えたら横スクロール）
+    assert title_display_width(1200, others, False, 900) == 900
     assert title_display_width(600, others, False, 420) == 420
+    # 自動幅のときだけ残り幅いっぱいに広がる
     assert title_display_width(1200, others, True, 420) == \
         1200 - sum(others)
     # 見出し全体（最後の列の右の余白含む）に同じ背景を当てる
@@ -143,10 +146,15 @@ def test_tight_header_and_right_edge_alignment():
     theme = _src("theme.py")
     assert theme.count("padding: 2px 4px") >= 2
     assert "padding: 6px 8px" not in theme
-    # 保存は右端まで埋めた表示幅でなく固定幅
+    # 保存はドラッグした固定幅
     columnops = _src("columnops.py")
     assert "_title_column_fixed_width" in columnops
     assert "def _widths_for_save" in columnops
+    # タイトル列ドラッグ時に表示幅を書き換えて競合しない
+    title_branch = columnops[
+        columnops.index("if col == TITLE_COLUMN:"):]
+    title_branch = title_branch[:title_branch.index("        else:")]
+    assert "_fit_title_column()" not in title_branch
     viewops = _src("viewops.py")
     assert "header_font_size(s.font_size_list)" in viewops
     assert "apply_header_style" in viewops

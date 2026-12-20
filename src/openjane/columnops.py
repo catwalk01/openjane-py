@@ -33,9 +33,8 @@ class ColumnOpsMixin:
             getattr(self.settings, "thread_column_widths", None))
         # 保存されたタイトル幅があるときだけ固定。無ければ自動幅
         self._title_column_auto = "タイトル" not in saved
-        # 固定幅は表示幅（右端まで埋める分）と分けて持つ。
-        # 表示幅を保存すると、広い画面で開いた幅が狭い画面でも
-        # 残ってしまう
+        # 固定幅はドラッグした幅そのもの。自動幅の表示幅を
+        # 保存すると、広い画面で開いた幅が狭い画面でも残ってしまう
         self._title_column_fixed_width = saved.get(
             "タイトル", DEFAULT_COLUMN_WIDTHS[TITLE_COLUMN])
         self._column_widths_dirty = False
@@ -73,11 +72,10 @@ class ColumnOpsMixin:
         QTimer.singleShot(0, self._fit_title_column)
 
     def _fit_title_column(self) -> None:
-        """タイトル列で残り幅を埋め、列合計を右端へ揃える。
+        """自動幅のときタイトル列で残り幅を埋める。
 
-        固定幅でも合計が viewport に届かなければ広げる
-        （最後の列の右に余白が残り、見出しと下の行の
-        右端・色が揃わなくなるため）。固定幅自体は下限。
+        固定幅のときはドラッグした幅をそのまま保つ（右端まで
+        広げ直すと狭めるドラッグが戻されてしまうため）。
         """
         table = getattr(self, "thread_table", None)
         if table is None:
@@ -113,13 +111,14 @@ class ColumnOpsMixin:
                 self._applying_column_widths = False
         self._column_widths_dirty = True
         if col == TITLE_COLUMN:
-            # ユーザーがドラッグした幅を固定幅（下限）として優先
+            # ユーザーがドラッグした幅をそのまま固定する。
+            # ここで _fit_title_column を呼ぶと表示幅を
+            # 書き換えてドラッグと競合するので呼ばない
             self._title_column_auto = False
             self._title_column_fixed_width = clamped
-            self._fit_title_column()
         else:
             # 他列（フォントで広がった since 列含む）が変わったら
-            # タイトルで残りを埋め直す（固定でも右端は揃える）
+            # 自動幅のときだけタイトルで残りを埋め直す
             self._fit_title_column()
         timer = getattr(self, "_column_width_timer", None)
         if timer is not None:
@@ -167,7 +166,7 @@ class ColumnOpsMixin:
         widths = {name: self.thread_table.columnWidth(col)
                   for col, name in enumerate(THREAD_COLUMNS)}
         if not getattr(self, "_title_column_auto", True):
-            # 右端まで埋めた表示幅ではなく固定幅を保存する
+            # ドラッグした固定幅を保存する
             widths["タイトル"] = getattr(
                 self, "_title_column_fixed_width", widths["タイトル"])
         return widths
