@@ -504,11 +504,17 @@ class SettingsDialog(QDialog):
         self.image_fit_check = QCheckBox(
             "画面にフィット（オフ=原寸）", self)
         self.image_fit_check.setChecked(settings.image_fit)
+        self.video_in_window_check = QCheckBox(
+            "動画プレイヤーを別ウィンドウで開く"
+            "（次に動画を開くとき）", self)
+        self.video_in_window_check.setChecked(
+            settings.video_viewer_in_window is True)
         add_page("ビューア", "キャッシュ", form_page([
             ("", self.cache_check),
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),
-            ("", self.image_fit_check)]))
+            ("", self.image_fit_check),
+            ("", self.video_in_window_check)]))
 
         # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
         # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
@@ -1580,6 +1586,8 @@ class SettingsDialog(QDialog):
         settings.image_two_page = self.image_two_page_check.isChecked()
         settings.image_right_to_left = self.image_rtl_check.isChecked()
         settings.image_fit = self.image_fit_check.isChecked()
+        settings.video_viewer_in_window = \
+            self.video_in_window_check.isChecked()
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
         # 表示サイズと領域サイズが同値だった領域は、表示サイズの
