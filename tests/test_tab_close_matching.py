@@ -106,3 +106,40 @@ def test_close_matching_adjacent_paths():
     assert "open_by_dat.setdefault" in boardops
     # タブ色も board_url 付きで共通判定
     assert 'getattr(thread, "board_url", "")' in _src("tabcolorops.py")
+
+
+def test_extract_tab_not_closed_by_bulk_or_duplicate():
+    ctx = _src("contextmenus.py")
+    # 重複判定は抽出状態まで含める（元タブと抽出タブは別ビュー）
+    dup = ctx.split("def close_duplicate_tabs")[1] \
+        .split("def close_write_ng_tabs")[0]
+    assert "_view_extract_state" in dup
+    assert "thread.dat_name, state" in dup
+    # 一括クローズは抽出タブを対象外にして件数を知らせる
+    body = ctx.split("def _close_tabs_matching")[1] \
+        .split("def check_all_tabs_new")[0]
+    assert "別タブ抽出の{extract_excluded}件は対象外です" in body
+    assert "not is_extract(id(view))" in body
+
+
+def test_duplicate_close_refreshing_and_failure_paths():
+    ctx = _src("contextmenus.py")
+    dup = ctx.split("def close_duplicate_tabs")[1] \
+        .split("def close_write_ng_tabs")[0]
+    # 取得中タブは閉じない（取得完了の描画で復活するため）
+    assert "_refreshing_threads" in dup
+    assert "更新中の{busy}件は残しています" in dup
+    # 履歴保存失敗で途中中断しない／分離の重複も知らせる
+    assert "except OSError" in dup
+    assert "分離ウィンドウの重複{detached_dup}件は対象外です" in dup
+    # 操作対象グループが反対側へ跳んだら戻す（一括側も）
+    assert "prev_active" in dup
+    body = ctx.split("def _close_tabs_matching")[1] \
+        .split("def check_all_tabs_new")[0]
+    assert "prev_active" in body
+    # 抽出タブの位置を元スレの閲覧位置にしない
+    assert "not is_extract(id(view))" in body
+    # 履歴保存失敗時はメモリ上の履歴も巻き戻す
+    threadops = _src("threadops.py")
+    assert "prev_entries" in threadops
+    assert "self.recent_closed.entries = prev_entries" in threadops
