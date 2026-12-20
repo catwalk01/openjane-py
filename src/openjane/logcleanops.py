@@ -133,8 +133,11 @@ class LogCleanOpsMixin:
             "次回からはこのダイアログを出さず、今回選んだ"
             "選択肢のまま一括削除します。設定→基本→一般で"
             "再び表示できます")
-        layout.addWidget(dont_show_check)
         layout.addWidget(tabs_check)
+        # 「次回から表示しない」は削除内容の選択肢の後に置く
+        # （選択肢の途中に挟まるとタブを閉じるかが
+        # 別扱いに見える）
+        layout.addWidget(dont_show_check)
 
         note = QLabel(
             "既読・閲覧位置・しおり・自分/重要レス記録・"
@@ -151,19 +154,23 @@ class LogCleanOpsMixin:
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Yes
             | QDialogButtonBox.StandardButton.No, dialog)
-        buttons.button(
-            QDialogButtonBox.StandardButton.Yes).setText(
-                "削除する")
-        buttons.button(
-            QDialogButtonBox.StandardButton.No).setText(
-                "やめる")
+        yes_button = buttons.button(
+            QDialogButtonBox.StandardButton.Yes)
+        no_button = buttons.button(
+            QDialogButtonBox.StandardButton.No)
+        yes_button.setText("削除する")
+        no_button.setText("やめる")
         # 誤爆防止: 既定ボタンは「やめる」
-        buttons.button(
-            QDialogButtonBox.StandardButton.No).setDefault(True)
-        buttons.button(
-            QDialogButtonBox.StandardButton.No).setFocus()
+        no_button.setDefault(True)
+        no_button.setFocus()
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
+        # Yes/No の役割経由の accepted/rejected だけに頼らず、
+        # ボタン自体の clicked でも確定させる（押しても
+        # ダイアログが閉じず削除もタブクローズも起きない
+        # 経路を断つ。accept/reject の二重呼び出しは無害）
+        yes_button.clicked.connect(dialog.accept)
+        no_button.clicked.connect(dialog.reject)
         layout.addWidget(buttons)
         self._hide_ng_popup()
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -418,6 +425,10 @@ class LogCleanOpsMixin:
         if result.missing_files:
             notes.append(
                 f"既に消えていた{result.missing_files}件")
+        if scan.cache_skipped_reason:
+            # 非表示時はダイアログの注意書きが見えないので、
+            # キャッシュを対象外にした理由を結果にも残す
+            notes.append(scan.cache_skipped_reason)
         if errors:
             notes.append(f"{len(errors)}件失敗")
         if setting_note:
