@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from .menuconfig import MenuConfig, arrange, label_candidates
+from .menuconfig import (MenuConfig, arrange, custom_label_mnemonic,
+                         display_custom_label, find_custom_label,
+                         label_candidates)
 
 # アクション名 → アイコン種別
 _ACTION_ICONS: dict[str, str] = {
@@ -253,10 +255,83 @@ def make_icon(kind: str, dark: bool):
     return icon
 
 
+def _original_text(action) -> str:
+    """項目の既定文字（初回に見た文字を控える）。
+
+    表示文字を変えた後も hidden/order/アイコンの照合は
+    既定文字で行う（変えた文字で照合すると、隠す・並べる
+    指定が効かなくなる）。指定が無くなればこれへ戻す。
+    """
+    original = getattr(action, "_oj_original_text", None)
+    if original is None:
+        original = action.text()
+        action._oj_original_text = original
+    return original
+
+
+def _action_ids(action, names: dict) -> list:
+    if action.isSeparator():
+        return []
+    ids = []
+    name = names.get(id(action))
+    if name:
+        ids.append(name)
+    ids.extend(label_candidates(_original_text(action)))
+    return ids
+
+
+def relabel_actions(actions, kind: str, config: MenuConfig,
+                    action_names: dict | None = None) -> None:
+    """トップレベル項目の表示文字を指定どおり／既定へ戻す。
+
+    チェック状態・有効無効・ショートカットは QAction 自体が
+    持つので触らない（文字だけ変える）。同じメニュー内で
+    アクセスキー (&X) が重複したら後の項目の分を落とす。
+    サブメニューの中身は対象外（段階表示のように文字が
+    動的に変わる項目を既定へ巻き戻さない）。
+    """
+    names = action_names or {}
+    used_mnemonics: set[str] = set()
+    for action in actions:
+        if action.isSeparator():
+            continue
+        original = _original_text(action)
+        found = find_custom_label(
+            config, kind, _action_ids(action, names))
+        if found is None:
+            if action.text() != original:
+                action.setText(original)
+            mnemonic = custom_label_mnemonic(original)
+            if mnemonic:
+                used_mnemonics.add(mnemonic)
+            continue
+        key, custom = found
+        text = display_custom_label(custom, original, key)
+        mnemonic = custom_label_mnemonic(text)
+        if mnemonic and mnemonic in used_mnemonics:
+            # 重複アクセスキーは落とす（文字自体は残す）
+            text = text[:text.rfind("(&")]
+        elif mnemonic:
+            used_mnemonics.add(mnemonic)
+        if text and action.text() != text:
+            action.setText(text)
+
+
+def relabel_menu(menu, kind: str, config: MenuConfig,
+                 action_names: dict | None = None) -> None:
+    """表示直前にそのメニューの文字だけ当て直す。
+
+    同じアクションが複数のメニューで共有されていても、
+    メニューごとに違う文字を指定できる（表示する側が正）。
+    """
+    relabel_actions(list(menu.actions()), kind, config,
+                    action_names)
+
+
 def apply_to_menu(menu, kind: str, config: MenuConfig, *,
                   icons_enabled: bool, dark: bool,
                   action_names: dict | None = None) -> None:
-    """QMenu へ表示／順序／アイコンを適用する。
+    """QMenu へ表示／順序／文字／アイコンを適用する。
 
     元の並びは初回に menu._oj_menu_original へ控え、再適用時は
     そこから組み直す（設定変更を再起動なしで反映・戻せる）。
@@ -295,18 +370,14 @@ def apply_to_menu(menu, kind: str, config: MenuConfig, *,
     def id_of(action):
         if action.isSeparator():
             return None
-        ids = []
-        name = names.get(id(action))
-        if name:
-            ids.append(name)
-        ids.extend(label_candidates(action.text()))
-        return ids
+        return _action_ids(action, names)
 
     arranged = arrange(list(original), kind, config, id_of)
     for action in list(menu.actions()):
         menu.removeAction(action)
     for action in arranged:
         menu.addAction(action)
+    relabel_actions(arranged, kind, config, names)
     # アイコン（サブメニュー含め再帰）
     stack = [menu]
     seen = set()
@@ -327,8 +398,10 @@ def apply_to_menu(menu, kind: str, config: MenuConfig, *,
                     action.setIcon(QIcon())
                     action._oj_menu_icon = False
                 continue
-            kind_icon = icon_kind_for(names.get(id(action)),
-                                      action.text())
+            # アイコンは既定文字で決める（文字を変えても
+            # アイコンが変わらない）
+            kind_icon = icon_kind_for(
+                names.get(id(action)), _original_text(action))
             if kind_icon:
                 action.setIcon(make_icon(kind_icon, dark))
                 action._oj_menu_icon = True
