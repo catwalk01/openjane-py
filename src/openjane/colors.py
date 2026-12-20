@@ -58,6 +58,7 @@ _THEME_TABLE_DEFAULTS = {
               "filter_match_bg": "#ffe58a",
               "filter_match_fg": "#1c1e21",
               "row_odd": "#ffffff", "row_even": "#f8f9fb",
+              "header_bg": "#f0f2f5", "header_fg": "#5a6068",
               "foreground": "#1c1e21"},
     "dark": {"gridline": "#33373f", "selected_bg": "#2c3a57",
              "selected_fg": "#ffffff",
@@ -65,6 +66,7 @@ _THEME_TABLE_DEFAULTS = {
              "filter_match_bg": "#ffe58a",
              "filter_match_fg": "#1c1e21",
              "row_odd": "#1f2126", "row_even": "#23262c",
+             "header_bg": "#23262c", "header_fg": "#9aa1ab",
              "foreground": "#e6e8eb"},
 }
 
@@ -222,6 +224,42 @@ def apply_style_to_widget(widget, style: dict, selector: str,
     widget.setStyleSheet(
         widget_qss(selector, style, extra_selectors, theme))
     _set_font_recursive(widget, _font_after_qss(widget, style, captured))
+
+
+def header_qss(style: dict, theme: str = "light",
+               base_font_size: int = 13) -> str:
+    """スレ一覧見出し用 QSS（タイトな余白・少し小さい文字）。
+
+    QHeaderView 自体にも背景を入れる。::section だけだと
+    最後の列の右の余白がテーマ色のまま残り、見出しの色と
+    下の行が揃わなくなるため。領域背景が指定されていれば
+    見出し全体をその色にし、未指定はテーマの見出し色。
+    """
+    from .listcolumns import header_font_size
+    defaults = table_theme_defaults(theme)
+    bg = style.get("background") or defaults["header_bg"]
+    fg = style.get("font_color") or defaults["header_fg"]
+    rules = [f"background-color:{bg}", f"color:{fg}",
+             "padding:2px 4px", "border:none",
+             f"font-size:{header_font_size(style.get('font_size') or base_font_size)}px"]
+    if style.get("font_family"):
+        rules.append(f'font-family:"{style["font_family"]}"')
+    return ("QHeaderView{background-color:" + bg + "}"
+            "QHeaderView::section{" + ";".join(rules) + "}")
+
+
+def apply_header_style(widget, style: dict, theme: str = "light",
+                       base_font_size: int = 13) -> None:
+    """見出しへ領域スタイルをタイトに当てる（フォントも小さく）。"""
+    from PySide6.QtGui import QFont
+    from .listcolumns import header_font_size
+    captured = QFont(widget.font())
+    widget.setStyleSheet(header_qss(style, theme, base_font_size))
+    font = _font_after_qss(widget, style, captured)
+    effective = style.get("font_size") or base_font_size \
+        or font.pixelSize()
+    font.setPixelSize(header_font_size(effective))
+    _set_font_recursive(widget, font)
 
 
 def set_widget_font(widget, family: str = "", size: int = 0) -> None:
