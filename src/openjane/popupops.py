@@ -1081,7 +1081,11 @@ class PopupOpsMixin:
             # 窓へ移した後も dock.widget() が古い参照を返すことが
             # あるので、実際の親で判定して付け直す
             if viewer.parent() is not self.viewer_dock:
+                # 動画プレイヤーがドックにいれば一時停止して
+                # 退避してから付け替える（裏で鳴らさない）
+                self._park_viewer_dock_widget(keep=viewer)
                 self.viewer_dock.setWidget(viewer)
+                viewer.show()  # 退避時の hide() を残さない
             # ビューア窓からドックへ移したら空の窓を残さない
             # （最大化・最前面・全画面のままだと本体を覆う）
             if self._image_dialog is not None:
@@ -1112,11 +1116,21 @@ class PopupOpsMixin:
 
             def save_geometry(values):
                 self.settings.image_viewer_geometry = values
-                self.settings.save(self.log_dir / "config.json")
+                try:
+                    self.settings.save(self.log_dir / "config.json")
+                except OSError as e:
+                    self.statusBar().showMessage(
+                        "画像ビューアの位置・サイズを"
+                        f"保存できませんでした: {e}")
 
             def save_top(on):
                 self.settings.image_viewer_always_on_top = on
-                self.settings.save(self.log_dir / "config.json")
+                try:
+                    self.settings.save(self.log_dir / "config.json")
+                except OSError as e:
+                    self.statusBar().showMessage(
+                        "画像ビューアの最前面設定を"
+                        f"保存できませんでした: {e}")
 
             dialog._on_geometry_changed = save_geometry
             dialog._on_always_on_top_changed = save_top
@@ -1125,6 +1139,7 @@ class PopupOpsMixin:
             # なので identity 判定では移し替えを検出できない）
             self._image_dialog.viewer = viewer
             self._image_dialog.layout().addWidget(viewer)
+            viewer.show()  # 退避時の hide() を残さない
         self._image_dialog.open_image(url)
 
     def _image_cache_dir(self) -> Path | None:
