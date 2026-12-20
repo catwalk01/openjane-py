@@ -933,6 +933,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self.apply_theme(self.settings.theme)
             self.apply_font_sizes()
             self.apply_area_styles()
+            # 設定画面で変えたタブ幅・高さを多段ボタンと
+            # 板タブ容器へも即反映する（領域QSSだけでは
+            # ボタン固定サイズが旧値のまま残る）
+            self.apply_tab_size()
             self.apply_wheel_scroll_multiplier()
             self.apply_memo_panel_setting(memo_was_enabled)
             # 校正のオン／オフ・ルール変更を開いている
