@@ -1625,9 +1625,12 @@ class ContextMenuMixin:
         右端を無条件に残すと、見ているタブが
         閉じて表示が跳ぶ。ロック中の重複は閉じられないので
         件数を分けて知らせる。分離ウィンドウの重複は
-        対象外（閉じるとタブに戻る仕様のため）。
+        対象外（閉じるとタブに戻る仕様のため）。別タブ抽出
+        タブは元タブと意図して分けた別ビューなので、抽出
+        状態（モード・語）まで同じ場合だけ重複とみなす。
         """
-        entries: dict[tuple[str, str], list] = {}
+        entries: dict[tuple, list] = {}
+        state_for = getattr(self, "_view_extract_state", None)
         for group in (self.thread_tabs, self.thread_tabs_b):
             if group is None:
                 continue
@@ -1637,8 +1640,11 @@ class ContextMenuMixin:
                                if v is view), None)
                 if thread is None:
                     continue
-                key = (thread.board_url, thread.dat_name)
-                entries.setdefault(key, []).append((group, i, view))
+                state = state_for(view) \
+                    if state_for is not None else None
+                key = (thread.board_url, thread.dat_name, state)
+                entries.setdefault(key, []).append(
+                    (group, i, view, thread))
         targets = []
         for group_entries in entries.values():
             if len(group_entries) < 2:
@@ -1653,19 +1659,62 @@ class ContextMenuMixin:
                  if e[0].currentWidget() is e[2]), None) \
                 or group_entries[0]
             targets.extend(e for e in group_entries if e is not keeper)
+        # 分離ウィンドウ側の重複は閉じられないので件数を知らせる
+        in_group_views = {id(e[2]) for group_entries
+                          in entries.values()
+                          for e in group_entries}
+        detached_dup = 0
+        for thread, view in list(self.tabs.values()):
+            if id(view) in in_group_views:
+                continue
+            state = state_for(view) \
+                if state_for is not None else None
+            if (thread.board_url, thread.dat_name, state) in entries:
+                detached_dup += 1
+        notes = []
+        if detached_dup:
+            notes.append(
+                f"分離ウィンドウの重複{detached_dup}件は対象外です")
         if not targets:
-            self.statusBar().showMessage("重複タブはありません")
+            note = f"（{'、'.join(notes)}）" if notes else ""
+            self.statusBar().showMessage(
+                f"重複タブはありません{note}")
             return
-        closed = locked = 0
-        # 位置ずれを避けるためグループごとに右から閉じる
-        for group, i, _view in sorted(
+        # 閉じる途中で反対側の現在タブがずれて操作対象
+        # グループが跳ばないよう、元の操作対象を戻す材料
+        prev_active = getattr(self, "active_group", None)
+        refreshing = getattr(self, "_refreshing_threads", set())
+        closed = locked = busy = failed = 0
+        # 位置ずれを避けるためグループごとに右から閉じる。
+        # 取得中タブを閉じると取得完了の描画で復活するので残す
+        for group, i, _view, thread in sorted(
                 targets, key=lambda e: (id(e[0]), -e[1])):
-            if self.close_tab(i, group):
+            if (thread.board_url, thread.dat_name) in refreshing:
+                busy += 1
+                continue
+            try:
+                done = self.close_tab(i, group)
+            except OSError:
+                # 履歴保存失敗等で全体を途中中断しない
+                failed += 1
+                continue
+            if done:
                 closed += 1
             else:
                 locked += 1
-        note = (f"（ロック中の{locked}件は残しています）"
-                if locked else "")
+        if prev_active is not None and prev_active.count() \
+                and getattr(self, "active_group", None) \
+                is not prev_active:
+            activate = getattr(self, "_activate_group", None)
+            if activate is not None:
+                activate(prev_active)
+        if locked:
+            notes.insert(0, f"ロック中の{locked}件は残しています")
+        if busy:
+            notes.append(f"更新中の{busy}件は残しています")
+        if failed:
+            notes.append(f"保存に失敗した{failed}件は残しています")
+        note = f"（{'、'.join(notes)}）" if notes else ""
         self.statusBar().showMessage(
             f"重複タブを{closed}件閉じました{note}")
 
@@ -1688,7 +1737,8 @@ class ContextMenuMixin:
         保存も close_tab が予約する（最後にもう一度予約して、
         一括クローズ後の状態で確実に保存させる）。
         ログ検索結果（local://）は履歴・セッションに残らず
-        戻せないので対象外にし、件数を知らせる。
+        戻せないので対象外にし、件数を知らせる。別タブ抽出
+        タブも意図して分けた別ビューなので対象外。
         既知レス数は重複タブ・subjectスナップショット・
         お気に入り巡回結果・表示中一覧の最大値で見る
         （取得失敗で古いローカルログを表示中でも、巡回で
@@ -1758,6 +1808,15 @@ class ContextMenuMixin:
             return False
 
         by_view = {id(v): t for t, v in self.tabs.values()}
+        view_by_id = {id(v): v for _t, v in self.tabs.values()}
+        state_for = getattr(self, "_view_extract_state", None)
+
+        def is_extract(view_id: int) -> bool:
+            # 別タブ抽出タブは意図して分けた別ビューなので
+            # 一括クローズでは閉じない（件数は知らせる）
+            return state_for is not None and state_for(
+                view_by_id.get(view_id)) is not None
+
         targets = []
         in_groups: set[int] = set()
         for group in (self.thread_tabs,
@@ -1768,17 +1827,27 @@ class ContextMenuMixin:
                 view = group.widget(i)
                 in_groups.add(id(view))
                 thread = by_view.get(id(view))
-                if thread is not None and matches(thread):
+                if thread is not None and matches(thread) \
+                        and not is_extract(id(view)):
                     targets.append((group, i, view, thread))
         detached = sum(
             1 for view_id, thread in by_view.items()
-            if view_id not in in_groups and matches(thread))
+            if view_id not in in_groups and matches(thread)
+            and not is_extract(view_id))
+        extract_excluded = sum(
+            1 for view_id, thread in by_view.items()
+            if is_extract(view_id)
+            and (matches(thread) or would_match_local(thread)))
         local_excluded = sum(
             1 for view_id, thread in by_view.items()
-            if view_id in in_groups and would_match_local(thread))
+            if view_id in in_groups and would_match_local(thread)
+            and not is_extract(view_id))
         notes = []
         if detached:
             notes.append(f"分離ウィンドウの{detached}件は対象外です")
+        if extract_excluded:
+            notes.append(
+                f"別タブ抽出の{extract_excluded}件は対象外です")
         if local_excluded:
             notes.append(
                 f"ログ検索結果の{local_excluded}件は対象外です")
@@ -1798,9 +1867,14 @@ class ContextMenuMixin:
                 current_thread.dat_name) in target_keys:
             view = self.active_group.currentWidget() \
                 if getattr(self, "active_group", None) else None
-            if view is not None and hasattr(
-                    view, "capture_scroll_anchor"):
+            # 抽出タブの位置は元スレの閲覧位置にしない
+            # （close_tab 本体と同じ扱い）
+            if view is not None and not is_extract(id(view)) \
+                    and hasattr(view, "capture_scroll_anchor"):
                 current_anchor = view.capture_scroll_anchor()
+        # 閉じる途中で反対側の現在タブがずれて操作対象
+        # グループが跳ばないよう、元の操作対象を戻す材料
+        prev_active = getattr(self, "active_group", None)
         refreshing = getattr(self, "_refreshing_threads", set())
         loading_boards = getattr(self, "_loading_boards", set())
         patrol_checking = getattr(
@@ -1835,6 +1909,12 @@ class ContextMenuMixin:
                 self, "_note_view_position", None)
             if note_position is not None:
                 note_position(current_thread, current_anchor)
+        if prev_active is not None and prev_active.count() \
+                and getattr(self, "active_group", None) \
+                is not prev_active:
+            activate = getattr(self, "_activate_group", None)
+            if activate is not None:
+                activate(prev_active)
         if closed:
             self._schedule_session_save()
         if locked:
