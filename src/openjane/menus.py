@@ -169,6 +169,9 @@ class MenuMixin:
             "post_submit": self.post_submit_action,
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
+            # triggered(bool) の bool を受け取らない
+            "toggle_video_window":
+                lambda: self.toggle_video_window_action(),
             "save_session_now": self.save_session_now_action,
         }
         self.actions: dict[str, QAction] = {}
@@ -300,6 +303,7 @@ class MenuMixin:
         view_menu = menu_bar.addMenu("表示(&V)")
         self.view_menu = view_menu
         view_menu.addAction(a["toggle_viewer"])
+        view_menu.addAction(a["toggle_video_window"])
         self.memo_panel_action = a["memo_panel_toggle"]
         self.memo_panel_action.setCheckable(True)
         self.memo_panel_action.setChecked(False)
