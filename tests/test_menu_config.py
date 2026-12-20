@@ -4,8 +4,11 @@ from pathlib import Path
 
 from openjane.config import Settings
 from openjane.keyconf import DEFAULT_ACTIONS
-from openjane.menuconfig import (MenuConfig, arrange, label_candidates,
-                                 normalize_label)
+from openjane.menuconfig import (MenuConfig, arrange,
+                                 display_custom_label,
+                                 find_custom_label, label_candidates,
+                                 merge_catalog_result, normalize_label,
+                                 plain_label, sanitize_custom_label)
 from openjane.menuui import icon_kind_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,3 +109,119 @@ def test_wiring():
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
     assert "MenuConfig.ini" in app
     assert "apply_menu_customization" in app
+
+
+def test_custom_label_sanitize_and_display():
+    # 空・空白・アクセスキーだけは既定に戻す
+    assert sanitize_custom_label("") == ""
+    assert sanitize_custom_label("  \t\n ") == ""
+    assert sanitize_custom_label("(&X)") == ""
+    # 改行・タブは空白へ（ショートカット表示の偽装防止）
+    assert sanitize_custom_label("a\tb\nc") == "a b c"
+    assert len(sanitize_custom_label("あ" * 200)) == 80
+    # & はそのまま表示、末尾 (&X) だけアクセスキー
+    assert display_custom_label("A&B") == "A&&B"
+    assert display_custom_label("更新 (&U)") == "更新(&U)"
+    assert plain_label("板覧(&B)") == "板覧"
+    assert plain_label("A&&B") == "A&B"
+    # 数字・引用の動的部分: {n}/{q} で入れられ、書かなければ補う
+    assert display_custom_label(
+        "返信 {n}", ">>12 へレス", ">>N へレス") == "返信 12"
+    assert display_custom_label(
+        "返信", ">>12 へレス", ">>N へレス") == "返信（>>12）"
+    assert display_custom_label(
+        "まとめて削除", "選択した3件のログ削除",
+        "選択したN件のログ削除") == "まとめて削除（3件）"
+    assert display_custom_label(
+        "NG名前 {q}", "NGネームに追加「名無し」",
+        "NGネームに追加") == "NG名前 「名無し」"
+    assert display_custom_label(
+        "NG名前", "NGネームに追加「名無し」",
+        "NGネームに追加") == "NG名前（「名無し」）"
+    # 無効理由の末尾括弧も消さない
+    assert display_custom_label(
+        "NGID", "NGIDに追加（IDなし）",
+        "NGIDに追加") == "NGID（（IDなし））"
+    assert display_custom_label(
+        "巡回", "お気に入り巡回（更新チェック）",
+        "お気に入り巡回（更新チェック）") == "巡回"
+    # 固定の数字（新着を1つ開く）は補わない
+    assert display_custom_label(
+        "新着を開く", "新着を1つ開く", "open_one_new") == "新着を開く"
+
+
+def test_menu_labels_roundtrip_and_broken(tmp_path):
+    path = tmp_path / "MenuConfig.ini"
+    config = MenuConfig(labels={
+        "main.thread": {"check_new": "更新チェック (&U)"},
+        "context.thread_view": {">>N へレス": "返信 {n}",
+                                "コピー": "A&B;複写"}})
+    config.save(path)
+    loaded = MenuConfig.load(path)
+    assert loaded.labels == config.labels
+    assert not loaded.is_empty()
+    # 重複指定は後勝ちで全体を落とさない。空は既定に戻す
+    path.write_text(
+        "[main.thread]\n"
+        "label.check_new = 旧\n"
+        "label.check_new = 新\n"
+        "label.write = \n"
+        "label. = 空キー\n"
+        "[unknown]\nlabel.x = y\n",
+        encoding="utf-8")
+    loaded = MenuConfig.load(path)
+    assert loaded.labels == {"main.thread": {"check_new": "新"}}
+    # 照合は完全一致優先、別名（動的部分なし）でも当たる
+    config = MenuConfig(labels={"context.thread_view": {
+        "NGネームに追加": "NG名前"}})
+    assert find_custom_label(
+        config, "context.thread_view",
+        label_candidates("NGネームに追加「名無し」")) == (
+            "NGネームに追加", "NG名前")
+    assert find_custom_label(
+        config, "main.thread", ["check_new"]) is None
+
+
+def test_merge_catalog_labels():
+    original = MenuConfig(labels={
+        "main.thread": {"check_new": "旧文字",
+                        "hand_only": "手編集は残る"},
+        "main.view": {"media_toggle": "画像だけ"}})
+    result = merge_catalog_result(original, {
+        "main.thread": [
+            ["check_new", "新着チェック", False, 0, "更新"],
+            ["write", "レス", False, 1, "レス"]],  # 既定と同じ=なし
+        "main.view": [
+            ["media_toggle", "画像・動画レスのみ抽出",
+             False, 0, ""]]})
+    assert result.labels["main.thread"] == {
+        "check_new": "更新", "hand_only": "手編集は残る"}
+    # 画面で空に戻した項目は手編集分も消える
+    assert "main.view" not in result.labels
+    # 既定に戻す種類は手編集分も引き継がない
+    result = merge_catalog_result(
+        original,
+        {"main.thread": [["check_new", "新着チェック",
+                          False, 0, ""]]},
+        reset_kinds={"main.thread"})
+    assert result.labels == {}
+
+
+def test_label_wiring():
+    menuui = (ROOT / "src/openjane/menuui.py").read_text(
+        encoding="utf-8")
+    # 照合・アイコンは既定文字、指定が無ければ既定へ戻す
+    assert "_oj_original_text" in menuui
+    assert "relabel_actions" in menuui
+    assert "used_mnemonics" in menuui
+    menus = (ROOT / "src/openjane/menus.py").read_text(
+        encoding="utf-8")
+    # 共有アクションでもメニューごとに文字を当て直す
+    assert "aboutToShow.connect" in menus
+    assert "_relabel_main_menu" in menus
+    assert "find_custom_label" in menus
+    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "ItemIsEditable" in settings
+    assert "選択項目の文字を既定に戻す" in settings
+    assert "ダブルクリックすると表示文字も編集できます" in settings
