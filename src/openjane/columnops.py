@@ -37,6 +37,11 @@ class ColumnOpsMixin:
         # 保存すると、広い画面で開いた幅が狭い画面でも残ってしまう
         self._title_column_fixed_width = saved.get(
             "タイトル", DEFAULT_COLUMN_WIDTHS[TITLE_COLUMN])
+        # since列はフォント由来で自動拡大されることがある。
+        # ユーザーがドラッグ／保存した幅だけを覚え、自動拡大分を
+        # 保存へ混ぜない（終了時captureや他列ドラッグの保存で
+        # 拡大後の幅がユーザー幅として残ってしまうため）
+        self._since_column_user_width = saved.get("since")
         self._column_widths_dirty = False
         self._applying_column_widths = True
         try:
@@ -61,7 +66,7 @@ class ColumnOpsMixin:
             self._save_column_widths)
         header.sectionResized.connect(self._on_section_resized)
         header.sectionHandleDoubleClicked.connect(
-            lambda col: self._reset_title_column_auto()
+            lambda col: self._on_title_handle_double_clicked()
             if col == TITLE_COLUMN else None)
         header.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu)
@@ -110,6 +115,8 @@ class ColumnOpsMixin:
             finally:
                 self._applying_column_widths = False
         self._column_widths_dirty = True
+        if THREAD_COLUMNS[col] == "since":
+            self._since_column_user_width = clamped
         if col == TITLE_COLUMN:
             # ユーザーがドラッグした幅をそのまま固定する。
             # ここで _fit_title_column を呼ぶと表示幅を
@@ -124,11 +131,21 @@ class ColumnOpsMixin:
         if timer is not None:
             timer.start(1000)
 
-    def _reset_title_column_auto(self) -> None:
+    def _on_title_handle_double_clicked(self) -> None:
+        # Qtは境界ダブルクリックで内容幅へリサイズする既定動作を
+        # 持つ。シグナルより後にそのリサイズが走ると
+        # sectionResized 経由でタイトルが再び固定されてしまうため、
+        # イベント完了後にもう一度自動幅へ戻す（先に走る場合は
+        # 冪等で害はない）
+        self._reset_title_column_auto()
+        QTimer.singleShot(
+            0, lambda: self._reset_title_column_auto(message=False))
+
+    def _reset_title_column_auto(self, message: bool = True) -> None:
         self._title_column_auto = True
         self._column_widths_dirty = True
         self._fit_title_column()
-        if self._save_column_widths():
+        if self._save_column_widths() and message:
             self.statusBar().showMessage(
                 "タイトル列を自動幅（残り幅いっぱい）に戻しました")
 
@@ -136,6 +153,7 @@ class ColumnOpsMixin:
         self._title_column_auto = True
         self._title_column_fixed_width = \
             DEFAULT_COLUMN_WIDTHS[TITLE_COLUMN]
+        self._since_column_user_width = None
         self._applying_column_widths = True
         try:
             for col, width in DEFAULT_COLUMN_WIDTHS.items():
@@ -144,6 +162,11 @@ class ColumnOpsMixin:
             self._applying_column_widths = False
         self._column_widths_dirty = True
         self._fit_title_column()
+        # 大きいフォントでは既定幅だとsinceが見切れる。
+        # フォント由来の自動拡大を当て直す（保存には混ぜない）
+        widen = getattr(self, "_widen_since_column", None)
+        if widen is not None:
+            widen()
         if self._save_column_widths():
             self.statusBar().showMessage("列幅を既定に戻しました")
 
@@ -169,6 +192,11 @@ class ColumnOpsMixin:
             # ドラッグした固定幅を保存する
             widths["タイトル"] = getattr(
                 self, "_title_column_fixed_width", widths["タイトル"])
+        # sinceの表示幅にはフォント由来の自動拡大が混ざる。
+        # 保存はユーザーが決めた幅（無ければ既定＝保存省略）だけ
+        since_user = getattr(self, "_since_column_user_width", None)
+        widths["since"] = since_user if since_user is not None \
+            else DEFAULT_COLUMN_WIDTHS[THREAD_COLUMNS.index("since")]
         return widths
 
     def _capture_column_widths(self) -> None:
