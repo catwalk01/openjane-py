@@ -186,8 +186,9 @@ def test_gui_wiring():
     # 一覧絞り込みも同じマッチャ、不正正規表現は理由表示
     filt = boardops[boardops.index("def _filter_thread_list"):]
     assert "_find_matcher" in filt and "matcher.error" in filt
-    # 閉じたら抽出解除（隠れたままにしない）
-    assert 'set_find_extract("none", rerender=True)' in findops
+    # 閉じたら全タブ共通抽出だけ解除（隠れたままにしない。
+    # 別タブ抽出タブは残す）
+    assert "global_only=True" in findops
 
 
 def test_highlight_spans_utf16_emoji_offset():
