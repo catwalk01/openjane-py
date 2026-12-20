@@ -371,7 +371,9 @@ class FindOpsMixin:
             # 別タブ抽出はタブ自体が「抽出: 語」表示で元タブも
             # 隠れないので、バーを閉じても抽出タブは残す
             if getattr(self, "find_extract_mode", "none") != "none":
-                self.set_find_extract("none", rerender=True)
+                # 全タブ共通分だけ解除し、抽出タブは残す
+                self.set_find_extract(
+                    "none", rerender=True, global_only=True)
             # 現在タブだけでなく全タブのハイライトを消す。残すと
             # 次にそのタブを読み込んだとき旧位置が光ってしまう
             self._clear_active_find()
@@ -470,17 +472,32 @@ class FindOpsMixin:
         self.render_thread_tab(target_thread)
         self._sync_find_extract_buttons()
 
-    def set_find_extract(self, mode: str, rerender: bool = True) -> None:
+    def set_find_extract(self, mode: str, rerender: bool = True,
+                         global_only: bool = False) -> None:
         """抽出 / 抽出＋ツリー / 解除（mode: none/extract/extract_tree）。"""
         if mode not in ("none", "extract", "extract_tree"):
             mode = "none"
         # 別タブ設定オン、または現在のタブが別タブ抽出タブ
-        # （設定をオフに戻した後に残った分）はビュー単位で扱う
+        # （設定をオフに戻した後に残った分）はビュー単位で扱う。
+        # ただし設定切替で全タブ共通抽出が残っている場合の
+        # 解除は、ビュー単位経路だと「抽出表示ではありません」
+        # で戻って解除不能になるため、全タブ共通側も消す
         _thread, _view = self._current_extract_target()
-        if self._extract_in_new_tab() \
-                or self._view_extract_state(_view) is not None:
-            self._set_find_extract_in_tab(mode)
-            return
+        view_state = self._view_extract_state(_view)
+        global_on = getattr(
+            self, "find_extract_mode", "none") != "none"
+        if mode == "none" and global_on and not global_only \
+                and view_state is not None:
+            # 抽出タブ分を先に消してから全タブ共通分も消す
+            # （片方だけ消すと再描画で抽出表示が残る）
+            self._set_find_extract_in_tab("none")
+        elif mode != "none" or not global_on:
+            if self._extract_in_new_tab() \
+                    or view_state is not None:
+                self._set_find_extract_in_tab(mode)
+                return
+        # mode == "none" で全タブ共通抽出が残っている場合は
+        # 設定オンでも下の全タブ共通解除へ進む
         # 入力デバウンス中の抽出再描画が、切替後に遅れて
         # もう一度全タブを描き直さないようにする
         self._cancel_find_debounce()
