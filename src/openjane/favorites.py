@@ -78,6 +78,26 @@ class Favorites:
         p = Path(path)
         if not p.exists():
             return cls()
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return cls(items=[Favorite(d["kind"], d["name"], d["board_url"],
-                                   d.get("dat_name", "")) for d in data])
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            # 壊れた favorites.json で起動できなくならない。
+            # 読める分だけ拾うのではなく空で始める（上書きは
+            # 次の保存時まで起きない）
+            return cls()
+        if not isinstance(data, list):
+            return cls()
+        items = []
+        for d in data:
+            if not isinstance(d, dict):
+                continue
+            kind, name, board_url = (d.get("kind"), d.get("name"),
+                                     d.get("board_url"))
+            dat_name = d.get("dat_name", "")
+            if kind not in ("board", "thread") \
+                    or not isinstance(name, str) \
+                    or not isinstance(board_url, str) \
+                    or not isinstance(dat_name, str):
+                continue
+            items.append(Favorite(kind, name, board_url, dat_name))
+        return cls(items=items)
