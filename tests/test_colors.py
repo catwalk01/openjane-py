@@ -416,7 +416,8 @@ def test_item_view_qss_keeps_selection_visible():
     viewops = _source("viewops.py")
     assert "theme=self.settings.theme" in viewops
     # 下書き一覧（共通編集）と検索結果の両方にテーマを渡す
-    dialogs = _source("dialogs.py") + _source("draft_editor.py")
+    dialogs = (_source("dialogs.py") + _source("draft_editor.py")
+               + _source("search_dialog.py"))
     assert dialogs.count('theme=getattr(settings, "theme", "light")') >= 2
 
 
@@ -492,6 +493,6 @@ def test_preview_labels_selection_and_dialog_initial():
     assert "preview_table.setFont(self.font())" in dialog
     assert "QHeaderView::section" in dialog
     # ログ検索の項目ラベルへ抽出領域の文字色を当てる
-    dialogs = _source("dialogs.py")
+    dialogs = _source("search_dialog.py")
     assert "_extract_font_color" in dialogs
     assert "color:#1c1e21" in dialogs
