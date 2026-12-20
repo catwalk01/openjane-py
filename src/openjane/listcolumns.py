@@ -25,9 +25,9 @@ from pathlib import Path
 THREAD_COLUMNS = ["番号", "タイトル", "レス", "取得", "新着", "since",
                   "勢い", "板", "増レス", "最終取得",
                   "最終書込（推定）", "！"]
-DEFAULT_COLUMN_WIDTHS = {0: 48, 1: 420, 2: 56, 3: 56, 4: 56,
-                         5: 116, 6: 72, 7: 130, 8: 56, 9: 116,
-                         10: 116, 11: 32}
+DEFAULT_COLUMN_WIDTHS = {0: 40, 1: 420, 2: 44, 3: 44, 4: 44,
+                         5: 104, 6: 52, 7: 110, 8: 48, 9: 104,
+                         10: 104, 11: 28}
 TITLE_COLUMN = 1
 TITLE_MIN_WIDTH = 60
 TITLE_MAX_WIDTH = 2000
@@ -78,6 +78,29 @@ def auto_title_width(viewport_width: int, other_widths) -> int:
     """
     others = sum(max(0, int(w or 0)) for w in other_widths)
     return max(TITLE_MIN_WIDTH, int(viewport_width or 0) - others)
+
+
+def header_font_size(list_font_size) -> int:
+    """見出し文字は一覧本体より少し小さくタイトにする。"""
+    try:
+        size = int(list_font_size or 13)
+    except (TypeError, ValueError):
+        size = 13
+    return max(10, min(30, size - 2))
+
+
+def title_display_width(viewport_width: int, other_widths,
+                        title_auto: bool,
+                        fixed_width: int | None = None) -> int:
+    """表示するタイトル列幅。列合計が viewport に届かないときは
+    固定幅でもタイトルを広げて右端まで埋める（最後の列の右に
+    ヘッダーだけ色の違う余白が残り、下の行と揃わなくなるため）。
+    固定幅は下限として保ち、保存値は呼び出し側で別に持つ。"""
+    fill = auto_title_width(viewport_width, other_widths)
+    if title_auto:
+        return fill
+    fixed = clamp_dragged_width("タイトル", fixed_width or fill)
+    return max(fixed, fill)
 
 
 def clamp_dragged_width(name: str, width: int) -> int:
