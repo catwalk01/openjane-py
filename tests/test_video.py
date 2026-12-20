@@ -184,6 +184,8 @@ def test_video_close_button():
     assert "def request_close" in src
     # 窓の×・最大化・最小化はdialogutil共通化
     assert "make_dialog_resizable(self, minimum=(200, 150)" in src
+    assert "size_grip=True" in src
+    assert "Qt.WindowType.Window" in src
     ops = open("src/openjane/videoops.py", encoding="utf-8").read()
     assert "on_close_requested" in ops
     # 閉じるボタンにフォーカスを残さない（開き直して Space を
@@ -194,3 +196,28 @@ def test_video_close_button():
     # 終端まで見て閉じた動画を開き直したら頭から再生する
     play_body = src.split("def play(self)")[1].split("def ")[0]
     assert "setPosition(0)" in play_body
+
+
+def test_video_detach_window():
+    src = open("src/openjane/video_player.py", encoding="utf-8").read()
+    ops = open("src/openjane/videoops.py", encoding="utf-8").read()
+    config = open("src/openjane/config.py", encoding="utf-8").read()
+    # ドックから分離できるボタンと右クリック項目、戻す導線
+    assert 'QPushButton("別ウィンドウ"' in src
+    assert "def request_window_toggle" in src
+    assert "def set_window_mode" in src
+    assert "ドックに戻す" in src
+    assert "on_window_toggle_requested" in ops
+    assert "def toggle_video_window" in ops
+    # 好みを覚えて次回も窓で開く（壊れた値はオフへ）
+    assert "video_viewer_in_window" in config
+    assert "obj.video_viewer_in_window is True" in config
+    assert "self.settings.video_viewer_in_window" in ops
+    # 付け替えで再生が止まっても続きを再生する
+    assert "current_is_playing" in src
+    assert "resume=resume" in ops
+    # 画像ビューアがドックにいるときはドックを隠さない
+    assert "was_in_dock" in ops
+    # 分離してもタブは作り直さない（同じ player を付け替える）
+    assert "_ensure_video_dialog" in ops
+    assert "dialog.layout().addWidget(player)" in ops
