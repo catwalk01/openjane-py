@@ -16,9 +16,18 @@ class ViewOpsMixin:
         # 人気レス文脈の折りたたみへ突然切り替わる（閾値変更時と
         # 同じく全タブへ反映する）
         self._rerender_all_tabs()
-        self.statusBar().showMessage(
-            f"人気レス抽出: {self.settings.popular_threshold}アンカー以上"
-            if checked else "人気レス抽出: OFF")
+        if checked:
+            from .popular import stage_label
+            stage = getattr(self.settings, "popular_stage", 2)
+            threshold = self.settings.popular_extract_threshold() \
+                if hasattr(self.settings,
+                           "popular_extract_threshold") \
+                else self.settings.popular_threshold
+            self.statusBar().showMessage(
+                f"人気レス抽出（{stage_label(stage)}）: "
+                f"{threshold}アンカー以上")
+        else:
+            self.statusBar().showMessage("人気レス抽出: OFF")
 
     def toggle_popular_action(self) -> None:
         """人気レス抽出の切替（ジェスチャ／keyconf用）。
@@ -32,6 +41,54 @@ class ViewOpsMixin:
         if action is not None:
             action.setChecked(checked)
         self.toggle_popular(checked)
+
+    def set_popular_stage(self, stage: int) -> None:
+        """人気レス抽出の段階（1〜3）を選び、抽出をオンにする。
+
+        閾値は被アンカー色分けの同じ段階と共通。選択は保存され
+        再起動後も残る。メニューのチェックも実状態へ合わせる。
+        """
+        from .popular import sanitize_stage, stage_label
+        stage = sanitize_stage(stage)
+        self.settings.popular_stage = stage
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except Exception:
+            self.statusBar().showMessage(
+                "人気レス抽出の段階を保存できませんでした"
+                "（再起動で戻る場合があります）")
+        self.sync_popular_menu()
+        if getattr(self, "popular_only", False):
+            self._rerender_all_tabs()
+            threshold = self.settings.popular_extract_threshold()
+            self.statusBar().showMessage(
+                f"人気レス抽出（{stage_label(stage)}）: "
+                f"{threshold}アンカー以上")
+        else:
+            action = getattr(self, "popular_action", None)
+            if action is not None:
+                action.setChecked(True)
+            self.toggle_popular(True)
+
+    def cycle_popular_stage(self) -> None:
+        """段階を1→2→3→1と送る（ジェスチャ／keyconf用）。"""
+        from .popular import sanitize_stage
+        current = sanitize_stage(
+            getattr(self.settings, "popular_stage", 2))
+        self.set_popular_stage(current % 3 + 1)
+
+    def sync_popular_menu(self) -> None:
+        """段階メニューのチェック・閾値表示を実設定へ合わせる。"""
+        from .popular import sanitize_stage, sanitize_thresholds
+        stage = sanitize_stage(
+            getattr(self.settings, "popular_stage", 2))
+        thresholds = sanitize_thresholds(
+            getattr(self.settings, "anchor_color_thresholds", None))
+        for i, action in enumerate(
+                getattr(self, "popular_stage_actions", []) or []):
+            action.setChecked(i + 1 == stage)
+            action.setText(
+                f"{i + 1}段階目以上（{thresholds[i]}アンカー以上）")
 
     def toggle_media(self, checked: bool) -> None:
         self.media_only = checked
@@ -115,26 +172,34 @@ class ViewOpsMixin:
         self.toggle_link(checked)
 
     def set_popular_threshold(self) -> None:
+        """人気レス抽出・被アンカー色の三段階閾値を設定する。"""
         from PySide6.QtWidgets import QInputDialog
-        value, ok = QInputDialog.getInt(
-            self, "人気レス閾値", "アンカー数の閾値",
-            self.settings.popular_threshold, 1, 100)
-        if ok:
-            self.settings.popular_threshold = value
-            # 被アンカー色の2段階目閾値と共通なので同期する
-            thresholds = list(self.settings.anchor_color_thresholds)
-            while len(thresholds) < 3:
-                thresholds.append([1, 3, 10][len(thresholds)])
-            thresholds[1] = value
-            thresholds[0] = min(thresholds[0], value)
-            thresholds[2] = max(thresholds[2], value)
-            self.settings.anchor_color_thresholds = thresholds
-            self.settings.save(self.log_dir / "config.json")
-            # 色も変わるので抽出OFFでも再描画する。設定画面で
-            # 変えた場合と揃え、現在のタブだけでなく開いている
-            # 全タブへ反映する（他タブに古い色・抽出結果を残さない）
-            self._rerender_all_tabs()
-            self.refresh_tab_colors()
+
+        from .popular import sanitize_thresholds
+        thresholds = sanitize_thresholds(
+            getattr(self.settings, "anchor_color_thresholds", None))
+        values = []
+        for i in range(3):
+            value, ok = QInputDialog.getInt(
+                self, "人気レス閾値（三段階）",
+                f"{i + 1}段階目のアンカー数"
+                "（被アンカー色分けと共通）",
+                thresholds[i], 1, 1000)
+            if not ok:
+                return
+            values.append(value)
+        # 段階順が逆転しないよう昇順へ寄せる（色は段階に付随）
+        values = sanitize_thresholds(values)
+        self.settings.anchor_color_thresholds = values
+        # 2段階目は popular_threshold と共通（タブ色の重要判定）
+        self.settings.popular_threshold = values[1]
+        self.settings.save(self.log_dir / "config.json")
+        self.sync_popular_menu()
+        # 色も変わるので抽出OFFでも再描画する。設定画面で
+        # 変えた場合と揃え、現在のタブだけでなく開いている
+        # 全タブへ反映する（他タブに古い色・抽出結果を残さない）
+        self._rerender_all_tabs()
+        self.refresh_tab_colors()
 
     def set_id_colors(self) -> None:
         from PySide6.QtWidgets import QColorDialog, QInputDialog
@@ -166,6 +231,10 @@ class ViewOpsMixin:
         self._rerender_all_tabs()
 
     def _rerender_all_tabs(self) -> None:
+        # 設定保存で段階・閾値が変わっても段階メニューの
+        # チェック・閾値表示が古いまま残らないようにする
+        if getattr(self, "popular_stage_actions", None):
+            self.sync_popular_menu()
         """開いている全タブへ反映する（色等の設定を即反映）。
 
         表示中（分割の両側・分離ウィンドウ含む）と現在のタブ
