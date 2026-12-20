@@ -1390,8 +1390,13 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.menu_icons_check)
         layout.addWidget(QLabel(
             "メニューを選んで、チェックで表示／非表示、"
-            "上下ボタンで順序を変えられます。保存すると"
-            "MenuConfig.ini に書き出され、再起動なしで反映されます。"
+            "上下ボタンで順序を変えられます。項目を"
+            "ダブルクリックすると表示文字も編集できます"
+            "（空にすると既定に戻ります。末尾に (&X) と書くと"
+            "アクセスキー、数字入りの項目は {n}、引用入りは {q} "
+            "で元の数字・引用を入れられます）。"
+            "保存するとMenuConfig.ini に書き出され、"
+            "再起動なしで反映されます。"
             "全項目を隠してもメニューが空にならないよう、"
             "その場合は表示に戻ります。項目を隠しても"
             "ショートカットキーやマウスジェスチャはそのまま使えます。",
@@ -1412,9 +1417,10 @@ class SettingsDialog(QDialog):
                 catalog = window.menu_catalog()
             except Exception:  # noqa: BLE001
                 catalog = {}
-        # kind -> [[id, label, visible, default_index], ...]
+        # kind -> [[id, label, hidden, default_index, custom], ...]
         self._menu_edit_state = {
-            kind: [list(entry) for entry in catalog.get(kind, [])]
+            kind: [(list(entry) + [""])[:5]
+                   for entry in catalog.get(kind, [])]
             for kind in MENU_KINDS}
         self._menu_edit_kind = None
         # カタログが取れなかったときは保存で既存の
@@ -1426,38 +1432,56 @@ class SettingsDialog(QDialog):
         buttons = QHBoxLayout()
         up = QPushButton("上へ", self)
         down = QPushButton("下へ", self)
+        reset_label = QPushButton("選択項目の文字を既定に戻す", self)
         reset = QPushButton("このメニューを既定に戻す", self)
         buttons.addWidget(up)
         buttons.addWidget(down)
+        buttons.addWidget(reset_label)
         buttons.addWidget(reset)
         layout.addLayout(buttons)
 
         def store_current():
             if self._menu_edit_kind is None:
                 return
+            from .menuconfig import sanitize_custom_label
             entries = []
             for row in range(self.menu_item_list.count()):
                 item = self.menu_item_list.item(row)
+                default_label = item.data(
+                    Qt.ItemDataRole.UserRole + 2)
+                edited = sanitize_custom_label(item.text())
                 entries.append([
                     item.data(Qt.ItemDataRole.UserRole),
-                    item.text(),
+                    default_label,
                     # entry[2] は hidden（チェックなし=非表示）
                     item.checkState() != Qt.CheckState.Checked,
-                    item.data(Qt.ItemDataRole.UserRole + 1)])
+                    item.data(Qt.ItemDataRole.UserRole + 1),
+                    # 空・既定と同じ文字は既定に戻す
+                    "" if edited == sanitize_custom_label(
+                        default_label) else edited])
             self._menu_edit_state[self._menu_edit_kind] = entries
 
         def show_kind(kind):
             store_current()
             self._menu_edit_kind = kind
             self.menu_item_list.clear()
-            for item_id, label, hidden, default_index in \
-                    self._menu_edit_state.get(kind, []):
-                item = QListWidgetItem(label, self.menu_item_list)
+            for entry in self._menu_edit_state.get(kind, []):
+                item_id, label, hidden, default_index = entry[:4]
+                custom = entry[4] if len(entry) > 4 else ""
+                item = QListWidgetItem(
+                    custom or label, self.menu_item_list)
                 item.setData(Qt.ItemDataRole.UserRole, item_id)
                 item.setData(Qt.ItemDataRole.UserRole + 1,
                              default_index)
-                item.setFlags(item.flags()
-                              | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setData(Qt.ItemDataRole.UserRole + 2, label)
+                item.setToolTip(
+                    f"既定: {label}\n"
+                    "ダブルクリックで表示文字を編集"
+                    "（空にすると既定に戻ります）")
+                item.setFlags(
+                    item.flags()
+                    | Qt.ItemFlag.ItemIsUserCheckable
+                    | Qt.ItemFlag.ItemIsEditable)
                 item.setCheckState(
                     Qt.CheckState.Unchecked if hidden
                     else Qt.CheckState.Checked)
@@ -1481,10 +1505,29 @@ class SettingsDialog(QDialog):
                 key=lambda e: e[3])
             for entry in entries:
                 entry[2] = False
+                if len(entry) > 4:
+                    entry[4] = ""
             self._menu_edit_state[kind] = entries
             self._menu_reset_kinds.add(kind)
             self._menu_edit_kind = None
             show_kind(kind)
+
+        def reset_selected_label():
+            item = self.menu_item_list.currentItem()
+            if item is not None:
+                item.setText(item.data(
+                    Qt.ItemDataRole.UserRole + 2))
+
+        def on_item_changed(item):
+            # 空に編集したら既定文字へ戻して見せる
+            # （itemChanged は QListWidget の実在シグナル。
+            # スタブで確認。setText の再発火は値が空でない
+            # ので止まる）
+            if not item.text().strip():
+                default_label = item.data(
+                    Qt.ItemDataRole.UserRole + 2)
+                if default_label:
+                    item.setText(default_label)
 
         # currentIndexChanged / clicked は実在シグナル
         self.menu_kind_combo.currentIndexChanged.connect(
@@ -1492,7 +1535,9 @@ class SettingsDialog(QDialog):
                 self.menu_kind_combo.currentData()))
         up.clicked.connect(lambda: move(-1))
         down.clicked.connect(lambda: move(1))
+        reset_label.clicked.connect(reset_selected_label)
         reset.clicked.connect(reset_kind)
+        self.menu_item_list.itemChanged.connect(on_item_changed)
         self._menu_store_current = store_current
         show_kind(self.menu_kind_combo.currentData())
         return page
