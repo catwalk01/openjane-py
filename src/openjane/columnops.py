@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHeaderView, QMenu
 
 from .listcolumns import (DEFAULT_COLUMN_WIDTHS, THREAD_COLUMNS,
-                          TITLE_COLUMN, auto_title_width,
+                          TITLE_COLUMN, auto_title_width, clamp_dragged_width,
                           column_widths_to_save,
                           sanitize_column_widths)
 
@@ -32,6 +32,7 @@ class ColumnOpsMixin:
             getattr(self.settings, "thread_column_widths", None))
         # 保存されたタイトル幅があるときだけ固定。無ければ自動幅
         self._title_column_auto = "タイトル" not in saved
+        self._column_widths_dirty = False
         self._applying_column_widths = True
         try:
             for col, width in DEFAULT_COLUMN_WIDTHS.items():
@@ -89,6 +90,15 @@ class ColumnOpsMixin:
     def _on_section_resized(self, col, _old, _new) -> None:
         if getattr(self, "_applying_column_widths", False):
             return
+        # 表示幅を保存時の上下限へ寄せる（再起動で幅が跳ねない）
+        clamped = clamp_dragged_width(THREAD_COLUMNS[col], _new)
+        if clamped != _new:
+            self._applying_column_widths = True
+            try:
+                self.thread_table.setColumnWidth(col, clamped)
+            finally:
+                self._applying_column_widths = False
+        self._column_widths_dirty = True
         if col == TITLE_COLUMN:
             # ユーザーがドラッグした幅を優先して固定する
             self._title_column_auto = False
@@ -102,10 +112,11 @@ class ColumnOpsMixin:
 
     def _reset_title_column_auto(self) -> None:
         self._title_column_auto = True
+        self._column_widths_dirty = True
         self._fit_title_column()
-        self._save_column_widths()
-        self.statusBar().showMessage(
-            "タイトル列を自動幅（残り幅いっぱい）に戻しました")
+        if self._save_column_widths():
+            self.statusBar().showMessage(
+                "タイトル列を自動幅（残り幅いっぱい）に戻しました")
 
     def _reset_column_widths(self) -> None:
         self._title_column_auto = True
@@ -115,9 +126,10 @@ class ColumnOpsMixin:
                 self.thread_table.setColumnWidth(col, width)
         finally:
             self._applying_column_widths = False
+        self._column_widths_dirty = True
         self._fit_title_column()
-        self._save_column_widths()
-        self.statusBar().showMessage("列幅を既定に戻しました")
+        if self._save_column_widths():
+            self.statusBar().showMessage("列幅を既定に戻しました")
 
     def _thread_header_context_menu(self, pos) -> None:
         header = self.thread_table.horizontalHeader()
@@ -134,22 +146,48 @@ class ColumnOpsMixin:
             lambda _checked=False: self._reset_column_widths())
         menu.exec(header.mapToGlobal(pos))
 
-    def _save_column_widths(self) -> None:
-        """スレ一覧の列幅を設定へ保存する。
+    def _capture_column_widths(self) -> None:
+        """現在の列幅を設定オブジェクトへ取り込む（保存はしない）。
+
+        終了直前など、デバウンス保存が間に合わない場面で
+        closeEvent の設定保存に乗せるために使う。
+        """
+        table = getattr(self, "thread_table", None)
+        if table is None:
+            return
+        self.settings.thread_column_widths = column_widths_to_save(
+            {name: table.columnWidth(col)
+             for col, name in enumerate(THREAD_COLUMNS)},
+            getattr(self, "_title_column_auto", True))
+        self._column_widths_dirty = False
+        timer = getattr(self, "_column_width_timer", None)
+        if timer is not None:
+            timer.stop()
+
+    def _save_column_widths(self) -> bool:
+        """スレ一覧の列幅を設定へ保存する。成功したら True。
 
         タイトル列はドラッグで固定したときだけ保存し、
         自動幅のときは保存しない（次回起動も自動幅）。
+        保存に失敗したら dirty を残し、次回に再試行できる
+        ようにする（設定値だけ先に書き換えると、等値判定で
+        二度と保存されなくなるため）。
         """
         widths = column_widths_to_save(
             {name: self.thread_table.columnWidth(col)
              for col, name in enumerate(THREAD_COLUMNS)},
             getattr(self, "_title_column_auto", True))
-        if widths == sanitize_column_widths(
-                getattr(self.settings, "thread_column_widths", None)):
-            return
+        if not getattr(self, "_column_widths_dirty", False) and \
+                widths == sanitize_column_widths(
+                    getattr(self.settings,
+                            "thread_column_widths", None)):
+            return True
         self.settings.thread_column_widths = widths
         try:
             self.settings.save(self.log_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"列幅を保存できませんでした: {e}")
+            return False
+        self._column_widths_dirty = False
+        return True
