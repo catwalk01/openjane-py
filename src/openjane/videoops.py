@@ -87,30 +87,7 @@ class VideoOpsMixin:
                     self.log_dir / "config.json"))
         timer.start()
 
-    def open_video_player(self, url: str) -> None:
-        """動画を内部プレイヤーで開く。ビューアドック表示中は
-        ドックに、そうでなければプレイヤー窓にタブ追加する
-        （画像ビューアと同じ置き方）。"""
-        player = self._ensure_video_player()
-
-        def close_player():
-            dialog = getattr(self, "_video_dialog", None)
-            if self.viewer_dock.isVisible() and \
-                    player.parent() is self.viewer_dock:
-                self.viewer_dock.hide()
-            elif dialog is not None:
-                dialog.close()
-
-        player.on_close_requested = close_player
-        if self.viewer_dock.isVisible():
-            if player.parent() is not self.viewer_dock:
-                self.viewer_dock.setWidget(player)
-            dialog = getattr(self, "_video_dialog", None)
-            if dialog is not None:
-                dialog.hide()
-            player.open_video(url)
-            player.setFocus()
-            return
+    def _ensure_video_dialog(self, player):
         dialog = getattr(self, "_video_dialog", None)
         if dialog is None:
             dialog = self._video_dialog = VideoPlayerDialog(
@@ -145,6 +122,88 @@ class VideoOpsMixin:
         elif player.parent() is not dialog:
             dialog.viewer = player
             dialog.layout().addWidget(player)
+        return dialog
+
+    def _wire_video_player(self, player) -> None:
+        def close_player():
+            dialog = getattr(self, "_video_dialog", None)
+            if dialog is not None and dialog.isVisible() and \
+                    player.parent() is dialog:
+                dialog.close()
+            elif self.viewer_dock.isVisible() and \
+                    player.parent() is self.viewer_dock:
+                self.viewer_dock.hide()
+            elif dialog is not None:
+                dialog.close()
+
+        player.on_close_requested = close_player
+        player.on_window_toggle_requested = \
+            self.toggle_video_window
+
+    def _show_video_in_window(self, player, *, resume=False):
+        was_in_dock = player.parent() is self.viewer_dock
+        dialog = self._ensure_video_dialog(player)
+        player.set_window_mode(True)
+        if was_in_dock and self.viewer_dock.isVisible():
+            # ドック側に空のビューア枠を残さない。画像ビューアが
+            # ドックにいる場合はそちらを隠さない（was_in_dock判定）
+            self.viewer_dock.hide()
+        dialog.show_player()
+        player.setFocus()
+        if resume:
+            player.resume_current()
+        return dialog
+
+    def _show_video_in_dock(self, player, *, resume=False):
+        if player.parent() is not self.viewer_dock:
+            self.viewer_dock.setWidget(player)
+        dialog = getattr(self, "_video_dialog", None)
+        if dialog is not None:
+            dialog.hide()
+        player.set_window_mode(False)
+        self.viewer_dock.show()
+        self.viewer_dock.raise_()
+        player.setFocus()
+        if resume:
+            player.resume_current()
+
+    def toggle_video_window(self) -> None:
+        """ドック⇔別ウィンドウ切替。好みを覚え次回も同じ置き方。"""
+        player = self._ensure_video_player()
+        self._wire_video_player(player)
+        dialog = getattr(self, "_video_dialog", None)
+        in_window = dialog is not None and dialog.isVisible() \
+            and player.parent() is dialog
+        # 付け替えで hideEvent が一時停止するので、再生中
+        # だったら移した先で続きを再生する
+        resume = player.current_is_playing()
+        if in_window:
+            self.settings.video_viewer_in_window = False
+            self.settings.save(self.log_dir / "config.json")
+            self._show_video_in_dock(player, resume=resume)
+            self.statusBar().showMessage(
+                "動画プレイヤーをドックに戻しました")
+        else:
+            self.settings.video_viewer_in_window = True
+            self.settings.save(self.log_dir / "config.json")
+            self._show_video_in_window(player, resume=resume)
+            self.statusBar().showMessage(
+                "動画プレイヤーを別ウィンドウにしました"
+                "（移動・サイズ変更できます）")
+
+    def open_video_player(self, url: str) -> None:
+        """動画を内部プレイヤーで開く。別ウィンドウ設定なら窓、
+        ビューアドック表示中はドック、そうでなければ窓に
+        タブ追加する（画像ビューアと同じ置き方＋分離記憶）。"""
+        player = self._ensure_video_player()
+        self._wire_video_player(player)
+        if not self.settings.video_viewer_in_window and \
+                self.viewer_dock.isVisible():
+            self._show_video_in_dock(player)
+            player.open_video(url)
+            player.setFocus()
+            return
+        dialog = self._show_video_in_window(player)
         dialog.open_video(url)
 
     # --- 動画ファイルのフレームサムネイル ------------------------------
