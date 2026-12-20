@@ -80,6 +80,18 @@ def auto_title_width(viewport_width: int, other_widths) -> int:
     return max(TITLE_MIN_WIDTH, int(viewport_width or 0) - others)
 
 
+def clamp_dragged_width(name: str, width: int) -> int:
+    """ドラッグ中の表示幅を保存時の上下限へ寄せる。
+
+    見出しの最小／最大は全列共通でしか設定できないため、
+    タイトル最小60px・他列最大800pxという保存側の制限と
+    表示がずれると、再起動した瞬間に幅が跳ねてしまう。
+    """
+    if name == "タイトル":
+        return max(TITLE_MIN_WIDTH, min(TITLE_MAX_WIDTH, int(width)))
+    return max(24, min(800, int(width)))
+
+
 def column_widths_to_save(widths: dict, title_auto: bool) -> dict:
     """保存する列幅。既定と同じ他列は省き、タイトルは
     自動幅のとき保存しない（固定したときだけ残す）。"""
