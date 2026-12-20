@@ -317,7 +317,8 @@ class BoardOpsMixin:
         self.board_registry[board.url] = board
         cached = self.board_log(board.url).load_subject()
         if cached:
-            self._show_subject(board, cached)
+            # 板を明示的に開いたので一覧を切り替える
+            self._show_subject(board, cached, display=True)
         if board.url in self._loading_boards:
             # タブ切替＋ダブルクリック等で二重取得しない
             self.statusBar().showMessage(
@@ -328,11 +329,29 @@ class BoardOpsMixin:
         self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
         ims = (self.subject_modified.get(board.url)
                or self.board_log(board.url).subject_last_modified())
+        seq = self._subject_fetch_begin(board.url)
         run_async(self,
                   lambda: fetch(board.subject_url, if_modified_since=ims,
                                 proxy=self.settings.proxy_url),
-                  lambda r: self.on_subject(board, r),
+                  lambda r: self.on_subject(board, r, seq),
                   on_error=lambda m: self._board_load_failed(board, m))
+
+    def _subject_fetch_guard(self):
+        from .listcolumns import SubjectFetchGuard
+        guard = getattr(self, "_subject_guard", None)
+        if guard is None:
+            guard = self._subject_guard = SubjectFetchGuard()
+        return guard
+
+    def _subject_fetch_begin(self, board_url: str) -> int:
+        """subject 取得の開始世代を発行する（板更新・巡回・
+        次スレ検索で共通）。"""
+        return self._subject_fetch_guard().begin()
+
+    def _subject_apply_fresh(self, board_url: str,
+                             seq: int | None) -> bool:
+        return self._subject_fetch_guard().apply_fresh(
+            board_url, seq)
 
     def _board_load_failed(self, board: Board, message: str) -> None:
         self._loading_boards.discard(board.url)
@@ -340,7 +359,8 @@ class BoardOpsMixin:
         self.statusBar().showMessage(
             f"{board.name} のスレッド一覧の更新に失敗しました: {message}")
 
-    def on_subject(self, board: Board, result) -> None:
+    def on_subject(self, board: Board, result,
+                   seq: int | None = None) -> None:
         # 移転確認（on_board_top）へ進む場合も一旦解除する。
         # 移転先の取得は load_board が改めてガードを張る
         self._loading_boards.discard(board.url)
@@ -362,6 +382,18 @@ class BoardOpsMixin:
                       lambda r: self.on_board_top(board, r),
                       on_error=lambda m: self._board_load_failed(
                           board, m))
+            return
+        if not parse_subject(result.body):
+            # 移転ページ等のHTMLが200で返った場合。キャッシュと
+            # If-Modified-Since 用時刻を壊すと、次回304で空一覧
+            # のまま戻らなくなるので保存せず失敗として扱う
+            self.statusBar().showMessage(
+                "subject.txt を解析できませんでした"
+                "（移転の可能性）。前回の一覧を保持します")
+            return
+        if not self._subject_apply_fresh(board.url, seq):
+            # 巡回・次スレ検索の新しい取得が既に反映済み。
+            # 古い結果でキャッシュ・増レスを巻き戻さない
             return
         if result.last_modified:
             self.subject_modified[board.url] = result.last_modified
@@ -411,12 +443,17 @@ class BoardOpsMixin:
         return store
 
     def _show_subject(self, board: Board, raw: bytes,
-                      fresh: bool = False) -> int:
+                      fresh: bool = False,
+                      display: bool | None = None) -> int:
         """subject.txt の生データをスレッド一覧に表示する。
 
         fresh=True は新しく取得した subject（板更新・お気に入り
         巡回・次スレ検索）のときだけ。キャッシュ表示やNG反映で
         差分を更新すると増レスが潰れるため、そこでは更新しない。
+        display=None（既定）は、その板の一覧を表示中のときだけ
+        詰め直す。お気に入り一覧・ログ一覧（source=""）を
+        表示中に巡回等の非同期完了で現在板の一覧へ化けさせない。
+        板を明示的に開く load_board だけ display=True を渡す。
         """
         # NGThread を消したときに一覧へ戻せるよう生データを保持
         # （表示済み一覧はNGで除かれた後なので材料にならない）
@@ -476,7 +513,11 @@ class BoardOpsMixin:
                 t.res_count)
             for t in threads)
         self.refresh_tab_colors()
-        if self.current_board and self.current_board.url == board.url:
+        source = getattr(self, "_thread_list_source", None)
+        show_list = display if display is not None else (
+            source is None or source == board.url)
+        if show_list and self.current_board \
+                and self.current_board.url == board.url:
             self.board_threads = threads
             # 同じ板の再読み込みでは見ている位置を保ち、板切替では
             # 先頭から見せる（ChMate式に新着ありが上位にまとまる）
