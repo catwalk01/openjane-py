@@ -76,9 +76,14 @@ class Settings:
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像・動画サムネイル埋め込み
     res_view_mode: str = "normal"       # normal/outline/tree
-    popular_threshold: int = 3          # 人気レス抽出の閾値
-    # 被アンカー色分け（レス番号の色）。2段階目の閾値は
-    # 人気レス抽出の閾値（popular_threshold）と共通で同期する
+    popular_threshold: int = 3          # 人気レス2段階目の閾値
+    # 人気レス抽出で使う段階（1〜3）。閾値は被アンカー色分けの
+    # 同じ段階と共通。既定2は従来の popular_threshold と一致し、
+    # 旧設定のままでは抽出結果が変わらない
+    popular_stage: int = 2
+    # 被アンカー色分け（レス番号の色）。三段階の閾値は
+    # 人気レス抽出の各段階と共通で、2段階目は
+    # popular_threshold と同期する（タブ色の重要判定も2段階目）
     anchor_color_thresholds: list = field(
         default_factory=lambda: [1, 3, 10])
     anchor_colors: list = field(default_factory=lambda: [
@@ -436,6 +441,9 @@ class Settings:
                 max(self.anchor_color_thresholds[2], popular)]
         else:
             self.popular_threshold = self.anchor_color_thresholds[1]
+        from .popular import sanitize_stage
+        self.popular_stage = sanitize_stage(
+            getattr(self, "popular_stage", 2))
         for field_name in ("link_color", "anchor_link_color",
                            "id_base_color"):
             value = getattr(self, field_name)
@@ -443,6 +451,13 @@ class Settings:
                     value and not _re.match(
                         r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$", value)):
                 setattr(self, field_name, "")
+
+    def popular_extract_threshold(self) -> int:
+        """選択段階の人気レス抽出閾値（色分けと同じ段階）。"""
+        from .popular import extract_threshold
+        return extract_threshold(
+            getattr(self, "anchor_color_thresholds", None),
+            getattr(self, "popular_stage", 2))
 
     def _sanitize_id_colors(self) -> None:
         """手編集等で壊れたID色分け設定を既定値へ寄せる。
