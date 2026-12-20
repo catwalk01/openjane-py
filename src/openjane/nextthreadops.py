@@ -154,6 +154,7 @@ class NextThreadMixin:
         self._next_thread_generation = getattr(
             self, "_next_thread_generation", 0) + 1
         generation = self._next_thread_generation
+        seq = self._subject_fetch_begin(source.board_url)
         self.statusBar().showMessage(
             f"{label}候補を検索中…（{board.name} のスレ一覧を取得中）")
 
@@ -164,19 +165,19 @@ class NextThreadMixin:
         def done(result):
             self._next_thread_done(generation, board, source,
                                    direction, open_best, result,
-                                   cached)
+                                   cached, seq=seq)
 
         def failed(message):
             self._next_thread_done(generation, board, source,
                                    direction, open_best, None,
-                                   cached, error=message)
+                                   cached, error=message, seq=seq)
 
         run_async(self, job, done, on_error=failed)
         return True
 
     def _next_thread_done(self, generation, board, source, direction,
                           open_best, result, cached,
-                          error: str = "") -> None:
+                          error: str = "", seq=None) -> None:
         if generation != getattr(self, "_next_thread_generation", 0):
             return  # 新しい検索が始まっている。古い結果は捨てる
         label = _LABELS[direction]
@@ -186,7 +187,15 @@ class NextThreadMixin:
             note = f"スレ一覧の取得に失敗（{error or '不明'}）"
         elif result.status == 200:
             entries = parse_subject(result.body)
-            if entries:
+            if entries and not self._subject_apply_fresh(
+                    board.url, seq):
+                # 新しい取得が既に反映済み。古い一覧で候補を
+                # 探さず反映済みの新しい一覧を使う（保存・
+                # fresh反映もしない）
+                raw = (getattr(self, "_subject_raw_cache", None)
+                       or {}).get(board.url)
+                entries = parse_subject(raw) if raw else entries
+            elif entries:
                 if result.last_modified:
                     self.subject_modified[board.url] = \
                         result.last_modified
@@ -207,6 +216,12 @@ class NextThreadMixin:
                         "（移転の可能性）")
         elif result.status == 304:
             entries = parse_subject(cached) if cached else []
+            if entries:
+                # 板タブ未読点灯の材料も作る（増レスは更新しない）
+                try:
+                    self._show_subject(board, cached)
+                except Exception:  # noqa: BLE001 - 検索は止めない
+                    pass
             if not entries:
                 note = "304ですがキャッシュのスレ一覧がありません"
         else:
