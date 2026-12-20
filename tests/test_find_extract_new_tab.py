@@ -185,3 +185,26 @@ def test_wiring_settings_render_and_position():
     findops = _src("findops.py")
     assert "_set_find_extract_in_tab" in findops
     assert "open_thread_new_tab(thread)" in findops
+
+
+def test_clear_global_extract_after_setting_turned_on():
+    # 全タブ共通抽出中に設定をオンへ切り替えても解除できる
+    # （ビュー単位経路で「抽出表示ではありません」にならない）
+    ops, _title = _fake_ops(new_tab=True)
+    _thread, view = _setup(ops)
+    ops.find_extract_mode = "extract"
+    ops.set_find_extract("none")
+    assert ops.find_extract_mode == "none"
+    assert view._find_extract_state is None
+    # 抽出タブと全タブ共通が両方ある場合の解除は両方消す
+    view._find_extract_state = ("extract", "はじめ")
+    ops.find_extract_mode = "extract"
+    ops.set_find_extract("none")
+    assert view._find_extract_state is None
+    assert ops.find_extract_mode == "none"
+    # 検索バーを閉じる経路（global_only）は抽出タブを残す
+    view._find_extract_state = ("extract", "はじめ")
+    ops.find_extract_mode = "extract"
+    ops.set_find_extract("none", global_only=True)
+    assert view._find_extract_state == ("extract", "はじめ")
+    assert ops.find_extract_mode == "none"
