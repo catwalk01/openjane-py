@@ -131,6 +131,10 @@ class MenuMixin:
                 self.toggle_find_extract_from_menu("extract_tree"),
             "ref_tree_off": self.ref_tree_off_action,
             "popular_toggle": self.toggle_popular_action,
+            "popular_stage1": lambda: self.set_popular_stage(1),
+            "popular_stage2": lambda: self.set_popular_stage(2),
+            "popular_stage3": lambda: self.set_popular_stage(3),
+            "popular_stage_cycle": self.cycle_popular_stage,
             "media_toggle": self.toggle_media_action,
             "link_toggle": self.toggle_link_action,
             "popular_threshold": self.set_popular_threshold,
@@ -370,7 +374,23 @@ class MenuMixin:
         self.popular_action.setCheckable(True)
         self.popular_action.triggered.connect(self.toggle_popular)
         view_menu.addAction(self.popular_action)
-        view_menu.addAction("人気レス閾値の設定…",
+        # 三段階（被アンカー色分けと閾値共通）。選ぶとその段階
+        # 以上で抽出をオンにする。チェック・閾値表示は
+        # sync_popular_menu が実設定へ合わせる
+        popular_stage_menu = view_menu.addMenu(
+            "人気レス抽出の段階")
+        self.popular_stage_actions = []
+        for stage in (1, 2, 3):
+            stage_action = QAction(
+                f"{stage}段階目以上", self)
+            stage_action.setCheckable(True)
+            stage_action.triggered.connect(
+                lambda _checked=False, s=stage:
+                self.set_popular_stage(s))
+            popular_stage_menu.addAction(stage_action)
+            self.popular_stage_actions.append(stage_action)
+        self.sync_popular_menu()
+        view_menu.addAction("人気レス閾値の設定（三段階）…",
                             self.set_popular_threshold)
         self.media_action = QAction("画像・動画レスのみ抽出", self)
         self.media_action.setCheckable(True)
