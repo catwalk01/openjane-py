@@ -13,6 +13,13 @@ class InputOpsMixin:
     # --- 固定キー・マウスジェスチャ ---
     def eventFilter(self, obj, event) -> bool:
         from PySide6.QtCore import QEvent
+        # スレ一覧のリサイズで自動幅のタイトル列を残り幅へ追随
+        # （固定幅のときは _fit_title_column 側で触らない）
+        if event.type() == QEvent.Type.Resize and \
+                obj is getattr(self, "thread_table", None):
+            fit = getattr(self, "_fit_title_column", None)
+            if fit is not None:
+                fit()
         # タブのダブルクリック更新: ×ボタン上や中・右ボタンでは
         # 更新しない（×は閉じる操作、右はメニュー）。
         # tabBarDoubleClicked は位置・ボタンを渡さないので、
