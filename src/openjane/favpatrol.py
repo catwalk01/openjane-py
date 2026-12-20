@@ -13,6 +13,7 @@ Jane Style のお気に入りフォルダ「更新チェック」相当。お気
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -255,7 +256,8 @@ class FavPatrolStore:
             def _int(name):
                 v = value.get(name, 0)
                 if isinstance(v, bool) \
-                        or not isinstance(v, (int, float)) or v < 0:
+                        or not isinstance(v, (int, float)) \
+                        or not math.isfinite(v) or v < 0:
                     return 0
                 return int(v)
 
