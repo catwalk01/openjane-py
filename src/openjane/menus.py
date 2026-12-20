@@ -103,6 +103,8 @@ class MenuMixin:
             "close_other_tabs": self.close_other_tabs_action,
             "close_right_tabs": self.close_right_tabs_action,
             "close_duplicate_tabs": self.close_duplicate_tabs,
+            "close_write_ng_tabs": self.close_write_ng_tabs,
+            "close_no_new_tabs": self.close_no_new_tabs,
             "close_board_tab": self.close_board_tab_action,
             "open_thread_new_tab": self.open_thread_new_tab_action,
             "open_selected_threads":
@@ -245,6 +247,8 @@ class MenuMixin:
         thread_menu.addAction(a["open_prev_thread"])
         thread_menu.addSeparator()
         thread_menu.addAction(a["close_tab"])
+        thread_menu.addAction(a["close_write_ng_tabs"])
+        thread_menu.addAction(a["close_no_new_tabs"])
         thread_menu.addAction(a["restore_closed_tab"])
         thread_menu.addAction(a["detach_tab"])
         thread_menu.addSeparator()

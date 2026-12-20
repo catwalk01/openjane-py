@@ -126,7 +126,8 @@ def test_state_materials_wiring():
     assert "auto_reload" in ops
     # 書き込み不可: DAT落ち/過去ログ/1000レス
     assert "dat_dropped" in ops
-    assert "_RES_LIMIT = 1000" in ops
+    assert "is_write_ng" in ops  # 一括クローズと共通判定
+    assert "RES_LIMIT = 1000" in _src("tabclose.py")
     # 文字色(Style型)=setTabTextColor、マーク(View型)=●アイコン
     assert "setTabTextColor" in ops
     assert "setTabIcon" in ops

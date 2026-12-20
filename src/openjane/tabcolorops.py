@@ -26,12 +26,11 @@
 from __future__ import annotations
 
 from .list_order import has_fetched_unread
+from .tabclose import is_write_ng
 from .tabcolors import (TAB_STATE_LABELS, board_tab_state,
                         default_text_color, resolve_tab_color,
                         sanitize_tab_colors, thread_tab_state)
 
-# 1000レス到達で書き込み不可（5chのスレ上限）
-_RES_LIMIT = 1000
 
 
 class TabColorOpsMixin:
@@ -44,8 +43,9 @@ class TabColorOpsMixin:
             not thread.res_list and bool(notice)
             and "DAT落ち" not in notice)
         total = max(thread.res_count or 0, len(thread.res_list))
-        write_ng = bool(getattr(thread, "dat_dropped", False)) \
-            or "DAT落ち" in notice or total >= _RES_LIMIT
+        # 一括クローズ（書き込み不可タブを閉じる）と共通判定
+        write_ng = is_write_ng(
+            bool(getattr(thread, "dat_dropped", False)), notice, total)
         read = self.read_state.read_count(
             thread.board_url, thread.dat_name)
         fetched = len(thread.res_list)

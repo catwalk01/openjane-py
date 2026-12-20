@@ -90,6 +90,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "close_other_tabs": ("", "他のタブを全て閉じる"),
     "close_right_tabs": ("", "右側のタブを閉じる"),
     "close_duplicate_tabs": ("", "重複スレッドを閉じる"),
+    "close_write_ng_tabs": ("", "書き込み不可（DAT落ち）のタブを閉じる"),
+    "close_no_new_tabs": ("", "新着なしのタブを閉じる"),
     "close_board_tab": ("", "現在の板タブを閉じる"),
     "open_thread_new_tab": ("", "現在のスレを新しいタブで開く"),
     "open_selected_threads": ("", "選択したスレを全部タブで開く"),

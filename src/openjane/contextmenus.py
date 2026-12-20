@@ -214,6 +214,10 @@ class ContextMenuMixin:
                              group, index + 1))
         others.addAction("重複スレッドを閉じる",
                          self.close_duplicate_tabs)
+        others.addAction("書き込み不可（DAT落ち）のタブを閉じる",
+                         self.close_write_ng_tabs)
+        others.addAction("新着なしのタブを閉じる",
+                         self.close_no_new_tabs)
         menu.addSeparator()
         if thread is not None:
             menu.addAction("新しいタブで開く",
@@ -1663,6 +1667,88 @@ class ContextMenuMixin:
                 if locked else "")
         self.statusBar().showMessage(
             f"重複タブを{closed}件閉じました{note}")
+
+    def close_write_ng_tabs(self) -> None:
+        """書き込み不可（DAT落ち・1000レス到達）タブを閉じる。"""
+        self._close_tabs_matching("write_ng")
+
+    def close_no_new_tabs(self) -> None:
+        """新着なし（既読が取得済みに追いついた）タブを閉じる。"""
+        self._close_tabs_matching("no_new")
+
+    def _close_tabs_matching(self, kind: str) -> None:
+        """条件に合うスレタブを分割両側からまとめて閉じる。
+
+        分離ウィンドウは対象外（閉じるとタブに戻る仕様のため。
+        重複タブを閉じると同じ扱いで、件数は知らせる）。
+        ロック中・更新中（新着が来る直前かもしれない）も残し、
+        件数を分けて表示する。閉じたスレは close_tab 経由で
+        「最近閉じたスレ」へ入り Ctrl+Shift+T で戻せ、セッション
+        保存も close_tab が予約する（最後にもう一度予約して、
+        一括クローズ後の状態で確実に保存させる）。
+        """
+        from .tabclose import has_no_new, thread_is_write_ng
+        labels = {"write_ng": "書き込み不可（DAT落ち）のタブ",
+                  "no_new": "新着なしのタブ"}
+        label = labels[kind]
+
+        def matches(thread) -> bool:
+            if kind == "write_ng":
+                return thread_is_write_ng(thread)
+            fetched = len(thread.res_list or [])
+            total = max(thread.res_count or 0, fetched)
+            read = self.read_state.read_count(
+                thread.board_url, thread.dat_name)
+            return has_no_new(read, fetched, total)
+
+        by_view = {id(v): t for t, v in self.tabs.values()}
+        targets = []
+        in_groups: set[int] = set()
+        for group in (self.thread_tabs,
+                      getattr(self, "thread_tabs_b", None)):
+            if group is None:
+                continue
+            for i in range(group.count()):
+                view = group.widget(i)
+                in_groups.add(id(view))
+                thread = by_view.get(id(view))
+                if thread is not None and matches(thread):
+                    targets.append((group, i, view, thread))
+        detached = sum(
+            1 for view_id, thread in by_view.items()
+            if view_id not in in_groups and matches(thread))
+        if not targets:
+            note = (f"（分離ウィンドウの{detached}件は対象外です）"
+                    if detached else "")
+            self.statusBar().showMessage(f"{label}はありません{note}")
+            return
+        refreshing = getattr(self, "_refreshing_threads", set())
+        closed = locked = busy = 0
+        # 位置ずれを避けるためグループごとに右から閉じる
+        for group, i, view, thread in sorted(
+                targets, key=lambda e: (id(e[0]), -e[1])):
+            if view in self.locked_views:
+                locked += 1
+                continue
+            if (thread.board_url, thread.dat_name) in refreshing:
+                busy += 1
+                continue
+            if self.close_tab(i, group):
+                closed += 1
+            else:
+                locked += 1
+        if closed:
+            self._schedule_session_save()
+        notes = []
+        if locked:
+            notes.append(f"ロック中の{locked}件は残しています")
+        if busy:
+            notes.append(f"更新中の{busy}件は残しています")
+        if detached:
+            notes.append(f"分離ウィンドウの{detached}件は対象外です")
+        note = f"（{'、'.join(notes)}）" if notes else ""
+        self.statusBar().showMessage(
+            f"{label}を{closed}件閉じました{note}")
 
     def check_all_tabs_new(self) -> int:
         """全タブの新着チェック。開始したスレ数を返す。
