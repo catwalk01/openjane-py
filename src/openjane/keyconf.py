@@ -215,11 +215,14 @@ class KeyConf:
         captions = {name: cap for name, (_k, cap) in DEFAULT_ACTIONS.items()}
         p = Path(path)
         if p.exists():
-            parser = configparser.ConfigParser()
+            # % 入りのキー／キャプションで補間エラーにしない。
+            # 非UTF-8で手編集されても起動を止めない
+            parser = configparser.ConfigParser(interpolation=None)
             parser.optionxform = str
             try:
-                parser.read(p, encoding="utf-8")
-            except configparser.Error:
+                parser.read(p, encoding="utf-8-sig")
+            except (configparser.Error, UnicodeDecodeError,
+                    OSError):
                 return cls(keys, captions)
             if parser.has_section("Key"):
                 for name, key in parser.items("Key"):
@@ -232,7 +235,7 @@ class KeyConf:
         return cls(keys, captions)
 
     def save(self, path: str | Path) -> None:
-        parser = configparser.ConfigParser()
+        parser = configparser.ConfigParser(interpolation=None)
         parser.optionxform = str
         parser["Key"] = {name: self.keys[name]
                          for name in DEFAULT_ACTIONS}
