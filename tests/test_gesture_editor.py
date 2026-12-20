@@ -204,7 +204,7 @@ def test_delete_log_confirms_and_reports_reason():
     assert "削除しますか" in ctx
     helper = (root / "logdeleteconfirm.py").read_text(
         encoding="utf-8")
-    assert "setDefaultButton(QMessageBox.StandardButton.No)" in helper
+    assert "box.setDefaultButton(no_button)" in helper
     body = ctx.split("def _delete_thread_log")[1] \
         .split("def delete_log_action")[0]
     assert "板URL/キーがありません" in body
