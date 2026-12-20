@@ -816,6 +816,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self, "_capture_memo_panel_state", None)
         if capture_memo is not None:
             capture_memo()
+        # 列幅ドラッグ直後の終了でもデバウンス待ちで消えないよう
+        # 現在の列幅を設定へ取り込んでから保存する
+        capture_columns = getattr(
+            self, "_capture_column_widths", None)
+        if capture_columns is not None:
+            capture_columns()
         self.settings.save(self.log_dir / "config.json")
         state = self.saveState().toBase64().data().decode()
         (self.log_dir / "window_state.txt").write_text(
