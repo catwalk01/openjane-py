@@ -300,18 +300,49 @@ class ViewOpsMixin:
         set_window_on_top(window, on)
 
     def set_tab_size(self, kind: str = "thread") -> None:
-        from PySide6.QtWidgets import QInputDialog
+        # 幅・高さを1画面で設定する（以前は2回続けて聞き、
+        # 高さでキャンセルすると幅の変更も捨てられていた）。
+        # 設定→外観→表示のスピンとも同じ値を共有する
+        from PySide6.QtWidgets import (QDialog, QDialogButtonBox,
+                                       QFormLayout, QLabel, QSpinBox,
+                                       QVBoxLayout)
+        from .tabsize import (MAX_TAB_HEIGHT, MAX_TAB_WIDTH,
+                              sanitize_tab_height,
+                              sanitize_tab_width)
         label = "スレ一覧タブ" if kind == "board" else "スレ欄タブ"
-        width, ok = QInputDialog.getInt(
-            self, "タブサイズ", f"{label}の幅px（0=自動）",
-            getattr(self.settings, f"{kind}_tab_width"), 0, 400)
-        if not ok:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"タブサイズ（{label}）")
+        from .dialogutil import make_dialog_resizable
+        make_dialog_resizable(dialog, minimum=(320, 160))
+        width_spin = QSpinBox(dialog)
+        width_spin.setRange(0, MAX_TAB_WIDTH)
+        width_spin.setSuffix(" px")
+        width_spin.setSpecialValueText("自動")
+        width_spin.setValue(sanitize_tab_width(
+            getattr(self.settings, f"{kind}_tab_width", 0)))
+        height_spin = QSpinBox(dialog)
+        height_spin.setRange(0, MAX_TAB_HEIGHT)
+        height_spin.setSuffix(" px")
+        height_spin.setSpecialValueText("自動")
+        height_spin.setValue(sanitize_tab_height(
+            getattr(self.settings, f"{kind}_tab_height", 0)))
+        form = QFormLayout()
+        form.addRow("幅（0=自動、指定は40〜400）", width_spin)
+        form.addRow("高さ（0=自動、指定は18〜80）", height_spin)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel(
+            "多段タブのボタンにも同じ大きさで効きます", dialog))
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        height, ok = QInputDialog.getInt(
-            self, "タブサイズ", f"{label}の高さpx（0=自動）",
-            getattr(self.settings, f"{kind}_tab_height"), 0, 80)
-        if not ok:
-            return
+        width = sanitize_tab_width(width_spin.value())
+        height = sanitize_tab_height(height_spin.value())
         setattr(self.settings, f"{kind}_tab_width", width)
         setattr(self.settings, f"{kind}_tab_height", height)
         # 旧共通設定を残すと、両方0（自動）に戻したときに
@@ -320,6 +351,11 @@ class ViewOpsMixin:
         self.settings.tab_height = 0
         self.settings.save(self.log_dir / "config.json")
         self.apply_tab_size()
+        self.statusBar().showMessage(
+            f"{label}のサイズ: 幅"
+            + (f"{width}px" if width else "自動")
+            + "／高さ"
+            + (f"{height}px" if height else "自動"))
 
     def _tab_bar_qss(self, kind: str, area_key: str) -> str:
         """タブバーの QSS（タブサイズ＋色・フォント領域の合成）。
@@ -327,14 +363,12 @@ class ViewOpsMixin:
         領域の文字色は入れない（QSS color が setTabTextColor の
         状態色を上書きしてしまうため。背景・フォントは効く）。
         """
-        width = getattr(self.settings, f"{kind}_tab_width", 0)
-        height = getattr(self.settings, f"{kind}_tab_height", 0)
-        rules = []
-        if width:
-            rules.append(f"min-width:{width}px;max-width:{width}px")
-        if height:
-            rules.append(
-                f"min-height:{height}px;max-height:{height}px")
+        # 指定は外形サイズ。多段ボタン（固定サイズ）と揃うよう
+        # テーマ padding 分を差し引いた内容サイズで当てる
+        from .tabsize import tab_qss_rules
+        rules = tab_qss_rules(
+            getattr(self.settings, f"{kind}_tab_width", 0),
+            getattr(self.settings, f"{kind}_tab_height", 0))
         from .colors import area_style, qss_rules
         style = dict(area_style(
             getattr(self.settings, "area_styles", {}), area_key))
@@ -374,6 +408,17 @@ class ViewOpsMixin:
             area_size)
 
     def apply_tab_size(self) -> None:
+        # 手編集等で極端な値になっていてもタブが潰れないよう、
+        # 適用前に下限へ寄せる（保存は次回保存時）
+        from .tabsize import sanitize_tab_height, sanitize_tab_width
+        for field_name in ("tab_width", "board_tab_width",
+                           "thread_tab_width"):
+            setattr(self.settings, field_name, sanitize_tab_width(
+                getattr(self.settings, field_name, 0)))
+        for field_name in ("tab_height", "board_tab_height",
+                           "thread_tab_height"):
+            setattr(self.settings, field_name, sanitize_tab_height(
+                getattr(self.settings, field_name, 0)))
         # 旧共通設定からの移行
         if (self.settings.tab_width or self.settings.tab_height) and not (
                 self.settings.board_tab_width
