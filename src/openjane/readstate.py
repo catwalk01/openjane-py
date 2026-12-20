@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -44,7 +45,8 @@ def sanitize_position(value) -> dict | None:
     bottom = value.get("bottom") is True
     def _num(key, default=0):
         v = value.get(key, default)
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or not math.isfinite(v):
             return default
         return v
     offset = max(-100000, min(100000, int(round(_num("offset")))))
@@ -135,7 +137,8 @@ class ReadState:
             return 0
         opened = entry.get("opened", 0)
         if isinstance(opened, bool) \
-                or not isinstance(opened, (int, float)):
+                or not isinstance(opened, (int, float)) \
+                or not math.isfinite(opened):
             return 0
         return max(0, int(opened))
 
@@ -352,11 +355,13 @@ class ReadState:
                 continue
             read = value.get("read", 0)
             if isinstance(read, bool) \
-                    or not isinstance(read, (int, float)) or read < 0:
+                    or not isinstance(read, (int, float)) \
+                    or not math.isfinite(read) or read < 0:
                 read = 0
             opened = value.get("opened", 0)
             if isinstance(opened, bool) \
-                    or not isinstance(opened, (int, float)):
+                    or not isinstance(opened, (int, float)) \
+                    or not math.isfinite(opened):
                 opened = 0
             entry = {"read": int(read), "opened": int(opened)}
             pos = sanitize_position(value.get("pos"))
