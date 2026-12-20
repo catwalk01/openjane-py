@@ -208,6 +208,11 @@ class _VideoPage(QWidget):
         if self.player is not None:
             self.player.pause()
 
+    def is_playing(self) -> bool:
+        return self.player is not None and \
+            self.player.playbackState() == \
+            QMediaPlayer.PlaybackState.PlayingState
+
     def stop(self) -> None:
         if self.player is not None:
             self.player.stop()
@@ -416,6 +421,15 @@ class VideoPlayerWidget(QWidget):
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.stack.addWidget(self.empty_label)
 
+        self._in_window = False
+        self.window_btn = QPushButton("別ウィンドウ", self)
+        self.window_btn.setToolTip(
+            "独立ウィンドウにして移動・サイズ変更できるようにする")
+        self.window_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.window_btn.setAutoDefault(False)
+        self.window_btn.setDefault(False)
+        self.window_btn.clicked.connect(
+            lambda _checked=False: self.request_window_toggle())
         self.close_btn = QPushButton("閉じる", self)
         self.close_btn.setToolTip("プレイヤーを閉じる")
         # フォーカスを持たせない: 閉じた後に開き直したとき
@@ -429,6 +443,7 @@ class VideoPlayerWidget(QWidget):
         tab_row = QHBoxLayout()
         tab_row.setContentsMargins(0, 0, 0, 0)
         tab_row.addWidget(self.tabs, 1)
+        tab_row.addWidget(self.window_btn)
         tab_row.addWidget(self.close_btn)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -498,6 +513,28 @@ class VideoPlayerWidget(QWidget):
         return self.pages[index] if 0 <= index < len(self.pages) \
             else None
 
+    def set_window_mode(self, in_window: bool) -> None:
+        self._in_window = bool(in_window)
+        self.window_btn.setText(
+            "ドックに戻す" if in_window else "別ウィンドウ")
+        self.window_btn.setToolTip(
+            "ビューアドックへ戻す" if in_window else
+            "独立ウィンドウにして移動・サイズ変更できるようにする")
+
+    def request_window_toggle(self) -> None:
+        callback = getattr(self, "on_window_toggle_requested", None)
+        if callback is not None:
+            callback()
+
+    def current_is_playing(self) -> bool:
+        page = self.current_page()
+        return page is not None and page.is_playing()
+
+    def resume_current(self) -> None:
+        page = self.current_page()
+        if page is not None:
+            page.play()
+
     def request_close(self) -> None:
         """閉じるボタン: 再生を止めて窓を閉じる／ドックを隠す。"""
         self.pause_all()
@@ -552,6 +589,9 @@ class VideoPlayerWidget(QWidget):
             if page.kind != "youtube":
                 menu.addAction("動画を保存…", page.save_video)
             menu.addSeparator()
+        menu.addAction(
+            "ドックに戻す" if self._in_window else "別ウィンドウで開く",
+            lambda _checked=False: self.request_window_toggle())
         window = self.window()
         if hasattr(window, "toggle_fullscreen"):
             full = menu.addAction("全画面表示 (F11)")
@@ -581,7 +621,11 @@ class VideoPlayerDialog(QDialog):
         from .dialogutil import (make_dialog_resizable,
                                  resize_dialog_clamped)
         make_dialog_resizable(self, minimum=(200, 150),
-                                size_grip=False)
+                                size_grip=True)
+        # 親に張り付いたダイアログでなく、移動・リサイズできる
+        # 独立ウィンドウとして明示する
+        self.setWindowFlags(
+            self.windowFlags() | Qt.WindowType.Window)
         self.setWindowTitle("動画プレイヤー")
         resize_dialog_clamped(self, [880, 620],
                               minimum=(200, 150))
@@ -692,7 +736,7 @@ class VideoPlayerDialog(QDialog):
         self.viewer.pause_all()  # 閉じたら音を止める
         super().closeEvent(event)
 
-    def open_video(self, url: str) -> None:
+    def show_player(self) -> None:
         # 最小化中は show() だけでは戻らないことがある
         if self.isMinimized():
             self.setWindowState(
@@ -701,5 +745,9 @@ class VideoPlayerDialog(QDialog):
         self.show()
         self.raise_()
         self.activateWindow()
+        self._sync_title()
+
+    def open_video(self, url: str) -> None:
+        self.show_player()
         self.viewer.open_video(url)
         self._sync_title()
