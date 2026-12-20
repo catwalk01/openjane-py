@@ -210,6 +210,21 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
         f'<a href="id:{html.escape(ident)}"{style}>{label}</a>', 1)
 
 
+def aboon_label(number: int, *, my_post: bool = False,
+                reply: bool = False, marked: bool = False) -> str:
+    """NGあぼーん表示のラベル。
+
+    本文・名前・IDは伏せるが、自分／返信／重要の印は
+    本表示（MYPOST/REPLY/MARK）と同じく番号基準で出す。
+    ポップアップだけ印が欠けると本表示と食い違う。
+    """
+    marks = [label for flag, label in (
+        (my_post, "自分の書き込み"), (reply, "返信"),
+        (marked, "重要")) if flag]
+    suffix = f"（{'・'.join(marks)}）" if marks else ""
+    return f"<b>{number}</b> あぼーん{suffix}"
+
+
 def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   limit: int = 20, skin=None,
                   anchor_counts: dict | None = None,
@@ -243,7 +258,11 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
     parts = [f"<b>抽出ID:{html.escape(ident)} ({len(posts)}回)</b>"]
     for res in posts[:limit]:
         if is_ng is not None and is_ng(res):
-            parts.append(f"<b>{res.number}</b> あぼーん")
+            parts.append(aboon_label(
+                res.number,
+                my_post=res.number in set(my_post_numbers or ()),
+                reply=res.number in set(reply_numbers or ()),
+                marked=res.number in set(marked_numbers or ())))
             continue
         if skin is not None:
             parts.append(skin.render_popup_res(
@@ -1056,10 +1075,24 @@ class Skin:
             # 折りたたみ（Jane式）。どちらも親→子の深さ優先順。
             # 折りたたみはツリーだけの状態。アウトラインに渡すと
             # ▼▶も注記も無いまま子孫が消えて戻せなくなる
-            for row in tree_rows(
+            rows = tree_rows(
                     thread.res_list,
                     set(collapsed_numbers or ())
-                    if view_mode == "tree" else set()):
+                    if view_mode == "tree" else set())
+            # しおり先レスが抽出・透明あぼーんで表示に無いとき
+            # 無言で消さない。表示順で境界（しおりより後の
+            # 最初の表示レスの前、無ければ末尾）に挟む。
+            # 折りたたみの中にある場合は注記が出るので挟まない
+            bookmark_in_collapsed = any(
+                row["collapsed"] and bookmark_at is not None
+                and bookmark_at in row["descendant_numbers"]
+                for row in rows)
+            bookmark_exact_visible = bookmark_at is not None \
+                and any(row["res"].number == bookmark_at
+                        for row in rows)
+            bookmark_shown = bookmark_at is None or \
+                bookmark_in_collapsed
+            for row in rows:
                 res, depth = row["res"], row["depth"]
                 if (not mark_shown and new_from is not None
                         and res.number >= new_from):
@@ -1105,20 +1138,42 @@ class Skin:
                               'padding-left:8px' if depth else '')
                     rendered = (f'<div style="margin-left:{indent}px;'
                                 f'{border}">{rendered}</div>')
-                parts.append(rendered)
-                if bookmark_at is not None and res.number == bookmark_at:
+                if not bookmark_shown \
+                        and not bookmark_exact_visible \
+                        and res.number > bookmark_at:
+                    # 境界を越えた。直前の表示レスの後＝ここ
                     parts.append(bookmark)
+                    bookmark_shown = True
+                parts.append(rendered)
+                if bookmark_at is not None \
+                        and res.number == bookmark_at:
+                    parts.append(bookmark)
+                    bookmark_shown = True
+            if not bookmark_shown:
+                parts.append(bookmark)
             parts.append("</body></html>")
             return "".join(parts)
+        # 新着区切り・しおりは、境目のレス自体が抽出・透明
+        # あぼーんで表示に無くても境界位置に出す（ツリー表示
+        # と同じ扱い。無言で消えると読んだ境界が分からない）
+        mark_shown = new_from is None
+        bookmark_shown = bookmark_at is None
         for res in thread.res_list:
-            if new_from is not None and res.number == new_from:
+            if not bookmark_shown and res.number > bookmark_at:
+                parts.append(bookmark)
+                bookmark_shown = True
+            if not mark_shown and res.number >= new_from:
                 parts.append(new_mark)
+                mark_shown = True
             tmpl = self.new_res if (new_from is not None
                                     and res.number >= new_from) else self.res
             parts.append(self._render_res(tmpl, res,
                                           body_html.get(res.number, "")))
             if bookmark_at is not None and res.number == bookmark_at:
                 parts.append(bookmark)
+                bookmark_shown = True
+        if not bookmark_shown:
+            parts.append(bookmark)
         parts.append("</body></html>")
         return "".join(parts)
 
