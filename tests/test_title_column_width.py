@@ -85,3 +85,33 @@ def test_wiring_draggable_title_and_reset_paths():
     inputops = _src("inputops.py")
     assert "QEvent.Type.Resize" in inputops
     assert "_fit_title_column" in inputops
+
+
+def test_dragged_width_clamped_to_saved_limits():
+    from openjane.listcolumns import clamp_dragged_width
+    # 表示と保存の上下限がずれると再起動で幅が跳ねる
+    assert clamp_dragged_width("タイトル", 30) == 60
+    assert clamp_dragged_width("タイトル", 3000) == 2000
+    assert clamp_dragged_width("タイトル", 640) == 640
+    assert clamp_dragged_width("板", 10) == 24
+    assert clamp_dragged_width("板", 1500) == 800
+    assert clamp_dragged_width("板", 200) == 200
+
+
+def test_adjacent_column_width_leaks_closed():
+    columnops = _src("columnops.py")
+    # ドラッグ直後の終了でデバウンス待ちの幅が消えない
+    assert "def _capture_column_widths" in columnops
+    app = _src("app.py")
+    close = app[app.index("def closeEvent"):]
+    assert "_capture_column_widths" in close[:2000]
+    # 保存失敗を成功メッセージで上書きせず、再試行できる
+    assert "_column_widths_dirty" in columnops
+    assert "if self._save_column_widths():" in columnops
+    # since列のフォント由来の自動拡大をユーザー幅として保存しない
+    viewops = _src("viewops.py")
+    widen = viewops[viewops.index("def _widen_since_column"):]
+    assert "_applying_column_widths = True" in widen[:1200]
+    # 縦スクロールバー出現（viewport幅変化）でも自動幅が追随
+    inputops = _src("inputops.py")
+    assert "_table.viewport()" in inputops
