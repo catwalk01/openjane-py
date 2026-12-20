@@ -1123,10 +1123,26 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # triggered(bool) 等で文字列以外が来たら空として扱う
         if not isinstance(query, str):
             query = ""
-        dialog = SearchDialog(self, self)
+        # ダイアログを複数開くと索引更新が並行し、板選択の
+        # 保存も競合するので1つだけ使い回す。閉じた後に
+        # 開き直したら候補・簡易選択を最新化する
+        dialog = getattr(self, "_search_dialog", None)
+        if dialog is not None:
+            try:
+                visible = dialog.isVisible()
+            except RuntimeError:
+                dialog = None
+            else:
+                if not visible:
+                    dialog.refresh_on_reopen()
+        if dialog is None:
+            dialog = SearchDialog(self, self)
+            self._search_dialog = dialog
         if query:
             dialog.query_edit.setCurrentText(query)
         dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
         dialog.query_edit.setFocus()
 
     def on_search_done(self, hits) -> None:
@@ -1153,17 +1169,27 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             exact = self.log_dir / board_path / f"{hit.dat_name}.dat"
             if exact.exists():
                 path = exact
-        if path is None:
+            # board_path で確定しているのに実datが無いのは
+            # 削除済み等の陳腐化ヒット。同dat番号の別板を
+            # 開かず、見つからない理由を出す
+        else:
             candidates = list(self.log_dir.rglob(f"{hit.dat_name}.dat"))
             path = next(
                 (p for p in candidates if p.parent.name == hit.board),
-                candidates[0] if candidates else None)
+                None)
         if path is None:
-            self.statusBar().showMessage("datファイルが見つかりません")
+            self.statusBar().showMessage(
+                "datファイルが見つかりません"
+                "（削除済みの可能性があります）")
             return
-        thread = Thread(board_url=f"local://{hit.board}/",
+        # local:// の後ろに board_path を残す（同名板・同datでも
+        # タブが衝突せず、「アクティブなスレの板」でも
+        # カテゴリ違いを取り違えない）
+        local_key = board_path or hit.board
+        thread = Thread(board_url=f"local://{local_key}/",
                         dat_name=hit.dat_name, title=hit.title)
         thread.res_list = parse_dat(path.read_bytes())
+        thread.res_count = len(thread.res_list)
         view = self.open_tab(thread)
         self.render_thread_tab(thread)
         QTimer.singleShot(
