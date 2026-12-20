@@ -24,9 +24,62 @@ DONT_SHOW_AGAIN_LABEL = (
     "（設定→基本→一般で再び表示できます）")
 
 
+# QMessageBox.StandardButton.Yes の値（Qt公式の固定値）。
+# clickedButton() と button(Yes) の Python ラッパー同一性
+# （is）に頼ると、実機で「削除する」を押しても別オブジェクト
+# 扱いになって常にキャンセル側へ落ちる経路があり得るため、
+# exec() の戻り値と standardButton() の値で判定する
+MESSAGE_BOX_YES = 0x4000
+
+
+def message_box_yes(result, clicked_standard=None) -> bool:
+    """確認ダイアログで「削除する」(Yes) が選ばれたか。
+
+    result は box.exec() の戻り値（StandardButton でも int
+    でもよい）、clicked_standard は
+    box.standardButton(box.clickedButton()) の値。
+    どちらかが Yes なら実行側に倒す（Esc・×・「やめる」は
+    どちらも No/NoButton になる）。
+    """
+    for value in (result, clicked_standard):
+        try:
+            if int(value) == MESSAGE_BOX_YES:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def confirm_enabled(settings, field: str) -> bool:
     """明示的に False のときだけ非表示（壊れた値は表示へ）。"""
     return getattr(settings, field, True) is not False
+
+
+def multi_delete_summary(deleted: int, total: int,
+                         stats: dict | None = None,
+                         confirm_note: str = "") -> str:
+    """複数選択ログ削除の最終表示。
+
+    個別削除のステータス表示は最後の1件で上書きされるため、
+    ロック中タブの残し・idx/履歴/既読保存の部分失敗を
+    集計して最終表示に残す（非表示設定でも隠さない）。
+    """
+    stats = stats or {}
+    notes = []
+    if deleted < total:
+        notes.append(f"{total - deleted}件は削除できませんでした")
+    if stats.get("partial"):
+        notes.append(
+            f"{stats['partial']}件は一部保存できませんでした")
+    if stats.get("closed_tabs"):
+        notes.append(f"タブ{stats['closed_tabs']}件を閉じました")
+    if stats.get("locked_tabs"):
+        notes.append(
+            f"ロック中タブ{stats['locked_tabs']}件は残しました")
+    note = "／".join(notes)
+    return (f"{deleted}件のログを削除しました"
+            + (f"（{note}）" if note else "")
+            + confirm_note)
 
 
 def log_clean_options(settings) -> dict:
@@ -82,15 +135,21 @@ class LogDeleteConfirmMixin:
         box.setStandardButtons(
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No)
-        box.button(QMessageBox.StandardButton.Yes).setText("削除する")
-        box.button(QMessageBox.StandardButton.No).setText("やめる")
-        box.setDefaultButton(QMessageBox.StandardButton.No)
+        yes_button = box.button(QMessageBox.StandardButton.Yes)
+        no_button = box.button(QMessageBox.StandardButton.No)
+        yes_button.setText("削除する")
+        no_button.setText("やめる")
+        box.setDefaultButton(no_button)
+        box.setEscapeButton(no_button)
         dont_show = QCheckBox(DONT_SHOW_AGAIN_LABEL, box)
         # setCheckBox は QMessageBox の実在メソッド（スタブ確認済み）
         box.setCheckBox(dont_show)
-        box.exec()
-        if box.clickedButton() is not box.button(
-                QMessageBox.StandardButton.Yes):
+        result = box.exec()
+        clicked = box.clickedButton()
+        clicked_standard = (
+            box.standardButton(clicked) if clicked is not None
+            else None)
+        if not message_box_yes(result, clicked_standard):
             return False, ""
         note = ""
         if dont_show.isChecked():
