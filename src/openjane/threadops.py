@@ -1047,7 +1047,9 @@ class ThreadOpsMixin:
                 (thread.board_url, thread.dat_name):
             return ("ref", ref_tree[2], media, link), "tree"
         extract_mode = getattr(self, "find_extract_mode", "none")
-        popular = self.settings.popular_threshold \
+        # 折りたたみ文脈には選択段階の実効閾値を入れる
+        # （段階を変えたら前の文脈の折りたたみを引き継がない）
+        popular = self.settings.popular_extract_threshold() \
             if getattr(self, "popular_only", False) else None
         if extract_mode in ("extract", "extract_tree"):
             # 抽出の材料は実行済みの語だけ。バーの未実行の語を
@@ -1301,10 +1303,16 @@ class ThreadOpsMixin:
                 visible = [r for r in visible if r.number in keep]
         popular_applied = ref_root is None and bool(
             getattr(self, "popular_only", False))
+        popular_threshold = None
         if popular_applied:
-            threshold = self.settings.popular_threshold
+            # 選択段階の閾値（被アンカー色分けと同じ段階）。
+            # 重要レス（marked）はNG除外のままだが、人気抽出の
+            # 条件自体は免除しない（抽出は表示の絞り込み）
+            popular_threshold = \
+                self.settings.popular_extract_threshold()
             visible = [r for r in visible
-                       if counts.get(r.number, 0) >= threshold]
+                       if counts.get(r.number, 0)
+                       >= popular_threshold]
         # 画像・動画レス抽出。人気レス・返信ツリー・検索抽出と
         # AND で併用でき、NGで隠れたレスは復活しない。判定は
         # ReplaceStr 適用後の本文（表示と同じ材料）で行う。
@@ -1433,14 +1441,19 @@ class ThreadOpsMixin:
                     "レスはありません")
             extract_note = (f"{extract_note}／{link_note}"
                             if extract_note else link_note)
-        # 人気レスの理由表示は、それが空の原因のときだけ
-        # （返信ツリー・抽出・メディアで空なのに人気レスの
-        # せいにしない）
-        if popular_applied and not visible and not extract_note:
-            extract_note = (
-                f"人気レス抽出: {self.settings.popular_threshold}"
-                "アンカー以上のレスはありません"
-                "（表示メニューで閾値を下げられます）")
+        if popular_applied:
+            # 件数・0件理由は全条件適用後の最終表示基準
+            # （メディア・リンク注記と同じ考え方）。返信ツリー
+            # 中は popular_applied が False なので出ない
+            from .popular import popular_note
+            combined = media_only or link_only \
+                or extract_mode in ("extract", "extract_tree")
+            note = popular_note(
+                getattr(self.settings, "popular_stage", 2),
+                popular_threshold, displayed_count(),
+                combined=combined)
+            extract_note = (f"{extract_note}／{note}"
+                            if extract_note else note)
         # タブ切替で前タブの件数がステータスバーに残らないよう、
         # このビューの注記を覚えて切替時に出し直す
         view._filter_note = extract_note
