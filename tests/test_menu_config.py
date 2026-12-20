@@ -225,3 +225,82 @@ def test_label_wiring():
     assert "ItemIsEditable" in settings
     assert "選択項目の文字を既定に戻す" in settings
     assert "ダブルクリックすると表示文字も編集できます" in settings
+
+
+def test_custom_label_paren_not_duplicated_for_action_name():
+    # アクション名で当たった項目の末尾括弧は項目名の一部。
+    # 改名で「巡回（（更新チェック））」と二重に補わない
+    assert display_custom_label(
+        "巡回", "お気に入り巡回（更新チェック）",
+        "favorites_check") == "巡回"
+    # ラベル由来キーで理由括弧がキー外なら従来通り補う
+    assert display_custom_label(
+        "次スレ", "次スレ候補検索（DAT落ち）",
+        "次スレ候補検索") == "次スレ（（DAT落ち））"
+
+
+def test_relabel_mnemonic_not_duplicated_with_later_default():
+    from openjane.menuui import relabel_actions
+
+    class FakeAction:
+        def __init__(self, text):
+            self._text = text
+
+        def isSeparator(self):
+            return False
+
+        def text(self):
+            return self._text
+
+        def setText(self, text):
+            self._text = text
+
+    first = FakeAction("新着チェック(&C)")
+    later = FakeAction("更新だけチェック(&U)")
+    config = MenuConfig(labels={
+        "main.thread": {"新着チェック": "更新 (&U)"}})
+    relabel_actions([first, later], "main.thread", config)
+    # 既定側の (&U) を優先し、カスタム側の重複を落とす
+    assert first.text() == "更新"
+    assert later.text() == "更新だけチェック(&U)"
+
+
+def test_catalog_order_label_alias_survives_settings_save():
+    # order をラベルで手編集した場合もカタログがその順で
+    # 出て、設定保存（merge）で順序が消えないこと。
+    # menus.menu_catalog の照合IDにラベル候補が要る
+    menus = (ROOT / "src/openjane/menus.py").read_text(
+        encoding="utf-8")
+    assert "label_candidates(item[1])" in menus
+    original = MenuConfig(order={
+        "main.thread": ["レス", "新着チェック"]})
+    # カタログ順（レスが先）で画面に出た状態の保存
+    result = merge_catalog_result(original, {
+        "main.thread": [
+            ["write", "レス", False, 1, ""],
+            ["check_new", "新着チェック", False, 0, ""]]})
+    assert result.order == {
+        "main.thread": ["write", "check_new"]}
+
+
+def test_menu_config_save_is_atomic(tmp_path):
+    path = tmp_path / "MenuConfig.ini"
+    MenuConfig(labels={
+        "main.thread": {"check_new": "更新"}}).save(path)
+    assert MenuConfig.load(path).labels == {
+        "main.thread": {"check_new": "更新"}}
+    assert not (tmp_path / "MenuConfig.ini.tmp").exists()
+    # 起動後に足すペイン表示トグルにも設定を当て直す
+    app = (ROOT / "src/openjane/app.py").read_text(
+        encoding="utf-8")
+    insert = app.index("insertAction(list_act, board_act)")
+    assert "apply_menu_customization()" in app[insert:insert + 400]
+
+
+def test_menu_config_save_failure_not_overwritten():
+    # 保存失敗の理由が最後の「設定を保存しました／スキン: …」
+    # で上書きされて見えなくならないこと
+    app = (ROOT / "src/openjane/app.py").read_text(
+        encoding="utf-8")
+    assert "menu_error" in app
+    assert 'message = f"{menu_error}／{message}"' in app
