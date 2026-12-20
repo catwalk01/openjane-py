@@ -225,11 +225,20 @@ class ThreadOpsMixin:
                         and (thread.board_url, thread.dat_name) \
                         not in getattr(self, "_log_deleted_keys",
                                        set()):
-                    self.recent_closed.add(
-                        thread.board_url, thread.dat_name,
-                        thread.title)
-                    self.recent_closed.save(
-                        self.log_dir / "RecentlyClosed.dat")
+                    # 保存に失敗したらメモリ上の履歴も戻す
+                    # （開いたままのタブが「最近閉じたスレ」に
+                    # 入って次回保存で永続化されないように）
+                    prev_entries = list(
+                        self.recent_closed.entries)
+                    try:
+                        self.recent_closed.add(
+                            thread.board_url, thread.dat_name,
+                            thread.title)
+                        self.recent_closed.save(
+                            self.log_dir / "RecentlyClosed.dat")
+                    except OSError:
+                        self.recent_closed.entries = prev_entries
+                        raise
                     self._refresh_history_menu()
                 del self.tabs[key]
                 # そのスレに紐付いた実行済み検索はタブと一緒に
