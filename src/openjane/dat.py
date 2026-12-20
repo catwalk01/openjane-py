@@ -54,7 +54,9 @@ def parse_dat_line(line: str, number: int) -> Res | None:
                body=body, title=decode_entities(title))
 
 
-_SUBJECT_RE = re.compile(r"^(\d+)\.dat<>(.*) \((\d+)\)$")
+# 桁数上限が無いと異常な行（レス数5000桁等）で int 変換が
+# 例外になり、巡回・一覧表示ごと止まる
+_SUBJECT_RE = re.compile(r"^(\d{1,20})\.dat<>(.*) \((\d{1,9})\)$")
 
 
 def parse_subject(raw: bytes) -> list[SubjectEntry]:
