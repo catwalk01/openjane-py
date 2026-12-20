@@ -1071,7 +1071,7 @@ class PopupOpsMixin:
         self.settings.image_two_page = two_page
         self.settings.image_right_to_left = right_to_left
         self.settings.image_fit = fit
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
 
     def open_image_viewer(self, url: str) -> None:
         """画像をタブで開く。ビューアドック表示中はドックに、
@@ -1117,7 +1117,7 @@ class PopupOpsMixin:
             def save_geometry(values):
                 self.settings.image_viewer_geometry = values
                 try:
-                    self.settings.save(self.log_dir / "config.json")
+                    self.settings.save(self.config_dir / "config.json")
                 except OSError as e:
                     self.statusBar().showMessage(
                         "画像ビューアの位置・サイズを"
@@ -1126,7 +1126,7 @@ class PopupOpsMixin:
             def save_top(on):
                 self.settings.image_viewer_always_on_top = on
                 try:
-                    self.settings.save(self.log_dir / "config.json")
+                    self.settings.save(self.config_dir / "config.json")
                 except OSError as e:
                     self.statusBar().showMessage(
                         "画像ビューアの最前面設定を"

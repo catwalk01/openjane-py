@@ -434,6 +434,7 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
                      skin_name: str | None = "default", *,
                      exe_dir: str | Path | None = None,
                      default_skin: str | Path | None = None,
+                     config_dir: str | Path | None = None,
                      ) -> SkinResolution:
     """設定（スキンフォルダ＋スキン名）から使うフォルダを決める。
 
@@ -453,11 +454,15 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
     name_invalid = named and ("/" in name or "\\" in name
                               or name in (".", ".."))
     exe_base = Path(exe_dir).expanduser() if exe_dir else Path.cwd()
+    config_base = (Path(config_dir).expanduser() if config_dir
+                   else exe_base / "config")
 
     def conventional() -> Path | None:
-        found, _reason = find_skin_dir(exe_base / "skin")
-        if found is not None:
-            return found
+        # config/skin（新配置）を exe直下 skin（旧配置）より優先
+        for base in (config_base / "skin", exe_base / "skin"):
+            found, _reason = find_skin_dir(base)
+            if found is not None:
+                return found
         # 実行ファイル直下に任意名のスキンフォルダを置いた場合も
         # 拾う（skin という名前でないと見つからず「反映されない」
         # になるため）。候補が1つだけのとき限定で、Log や
@@ -467,7 +472,8 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
             children = sorted(
                 child for child in exe_base.iterdir()
                 if child.is_dir()
-                and child.name.lower() not in ("log", "_internal"))
+                and child.name.lower()
+                not in ("log", "_internal", "config"))
         except OSError:
             children = []
         candidates = [child for child in children
@@ -504,7 +510,8 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
             return SkinResolution(found, reason)
         return SkinResolution(found)
     if named and not name_invalid:
-        for parent in (exe_base / "skin", exe_base):
+        for parent in (config_base / "skin", config_base,
+                       exe_base / "skin", exe_base):
             child = find_child_dir(parent, name)
             if child is not None and has_res_html(child):
                 return SkinResolution(child)
@@ -516,7 +523,8 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
         else:
             reason = (f"Res.html のあるスキン名「{name}」の"
                       "フォルダが見つかりません"
-                      f"（{exe_base / 'skin'} と {exe_base} を"
+                      f"（{config_base / 'skin'}、"
+                      f"{exe_base / 'skin'}、{exe_base} を"
                       "探しました。従来のスキンを使います）")
         return SkinResolution(fallback, reason)
     return SkinResolution(fallback)

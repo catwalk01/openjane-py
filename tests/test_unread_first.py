@@ -158,7 +158,7 @@ def test_toggle_saves_and_restores_selection_and_colors():
     body = boardops[boardops.index("def set_unread_first"):]
     body = body[:body.index("def _fill_thread_table")]
     assert "self.settings.unread_first = bool(on)" in body
-    assert 'self.settings.save(self.log_dir / "config.json")' in body
+    assert 'self.settings.save(self.config_dir / "config.json")' in body
     # オフに戻したら現在のソートだけの並びへ戻す
     assert "self.thread_table.sortItems(" in body
     # 絞り込み・行色偶奇・選択保持を当て直す

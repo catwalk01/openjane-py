@@ -87,7 +87,7 @@ class WindowOpsMixin:
             self.settings.pane_right_side)
         note = self._apply_pane_layout()
         self._sync_pane_layout_menu()
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         label = PANE_LAYOUTS[layout]
         if layout == "two_pane":
             label += f"（右側: {PANE_RIGHT_SIDES[self.settings.pane_right_side]}）"
@@ -114,7 +114,7 @@ class WindowOpsMixin:
         self._close_popups_for_layout()
         self.settings.pane_right_side = side
         self._apply_pane_layout()
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
 
     def _capture_pane_sizes(self) -> None:
         """現在の配置でドラッグ調整されたペイン幅/高さを設定へ取り込む。
@@ -323,7 +323,7 @@ class WindowOpsMixin:
         self.settings.pane_layout = layout
         self.settings.pane_right_side = side
         self._sync_pane_layout_menu()
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         label = PANE_LAYOUTS[layout]
         if layout == "two_pane":
             label += f"（右側: {PANE_RIGHT_SIDES[side]}）"
@@ -616,7 +616,7 @@ class WindowOpsMixin:
         self._capture_split_ratio()
         if getattr(self.settings, "split_remember_ratio", True):
             try:
-                self.settings.save(self.log_dir / "config.json")
+                self.settings.save(self.config_dir / "config.json")
             except OSError:
                 pass  # 比率が保存できなくても解除自体は続ける
         group_b = self.thread_tabs_b

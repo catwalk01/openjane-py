@@ -1,6 +1,6 @@
 """MenuConfig.ini — メニュー項目の表示／順序／文字カスタマイズ。
 
-書式（ログフォルダ直下 MenuConfig.ini）::
+書式（configフォルダ直下 MenuConfig.ini）::
 
     ; セクション名はメニューの種類
     [main.thread]

@@ -235,7 +235,7 @@ class ColumnOpsMixin:
             return True
         self.settings.thread_column_widths = widths
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"列幅を保存できませんでした: {e}")

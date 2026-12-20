@@ -330,7 +330,7 @@ def test_regex_haji_hajime_and_mode_change_applies(tmp_path):
 
     ops = _fake_find_ops()
     ops.settings = Settings()
-    ops.log_dir = tmp_path
+    ops.config_dir = tmp_path
     ops.list_search = None
     ops._active_find = None
     messages = []

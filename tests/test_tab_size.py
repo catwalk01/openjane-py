@@ -84,3 +84,54 @@ def test_tab_size_wiring():
     config = _src("config.py")
     assert "sanitize_tab_width" in config
     assert "sanitize_tab_height" in config
+
+
+def test_tab_qss_rules_min_size_is_exact_outer():
+    from openjane.tabsize import tab_qss_rules
+    # 最小指定でも内容サイズの下限で外形が膨らまない
+    # （高さ18〜21が外形22になり多段ボタンと揃わなかった）
+    assert tab_qss_rules(40, 18) == [
+        "min-width:12px;max-width:12px",
+        "min-height:4px;max-height:4px"]
+    assert tab_qss_rules(0, 21) == [
+        "min-height:7px;max-height:7px"]
+    # 異常値（NaN・文字列・巨大・負）は自動／上限へ寄せる
+    assert tab_qss_rules(float("nan"), "28") == []
+    assert tab_qss_rules(10 ** 30, -5) == [
+        "min-width:372px;max-width:372px"]
+
+
+def test_tab_size_save_failure_still_applies():
+    viewops = _src("viewops.py")
+    body = viewops[viewops.index("def set_tab_size"):]
+    body = body[:body.index("def _tab_bar_qss")]
+    # 保存より先に表示へ反映し、保存失敗は理由を添える
+    # （保存が先だと失敗時に例外で適用ごと止まっていた）
+    assert body.index("self.apply_tab_size()") < \
+        body.index("self.settings.save(")
+    assert "except OSError" in body
+    assert "保存できませんでした" in body
+    # 設定画面側も保存失敗で反映を止めず、最後に理由を出す
+    app = _src("app.py")
+    settings_body = app[app.index("def open_settings"):]
+    settings_body = settings_body[:settings_body.index(
+        "def reload_skin")]
+    assert "settings_error" in settings_body
+    assert "except OSError" in settings_body
+    assert settings_body.index("settings_error") < \
+        settings_body.index("self.apply_tab_size()")
+
+
+def test_legacy_tab_size_always_cleared_on_apply():
+    # 手編集で旧共通設定と新設定が両方ある場合も旧を消す
+    # （残すと全て0=自動へ戻したときに古い値が復活する）
+    viewops = _src("viewops.py")
+    body = viewops[viewops.index("def apply_tab_size"):]
+    body = body[:body.index("def _sync_multi_row_actions")]
+    migration = body.index("self.settings.thread_tab_height = " 
+                           "self.settings.tab_height")
+    clear = body.index("self.settings.tab_width = 0", migration)
+    # クリアは移行ifの外（インデント8）にある
+    line = body[body.rindex("\n", 0, clear) + 1:
+                body.index("\n", clear)]
+    assert line == "        self.settings.tab_width = 0"

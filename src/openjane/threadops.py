@@ -235,7 +235,7 @@ class ThreadOpsMixin:
                             thread.board_url, thread.dat_name,
                             thread.title)
                         self.recent_closed.save(
-                            self.log_dir / "RecentlyClosed.dat")
+                            self.config_dir / "RecentlyClosed.dat")
                     except OSError:
                         self.recent_closed.entries = prev_entries
                         raise
@@ -280,7 +280,7 @@ class ThreadOpsMixin:
                 "最近閉じたスレの履歴がありません")
             return
         entry = entries.pop(0)
-        self.recent_closed.save(self.log_dir / "RecentlyClosed.dat")
+        self.recent_closed.save(self.config_dir / "RecentlyClosed.dat")
         self._refresh_history_menu()
         thread = Thread(board_url=entry.board_url,
                         dat_name=entry.dat_name, title=entry.title)
@@ -406,7 +406,7 @@ class ThreadOpsMixin:
         if changed:
             try:
                 self.read_state.save(
-                    self.log_dir / "readstate.json")
+                    self.config_dir / "readstate.json")
             except OSError:
                 pass
 
@@ -882,7 +882,7 @@ class ThreadOpsMixin:
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         try:
-            self.read_state.save(self.log_dir / "readstate.json")
+            self.read_state.save(self.config_dir / "readstate.json")
         except OSError as e:
             # 保存失敗で後続（重複タブ同期・一覧同期・履歴）を
             # 止めない。メモリ上の既読は保持される
@@ -898,7 +898,7 @@ class ThreadOpsMixin:
         # 一覧の取得・新着と上位表示を再読み込みなしで最新にする
         self._sync_thread_list_row(thread)
         self.recent_read.add(thread.board_url, thread.dat_name, thread.title)
-        self.recent_read.save(self.log_dir / "RecentlyRead.dat")
+        self.recent_read.save(self.config_dir / "RecentlyRead.dat")
         self._refresh_history_menu()
         self._play_sound("new" if new_from else "no")
         unread_note = (f"（新着 {thread.res_count - prev_read}）"
@@ -980,7 +980,7 @@ class ThreadOpsMixin:
         self.read_state.mark_read(thread.board_url, thread.dat_name,
                                   thread.res_count)
         try:
-            self.read_state.save(self.log_dir / "readstate.json")
+            self.read_state.save(self.config_dir / "readstate.json")
         except OSError as e:
             # 保存失敗で後続（重複タブ同期・一覧同期・履歴）を
             # 止めない。メモリ上の既読は保持される
@@ -1278,7 +1278,7 @@ class ThreadOpsMixin:
 
     def _set_board_skin(self, board: Board, skin: str) -> None:
         self.board_customize.set_skin(board.url, skin)
-        self.board_customize.save(self.log_dir / "brdcustomize.ini")
+        self.board_customize.save(self.config_dir / "brdcustomize.ini")
         self.statusBar().showMessage(
             f"板別スキン: {skin or '既定'}（開いているタブにも反映）")
         # その板のタブが現在タブとは限らない。表示中＋現在だけ

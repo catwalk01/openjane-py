@@ -52,7 +52,7 @@ class ViewOpsMixin:
         stage = sanitize_stage(stage)
         self.settings.popular_stage = stage
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except Exception:
             self.statusBar().showMessage(
                 "人気レス抽出の段階を保存できませんでした"
@@ -193,7 +193,7 @@ class ViewOpsMixin:
         self.settings.anchor_color_thresholds = values
         # 2段階目は popular_threshold と共通（タブ色の重要判定）
         self.settings.popular_threshold = values[1]
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self.sync_popular_menu()
         # 色も変わるので抽出OFFでも再描画する。設定画面で
         # 変えた場合と揃え、現在のタブだけでなく開いている
@@ -227,7 +227,7 @@ class ViewOpsMixin:
                 colors.append(color.name())
         self.settings.id_color_thresholds = thresholds
         self.settings.id_colors = colors
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self._rerender_all_tabs()
 
     def _rerender_all_tabs(self) -> None:
@@ -349,13 +349,22 @@ class ViewOpsMixin:
         # apply_tab_size の移行で古い値が復活してしまう
         self.settings.tab_width = 0
         self.settings.tab_height = 0
-        self.settings.save(self.log_dir / "config.json")
+        # 保存より先に表示へ反映する。保存に失敗しても
+        # （読み取り専用・容量不足等）例外で適用ごと
+        # 止まらず、理由を添えて知らせる
         self.apply_tab_size()
+        save_error = ""
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except OSError as e:
+            save_error = (f"／保存できませんでした: {e}"
+                          "（再起動で戻ります）")
         self.statusBar().showMessage(
             f"{label}のサイズ: 幅"
             + (f"{width}px" if width else "自動")
             + "／高さ"
-            + (f"{height}px" if height else "自動"))
+            + (f"{height}px" if height else "自動")
+            + save_error)
 
     def _tab_bar_qss(self, kind: str, area_key: str) -> str:
         """タブバーの QSS（タブサイズ＋色・フォント領域の合成）。
@@ -429,10 +438,12 @@ class ViewOpsMixin:
             self.settings.board_tab_height = self.settings.tab_height
             self.settings.thread_tab_width = self.settings.tab_width
             self.settings.thread_tab_height = self.settings.tab_height
-            # 移行したら旧共通設定は消す（両方0に戻したときの復活防止。
-            # 保存は終了時や次回設定保存時に行われる）
-            self.settings.tab_width = 0
-            self.settings.tab_height = 0
+        # 旧共通設定は移行後も、新設定が既にある場合
+        # （手編集で両方書かれた等）も常に消す。残すと
+        # 後で全て0（自動）へ戻したときに古い値が復活する。
+        # 保存は終了時や次回設定保存時に行われる
+        self.settings.tab_width = 0
+        self.settings.tab_height = 0
 
         # タブバーのスタイルシートはタブサイズと色・フォント設定
         # （スレタイトル／その他）の両方が書く。どちらか一方で
@@ -485,7 +496,7 @@ class ViewOpsMixin:
         self.settings.multi_row_tabs = (
             self.settings.multi_row_board_tabs
             and self.settings.multi_row_thread_tabs)
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self.apply_multi_row_tabs()
         label = {"board": "多段タブ（スレ一覧）",
                  "thread": "多段タブ（スレ欄）"}.get(kind, "多段タブ")
@@ -582,7 +593,7 @@ class ViewOpsMixin:
         if mode not in ("normal", "outline", "tree"):
             mode = "normal"
         self.settings.res_view_mode = mode
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         for m, act in self.res_mode_actions.items():
             act.setChecked(m == mode)
         # 現在のタブだけ描き直すと、他タブ（分割・分離・重複含む）
@@ -716,7 +727,7 @@ class ViewOpsMixin:
             QMessageBox.warning(self, "外部板登録",
                                 "板名と板URL（スレURLでも可）を入力してください")
             return
-        self.external_boards.save(self.log_dir / "external_boards.json")
+        self.external_boards.save(self.config_dir / "external_boards.json")
         self.refresh_external_tree()
         self.statusBar().showMessage(f"外部板を登録: {board.name} ({board.url})")
         self.show_pane_right_side("list")
@@ -856,7 +867,7 @@ class ViewOpsMixin:
         if isinstance(thread_view, dict) \
                 and thread_view.get("font_size"):
             thread_view["font_size"] = new_size
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self.statusBar().showMessage(
             f"スレ欄フォントサイズ: {new_size}px")
         source = thread if thread is not None \
@@ -1018,7 +1029,7 @@ class ViewOpsMixin:
 
     def set_theme_action(self, theme: str) -> None:
         self.apply_theme(theme)
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self.statusBar().showMessage(
             "テーマ: " + ("ダーク" if self.settings.theme == "dark"
                           else "ライト"))

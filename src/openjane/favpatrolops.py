@@ -26,7 +26,7 @@ class FavPatrolMixin:
         store = getattr(self, "_fav_patrol_state", None)
         if store is None:
             store = FavPatrolStore.load(
-                self.log_dir / "favpatrol.json")
+                self.config_dir / "favpatrol.json")
             self._fav_patrol_state = store
         return store
 
@@ -34,7 +34,7 @@ class FavPatrolMixin:
         """保存して失敗理由を返す（成功なら空文字）。"""
         try:
             self._fav_patrol_store().save(
-                self.log_dir / "favpatrol.json")
+                self.config_dir / "favpatrol.json")
         except OSError as e:
             return str(e)
         return ""

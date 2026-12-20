@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .dat import parse_dat
+from .paths import is_legacy_config_file
 from .query import Query, parse_query
 from .render import body_to_text
 
@@ -178,6 +179,8 @@ class LogSearch:
             changed += 1
         seen_keys: set[tuple[str, str]] = set()
         for dat_path in sorted(self.log_root.rglob("*.dat")):
+            if is_legacy_config_file(dat_path, self.log_root):
+                continue  # Log直下の旧設定datはスレログではない
             seen_keys.add((self._board_path(dat_path), dat_path.stem))
             try:
                 stat = dat_path.stat()

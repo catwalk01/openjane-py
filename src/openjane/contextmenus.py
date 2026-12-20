@@ -290,7 +290,7 @@ class ContextMenuMixin:
                                        keep_marks=True)
             try:
                 self.read_state.save(
-                    self.log_dir / "readstate.json")
+                    self.config_dir / "readstate.json")
             except OSError as e:
                 # 保存できないと再起動で既読・しおりが復活する。
                 # 後続（新着マーク・一覧同期）は止めず理由を出す
@@ -442,7 +442,7 @@ class ContextMenuMixin:
             if recent is not None and recent.remove(
                     thread.board_url, thread.dat_name):
                 try:
-                    recent.save(self.log_dir / filename)
+                    recent.save(self.config_dir / filename)
                 except OSError as e:
                     # 無言だと再起動で履歴が復活しても分からない
                     history_error = e
@@ -454,7 +454,7 @@ class ContextMenuMixin:
             if history_error is not None else "")
         self.read_state.clear_read(thread.board_url, thread.dat_name)
         try:
-            self.read_state.save(self.log_dir / "readstate.json")
+            self.read_state.save(self.config_dir / "readstate.json")
         except OSError as e:
             self.statusBar().showMessage(
                 "ログは削除しましたが既読を保存できませんでした: "
@@ -1082,7 +1082,7 @@ class ContextMenuMixin:
                 return False
         self.ng_filter.add(kind, pattern)
         try:
-            self.ng_filter.save(self.log_dir / "ng.json")
+            self.ng_filter.save(self.config_dir / "ng.json")
         except OSError as e:
             # 保存できないのにメモリだけ登録済みにすると、
             # 再起動で消えるNGが効いているように見える。
@@ -1159,7 +1159,7 @@ class ContextMenuMixin:
         self.read_state.set_bookmark(
             thread.board_url, thread.dat_name, number)
         try:
-            self.read_state.save(self.log_dir / "readstate.json")
+            self.read_state.save(self.config_dir / "readstate.json")
         except OSError as e:
             self.read_state.set_bookmark(
                 thread.board_url, thread.dat_name, previous)
@@ -1216,7 +1216,7 @@ class ContextMenuMixin:
         on = number not in getter(thread.board_url, thread.dat_name)
         setter(thread.board_url, thread.dat_name, number, on)
         try:
-            self.read_state.save(self.log_dir / "readstate.json")
+            self.read_state.save(self.config_dir / "readstate.json")
         except OSError as e:
             setter(thread.board_url, thread.dat_name, number, not on)
             self.statusBar().showMessage(

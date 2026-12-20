@@ -73,13 +73,13 @@ class SessionOpsMixin:
             signature = self._session_signature_of(session)
             if force or signature != getattr(
                     self, "_session_signature", None):
-                session.save(self.log_dir / "session.dat")
+                session.save(self.config_dir / "session.dat")
                 self._session_signature = signature
         except OSError:
             ok = False
         if force or getattr(self, "_position_dirty", False):
             try:
-                self.read_state.save(self.log_dir / "readstate.json")
+                self.read_state.save(self.config_dir / "readstate.json")
                 self._position_dirty = False
             except OSError:
                 ok = False
@@ -507,7 +507,7 @@ class SessionOpsMixin:
             # 状態は記録し続けるが、次回開く設定がオフなら開かない
             # （旧実装は保存だけ止めて復元していた）
             return
-        session = Session.load(self.log_dir / "session.dat")
+        session = Session.load(self.config_dir / "session.dat")
         if not session.boards and not session.tabs:
             if session.skipped:
                 self.statusBar().showMessage(

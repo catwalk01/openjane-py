@@ -4,7 +4,7 @@
 スレッド表示は QTextBrowser でスキンHTMLを描画する。
 メニュー/板/窓/表示/右クリック/入力/ポップアップ/書き込み/スレは各ミックスインに分割。
 
-起動: python -m openjane.app [--log-dir DIR] [--skin DIR]
+起動: python -m openjane.app [--log-dir DIR] [--config-dir DIR] [--skin DIR]
 """
 
 from __future__ import annotations
@@ -71,6 +71,9 @@ from .dialogs import (
     ThreadView,
 )
 from .loglayout import migrate_legacy_log_dir
+from .paths import (default_app_dir, default_config_dir,
+                    is_legacy_config_file,
+                    prepare_paths)
 from .model import Board, Thread
 from .ng import NGFilter
 from .post import Poster
@@ -102,8 +105,7 @@ def exe_base_dir() -> Path:
 
     スキン名の探索先（skin/<名前> と <名前>）の基準。
     """
-    return (Path(sys.executable).resolve().parent
-            if getattr(sys, "frozen", False) else Path.cwd())
+    return default_app_dir()
 
 
 def exe_skin_dir() -> Path:
@@ -114,7 +116,8 @@ def exe_skin_dir() -> Path:
 def default_log_dir() -> Path:
     """既定のログ保存先。実行ファイル直下の Log フォルダ。
 
-    中のカテゴリ/板名サブフォルダ構造は従来どおり。
+    設定・状態ファイルは config フォルダへ分離し、Log には
+    スレログとログ寄りのキャッシュだけを置く（paths.py）。
     """
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent / "Log"
@@ -168,51 +171,58 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  FavPatrolMixin, NextThreadMixin,
                  SessionOpsMixin,
                  VideoOpsMixin, QMainWindow):
-    def __init__(self, log_dir: Path, skin_dir: Path):
+    def __init__(self, log_dir: Path, skin_dir: Path,
+                 config_dir: Path | None = None):
         super().__init__()
         self.setWindowTitle("OpenJane-Py")
         self.resize(1400, 900)
-        self.log_dir = log_dir
+        self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
+        # 設定・状態は config/、スレログ・キャッシュは Log/。
+        # 直接構築された場合も旧配置から移行してから読む。
+        paths = prepare_paths(self.log_dir, config_dir)
+        self.config_dir = paths.config_dir
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self._path_migration_errors = paths.errors
         self.skin_dir = skin_dir
-        self.settings = Settings.load(log_dir / "config.json")
+        self.settings = Settings.load(
+            self.config_dir / "config.json")
         self.skin = Skin(skin_dir)
         self.searcher = LogSearch(log_dir, log_dir / "search.db")
         self.current_board: Board | None = None
         # スレッドタブ: key=(board_url, dat_name) → (Thread, QWebEngineView)
         self.tabs: dict[tuple[str, str], tuple[Thread, "ThreadView"]] = {}
         # 各種ストア（Jane Style の設定ファイル群に対応）
-        self.poster = Poster(cookie_file=str(log_dir / "cookies.txt"),
+        self.poster = Poster(cookie_file=str(self.config_dir / "cookies.txt"),
                              proxy=self.settings.proxy_url,
                              session_id=self.settings.session_id)
-        self.ng_filter = NGFilter.load(log_dir / "ng.json")
+        self.ng_filter = NGFilter.load(self.config_dir / "ng.json")
         self.ng_filter.transparent = self.settings.ng_transparent
-        self.favorites = Favorites.load(log_dir / "favorites.json")
-        self.read_state = ReadState.load(log_dir / "readstate.json")
+        self.favorites = Favorites.load(self.config_dir / "favorites.json")
+        self.read_state = ReadState.load(self.config_dir / "readstate.json")
         self.external_boards = ExternalBoards.load(
-            log_dir / "external_boards.json")
-        self.write_wait = WriteWait.load(log_dir / "WriteWait.ini")
-        self.replacer = Replacer.load(log_dir / "ReplaceStr.txt")
-        self.commands = CommandSet.load(log_dir)
+            self.config_dir / "external_boards.json")
+        self.write_wait = WriteWait.load(self.config_dir / "WriteWait.ini")
+        self.replacer = Replacer.load(self.config_dir / "ReplaceStr.txt")
+        self.commands = CommandSet.load(self.config_dir)
         self.board_customize = BoardCustomize.load(
-            log_dir / "brdcustomize.ini")
-        self.susie = SusieLoader(log_dir / "Susie",
-                                 log_dir / "DeniedSPI.txt")
-        self.bbsmenu_store = BbsMenuStore(log_dir)
-        # jane2ch.brd は実行ファイルと同じフォルダ（Jane仕様）
-        app_dir = (Path(sys.executable).parent
-                   if getattr(sys, "frozen", False) else Path.cwd())
-        self.brd_store = BrdStore(app_dir)
+            self.config_dir / "brdcustomize.ini")
+        self.susie = SusieLoader(self.config_dir / "Susie",
+                                 self.config_dir / "DeniedSPI.txt")
+        # bbsmenu キャッシュはログ寄りなので Log/2ch 側に残す
+        self.bbsmenu_store = BbsMenuStore(self.log_dir)
+        # jane2ch.brd は config フォルダ（旧: 実行ファイル直下）
+        self.brd_store = BrdStore(self.config_dir)
         self.custom_categories: set[str] = set()
         self.board_registry: dict[str, Board] = {}
-        self.name_history = TextList.load(log_dir / "name.dat")
-        self.mail_history = TextList.load(log_dir / "mail.dat")
-        self.search_history = TextList.load(log_dir / "SearchHistory.txt")
+        self.name_history = TextList.load(self.config_dir / "name.dat")
+        self.mail_history = TextList.load(self.config_dir / "mail.dat")
+        self.search_history = TextList.load(self.config_dir / "SearchHistory.txt")
         from .drafts import DraftStore
-        self.draft_store = DraftStore(log_dir / "drafts.json")
-        self.recent_closed = RecentList.load(log_dir / "RecentlyClosed.dat")
-        self.recent_read = RecentList.load(log_dir / "RecentlyRead.dat")
-        self.recent_wrote = RecentList.load(log_dir / "RecentlyWrote.dat")
+        self.draft_store = DraftStore(self.config_dir / "drafts.json")
+        self.recent_closed = RecentList.load(self.config_dir / "RecentlyClosed.dat")
+        self.recent_read = RecentList.load(self.config_dir / "RecentlyRead.dat")
+        self.recent_wrote = RecentList.load(self.config_dir / "RecentlyWrote.dat")
         # subject.txt の If-Modified-Since 用キャッシュ
         self.subject_modified: dict[str, str] = {}
         # サーバ時刻とのずれ（書き込み time の未来判定回避用）
@@ -584,13 +594,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
         self._fetch_bbsmenu()
-        state_file = self.log_dir / "window_state.txt"
+        state_file = self.config_dir / "window_state.txt"
         if state_file.exists():
             from PySide6.QtCore import QByteArray
             self.restoreState(QByteArray.fromBase64(
                 state_file.read_text(encoding="ascii").encode()))
         # スレ一覧検索バーの位置・表示状態（入れ子ウィンドウ側）
-        list_state_file = self.log_dir / "window_state_list.txt"
+        list_state_file = self.config_dir / "window_state_list.txt"
         if list_state_file.exists():
             from PySide6.QtCore import QByteArray
             try:
@@ -676,7 +686,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         if not query:
             return
         self.search_history.add(query)
-        self.search_history.save(self.log_dir / "SearchHistory.txt")
+        self.search_history.save(self.config_dir / "SearchHistory.txt")
         for combo in (getattr(self, "list_search", None),
                       getattr(self, "find_edit", None),
                       getattr(self, "search_edit", None)):
@@ -777,9 +787,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.show_pane_right_side("list")
         threads: list[Thread] = []
         for dat_file in sorted(self.log_dir.rglob("*.dat")):
-            if dat_file.name in ("session.dat", "RecentlyClosed.dat",
-                                 "RecentlyRead.dat", "RecentlyWrote.dat"):
-                continue
+            if is_legacy_config_file(dat_file, self.log_dir):
+                continue  # Log直下の旧設定datはスレログではない
             threads.append(Thread(board_url="", dat_name=dat_file.stem,
                                   title=str(dat_file.relative_to(
                                       self.log_dir))))
@@ -842,12 +851,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     dialog.close()
                 except Exception:  # noqa: BLE001 - 終了を妨げない
                     pass
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         state = self.saveState().toBase64().data().decode()
-        (self.log_dir / "window_state.txt").write_text(
+        (self.config_dir / "window_state.txt").write_text(
             state, encoding="ascii")
         list_state = self.list_pane.saveState().toBase64().data().decode()
-        (self.log_dir / "window_state_list.txt").write_text(
+        (self.config_dir / "window_state_list.txt").write_text(
             list_state, encoding="ascii")
         super().closeEvent(event)
 
@@ -859,7 +868,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         """
         if not self.settings.sound_on_update:
             return
-        wav = self.log_dir / "Sound" / f"{name}.wav"
+        wav = self.config_dir / "Sound" / f"{name}.wav"
         if not wav.exists():
             return
         try:
@@ -918,7 +927,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self.settings.settings_dialog_size = size
             self.settings.settings_dialog_tree_width = tree_width
             try:
-                self.settings.save(self.log_dir / "config.json")
+                self.settings.save(self.config_dir / "config.json")
             except OSError as e:
                 # キャンセルで閉じただけで落ちない（大きさが
                 # 次回へ残らないだけ。設定値自体は未変更）
@@ -927,7 +936,16 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         if accepted:
             memo_was_enabled = self._memo_panel_enabled()
             dialog.apply_to(self.settings)
-            self.settings.save(self.log_dir / "config.json")
+            # 保存に失敗しても表示への反映は止めない
+            # （例外で止まるとタブサイズ等が旧表示のまま残り、
+            # 理由も出ない）。失敗は最後のメッセージへ添える
+            settings_error = ""
+            try:
+                self.settings.save(self.config_dir / "config.json")
+            except OSError as e:
+                settings_error = (
+                    f"設定を保存できませんでした: {e}"
+                    "（再起動で戻ります）")
             self.ng_filter.transparent = self.settings.ng_transparent
             self.poster.session_id = self.settings.session_id
             self.apply_theme(self.settings.theme)
@@ -952,7 +970,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 self.menu_config = menu_config
                 try:
                     menu_config.save(
-                        self.log_dir / "MenuConfig.ini")
+                        self.config_dir / "MenuConfig.ini")
                 except OSError as e:
                     # 最後の「設定を保存しました」で上書きされ
                     # ないよう、最終メッセージへ添える
@@ -985,9 +1003,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                         "が上書き中）")
                 # 現在タブは reload_skin の再描画で描き直し済み
                 # （ここでも描くと設定保存のたびに二重描画になる）
-            message = skin_message or "設定を保存しました"
+            message = skin_message or (
+                "設定を反映しました" if settings_error
+                else "設定を保存しました")
             if menu_error:
                 message = f"{menu_error}／{message}"
+            if settings_error:
+                message = f"{settings_error}／{message}"
             self.statusBar().showMessage(message)
 
     def reload_skin(self) -> str:
@@ -1001,7 +1023,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         """
         resolved = resolve_skin_dir(
             self.settings.skin_path, self.settings.skin_name,
-            exe_dir=exe_base_dir(), default_skin=DEFAULT_SKIN)
+            exe_dir=exe_base_dir(), default_skin=DEFAULT_SKIN,
+            config_dir=self.config_dir)
         if resolved.fatal or resolved.folder is None:
             # スキンは維持でも色等の設定変更は全タブへ反映する
             self._rerender_all_tabs()
@@ -1035,11 +1058,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
     def manage_ng(self) -> None:
         self.close_popups()
-        dialog = NGManagerDialog(self, self.ng_filter, self.log_dir)
+        dialog = NGManagerDialog(self, self.ng_filter, self.config_dir)
         dialog.exec()
         save_error = ""
         try:
-            self.ng_filter.save(self.log_dir / "ng.json")
+            self.ng_filter.save(self.config_dir / "ng.json")
         except OSError as e:
             # 保存失敗で落とさず、メモリ上の変更は反映した上で
             # 再起動で消えることを知らせる
@@ -1099,7 +1122,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         if hasattr(self, "follow_latest_action"):
             self.follow_latest_action.setChecked(
                 self.settings.follow_latest_on_update)
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self.statusBar().showMessage(
             "新着があったら最新レスへ移動: "
             + ("ON" if self.settings.follow_latest_on_update
@@ -1109,7 +1132,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.settings.auto_reload = not self.settings.auto_reload
         if hasattr(self, "auto_reload_action"):
             self.auto_reload_action.setChecked(self.settings.auto_reload)
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         self.refresh_tab_colors()
         if self.settings.auto_reload:
             self.auto_reload_timer.start(
@@ -1122,7 +1145,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
     def set_auto_reload_interval(self, seconds: int) -> None:
         self.settings.auto_reload_interval = seconds
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         if self.auto_reload_timer.isActive():
             self.auto_reload_timer.start(max(5, seconds) * 1000)
         self.statusBar().showMessage(f"オートリロード間隔: {seconds}秒")
@@ -1215,19 +1238,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-dir", default=None,
                         help="dat ログの保存先"
                              "（既定: 実行ファイル直下の Log）")
+    parser.add_argument("--config-dir", default=None,
+                        help="設定・状態ファイルの保存先"
+                             "（既定: 実行ファイル直下の config）")
     parser.add_argument("--skin", default=str(DEFAULT_SKIN),
                         help="スキンフォルダ")
     args = parser.parse_args(argv)
+    config_dir = (Path(args.config_dir) if args.config_dir
+                  else default_config_dir())
     log_dir = Path(args.log_dir) if args.log_dir else default_log_dir()
     if not args.log_dir:
         # 旧既定（%APPDATA%\OpenJane-Py\Log）から初回だけ引き継ぐ
         migrate_legacy_log_dir(log_dir)
-        # 設定で指定されたログフォルダ（config.json は既定ログ側にある）
+    # 旧配置（exe直下のbrd/BEIDList、Log直下の設定・状態）を
+    # config へコピー移行してから設定を読む。元は消さない。
+    paths = prepare_paths(log_dir, config_dir)
+    config_dir = paths.config_dir
+    if not args.log_dir:
+        # 設定で指定されたログフォルダ。config は exe直下の
+        # config のままで、旧状態がカスタムログ側にあれば
+        # そちらからも移行する。
         try:
             configured = Settings.load(
-                log_dir / "config.json").log_dir_path.strip()
-            if configured:
-                log_dir = Path(configured)
+                config_dir / "config.json").log_dir_path.strip()
+            if configured and Path(configured) != log_dir:
+                paths = prepare_paths(
+                    Path(configured), config_dir,
+                    extra_old_log_dirs=[log_dir])
+                log_dir = paths.log_dir
+                config_dir = paths.config_dir
         except Exception:  # noqa: BLE001
             pass
     install_crash_log(log_dir)
@@ -1237,7 +1276,7 @@ def main(argv: list[str] | None = None) -> int:
     # 反映（reload_skin）と共通。使えない設定でも従来
     # フォールバックで起動し、理由をステータスバーに出す。
     try:
-        configured = Settings.load(log_dir / "config.json")
+        configured = Settings.load(config_dir / "config.json")
         configured_skin = configured.skin_path
         configured_name = configured.skin_name
     except Exception:  # noqa: BLE001
@@ -1245,15 +1284,19 @@ def main(argv: list[str] | None = None) -> int:
         configured_name = "default"
     resolved = resolve_skin_dir(
         configured_skin, configured_name, exe_dir=exe_base_dir(),
-        default_skin=Path(args.skin))
+        default_skin=Path(args.skin), config_dir=config_dir)
     skin_dir = resolved.folder or Path(args.skin)
     skin_message = ""
     if resolved.reason:
         skin_message = (f"スキンを反映できません: {resolved.reason}"
                         if resolved.fatal else resolved.reason)
-    window = MainWindow(log_dir, skin_dir)
+    window = MainWindow(log_dir, skin_dir, config_dir=config_dir)
     window.show()
-    if skin_message:
+    if paths.errors:
+        window.statusBar().showMessage(
+            "設定フォルダへの移行で問題がありました: "
+            + "／".join(paths.errors))
+    elif skin_message:
         window.statusBar().showMessage(skin_message)
     elif not window.skin.is_valid:
         window.statusBar().showMessage(

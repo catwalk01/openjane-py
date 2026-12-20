@@ -39,7 +39,7 @@ class WriteOpsMixin:
         self.settings.proofread_enabled = bool(enabled)
         save_error = None
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             # 保存できなくても今回の表示には反映する。ただし
             # 理由は最後の完了表示に含める（先に出すと直後の
@@ -156,7 +156,7 @@ class WriteOpsMixin:
     def _save_memo_panel_state(self) -> None:
         self._capture_memo_panel_state()
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"メモ欄の大きさを保存できませんでした: {e}")
@@ -255,7 +255,7 @@ class WriteOpsMixin:
             dock.setWindowTitle(
                 f"メモ欄（{MEMO_KIND_LABELS[kind]}）")
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"メモ欄の種類を保存できませんでした: {e}")
@@ -858,22 +858,22 @@ class WriteOpsMixin:
         name = normalize_name(name)
         mail = normalize_mail(mail)
         self.name_history.add(name)
-        self.name_history.save(self.log_dir / "name.dat")
+        self.name_history.save(self.config_dir / "name.dat")
         # 旧履歴の「Sage」等の表記ゆれは sage へ寄せて重複させない
         if mail == "sage":
             self.mail_history.items = [
                 item for item in self.mail_history.items
                 if normalize_mail(item) != "sage"]
         self.mail_history.add(mail)
-        self.mail_history.save(self.log_dir / "mail.dat")
+        self.mail_history.save(self.config_dir / "mail.dat")
         title = subject or (thread.title if thread else "")
         dat_name = thread.dat_name if thread else ""
         if self.settings.record_kakikomi:
-            append_kakikomi(self.log_dir / "kakikomi.txt", board.url,
+            append_kakikomi(self.config_dir / "kakikomi.txt", board.url,
                             dat_name, title, name, mail, message)
         if thread is not None:
             self.recent_wrote.add(board.url, dat_name, title)
-            self.recent_wrote.save(self.log_dir / "RecentlyWrote.dat")
+            self.recent_wrote.save(self.config_dir / "RecentlyWrote.dat")
             self._refresh_history_menu()
         self.write_wait.note_posted(board.url)
         # 自分のレス記録。宛先は投稿先（board/thread）で確定
@@ -882,7 +882,7 @@ class WriteOpsMixin:
             if self.read_state.set_my_post(
                     board.url, thread.dat_name, res_number):
                 self.read_state.save(
-                    self.log_dir / "readstate.json")
+                    self.config_dir / "readstate.json")
         else:
             pending = getattr(self, "_pending_my_posts", None)
             if pending is None:

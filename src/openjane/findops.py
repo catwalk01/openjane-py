@@ -326,7 +326,7 @@ class FindOpsMixin:
         s.find_multiword = sender_widgets["multi"].currentData()
         s.find_incremental = sender_widgets["incremental"].isChecked()
         s.find_width_insensitive = sender_widgets["width"].isChecked()
-        s.save(self.log_dir / "config.json")
+        s.save(self.config_dir / "config.json")
         self._sync_find_option_widgets()
         _mode_label = dict(_MODE_LABELS).get(s.find_mode, s.find_mode)
         self.statusBar().showMessage(

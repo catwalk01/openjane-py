@@ -80,7 +80,7 @@ class VideoOpsMixin:
         上書きしないよう、呼び出し側は戻り値で文面を分ける。
         """
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"{what}を保存できませんでした: {e}")

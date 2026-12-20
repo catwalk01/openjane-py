@@ -53,11 +53,16 @@ def tab_qss_rules(width, height) -> list[str]:
     rules = []
     width = sanitize_tab_width(width)
     height = sanitize_tab_height(height)
+    # 内容サイズへ下限を付けない。付けると最小指定
+    # （幅40・高さ18）付近で外形が指定より大きくなり、
+    # 固定サイズの多段ボタンと揃わなくなる
+    # （高さ18〜21が全て外形22になっていた）。
+    # サニタイズ済みの最小値なら内容は幅12・高さ4以上ある
     if width:
-        content = max(10, width - TAB_PADDING_X * 2)
+        content = width - TAB_PADDING_X * 2
         rules.append(f"min-width:{content}px;max-width:{content}px")
     if height:
-        content = max(8, height - TAB_PADDING_Y * 2)
+        content = height - TAB_PADDING_Y * 2
         rules.append(
             f"min-height:{content}px;max-height:{content}px")
     return rules

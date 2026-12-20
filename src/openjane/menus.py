@@ -17,8 +17,8 @@ class MenuMixin:
     # --- アクション・メニュー・ツールバー ---
     def _build_actions(self) -> None:
         """keyconf.ini の割り当てで全アクションを作る。"""
-        self.keyconf = KeyConf.load(self.log_dir / "keyconf.ini")
-        self.gestures = load_gestures(self.log_dir / "mouse.dat")
+        self.keyconf = KeyConf.load(self.config_dir / "keyconf.ini")
+        self.gestures = load_gestures(self.config_dir / "mouse.dat")
         handlers = {
             "close_tab": self.close_tab_action,
             "check_new": self.check_new_action,
@@ -190,7 +190,7 @@ class MenuMixin:
 
     def update_keyconf(self) -> None:
         """ツール→keyconf.ini更新: 現在の割り当てを書き出す。"""
-        self.keyconf.save(self.log_dir / "keyconf.ini")
+        self.keyconf.save(self.config_dir / "keyconf.ini")
         self.statusBar().showMessage(
             "keyconf.ini を書き出しました（編集後は再起動で反映）")
 
@@ -495,7 +495,7 @@ class MenuMixin:
         """MenuConfig.ini を読み直してメインメニューへ即反映する。"""
         from .menuconfig import MenuConfig
         self.menu_config = MenuConfig.load(
-            self.log_dir / "MenuConfig.ini")
+            self.config_dir / "MenuConfig.ini")
         self.apply_menu_customization()
 
     def apply_menu_customization(self) -> None:
@@ -537,7 +537,7 @@ class MenuMixin:
             is not False)
         self.apply_menu_customization()
         try:
-            self.settings.save(self.log_dir / "config.json")
+            self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"メニューアイコン設定を保存できませんでした: {e}")
@@ -659,7 +659,7 @@ class MenuMixin:
         # mtoolbar.txt（1行1アクション名）でツールバー構成を変更できる
         names = ["check_new", "write", "new_thread", "favorite",
                  "ng_add", "external", "board_info", "settings"]
-        mtoolbar = self.log_dir / "mtoolbar.txt"
+        mtoolbar = self.config_dir / "mtoolbar.txt"
         if mtoolbar.exists():
             listed = [line.strip() for line in
                       mtoolbar.read_text(encoding="utf-8",

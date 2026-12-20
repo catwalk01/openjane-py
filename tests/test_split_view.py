@@ -298,7 +298,7 @@ def test_split_drag_adjacent_audit_20261218_night(tmp_path):
     close = app[app.index("def closeEvent"):]
     assert "_capture_split_ratio" in close
     assert close.index("_capture_split_ratio") < \
-        close.index('self.settings.save(self.log_dir / "config.json")')
+        close.index('self.settings.save(self.config_dir / "config.json")')
     # セッションの壊れた比率（NaN/Inf）と型違い添字
     from openjane.session import Session
     path = tmp_path / "session.dat"

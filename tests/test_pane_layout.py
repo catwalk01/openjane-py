@@ -208,7 +208,7 @@ def test_columns3_drag_wiring_static():
     assert "lower.setMinimumWidth(240)" in app
     # 終了時にドラッグした幅を取り込んでから設定を保存する
     assert app.index("_capture_pane_sizes()") < \
-        app.index('self.settings.save(self.log_dir / "config.json")',
+        app.index('self.settings.save(self.config_dir / "config.json")',
                   app.index("def closeEvent"))
     windowops = (ROOT / "src/openjane/windowops.py").read_text(
         encoding="utf-8")

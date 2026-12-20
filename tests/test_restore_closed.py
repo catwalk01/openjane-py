@@ -64,7 +64,7 @@ def test_restore_closed_tab_wiring_and_reasons():
     assert "def restore_closed_tab(self)" in threadops
     # RecentlyClosed の先頭を消費して開く（繰り返しで古い順に戻る）
     assert "entry = entries.pop(0)" in threadops
-    assert 'self.recent_closed.save(self.log_dir / "RecentlyClosed.dat")' \
+    assert 'self.recent_closed.save(self.config_dir / "RecentlyClosed.dat")' \
         in threadops
     # 履歴なし・既に開いている・ロック中は理由を表示する
     assert "最近閉じたスレの履歴がありません" in threadops

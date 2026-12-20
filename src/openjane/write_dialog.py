@@ -189,10 +189,12 @@ class WriteDialog(QDialog):
         fixed_layout.addWidget(self.board_fixed_check)
         fixed_layout.addWidget(self.global_fixed_check)
         form.addRow("固定", fixed_row)
-        # BE（チェックで有効/無効、実行ファイルと同じフォルダのBEIDList.txtで複数アカウント切替）
+        # BE（チェックで有効/無効、configフォルダのBEIDList.txtで複数アカウント切替）
         from .be import BEAccount, find_be_list, load_be_list
         self.be_accounts = []
-        be_path = find_be_list(window.log_dir if window else None)
+        be_path = find_be_list(
+            getattr(window, "config_dir", None) if window else None,
+            log_dir=window.log_dir if window else None)
         if be_path is not None:
             self.be_accounts = load_be_list(be_path)
         if settings.be_mail and all(
@@ -426,7 +428,7 @@ class WriteDialog(QDialog):
             settings.last_identity_set = True
             changed = True
         if changed:
-            settings.save(self.window.log_dir / "config.json")
+            settings.save(self.window.config_dir / "config.json")
         custom = self.window.board_customize.for_board(self.board.url)
         if board_checked:
             if (custom.name, custom.mail,
@@ -434,13 +436,13 @@ class WriteDialog(QDialog):
                 self.window.board_customize.set_identity(
                     self.board.url, name, mail, identity_set=True)
                 self.window.board_customize.save(
-                    self.window.log_dir / "brdcustomize.ini")
+                    self.window.config_dir / "brdcustomize.ini")
         elif self._board_fixed_initial and (
                 custom.name or custom.mail or custom.identity_set):
             self.window.board_customize.set_identity(
                 self.board.url, "", "")
             self.window.board_customize.save(
-                self.window.log_dir / "brdcustomize.ini")
+                self.window.config_dir / "brdcustomize.ini")
 
     def _tick_countdown(self) -> None:
         if self.window is None or self.confirm_fields is not None \
@@ -459,11 +461,11 @@ class WriteDialog(QDialog):
     def pick_aa(self) -> None:
         if self.window is None:
             return
-        entries = load_aa_list(self.window.log_dir / "AAList.txt")
+        entries = load_aa_list(self.window.config_dir / "AAList.txt")
         if not entries:
             QMessageBox.information(
                 self, "AA入力支援",
-                "AAList.txt がありません（ログフォルダに置いてください）")
+                "AAList.txt がありません（configフォルダに置いてください）")
             return
         dialog = QDialog(self)
         make_dialog_resizable(dialog, minimum=(320, 300))
@@ -505,7 +507,7 @@ class WriteDialog(QDialog):
             self.window.be_last_used = now
             self.window.settings.be_last_used = now
             self.window.settings.save(
-                self.window.log_dir / "config.json")
+                self.window.config_dir / "config.json")
 
     def post_direct(self, on_done) -> None:
         """下書きから画面を出さずに投稿する。
@@ -772,7 +774,7 @@ class WriteDialog(QDialog):
                     self.board.url, result.message)
                 if learned is not None:
                     self.window.write_wait.save(
-                        self.window.log_dir / "WriteWait.ini")
+                        self.window.config_dir / "WriteWait.ini")
                     self.window.write_wait.note_posted(self.board.url)
             self.status_label.setText(f"エラー: {result.message}")
             self._tick_countdown()

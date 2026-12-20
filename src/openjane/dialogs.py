@@ -1064,10 +1064,12 @@ class NGManagerDialog(QDialog):
     KINDS = NGDialog.KINDS + [("thread", "NGThread（スレタイ）"),
                               ("ex", "NGEx（複合条件）")]
 
-    def __init__(self, parent, ng_filter: NGFilter, log_dir: Path):
+    def __init__(self, parent, ng_filter: NGFilter, config_dir: Path):
         super().__init__(parent)
         self.ng_filter = ng_filter
-        self.log_dir = log_dir
+        # NG*.txt の取り込み／書き出し先は config フォルダ
+        self.config_dir = config_dir
+        self.log_dir = config_dir
         self.setWindowTitle("NG管理")
         make_dialog_resizable(self, minimum=(420, 360))
         resize_dialog_clamped(self, [560, 520], minimum=(420, 360))
@@ -1177,7 +1179,7 @@ class NGManagerDialog(QDialog):
 
     def import_txt(self) -> None:
         try:
-            added = self.ng_filter.import_jane_txt(self.log_dir)
+            added = self.ng_filter.import_jane_txt(self.config_dir)
         except OSError as e:
             QMessageBox.warning(
                 self, "NG取り込み", f"取り込めませんでした: {e}")
@@ -1187,7 +1189,7 @@ class NGManagerDialog(QDialog):
 
     def export_txt(self) -> None:
         try:
-            self.ng_filter.export_jane_txt(self.log_dir)
+            self.ng_filter.export_jane_txt(self.config_dir)
         except OSError as e:
             QMessageBox.warning(
                 self, "NG書き出し", f"書き出せませんでした: {e}")

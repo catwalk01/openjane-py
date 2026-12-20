@@ -543,7 +543,7 @@ class InputOpsMixin:
         if dialog.exec() == QDialog.DialogCode.Accepted:
             from .keyconf import save_gestures
             try:
-                save_gestures(self.log_dir / "mouse.dat",
+                save_gestures(self.config_dir / "mouse.dat",
                               dialog.gestures)
             except OSError as e:
                 # 保存できないのにメモリだけ差し替えると、

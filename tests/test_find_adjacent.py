@@ -419,7 +419,7 @@ def test_option_toggle_to_invalid_regex_announces_reason(tmp_path):
     from openjane.config import Settings
     ops = _fake_find_ops()
     ops.settings = Settings()
-    ops.log_dir = tmp_path
+    ops.config_dir = tmp_path
     ops.list_search = None
     messages = _status_recorder(ops)
     thread = _FakeThread("1.dat")

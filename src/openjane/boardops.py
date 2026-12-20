@@ -448,7 +448,7 @@ class BoardOpsMixin:
         store = getattr(self, "_list_meta", None)
         if store is None:
             store = self._list_meta = ListMetaStore.load(
-                self.log_dir / "listmeta.json")
+                self.config_dir / "listmeta.json")
         return store
 
     def _show_subject(self, board: Board, raw: bytes,
@@ -482,7 +482,7 @@ class BoardOpsMixin:
                              for e in entries],
                             int(_time.time())):
                 try:
-                    store.save(self.log_dir / "listmeta.json")
+                    store.save(self.config_dir / "listmeta.json")
                 except OSError:
                     pass  # 保存できなくても今回の表示は続ける
         # NGThread: タイトルがNGのスレッドは一覧から除く
@@ -772,7 +772,7 @@ class BoardOpsMixin:
         action = getattr(self, "unread_first_action", None)
         if action is not None:
             action.setChecked(self.settings.unread_first)
-        self.settings.save(self.log_dir / "config.json")
+        self.settings.save(self.config_dir / "config.json")
         selected = self._selected_table_threads()
         row = self.thread_table.currentRow()
         current = self._table_thread(row) if row >= 0 else None

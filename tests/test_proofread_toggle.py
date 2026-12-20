@@ -49,7 +49,7 @@ def test_toggle_saves_and_refreshes_open_panels():
     assert "def set_proofread_enabled" in writeops
     assert "self.settings.proofread_enabled = bool(enabled)" \
         in writeops
-    assert 'self.settings.save(self.log_dir / "config.json")' \
+    assert 'self.settings.save(self.config_dir / "config.json")' \
         in writeops
     assert "self.refresh_proofread_panels()" in writeops
     assert "self.findChildren(ProofreadPanel)" in writeops

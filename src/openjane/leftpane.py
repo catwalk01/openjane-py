@@ -277,7 +277,7 @@ class LeftPaneMixin:
                 "削除するお気に入りが既にありません")
             return
         try:
-            self.favorites.save(self.log_dir / "favorites.json")
+            self.favorites.save(self.config_dir / "favorites.json")
         except OSError as e:
             # 保存できないのに消えたように見せると再起動で復活する
             self.favorites.items = original
@@ -336,7 +336,7 @@ class LeftPaneMixin:
                 f"既にお気に入りにあります: {label}")
             return False
         try:
-            self.favorites.save(self.log_dir / "favorites.json")
+            self.favorites.save(self.config_dir / "favorites.json")
         except OSError as e:
             self.favorites.items = original
             self.refresh_favorites_tree()

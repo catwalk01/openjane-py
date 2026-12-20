@@ -1,6 +1,6 @@
 """jane2ch.brd — Jane Style の板一覧ファイル形式。
 
-実行ファイルと同じフォルダに保存する。Shift_JIS・タブ区切り。
+config フォルダに保存する（旧配置は実行ファイル直下）。Shift_JIS・タブ区切り。
     0,938                          ← 1行目: 0,板数
     外部板\t0C                     ← カテゴリ行: 名前\tフラグ
     \tkenmo.org\tpoverty\t嫌儲.org  ← 板行: 空\tホスト\t板キー\t板名
@@ -60,7 +60,7 @@ def brd_to_boards(raw: bytes) -> tuple[list[Board], set[str]]:
 
 
 class BrdStore:
-    """jane2ch.brd の読み書き（アプリフォルダ直下）。"""
+    """jane2ch.brd の読み書き（config フォルダ直下）。"""
 
     def __init__(self, app_dir: str | Path):
         self.path = Path(app_dir) / "jane2ch.brd"

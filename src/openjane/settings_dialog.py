@@ -317,7 +317,8 @@ class SettingsDialog(QDialog):
         self.skin_path = QLineEdit(settings.skin_path, self)
         self.skin_path.setPlaceholderText(
             "空=実行ファイル直下のskin、無ければ既定（保存で即反映）")
-        self.log_dir_path.setPlaceholderText("空=既定（再起動後に反映）")
+        self.log_dir_path.setPlaceholderText(
+            "空=実行ファイル直下のLog（設定はconfig、再起動後に反映）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText("空=ログフォルダ/VwCache")
         def with_browse(edit, directory=False):
@@ -342,7 +343,35 @@ class SettingsDialog(QDialog):
             layout.addWidget(button)
             return row
 
+        # 設定・状態ファイルの置き場（configフォルダ）の表示と
+        # 開くボタン。手編集するファイル（MenuConfig.ini 等）の
+        # 場所が分かるようにする
+        config_dir = getattr(window, "config_dir", None)
+        self.config_dir_label = QLabel(
+            str(config_dir) if config_dir else "config", self)
+        self.config_dir_label.setWordWrap(True)
+        config_row = QWidget(self)
+        config_layout = QHBoxLayout(config_row)
+        config_layout.setContentsMargins(0, 0, 0, 0)
+        config_layout.addWidget(self.config_dir_label, 1)
+        open_config = QPushButton("開く", config_row)
+        open_config.setEnabled(bool(config_dir))
+
+        def _open_config_dir(_checked=False, path=config_dir):
+            if not path:
+                return
+            from pathlib import Path
+
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            Path(path).mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(path)))
+
+        open_config.clicked.connect(_open_config_dir)
+        config_layout.addWidget(open_config)
         add_page("機能", "接続", form_page([
+            ("設定フォルダ", config_row),
             ("Proxy", self.proxy_url),
             ("外部ブラウザのパス", with_browse(self.external_browser)),
             ("ログフォルダのパス",

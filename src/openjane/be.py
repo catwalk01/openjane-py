@@ -65,10 +65,18 @@ def clear_be_cookies(jar) -> int:
     return len(targets)
 
 
-def find_be_list(log_dir: str | Path | None = None) -> Path | None:
-    """BEIDList.txt を探す。実行ファイルと同じフォルダが正。"""
+def find_be_list(config_dir: str | Path | None = None,
+                 log_dir: str | Path | None = None) -> Path | None:
+    """BEIDList.txt を探す。config フォルダが正。
+
+    旧配置（実行ファイル直下・カレント・Log直下）は移行できて
+    いない場合のフォールバックとして後ろで見る。新配置に
+    あればそちらが優先される。
+    """
     import sys
     candidates = []
+    if config_dir:
+        candidates.append(Path(config_dir))
     if getattr(sys, "frozen", False):
         candidates.append(Path(sys.executable).resolve().parent)
     candidates.append(Path.cwd())
