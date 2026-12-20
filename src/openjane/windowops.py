@@ -27,7 +27,52 @@ class WindowOpsMixin:
         if close is not None:
             close()
 
+    def _park_viewer_dock_widget(self, keep=None) -> None:
+        """ビューアドックの現在の子を退避する（付け替え前）。
+
+        画像ビューアと動画プレイヤーは同じドックを共有する。
+        setWidget で置き換えた旧子が削除されたり親なしの
+        トップレベル窓になったりする Qt の挙動に頼らず、
+        明示的に隠してメイン窓の子へ退避する。動画なら
+        先に一時停止し、裏で鳴り続けないようにする。
+        dock.widget() が古い参照（実体は別窓にある）を返す
+        場合は触らない。
+        """
+        dock = getattr(self, "viewer_dock", None)
+        if dock is None:
+            return
+        old = dock.widget()
+        if old is None or old is keep or old.parent() is not dock:
+            return
+        pause_all = getattr(old, "pause_all", None)
+        if pause_all is not None:
+            pause_all()
+        old.hide()
+        old.setParent(self)
+
+    def _ensure_viewer_dock_content(self) -> None:
+        """ドックの中身が実在しないとき理由表示へ戻す。
+
+        動画を別ウィンドウへ分離した後など、dock.widget() が
+        別窓にある実体の古い参照を返す状態でドックを表示
+        すると空白の枠だけが残る。その場合は初期の
+        プレースホルダ（理由表示）を付け直す。
+        """
+        dock = getattr(self, "viewer_dock", None)
+        placeholder = getattr(self, "viewer_placeholder", None)
+        if dock is None or placeholder is None:
+            return
+        current = dock.widget()
+        if current is not None and current.parent() is dock:
+            return
+        self._park_viewer_dock_widget(keep=placeholder)
+        dock.setWidget(placeholder)
+        # 退避時に hide() 済みでもドック表示で見えるように
+        placeholder.show()
+
     def toggle_viewer(self) -> None:
+        if not self.viewer_dock.isVisible():
+            self._ensure_viewer_dock_content()
         self.viewer_dock.setVisible(not self.viewer_dock.isVisible())
 
     # --- ペイン配置プリセット（Jane式 2⇔3ペイン切替・右側切替） ---
@@ -826,6 +871,10 @@ class WindowOpsMixin:
             for dock in (self.board_dock, self.list_dock,
                          self.viewer_dock):
                 dock.setFloating(False)
+                if dock is self.viewer_dock:
+                    # 動画が別窓にある等で中身が無いまま
+                    # 空白のドックを表示しない
+                    self._ensure_viewer_dock_content()
                 dock.show()
         finally:
             self._applying_pane_layout = False
