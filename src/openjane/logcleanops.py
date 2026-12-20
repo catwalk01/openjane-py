@@ -3,17 +3,33 @@
 ツールメニュー／keyconf／マウスジェスチャ（既定未割り当て）
 から開く。対象件数・容量を見せ、既定は「いいえ」で、
 ユーザーが選んだ分だけ消す。設定（config.json等）は
-どの選択でも消さない。
+どの選択でも消さない。検索索引は消したdatの本文が残らない
+ようチェックによらず常に空にする。
 """
 
 from __future__ import annotations
 
-from .logclean import (delete_scanned, format_bytes,
-                       is_external_board_url, is_safe_log_dir,
-                       scan_log_dir, strip_external_boards)
+from pathlib import Path
+
+from .logclean import (delete_legacy_state_copies, delete_scanned,
+                       format_bytes, is_external_board_url,
+                       is_safe_log_dir, scan_log_dir,
+                       strip_external_boards)
+from .paths import default_app_dir
 
 
 class LogCleanOpsMixin:
+    def _log_clean_cache_dir(self) -> Path:
+        """実際に使う画像キャッシュフォルダ（無効設定でも既存分）。
+
+        設定でキャッシュ無効でも、残っている VwCache は
+        一括削除の対象として数える。
+        """
+        cache_fn = getattr(self, "_image_cache_dir", None)
+        cache = cache_fn() if cache_fn is not None else None
+        return cache if cache is not None \
+            else Path(self.log_dir) / "VwCache"
+
     def clean_all_logs_action(self) -> None:
         """datログ一括削除ダイアログを開く。"""
         from PySide6.QtWidgets import (QCheckBox, QDialog,
@@ -21,13 +37,17 @@ class LogCleanOpsMixin:
                                        QVBoxLayout)
         from .dialogutil import make_dialog_resizable
 
-        if not is_safe_log_dir(self.log_dir):
+        if not is_safe_log_dir(self.log_dir,
+                               config_dir=self.config_dir,
+                               app_dir=default_app_dir()):
             self.statusBar().showMessage(
-                "ログフォルダがルート／ホームフォルダのため"
+                "ログフォルダがルート／ホーム等を指しているため"
                 "一括削除できません（設定でログフォルダを"
                 "確認してください）")
             return
-        scan = scan_log_dir(self.log_dir)
+        scan = scan_log_dir(self.log_dir,
+                            config_dir=self.config_dir,
+                            cache_dir=self._log_clean_cache_dir())
         external_count = len(getattr(
             getattr(self, "external_boards", None), "boards", [])
             or [])
@@ -42,23 +62,34 @@ class LogCleanOpsMixin:
         dialog.setWindowTitle("datログを一括削除（まっさら化）")
         make_dialog_resizable(dialog, minimum=(460, 340))
         layout = QVBoxLayout(dialog)
+        try:
+            log_label = str(Path(self.log_dir).resolve())
+        except OSError:
+            log_label = str(self.log_dir)
+        cache_label = (
+            f"画像キャッシュ {scan.cache_files}ファイル・"
+            f"{format_bytes(scan.cache_bytes)}")
+        if scan.cache_dir is not None:
+            cache_label += f"（{scan.cache_dir}）"
+        if scan.cache_skipped_reason:
+            cache_label += f"\n※{scan.cache_skipped_reason}"
         summary = QLabel(
-            f"ログフォルダ: {self.log_dir}\n"
+            f"ログフォルダ: {log_label}\n"
             f"スレdat {scan.dat_count}件"
             f"（板フォルダ {scan.board_count}件、"
             f"うち外部板 {scan.external_board_count}件）／"
             f"ログ対象 {scan.log_files}ファイル・"
             f"{format_bytes(scan.log_bytes)}\n"
-            f"画像キャッシュ {scan.cache_files}ファイル・"
-            f"{format_bytes(scan.cache_bytes)}\n"
+            f"{cache_label}\n"
             "設定（configフォルダ）は消しません。"
+            "検索索引は常に空にします。件数は表示後に取得された分も"
+            "含めて削除するため概算です。"
             "削除は元に戻せません。", dialog)
         summary.setWordWrap(True)
         layout.addWidget(summary)
 
         cache_check = QCheckBox(
-            "検索索引と画像キャッシュ（VwCache）も空にする",
-            dialog)
+            "画像キャッシュも空にする", dialog)
         cache_check.setChecked(True)
         layout.addWidget(cache_check)
 
@@ -85,8 +116,11 @@ class LogCleanOpsMixin:
 
         note = QLabel(
             "既読・閲覧位置・しおり・自分/重要レス記録・"
-            "最近の履歴・巡回状態も一緒に消えます。"
-            "下書き・NG・Cookieは残ります。"
+            "最近の履歴・巡回状態も一緒に消えます"
+            "（旧配置に残ったコピー・世代バックアップ含む）。"
+            "下書き・NG・Cookie・書き込み履歴（kakikomi.txt）"
+            "は残ります。お気に入りを残した場合、その中の"
+            "外部板・スタートアップ指定も残ります。"
             "板一覧そのもの（5chの板、ニュー速(嫌儲)等）は"
             "板一覧の取得結果なので残ります。", dialog)
         note.setWordWrap(True)
@@ -121,17 +155,49 @@ class LogCleanOpsMixin:
             clear_favorites=favorites_check.isChecked(),
             close_tabs=tabs_check.isChecked())
 
+    def _invalidate_inflight_for_log_clean(self) -> None:
+        """削除前に始めた非同期取得が結果を書き戻さないようにする。"""
+        self._log_clean_epoch = getattr(
+            self, "_log_clean_epoch", 0) + 1
+        guard_fn = getattr(self, "_subject_fetch_guard", None)
+        if guard_fn is not None:
+            guard_fn().invalidate_all()
+        if getattr(self, "_fav_patrol_running", False):
+            cancel = getattr(self, "cancel_favorites_check", None)
+            if cancel is not None:
+                cancel()
+        # 次スレ検索の取得中結果も捨てる
+        self._next_thread_generation = getattr(
+            self, "_next_thread_generation", 0) + 1
+        if hasattr(self, "_loading_boards"):
+            self._loading_boards = set()
+
     def _execute_log_clean(self, scan, *, include_cache: bool,
                            clear_external: bool,
                            clear_favorites: bool,
                            close_tabs: bool) -> None:
         errors: list[str] = []
+        self._invalidate_inflight_for_log_clean()
+        # ダイアログ表示中（モーダルでも非同期完了は走る）に
+        # 生まれた dat/subject/キャッシュも消えるよう、
+        # 実行時点でもう一度集計し直す。件数表示は概算
+        scan = scan_log_dir(self.log_dir,
+                            config_dir=self.config_dir,
+                            cache_dir=self._log_clean_cache_dir())
+        if hasattr(self, "_pending_my_posts"):
+            self._pending_my_posts = []
+        if hasattr(self, "_fav_patrol_last_opened"):
+            self._fav_patrol_last_opened = None
 
         # 取得中・オートリロードで消したログが復活しないよう、
-        # 開いているスレは削除済み印＋位置記録停止を先に入れる
+        # 開いているスレと取得中のスレ（タブを閉じた分含む）は
+        # 削除済み印＋位置記録停止を先に入れる
         deleted_keys = getattr(self, "_log_deleted_keys", None)
         if deleted_keys is None:
             deleted_keys = self._log_deleted_keys = set()
+        for key in list(getattr(self, "_refreshing_threads",
+                                set()) or set()):
+            deleted_keys.add(key)
         open_threads = [thread for thread, _view
                         in list(getattr(self, "tabs", {}).values())]
         for thread in open_threads:
@@ -145,15 +211,17 @@ class LogCleanOpsMixin:
                     suppress(thread)
 
         result = delete_scanned(scan, self.log_dir,
-                                include_cache=include_cache)
+                                include_cache=include_cache,
+                                config_dir=self.config_dir)
         errors.extend(result.errors)
 
-        if include_cache:
-            # search.db は開いたままなので中身だけ空にする
-            try:
-                self.searcher.clear_all()
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"検索索引を空にできませんでした: {e}")
+        # 検索索引はチェックによらず空にする（残すと消した
+        # dat の本文が検索に残る）。search.db は開いたまま
+        # なので中身だけ空にする
+        try:
+            self.searcher.clear_all()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"検索索引を空にできませんでした: {e}")
 
         # 既読・履歴・巡回・一覧メタ（消したログ由来の状態）
         try:
@@ -195,15 +263,49 @@ class LogCleanOpsMixin:
         except OSError as e:
             errors.append(
                 f"スレ一覧メタを保存できませんでした: {e}")
-        # subject の条件付き取得キャッシュも捨てる
-        # （消した subject.txt に対して304が返って空のまま
-        # になる経路を断つ）
+        # subject の条件付き取得・生データ・一覧表示の材料も
+        # 捨てる（消した subject.txt に対して304が返って
+        # 空のままになる経路と、メモリ上の一覧から消した
+        # スレが残って見える経路を断つ）
         if hasattr(self, "subject_modified"):
             self.subject_modified = {}
         if hasattr(self, "_board_thread_counts"):
             self._board_thread_counts = {}
         if hasattr(self, "_board_unread"):
             self._board_unread = {}
+        if hasattr(self, "_subject_raw_cache"):
+            self._subject_raw_cache = {}
+        if hasattr(self, "_shown_subject_fingerprint"):
+            self._shown_subject_fingerprint = None
+        if hasattr(self, "board_threads"):
+            self.board_threads = []
+        # 検索結果のスニペット・ポップアップに消した本文が
+        # 残って見えないようにする
+        search_results = getattr(self, "search_results", None)
+        if search_results is not None:
+            search_results.clear()
+            search_results.setVisible(False)
+        search_dialog = getattr(self, "_search_dialog", None)
+        if search_dialog is not None:
+            results = getattr(search_dialog, "results", None)
+            if results is not None:
+                results.clear()
+            count_label = getattr(search_dialog, "count_label",
+                                  None)
+            if count_label is not None:
+                count_label.setText("0 件")
+            search_dialog._log_choices_cache = None
+            search_dialog._log_choice_by_url_cache = None
+        close_popups = getattr(self, "close_popups", None)
+        if close_popups is not None:
+            close_popups()
+        if include_cache:
+            for attr in ("_thumb_pixmap_cache",
+                         "_video_pixmap_cache"):
+                cache = getattr(self, attr, None)
+                clear = getattr(cache, "clear", None)
+                if clear is not None:
+                    clear()
 
         removed_external = 0
         if clear_external:
@@ -223,6 +325,21 @@ class LogCleanOpsMixin:
             if refresh_fav is not None:
                 refresh_fav()
 
+        # 旧配置に残ったコピーと世代バックアップも消す
+        # （config 側だけ空にしても旧コピーから復活する／
+        # 「まっさら」にならないため）
+        legacy_names = [
+            "readstate.json", "RecentlyClosed.dat",
+            "RecentlyRead.dat", "RecentlyWrote.dat",
+            "favpatrol.json", "listmeta.json", "session.dat"]
+        if clear_external:
+            legacy_names += ["external_boards.json", "jane2ch.brd"]
+        if clear_favorites:
+            legacy_names.append("favorites.json")
+        errors.extend(delete_legacy_state_copies(
+            legacy_names, self.log_dir, self.config_dir,
+            app_dir=default_app_dir()))
+
         closed_tabs = locked_tabs = 0
         if close_tabs:
             for _thread, view in list(
@@ -234,14 +351,18 @@ class LogCleanOpsMixin:
                 self._close_thread_view(view)
                 if len(self.tabs) < before:
                     closed_tabs += 1
-        # ログ一覧表示中なら消えた行を残さない。板一覧表示中は
-        # サーバ側の一覧なのでそのまま（既読だけ消えた状態）
+        # 板一覧・ログ一覧の行は材料（subject・ログ）が消えた
+        # ので空にする。板タブ自体は残り、更新すればサーバ側
+        # の一覧を取り直せる。お気に入り一覧表示中（source="")
+        # でお気に入りを残した場合は行を残す
         table = getattr(self, "thread_table", None)
-        if table is not None:
+        if table is not None and table.rowCount():
+            source = getattr(self, "_thread_list_source", None)
             rows = [self._table_thread(r)
                     for r in range(table.rowCount())]
-            if rows and all(t is not None and not t.board_url
-                            for t in rows):
+            log_list = bool(rows) and all(
+                t is not None and not t.board_url for t in rows)
+            if source or clear_favorites or log_list:
                 self._fill_thread_table(
                     [], preserve_scroll=False, source="")
         refresh_colors = getattr(self, "refresh_tab_colors", None)
@@ -249,8 +370,11 @@ class LogCleanOpsMixin:
             refresh_colors()
         # セッションへ即反映（再起動で消したタブが復活しない）
         save_session = getattr(self, "_save_session_state", None)
-        if save_session is not None:
-            save_session(force=True)
+        if save_session is not None \
+                and save_session(force=True) is False:
+            errors.append(
+                "セッションを保存できませんでした"
+                "（再起動でタブが復活する場合があります）")
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
             schedule()
@@ -264,59 +388,108 @@ class LogCleanOpsMixin:
             notes.append(f"タブ{closed_tabs}件を閉じました")
         if locked_tabs:
             notes.append(f"ロック中タブ{locked_tabs}件は残しました")
-        if errors:
+        if result.missing_files:
             notes.append(
-                f"{len(errors)}件失敗（{errors[0]}）")
+                f"既に消えていた{result.missing_files}件")
+        if errors:
+            notes.append(f"{len(errors)}件失敗")
         note = "／".join(notes)
+        headline = "datログを一括削除しました" if not errors \
+            else "datログを一括削除しました（一部失敗）"
         self.statusBar().showMessage(
-            f"datログを一括削除しました: "
+            f"{headline}: "
             f"{result.deleted_files}ファイル・"
             f"{format_bytes(result.deleted_bytes)}"
             + (f"（{note}）" if note else ""))
+        if errors:
+            from PySide6.QtWidgets import QMessageBox
+            shown = "\n".join(errors[:20])
+            if len(errors) > 20:
+                shown += f"\n…ほか{len(errors) - 20}件"
+            QMessageBox.warning(
+                self, "datログ一括削除（一部失敗）",
+                "次の項目は消せませんでした。再起動後に"
+                "復活する場合があります。\n\n" + shown)
 
     def _clear_external_boards(self, errors: list[str]) -> int:
-        """外部板登録（external_boards.json＋brd内）を消す。"""
+        """外部板登録（external_boards.json＋brd内）を消す。
+
+        メモリ上0件でも空のファイルを書く（墓標）。書かないと
+        旧配置のコピーが次回移行で復活し得る。
+        """
         removed = 0
+        cleared_urls = getattr(
+            self, "_cleared_external_board_urls", None)
+        if cleared_urls is None:
+            cleared_urls = self._cleared_external_board_urls = set()
         boards = getattr(
             getattr(self, "external_boards", None), "boards", None)
         if boards:
             removed += len(boards)
+            cleared_urls.update(b.url for b in boards)
             self.external_boards.boards = []
-            try:
-                self.external_boards.save(
-                    self.config_dir / "external_boards.json")
-            except OSError as e:
-                errors.append(
-                    f"外部板登録を保存できませんでした: {e}")
+        try:
+            self.external_boards.save(
+                self.config_dir / "external_boards.json")
+        except (OSError, AttributeError) as e:
+            errors.append(
+                f"外部板登録を保存できませんでした: {e}")
         # jane2ch.brd のカスタムカテゴリに残った外部板も除く
-        # （5ch系だけのカスタムカテゴリは残す）
+        # （5ch系だけのカスタムカテゴリは残す）。外部板が
+        # 無くても書き直して墓標にする
         try:
             brd_boards, brd_custom = self.brd_store.load()
             kept, custom, brd_removed = strip_external_boards(
                 brd_boards, brd_custom)
-            if brd_removed:
-                removed += brd_removed
-                self.brd_store.save(kept, custom)
-                self.custom_categories = custom
-                for board in brd_boards:
-                    if is_external_board_url(board.url):
-                        self.board_registry.pop(board.url, None)
-                fill = getattr(self, "_fill_board_tree", None)
-                if fill is not None and kept:
-                    fill(kept)
+            removed += brd_removed
+            for board in brd_boards:
+                if is_external_board_url(board.url):
+                    cleared_urls.add(board.url)
+            self.brd_store.save(kept, custom)
+            self.custom_categories = custom
+            # 板レジストリからも外部板を外す（検索の板選択や
+            # 仮Board解決に消した外部板が残らないように）
+            registry = getattr(self, "board_registry", None)
+            if registry is not None:
+                for url in [u for u in registry
+                            if is_external_board_url(u)]:
+                    cleared_urls.add(url)
+                    registry.pop(url, None)
+            fill = getattr(self, "_fill_board_tree", None)
+            if fill is not None:
+                # kept が空でもツリーを空にする（古い外部板が
+                # 表示に残ってクリックで復活しないように）
+                fill(kept)
         except OSError as e:
             errors.append(f"板一覧を保存できませんでした: {e}")
         refresh = getattr(self, "refresh_external_tree", None)
         if refresh is not None:
             refresh()
-        # 開いている外部板タブも閉じる（ロック中は残す）
-        for index in range(len(getattr(self, "open_boards", []))
-                           - 1, -1, -1):
-            board = self.open_boards[index]
-            if is_external_board_url(board.url) \
-                    and board.url not in getattr(
-                        self, "locked_boards", set()):
-                close = getattr(self, "close_board_tab", None)
-                if close is not None:
-                    close(index)
+        # 開いている外部板タブも閉じる（ロック中は残すが
+        # セッションには残さない。sessionops 側で除外）。
+        # 閉じる連鎖で次の板タブへ切り替わって subject 取得が
+        # 始まらないよう、板タブの信号を止めて閉じる
+        board_tabs = getattr(self, "board_tabs", None)
+        if board_tabs is not None:
+            board_tabs.blockSignals(True)
+        try:
+            for index in range(
+                    len(getattr(self, "open_boards", []))
+                    - 1, -1, -1):
+                board = self.open_boards[index]
+                if is_external_board_url(board.url) \
+                        and board.url not in getattr(
+                            self, "locked_boards", set()):
+                    close = getattr(self, "close_board_tab", None)
+                    if close is not None:
+                        close(index)
+        finally:
+            if board_tabs is not None:
+                board_tabs.blockSignals(False)
+        current = getattr(self, "current_board", None)
+        if current is not None \
+                and is_external_board_url(current.url):
+            # ロック中でタブが残っていても現在板にはしない
+            # （一覧更新で外部板を取り直す経路を断つ）
+            self.current_board = None
         return removed

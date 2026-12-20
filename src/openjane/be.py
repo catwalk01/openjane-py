@@ -66,22 +66,34 @@ def clear_be_cookies(jar) -> int:
 
 
 def find_be_list(config_dir: str | Path | None = None,
-                 log_dir: str | Path | None = None) -> Path | None:
+                 log_dir: str | Path | None = None,
+                 app_dir: str | Path | None = None) -> Path | None:
     """BEIDList.txt を探す。config フォルダが正。
 
-    旧配置（実行ファイル直下・カレント・Log直下）は移行できて
-    いない場合のフォールバックとして後ろで見る。新配置に
-    あればそちらが優先される。
+    旧配置（実行ファイル直下・Log直下）は移行できていない
+    場合のフォールバックとして後ろで見る。作業フォルダ
+    （cwd）や %APPDATA% は見ない。新配置にあればそちらが
+    優先される。移行済み（.migrated-v1 あり）なら旧配置は
+    見ない（config 側で消したアカウントが旧配置から
+    復活しないように）。
     """
-    import sys
+    from .paths import (default_app_dir, has_migration_marker,
+                        resolve_configured_path)
     candidates = []
     if config_dir:
         candidates.append(Path(config_dir))
-    if getattr(sys, "frozen", False):
-        candidates.append(Path(sys.executable).resolve().parent)
-    candidates.append(Path.cwd())
+        if has_migration_marker(config_dir):
+            for name in ("BEIDList.txt", "BEIDlist.txt",
+                         "beidlist.txt"):
+                p = Path(config_dir) / name
+                if p.exists():
+                    return p
+            return None
+    app = (resolve_configured_path(app_dir) if app_dir
+           else default_app_dir())
+    candidates.append(app)
     if log_dir:
-        candidates.append(Path(log_dir))
+        candidates.append(resolve_configured_path(log_dir, app))
     for folder in candidates:
         for name in ("BEIDList.txt", "BEIDlist.txt", "beidlist.txt"):
             p = folder / name

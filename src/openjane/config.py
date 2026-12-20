@@ -223,7 +223,7 @@ class Settings:
             return cls()
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             return cls()
         if not isinstance(data, dict):
             # [] 等の非dict JSONで起動時に落ちない

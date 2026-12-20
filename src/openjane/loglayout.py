@@ -17,9 +17,7 @@ Logs/2ch/<カテゴリ>/<板名>/
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import time
 from pathlib import Path
 
@@ -28,44 +26,6 @@ _INVALID = re.compile(r'[\\/:*?"<>|]')
 
 def safe_name(name: str) -> str:
     return _INVALID.sub("_", name).strip() or "_"
-
-
-def legacy_log_dir() -> Path | None:
-    """旧既定（%APPDATA%\\OpenJane-Py\\Log）。Windows以外ではNone。"""
-    appdata = os.environ.get("APPDATA", "").strip()
-    if not appdata:
-        return None
-    return Path(appdata) / "OpenJane-Py" / "Log"
-
-
-def migrate_legacy_log_dir(log_dir: str | Path,
-                           legacy: str | Path | None = None) -> bool:
-    """新しい既定ログ先が空なら、旧既定の中身を初回だけコピーする。
-
-    既定を実行ファイル直下のLogへ変えたことで、設定・お気に入り・
-    既読・Cookie・datが旧フォルダに取り残されないようにするため。
-    元は消さない（コピー）。検索DBは絶対パスを持つので持ち込まず、
-    新しい場所で作り直す。
-    """
-    dest = Path(log_dir)
-    src = Path(legacy) if legacy is not None else legacy_log_dir()
-    if src is None or not src.is_dir():
-        return False
-    try:
-        if src.resolve() == dest.resolve():
-            return False
-        if dest.is_dir() and any(dest.iterdir()):
-            return False
-    except OSError:
-        return False
-    try:
-        shutil.copytree(
-            src, dest, dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(
-                "search.db", "search.db-wal", "search.db-shm"))
-    except OSError:
-        return False
-    return True
 
 
 def board_folder(log_dir: str | Path, category: str, board_name: str,

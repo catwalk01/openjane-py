@@ -194,7 +194,9 @@ class WriteDialog(QDialog):
         self.be_accounts = []
         be_path = find_be_list(
             getattr(window, "config_dir", None) if window else None,
-            log_dir=window.log_dir if window else None)
+            log_dir=window.log_dir if window else None,
+            app_dir=getattr(window, "app_dir", None)
+            if window else None)
         if be_path is not None:
             self.be_accounts = load_be_list(be_path)
         if settings.be_mail and all(

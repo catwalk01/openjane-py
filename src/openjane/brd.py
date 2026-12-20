@@ -68,9 +68,15 @@ class BrdStore:
     def load(self) -> tuple[list[Board], set[str]]:
         if not self.path.exists():
             return [], set()
-        return brd_to_boards(self.path.read_bytes())
+        try:
+            return brd_to_boards(self.path.read_bytes())
+        except OSError:
+            return [], set()
 
     def save(self, boards: list[Board],
              custom_categories: set[str] | None = None) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_bytes(boards_to_brd(boards, custom_categories))
+        # 書き込み途中で落ちても板一覧を壊さない
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_bytes(boards_to_brd(boards, custom_categories))
+        tmp.replace(self.path)

@@ -90,13 +90,19 @@ class BoardOpsMixin:
 
     def _fetch_bbsmenu(self) -> None:
         ims = self.bbsmenu_store.last_modified()
+        epoch = getattr(self, "_log_clean_epoch", 0)
         run_async(self,
                   lambda: fetch(BBSMENU_URL, if_modified_since=ims,
                                 proxy=self.settings.proxy_url),
-                  self.on_bbsmenu)
+                  lambda r: self.on_bbsmenu(r, epoch=epoch))
 
     # --- 板一覧 ---
-    def on_bbsmenu(self, result) -> None:
+    def on_bbsmenu(self, result, epoch: int | None = None) -> None:
+        if epoch is not None and epoch != getattr(
+                self, "_log_clean_epoch", 0):
+            # datログ一括削除前に始めた取得。完了で bbsmenu や
+            # 外部板登録を書き戻さない
+            return
         if result.status == 304:
             self.refresh_favorites_tree()
             self.refresh_external_tree()
@@ -374,6 +380,10 @@ class BoardOpsMixin:
         # 移転先の取得は load_board が改めてガードを張る
         self._loading_boards.discard(board.url)
         self.refresh_tab_colors()
+        if self._subject_fetch_guard().is_stale(seq):
+            # datログ一括削除前に始めた取得。移転確認へ進んで
+            # subject を取り直したり保存したりしない
+            return
         self._note_server_date(result.date)
         if result.status == 304:
             self.statusBar().showMessage("スレッド一覧は更新されていません")
@@ -408,14 +418,16 @@ class BoardOpsMixin:
             self.subject_modified[board.url] = result.last_modified
         self.board_log(board.url).save_subject(result.body,
                                                result.last_modified)
-        self._fetch_board_files(board)
+        self._fetch_board_files(board, seq=seq)
         count = self._show_subject(board, result.body, fresh=True)
         self._play_sound("L_new")
         self.statusBar().showMessage(f"スレッド {count} 件")
 
-    def _fetch_board_files(self, board: Board) -> None:
+    def _fetch_board_files(self, board: Board,
+                           seq: int | None = None) -> None:
         """head.txt / SETTING.TXT を取得して保存する（条件付き）。"""
         log = self.board_log(board.url)
+        epoch = getattr(self, "_log_clean_epoch", 0)
 
         def job():
             head = fetch(f"{board.url}head.txt",
@@ -427,6 +439,9 @@ class BoardOpsMixin:
             return head, setting
 
         def done(pair):
+            if epoch != getattr(self, "_log_clean_epoch", 0) \
+                    or self._subject_fetch_guard().is_stale(seq):
+                return  # 一括削除後に head/setting を書き戻さない
             head, setting = pair
             if head.status == 200:
                 log.save_head(head.body, head.last_modified)

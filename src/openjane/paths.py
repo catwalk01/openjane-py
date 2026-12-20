@@ -11,15 +11,31 @@
     <exe>/Log/      ログ寄りのキャッシュ（bbsmenu, search.db,
                     VwCache, crash.log）
 
-旧配置（exe直下の jane2ch.brd / BEIDList.txt、Log 直下の設定・
-状態ファイル）からは初回にコピー移行する。元は消さず、新配置に
-既にあるファイルは上書きしない（新配置が優先）。カスタム
-log_dir_path を指定していても config は exe直下の config/ のまま
-で、旧設定がカスタムログ側にあればそちらからも移行する。
+旧配置（exe直下の jane2ch.brd / BEIDList.txt、exe直下 Log の
+直下の設定・状態ファイル）からは初回にコピー移行する。元は
+消さず、新配置に既にあるファイルは上書きしない（新配置が
+優先）。カスタム log_dir_path を明示指定していても config は
+exe直下の config/ のままで、旧設定がそのカスタムログ側に
+あればそちらからも移行する。
+
+ポータブル徹底のため、既定では %APPDATA%・ホーム・作業
+フォルダ（cwd）からは自動移行も自動探索もしない。さらの
+exe を置いたフォルダの config/ と Log/ だけを読むので、
+ショートカットの作業フォルダが旧 Jane フォルダでもそちらの
+設定・ログを拾わない。exe直下以外にある旧データを使いたい
+場合は config/・Log/ へ手動コピーする。設定や起動引数で
+相対パスを指定した場合は作業フォルダではなく exe直下を
+基準に解決する（明示した絶対パス・カスタムパスは尊重する）。
+
+移行済みの旧配置は config/.migrated-v1 に記録し、次回からは
+その旧配置を見ない。記録しないと、config 側で消した設定・
+お気に入り・BEIDList 等が起動のたびに旧配置から復活してしまう。
+旧配置から取り込み直したいときは .migrated-v1 を消して起動する。
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -72,7 +88,10 @@ CONFIG_FILES = (
 # config/ へ置くフォルダ（旧配置では Log 直下にあった）
 CONFIG_DIRS = ("Susie", "Sound")
 
-# 旧配置で exe 直下（やカレント）に置かれていたファイル。
+# 移行済みの旧配置を記録するファイル（config 直下）
+MIGRATION_MARKER = ".migrated-v1"
+
+# 旧配置で exe 直下に置かれていたファイル。
 # BEIDList は大文字小文字違いの旧名も拾い、正規名で移行する。
 _APP_DIR_FILES = {
     "jane2ch.brd": ("jane2ch.brd",),
@@ -90,20 +109,42 @@ class AppPaths:
 
 
 def default_app_dir() -> Path:
-    """実行ファイル直下（開発時はカレントフォルダ）。"""
+    """実行ファイル直下（開発時はリポジトリ直下）。
+
+    作業フォルダ（cwd）は見ない。ショートカットの作業
+    フォルダが旧 Jane フォルダでも、そちらの設定・ログを
+    勝手に拾わないため。
+    """
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return Path.cwd()
+    return Path(__file__).resolve().parents[2]
+
+
+def resolve_configured_path(value: str | Path,
+                            app_dir: str | Path | None = None) -> Path:
+    """明示指定されたパスを解決する。
+
+    絶対パスと ~ は指定どおり尊重し、相対パスは作業
+    フォルダではなく実行ファイル直下を基準にする。
+    """
+    path = Path(str(value).strip()).expanduser()
+    if path.is_absolute():
+        return path
+    base = Path(app_dir).expanduser() if app_dir else default_app_dir()
+    if not base.is_absolute():
+        base = default_app_dir() / base
+    return base / path
 
 
 def default_config_dir(app_dir: str | Path | None = None) -> Path:
-    return Path(app_dir or default_app_dir()) / "config"
+    if app_dir:
+        return resolve_configured_path("config", app_dir)
+    return default_app_dir() / "config"
 
 
 def default_log_dir(app_dir: str | Path | None = None) -> Path:
-    if getattr(sys, "frozen", False) or app_dir is not None:
-        return Path(app_dir or default_app_dir()) / "Log"
-    return Path("Log")
+    return resolve_configured_path(
+        "Log", app_dir) if app_dir else default_app_dir() / "Log"
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -122,7 +163,43 @@ def is_legacy_config_file(path: str | Path,
     フォルダ配下の同名datは本物のログなので対象外。
     """
     path = Path(path)
-    return path.name in CONFIG_FILES and _same(path.parent, Path(log_dir))
+    # Windows は大文字小文字を区別しないので Mouse.dat 等も旧設定
+    names = {name.casefold() for name in CONFIG_FILES}
+    return path.name.casefold() in names \
+        and _same(path.parent, Path(log_dir))
+
+
+def is_non_log_path(path: str | Path, log_dir: str | Path,
+                    config_dir: str | Path | None = None) -> bool:
+    """log_dir 配下でもスレログではない場所か。
+
+    Log直下の旧設定、旧配置の Susie/Sound/skin、画像
+    キャッシュ VwCache、log_dir 配下に置かれた config
+    フォルダ配下が対象。ログ一覧・検索索引・一括削除が
+    設定datをスレdatと誤認しないよう共通で使う。
+    """
+    path = Path(path)
+    log = Path(log_dir)
+    if is_legacy_config_file(path, log):
+        return True
+    try:
+        rel = path.resolve().relative_to(log.resolve())
+    except (OSError, ValueError):
+        rel = None
+    if rel is not None and rel.parts:
+        legacy = {name.casefold() for name in CONFIG_DIRS} \
+            | {"skin", "vwcache"}
+        if rel.parts[0].casefold() in legacy:
+            return True
+    if config_dir:
+        config = Path(config_dir)
+        if not _same(config, log):
+            try:
+                path.resolve().relative_to(config.resolve())
+                return True
+            except (OSError, ValueError):
+                pass
+    return False
 
 
 def _copy_missing(src: Path, dest: Path) -> bool:
@@ -162,6 +239,36 @@ def _copy_tree_missing(src: Path, dest: Path) -> int:
     return count
 
 
+def _source_key(path: Path) -> str:
+    try:
+        return str(path.resolve())
+    except OSError:
+        return str(path)
+
+
+def has_migration_marker(config_dir: str | Path | None) -> bool:
+    """旧配置からの移行が済んでいるか（.migrated-v1 の有無）。"""
+    if not config_dir:
+        return False
+    return (Path(config_dir) / MIGRATION_MARKER).exists()
+
+
+def _load_migrated_sources(config: Path) -> tuple[set[str], bool]:
+    """(移行済み旧配置の集合, マーカーが壊れているか)。"""
+    marker = config / MIGRATION_MARKER
+    if not marker.exists():
+        return set(), False
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        sources = data.get("sources") if isinstance(data, dict) \
+            else None
+        if not isinstance(sources, list):
+            return set(), True
+        return {s for s in sources if isinstance(s, str)}, False
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return set(), True
+
+
 def migrate_to_config(config_dir: str | Path,
                       old_log_dirs=(),
                       app_dir: str | Path | None = None) -> tuple[list[str], list[str]]:
@@ -169,7 +276,10 @@ def migrate_to_config(config_dir: str | Path,
 
     戻り値は (移行した名前, エラー文字列)。新配置に既にある
     ファイルは上書きせず、旧ファイルも消さない。1件失敗しても
-    他は続ける（起動を止めない）。
+    他は続ける（起動を止めない）。移行済みの旧配置は
+    .migrated-v1 に記録して次回から見ない（config 側で消した
+    ファイルが旧配置から復活しないように）。後から増えた旧配置
+    （カスタムログフォルダ等）は未記録なので移行される。
     """
     config = Path(config_dir)
     migrated: list[str] = []
@@ -180,6 +290,21 @@ def migrate_to_config(config_dir: str | Path,
         config.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         return migrated, [f"configフォルダを作れませんでした: {e}"]
+    done_sources, marker_broken = _load_migrated_sources(config)
+    if marker_broken:
+        # 壊れたマーカーでも「移行済み」として扱う。ここで
+        # 移行し直すと消したはずの設定が復活してしまう
+        return migrated, [
+            f"{MIGRATION_MARKER} が壊れているため旧配置からの"
+            "移行を止めました（取り込み直す場合はこのファイルを"
+            "消して起動してください）"]
+    fresh_logs = [d for d in log_dirs
+                  if _source_key(d) not in done_sources]
+    app_fresh = app is not None \
+        and _source_key(app) not in done_sources
+    if not fresh_logs and not app_fresh:
+        return migrated, errors
+    log_dirs = fresh_logs
     # 世代バックアップ（.bak/.bak2/.bak3）も一緒に移す
     # （config.json だけ移って復旧用が旧Logに残らないように）
     names = CONFIG_FILES + tuple(
@@ -187,18 +312,25 @@ def migrate_to_config(config_dir: str | Path,
         for suffix in ("", "2", "3"))
     for name in names:
         dest = config / name
+        if dest.is_dir():
+            errors.append(
+                f"{name} と同名のフォルダが config にあるため"
+                "移行できませんでした")
+            continue
         if dest.exists():
             continue
         candidates: list[Path] = []
         # 旧Log側を先に見る（実際に使われていた設定がそちらにある）。
-        # brd/BEIDList は旧Logに無ければ exe直下・カレントも見る。
+        # brd/BEIDList は旧Logに無ければ exe直下も見る。
+        # 作業フォルダ（cwd）は見ない（ポータブル徹底）。
         candidates += [d / name for d in log_dirs]
         if name in _APP_DIR_FILES:
-            bases = [app, Path.cwd()] if app else [Path.cwd()]
+            bases = []
+            if app is not None and app_fresh:
+                bases.append(app)
             for base in bases:
-                if base is not None:
-                    candidates += [base / alt
-                                   for alt in _APP_DIR_FILES[name]]
+                candidates += [base / alt
+                               for alt in _APP_DIR_FILES[name]]
             # BEIDList の大文字小文字違いが旧Log側にある場合も拾う
             candidates += [d / alt for d in log_dirs
                            for alt in _APP_DIR_FILES[name]]
@@ -219,6 +351,26 @@ def migrate_to_config(config_dir: str | Path,
             except OSError as e:
                 errors.append(f"{name}/ を移行できませんでした: {e}")
                 break
+    if not errors:
+        # 全件移行できた旧配置だけ記録する。失敗があれば
+        # 次回起動で再試行する（記録すると取りこぼす）
+        sources = done_sources | {_source_key(d) for d in log_dirs}
+        if app is not None and app_fresh:
+            sources.add(_source_key(app))
+        marker = config / MIGRATION_MARKER
+        tmp = marker.with_name(marker.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps(
+                {"sources": sorted(sources)},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, marker)
+        except OSError as e:
+            errors.append(
+                f"移行済み記録を保存できませんでした: {e}")
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return migrated, errors
 
 
@@ -231,10 +383,14 @@ def prepare_paths(log_dir: str | Path,
     config フォルダを作れない場合は旧来どおり log_dir を
     設定置き場として使い、理由を errors に残す（起動は止めない）。
     """
-    app = Path(app_dir) if app_dir else default_app_dir()
-    log = Path(log_dir)
-    config = Path(config_dir) if config_dir else app / "config"
-    old_logs = [log, *[Path(d) for d in extra_old_log_dirs if d]]
+    app = (resolve_configured_path(app_dir)
+           if app_dir else default_app_dir())
+    # 明示指定の相対パスも作業フォルダではなく exe直下基準
+    log = resolve_configured_path(log_dir, app)
+    config = (resolve_configured_path(config_dir, app)
+              if config_dir else app / "config")
+    old_logs = [log, *[resolve_configured_path(d, app)
+                       for d in extra_old_log_dirs if d]]
     migrated, errors = migrate_to_config(config, old_logs, app_dir=app)
     if errors and not config.is_dir():
         # config が作れない環境では設定を失わないよう旧配置で動く

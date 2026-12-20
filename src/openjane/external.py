@@ -57,14 +57,31 @@ class ExternalBoards:
 
     def save(self, path: str | Path) -> None:
         data = [{"name": b.name, "url": b.url} for b in self.boards]
-        Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                              encoding="utf-8")
+        # 書き込み途中で落ちても既存登録を壊さない
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        tmp.replace(p)
 
     @classmethod
     def load(cls, path: str | Path) -> "ExternalBoards":
         p = Path(path)
         if not p.exists():
             return cls()
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return cls(boards=[Board(name=d["name"], url=normalize_url(d["url"]),
-                                 category="外部板") for d in data])
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return cls()
+        if not isinstance(data, list):
+            return cls()
+        boards = []
+        for d in data:
+            if isinstance(d, dict) \
+                    and isinstance(d.get("name"), str) \
+                    and isinstance(d.get("url"), str) and d["url"]:
+                boards.append(Board(
+                    name=d["name"], url=normalize_url(d["url"]),
+                    category="外部板"))
+        return cls(boards=boards)

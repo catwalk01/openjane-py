@@ -960,11 +960,13 @@ class PopupOpsMixin:
         widget.raise_()
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
+        epoch = getattr(self, "_log_clean_epoch", 0)
         run_async(
             self,
             lambda: self._fetch_image_cached(url, cache_dir, proxy),
             lambda r: self._on_popup_image(
-                url, r, cache_dir, widget, level, generation),
+                url, r, cache_dir, widget, level, generation,
+                epoch=epoch),
             on_error=lambda m: self._on_popup_image_error(
                 url, m, widget, level, generation))
 
@@ -987,7 +989,8 @@ class PopupOpsMixin:
 
     def _on_popup_image(self, url: str, packed,
                         cache_dir=None, widget=None,
-                        level: int = 0, generation=None) -> None:
+                        level: int = 0, generation=None,
+                        epoch: int | None = None) -> None:
         stack = self._popup_stack_list()
         if widget is None:
             widget = self.image_popup
@@ -1011,7 +1014,7 @@ class PopupOpsMixin:
                         url, None, proxy),
                     lambda r: self._on_popup_image(
                         url, r, cache_dir, widget, level,
-                        generation),
+                        generation, epoch=epoch),
                     on_error=lambda m: self._on_popup_image_error(
                         url, m, widget, level, generation))
                 return
@@ -1023,7 +1026,8 @@ class PopupOpsMixin:
                     and self._image_cache_dir() == cache_dir:
                 # 取得中にキャッシュを無効化・移動していたら
                 # 旧フォルダへ書き戻さない
-                self._save_image_cache(url, result.body, cache_dir)
+                self._save_image_cache(url, result.body, cache_dir,
+                                       epoch=epoch)
             scaled = pixmap.scaled(
                 480, 360, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
@@ -1147,7 +1151,12 @@ class PopupOpsMixin:
         if not self.settings.image_cache:
             return None
         if self.settings.image_cache_path:
-            return Path(self.settings.image_cache_path)
+            # 明示設定は尊重。相対パスは作業フォルダではなく
+            # exe直下基準
+            from .paths import resolve_configured_path
+            return resolve_configured_path(
+                self.settings.image_cache_path,
+                getattr(self, "app_dir", None))
         return self.log_dir / "VwCache"
 
     @staticmethod
@@ -1168,9 +1177,13 @@ class PopupOpsMixin:
         return fetch(url, proxy=proxy), False
 
     def _save_image_cache(self, url: str, body: bytes,
-                          cache_dir: Path | None) -> None:
+                          cache_dir: Path | None,
+                          epoch: int | None = None) -> None:
         if cache_dir is None or not body:
             return
+        if epoch is not None and epoch != getattr(
+                self, "_log_clean_epoch", 0):
+            return  # 一括削除前に始めた取得でキャッシュを戻さない
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
             image_cache_path(cache_dir, url).write_bytes(body)
@@ -1237,6 +1250,7 @@ class PopupOpsMixin:
             self._load_video_thumbnails(view, videos)
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
+        epoch = getattr(self, "_log_clean_epoch", 0)
         for url in icons[:60] + urls[:30]:
             # デコード済みがあれば取得もデコードもやり直さない
             # （リロード・再描画のたびに最大90枚を読み直していた）
@@ -1249,7 +1263,7 @@ class PopupOpsMixin:
                 lambda u=url: self._fetch_image_cached(
                     u, cache_dir, proxy),
                 lambda r, u=url: self._on_thumbnail(
-                    view, u, r, cache_dir))
+                    view, u, r, cache_dir, epoch=epoch))
 
     def _thumbnail_pixmap_cache(self):
         cache = getattr(self, "_thumb_pixmap_cache", None)
@@ -1327,7 +1341,8 @@ class PopupOpsMixin:
         return pixmap
 
     def _on_thumbnail(self, view, url: str, packed,
-                      cache_dir: Path | None = None) -> None:
+                      cache_dir: Path | None = None,
+                      epoch: int | None = None) -> None:
         result, from_cache = packed
 
         def show(pixmap) -> None:
@@ -1352,7 +1367,7 @@ class PopupOpsMixin:
                     self,
                     lambda: self._fetch_image_cached(url, None, proxy),
                     lambda r: self._on_thumbnail(
-                        view, url, r, cache_dir))
+                        view, url, r, cache_dir, epoch=epoch))
                 return
             show(self._thumbnail_failure_pixmap(
                 "画像として読めません"))
@@ -1360,7 +1375,8 @@ class PopupOpsMixin:
                 f"画像として読めませんでした: {url}")
             return
         if not from_cache:
-            self._save_image_cache(url, result.body, cache_dir)
+            self._save_image_cache(url, result.body, cache_dir,
+                                   epoch=epoch)
         if pixmap.width() > 320 or pixmap.height() > 720:
             # 縦長画像を幅320のまま保持するとキャッシュ180枚で
             # メモリが膨らむので、高さも720で頭打ちにする

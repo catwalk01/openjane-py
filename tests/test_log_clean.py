@@ -178,3 +178,166 @@ def test_clean_action_wiring():
     assert "external_check.setChecked(True)" in ops
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
     assert "LogCleanOpsMixin" in app
+
+
+def test_config_inside_log_is_excluded(tmp_path):
+    # --config-dir Log/config や log_dir=exe直下でも、config 配下の
+    # 設定datをスレdatとして数えたり消したりしない
+    from openjane.logclean import delete_scanned, scan_log_dir
+    log = tmp_path / "Log"
+    board = log / "2ch" / "cat" / "board"
+    board.mkdir(parents=True)
+    (board / "111.dat").write_bytes(b"dat")
+    config = log / "config"
+    config.mkdir()
+    for name in ("mouse.dat", "name.dat", "session.dat",
+                 "RecentlyClosed.dat"):
+        (config / name).write_bytes(b"config")
+    (config / "subject.txt").write_bytes(b"not-a-board")
+    scan = scan_log_dir(log, config_dir=config)
+    assert scan.dat_count == 1
+    assert all("config" not in p.parts for p in scan.log_paths)
+    delete_scanned(scan, log, config_dir=config)
+    assert (config / "mouse.dat").exists()
+    assert (config / "session.dat").exists()
+    assert not (board / "111.dat").exists()
+
+
+def test_legacy_dirs_and_case_variants_protected(tmp_path):
+    from openjane.logclean import delete_scanned, scan_log_dir
+    log = tmp_path / "Log"
+    for folder in ("Susie", "Sound", "skin"):
+        (log / folder).mkdir(parents=True)
+        (log / folder / "data.dat").write_bytes(b"x")
+    (log / "Mouse.dat").write_bytes(b"gesture")
+    cache = log / "vwcache"  # 小文字でもキャッシュ扱い
+    cache.mkdir()
+    (cache / "img.vch").write_bytes(b"cache")
+    (cache / "x.dat").write_bytes(b"cache-dat")
+    scan = scan_log_dir(log)
+    assert scan.dat_count == 0
+    assert scan.cache_files == 2
+    # キャッシュを外せば vwcache 配下は消えない
+    delete_scanned(scan, log, include_cache=False)
+    assert (cache / "x.dat").exists()
+    assert (log / "Mouse.dat").exists()
+    assert (log / "Susie" / "data.dat").exists()
+    # 元からあった空フォルダは畳まない
+    (log / "keep-empty").mkdir()
+    scan = scan_log_dir(log)
+    delete_scanned(scan, log, include_cache=True)
+    assert (log / "keep-empty").exists()
+    assert not cache.exists()
+
+
+def test_custom_cache_dir_outside_log(tmp_path):
+    from openjane.logclean import delete_scanned, scan_log_dir
+    log = tmp_path / "Log"
+    log.mkdir()
+    cache = tmp_path / "MyCache"
+    cache.mkdir()
+    (cache / "a.vch").write_bytes(b"1234")
+    scan = scan_log_dir(log, cache_dir=cache)
+    assert scan.cache_files == 1
+    assert scan.cache_dir == cache
+    result = delete_scanned(scan, log, include_cache=True)
+    assert result.errors == []
+    assert not (cache / "a.vch").exists()
+    # 危険なキャッシュ指定（ホーム等）は数えない
+    scan = scan_log_dir(log, cache_dir=Path.home())
+    assert scan.cache_files == 0
+    assert scan.cache_skipped_reason
+
+
+def test_delete_counts_missing_and_skips_swapped_link(tmp_path):
+    from openjane.logclean import delete_scanned, scan_log_dir
+    log = tmp_path / "Log"
+    board = log / "2ch" / "cat" / "board"
+    board.mkdir(parents=True)
+    (board / "111.dat").write_bytes(b"dat")
+    (board / "222.dat").write_bytes(b"dat")
+    scan = scan_log_dir(log)
+    (board / "111.dat").unlink()  # 集計後に消えた
+    outside = tmp_path / "outside.dat"
+    outside.write_bytes(b"keep")
+    (board / "222.dat").unlink()
+    (board / "222.dat").symlink_to(outside)  # リンク差し替え
+    result = delete_scanned(scan, log)
+    assert result.deleted_files == 0
+    assert result.missing_files == 1
+    assert len(result.errors) == 1
+    assert outside.read_bytes() == b"keep"
+
+
+def test_safe_log_dir_rejects_ancestors(tmp_path):
+    from openjane.logclean import is_safe_log_dir
+    app = tmp_path / "app"
+    (app / "Log").mkdir(parents=True)
+    assert is_safe_log_dir(app / "Log", app_dir=app)
+    assert is_safe_log_dir(app, app_dir=app)  # config除外で許可
+    assert not is_safe_log_dir(tmp_path, app_dir=app)
+    assert not is_safe_log_dir(Path.home())
+    assert not is_safe_log_dir(Path.home().parent)
+
+
+def test_delete_legacy_state_copies(tmp_path, monkeypatch):
+    from openjane.logclean import delete_legacy_state_copies
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "Log"
+    config = tmp_path / "config"
+    log.mkdir()
+    config.mkdir()
+    (log / "readstate.json").write_text("old", encoding="utf-8")
+    (log / "external_boards.json").write_text("old",
+                                              encoding="utf-8")
+    (tmp_path / "jane2ch.brd").write_bytes(b"old")
+    (config / "readstate.json").write_text("{}", encoding="utf-8")
+    (config / "RecentlyClosed.dat").write_text("[]",
+                                               encoding="utf-8")
+    (config / "RecentlyClosed.dat.bak").write_text(
+        "history", encoding="utf-8")
+    errors = delete_legacy_state_copies(
+        ["readstate.json", "RecentlyClosed.dat",
+         "external_boards.json", "jane2ch.brd"],
+        log, config, app_dir=tmp_path)
+    assert errors == []
+    assert not (log / "readstate.json").exists()
+    assert not (log / "external_boards.json").exists()
+    assert not (tmp_path / "jane2ch.brd").exists()
+    # config 本体（空にしたファイル）は残し、.bak は消す
+    assert (config / "readstate.json").exists()
+    assert (config / "RecentlyClosed.dat").exists()
+    assert not (config / "RecentlyClosed.dat.bak").exists()
+
+
+def test_search_clear_all_removes_body_from_db_file(tmp_path):
+    log = tmp_path / "2ch" / "カテゴリ" / "板"
+    log.mkdir(parents=True)
+    marker = "秘密の本文マーカー"
+    (log / "111.dat").write_bytes(
+        f"名無し<>sage<>2026/01/01 ID:x<> {marker} <>タイトル\n"
+        .encode("cp932"))
+    searcher = LogSearch(tmp_path, tmp_path / "search.db")
+    searcher.index_all()
+    assert searcher.search(marker)
+    searcher.clear_all()
+    assert searcher.search(marker) == []
+    # DELETE だけだと空きページ/WALに本文が残る。実ファイルにも
+    # 残っていないこと
+    for suffix in ("", "-wal", "-shm"):
+        db_file = Path(str(tmp_path / "search.db") + suffix)
+        if db_file.exists():
+            assert marker.encode("utf-8") not in \
+                db_file.read_bytes()
+
+
+def test_subject_guard_invalidate_all():
+    from openjane.listcolumns import SubjectFetchGuard
+    guard = SubjectFetchGuard()
+    seq = guard.begin()
+    guard.invalidate_all()
+    assert guard.is_stale(seq)
+    assert not guard.apply_fresh("https://example.jp/b/", seq)
+    fresh = guard.begin()
+    assert not guard.is_stale(fresh)
+    assert guard.apply_fresh("https://example.jp/b/", fresh)

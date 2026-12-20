@@ -453,9 +453,12 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
     named = bool(name) and name.lower() != "default"
     name_invalid = named and ("/" in name or "\\" in name
                               or name in (".", ".."))
-    exe_base = Path(exe_dir).expanduser() if exe_dir else Path.cwd()
-    config_base = (Path(config_dir).expanduser() if config_dir
-                   else exe_base / "config")
+    # 作業フォルダ（cwd）は見ない。相対指定は exe直下基準
+    from .paths import default_app_dir, resolve_configured_path
+    exe_base = (resolve_configured_path(exe_dir) if exe_dir
+                else default_app_dir())
+    config_base = (resolve_configured_path(config_dir, exe_base)
+                   if config_dir else exe_base / "config")
 
     def conventional() -> Path | None:
         # config/skin（新配置）を exe直下 skin（旧配置）より優先
@@ -484,7 +487,8 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
 
     configured = str(skin_path or "").strip()
     if configured:
-        base = Path(configured).expanduser()
+        base = resolve_configured_path(configured, exe_base)
+        configured = str(base)
         search_base = base.parent if base.is_file() else base
         if named and not name_invalid:
             child = find_child_dir(search_base, name)

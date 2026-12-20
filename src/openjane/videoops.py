@@ -337,13 +337,14 @@ class VideoOpsMixin:
                 self._video_placeholder_pixmap(url, "待ち行列上限"))
             return
         self._video_capture_keys.add(url)
-        queue.append((view, url, cache_dir))
+        queue.append((view, url, cache_dir,
+                          getattr(self, "_log_clean_epoch", 0)))
         self._pump_frame_captures()
 
     def _pump_frame_captures(self) -> None:
         queue = getattr(self, "_video_capture_queue", None) or []
         while queue and self._video_capture_active < MAX_CAPTURE_ACTIVE:
-            view, url, cache_dir = queue.pop(0)
+            view, url, cache_dir, epoch = queue.pop(0)
             # 待ちの間にタブを閉じていたら取得しない
             tabs = getattr(self, "tabs", None)
             if tabs is not None and not any(
@@ -360,10 +361,12 @@ class VideoOpsMixin:
                     continue
                 view = alive[0]
             self._video_capture_active += 1
-            self._capture_video_frame(view, url, cache_dir)
+            self._capture_video_frame(view, url, cache_dir,
+                                      epoch=epoch)
 
     def _capture_video_frame(self, view, url: str,
-                             cache_dir: Path | None) -> None:
+                             cache_dir: Path | None,
+                             epoch: int | None = None) -> None:
         """ミュートで最初のフレームだけ取って止める。"""
         try:
             from PySide6.QtMultimedia import (QAudioOutput,
@@ -394,7 +397,7 @@ class VideoOpsMixin:
                 pass
             player.deleteLater()
             self._finish_frame_capture(view, url, pixmap, reason,
-                                       cache_dir)
+                                       cache_dir, epoch=epoch)
 
         def on_frame(frame):
             try:
@@ -434,7 +437,8 @@ class VideoOpsMixin:
     def _finish_frame_capture(self, view, url: str, pixmap,
                               reason: str = "",
                               cache_dir: Path | None = None,
-                              announce: bool = True) -> None:
+                              announce: bool = True,
+                              epoch: int | None = None) -> None:
         # pump 側で省略した分は active に数えていない
         if announce:
             self._video_capture_active = max(
@@ -447,7 +451,8 @@ class VideoOpsMixin:
         views = [view] + [v for v in waiters if v is not view]
         key = video_thumbnail_resource(url)
         if pixmap is not None and not pixmap.isNull():
-            if cache_dir is not None:
+            if cache_dir is not None and (epoch is None or epoch
+                    == getattr(self, "_log_clean_epoch", 0)):
                 try:
                     cache_dir.mkdir(parents=True, exist_ok=True)
                     pixmap.save(str(image_cache_path(

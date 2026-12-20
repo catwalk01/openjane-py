@@ -107,7 +107,8 @@ def test_thumbnail_fetch_uses_vwcache_and_reports_failure():
     assert "を取得できません" in body
     assert "画像として読めませんでした" in body
     # 成功時はキャッシュ保存、壊れたキャッシュは捨てて取り直す
-    assert "_save_image_cache(url, result.body, cache_dir)" in body
+    assert "_save_image_cache(url, result.body, cache_dir," in body
+    assert "epoch=epoch" in body  # 一括削除前の取得は書き戻さない
     assert "_discard_image_cache(url, cache_dir)" in body
     # キャッシュフォルダは設定（image_cache / image_cache_path）に従う
     cache_dir = app[app.index("def _image_cache_dir"):]
@@ -122,6 +123,7 @@ def test_popup_image_also_cached_with_reason():
     body = body[:body.index("def decode_image")]
     # ホバーポップアップも VwCache 経由（アイコンでも同じ）
     assert "_fetch_image_cached(url, cache_dir, proxy)" in body
-    assert "_save_image_cache(url, result.body, cache_dir)" in body
+    assert "_save_image_cache(url, result.body, cache_dir," in body
+    assert "epoch=epoch" in body  # 一括削除前の取得は書き戻さない
     # 失敗理由を表示する
     assert "取得に失敗（{reason}）" in body

@@ -71,10 +71,10 @@ from .dialogs import (
     SettingsDialog,
     ThreadView,
 )
-from .loglayout import migrate_legacy_log_dir
 from .paths import (default_app_dir, default_config_dir,
-                    is_legacy_config_file,
-                    prepare_paths)
+                    default_log_dir as _paths_default_log_dir,
+                    is_non_log_path,
+                    prepare_paths, resolve_configured_path)
 from .model import Board, Thread
 from .ng import NGFilter
 from .post import Poster
@@ -119,10 +119,9 @@ def default_log_dir() -> Path:
 
     設定・状態ファイルは config フォルダへ分離し、Log には
     スレログとログ寄りのキャッシュだけを置く（paths.py）。
+    作業フォルダ（cwd）や %APPDATA% は見ない。
     """
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / "Log"
-    return Path("Log")
+    return _paths_default_log_dir()
 
 
 def install_crash_log(log_dir: Path) -> None:
@@ -177,11 +176,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         super().__init__()
         self.setWindowTitle("OpenJane-Py")
         self.resize(1400, 900)
-        self.log_dir = Path(log_dir)
-        self.log_dir.mkdir(parents=True, exist_ok=True)
         # 設定・状態は config/、スレログ・キャッシュは Log/。
-        # 直接構築された場合も旧配置から移行してから読む。
-        paths = prepare_paths(self.log_dir, config_dir)
+        # 直接構築された場合も exe直下の旧配置から移行して
+        # から読む。相対パスは作業フォルダではなく exe直下
+        # 基準（prepare_paths が解決する）。
+        paths = prepare_paths(log_dir, config_dir)
+        self.app_dir = paths.app_dir
+        self.log_dir = paths.log_dir
+        self.log_dir.mkdir(parents=True, exist_ok=True)
         self.config_dir = paths.config_dir
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self._path_migration_errors = paths.errors
@@ -189,7 +191,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.settings = Settings.load(
             self.config_dir / "config.json")
         self.skin = Skin(skin_dir)
-        self.searcher = LogSearch(log_dir, log_dir / "search.db")
+        self.searcher = LogSearch(self.log_dir,
+                                  self.log_dir / "search.db",
+                                  config_dir=self.config_dir)
         self.current_board: Board | None = None
         # スレッドタブ: key=(board_url, dat_name) → (Thread, QWebEngineView)
         self.tabs: dict[tuple[str, str], tuple[Thread, "ThreadView"]] = {}
@@ -788,8 +792,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.show_pane_right_side("list")
         threads: list[Thread] = []
         for dat_file in sorted(self.log_dir.rglob("*.dat")):
-            if is_legacy_config_file(dat_file, self.log_dir):
-                continue  # Log直下の旧設定datはスレログではない
+            if is_non_log_path(dat_file, self.log_dir,
+                               self.config_dir):
+                continue  # 旧設定・config配下のdatはスレログではない
             threads.append(Thread(board_url="", dat_name=dat_file.stem,
                                   title=str(dat_file.relative_to(
                                       self.log_dir))))
@@ -1101,7 +1106,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         if browser:
             import subprocess
             try:
-                subprocess.Popen([browser, url])
+                # 相対パスは作業フォルダではなく exe直下基準。
+                # パス区切りが無い名前は PATH 検索に任せる
+                if "/" in browser or "\\" in browser:
+                    browser = str(resolve_configured_path(
+                        browser, getattr(self, "app_dir", None)))
+                subprocess.Popen(
+                    [browser, url],
+                    cwd=getattr(self, "app_dir", default_app_dir()))
                 return
             except OSError as e:
                 self.statusBar().showMessage(
@@ -1245,31 +1257,45 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skin", default=str(DEFAULT_SKIN),
                         help="スキンフォルダ")
     args = parser.parse_args(argv)
-    config_dir = (Path(args.config_dir) if args.config_dir
-                  else default_config_dir())
-    log_dir = Path(args.log_dir) if args.log_dir else default_log_dir()
+    # ポータブル徹底: 既定では exe直下の config/ と Log/ だけを
+    # 読む。%APPDATA%・ホーム・作業フォルダ（cwd）からは
+    # 自動移行も自動探索もしない（さらの exe が旧ログを
+    # 勝手に拾わない）。明示指定の相対パスも作業フォルダ
+    # ではなく exe直下を基準に解決する。
+    config_dir = (resolve_configured_path(args.config_dir)
+                  if args.config_dir else default_config_dir())
+    log_dir = (resolve_configured_path(args.log_dir)
+               if args.log_dir else default_log_dir())
+    # カスタムログフォルダの指定は、状態を移行する前に読む。
+    # 先に既定Logの古い状態を config へ移すと、カスタム側の
+    # 新しい状態が「既にある」扱いで取り込まれず巻き戻る。
+    # 指定の置き場は config 側、無ければ既定Log直下の旧config
+    extra_old: list[Path] = []
     if not args.log_dir:
-        # 旧既定（%APPDATA%\OpenJane-Py\Log）から初回だけ引き継ぐ
-        migrate_legacy_log_dir(log_dir)
-    # 旧配置（exe直下のbrd/BEIDList、Log直下の設定・状態）を
-    # config へコピー移行してから設定を読む。元は消さない。
-    paths = prepare_paths(log_dir, config_dir)
-    config_dir = paths.config_dir
-    if not args.log_dir:
-        # 設定で指定されたログフォルダ。config は exe直下の
-        # config のままで、旧状態がカスタムログ側にあれば
-        # そちらからも移行する。
         try:
-            configured = Settings.load(
-                config_dir / "config.json").log_dir_path.strip()
-            if configured and Path(configured) != log_dir:
-                paths = prepare_paths(
-                    Path(configured), config_dir,
-                    extra_old_log_dirs=[log_dir])
-                log_dir = paths.log_dir
-                config_dir = paths.config_dir
+            pointer = ""
+            for candidate in (config_dir / "config.json",
+                              log_dir / "config.json"):
+                if candidate.exists():
+                    pointer = Settings.load(
+                        candidate).log_dir_path.strip()
+                    if pointer:
+                        break
+            if pointer:
+                # 明示設定は尊重する。相対パスは exe直下基準
+                custom_log = resolve_configured_path(pointer)
+                if custom_log != log_dir:
+                    extra_old = [log_dir]
+                    log_dir = custom_log
         except Exception:  # noqa: BLE001
             pass
+    # 旧配置（exe直下のbrd/BEIDList、exe直下Logの設定・状態）を
+    # config へコピー移行してから設定を読む。元は消さない。
+    # カスタムログ側を先に見るので新しい状態が優先される
+    paths = prepare_paths(log_dir, config_dir,
+                          extra_old_log_dirs=extra_old)
+    log_dir = paths.log_dir
+    config_dir = paths.config_dir
     install_crash_log(log_dir)
     app = QApplication(sys.argv)
     # スキン: 設定のパス＋スキン名 > 実行ファイル直下の
@@ -1283,10 +1309,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001
         configured_skin = ""
         configured_name = "default"
+    default_skin = resolve_configured_path(args.skin)
     resolved = resolve_skin_dir(
         configured_skin, configured_name, exe_dir=exe_base_dir(),
-        default_skin=Path(args.skin), config_dir=config_dir)
-    skin_dir = resolved.folder or Path(args.skin)
+        default_skin=default_skin, config_dir=config_dir)
+    skin_dir = resolved.folder or default_skin
     skin_message = ""
     if resolved.reason:
         skin_message = (f"スキンを反映できません: {resolved.reason}"

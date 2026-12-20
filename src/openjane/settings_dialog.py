@@ -316,11 +316,14 @@ class SettingsDialog(QDialog):
         self.log_dir_path = QLineEdit(settings.log_dir_path, self)
         self.skin_path = QLineEdit(settings.skin_path, self)
         self.skin_path.setPlaceholderText(
-            "空=実行ファイル直下のskin、無ければ既定（保存で即反映）")
+            "空=config/skin・実行ファイル直下skin、無ければ既定"
+            "（相対パスは実行ファイル直下基準、保存で即反映）")
         self.log_dir_path.setPlaceholderText(
-            "空=実行ファイル直下のLog（設定はconfig、再起動後に反映）")
+            "空=実行ファイル直下のLog（相対パスは実行ファイル"
+            "直下基準、設定はconfig、再起動後に反映）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
-        self.image_cache_path.setPlaceholderText("空=ログフォルダ/VwCache")
+        self.image_cache_path.setPlaceholderText(
+            "空=ログフォルダ/VwCache（相対パスは実行ファイル直下基準）")
         def with_browse(edit, directory=False):
             row = QWidget(self)
             layout = QHBoxLayout(row)
@@ -370,8 +373,16 @@ class SettingsDialog(QDialog):
 
         open_config.clicked.connect(_open_config_dir)
         config_layout.addWidget(open_config)
+        portable_note = QLabel(
+            "既定では実行ファイル直下の config/ と Log/ だけを"
+            "読みます。%APPDATA%・ホーム・作業フォルダからは"
+            "自動移行・自動探索しません。exe直下以外にある旧"
+            "データを使う場合は config/・Log/ へ手動コピーして"
+            "ください。", self)
+        portable_note.setWordWrap(True)
         add_page("機能", "接続", form_page([
             ("設定フォルダ", config_row),
+            ("ポータブル", portable_note),
             ("Proxy", self.proxy_url),
             ("外部ブラウザのパス", with_browse(self.external_browser)),
             ("ログフォルダのパス",

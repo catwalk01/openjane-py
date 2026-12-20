@@ -98,21 +98,30 @@ class SessionOpsMixin:
             round(session.split_ratio, 3))
 
     def _build_session(self) -> Session:
+        # 一括削除で登録を消した外部板は、ロック中でタブが
+        # 残っていてもセッションに残さない（再起動の復元で
+        # subject を取り直して外部板が復活するため）
+        cleared_external = getattr(
+            self, "_cleared_external_board_urls", set())
         boards = []
-        for b in getattr(self, "open_boards", []):
+        board_index_map: dict[int, int] = {}
+        for old_index, b in enumerate(
+                getattr(self, "open_boards", [])):
+            if b.url in cleared_external:
+                continue
             # category はログフォルダ（カテゴリ/板名）を決める。
             # 落として復元すると外部板フォルダ側を見に行って
             # ローカルログ・subjectキャッシュを見失う
             item = {"url": b.url, "name": b.name}
             if getattr(b, "category", ""):
                 item["category"] = b.category
+            board_index_map[old_index] = len(boards)
             boards.append(item)
         active_board = -1
         board_tabs = getattr(self, "board_tabs", None)
         if board_tabs is not None and boards:
-            active_board = board_tabs.currentIndex()
-            if not 0 <= active_board < len(boards):
-                active_board = -1
+            active_board = board_index_map.get(
+                board_tabs.currentIndex(), -1)
         if active_board < 0 and self.current_board is not None:
             active_board = next(
                 (i for i, b in enumerate(boards)

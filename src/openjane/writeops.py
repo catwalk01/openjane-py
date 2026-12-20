@@ -552,6 +552,7 @@ class WriteOpsMixin:
                     "（元の板から開き直してください）")
             return
         self._direct_posting_draft = draft
+        epoch = getattr(self, "_log_clean_epoch", 0)
 
         def done(ok: bool, message: str) -> None:
             self._direct_posting_draft = None
@@ -569,7 +570,13 @@ class WriteOpsMixin:
                             "再起動で下書きが残っていたら"
                             "消してください）")
                     try:
-                        if draft.kind == "thread":
+                        # 送信中にdatログ一括削除していたら、
+                        # 完了の再取得で消したログを戻さない
+                        # （投稿履歴・下書き削除は通常通り）
+                        if epoch != getattr(
+                                self, "_log_clean_epoch", 0):
+                            pass
+                        elif draft.kind == "thread":
                             self.load_board(board)
                         elif thread is not None:
                             self.load_thread(

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .dat import parse_dat
-from .paths import is_legacy_config_file
+from .paths import is_non_log_path
 from .query import Query, parse_query
 from .render import body_to_text
 
@@ -35,8 +35,10 @@ class Hit:
 
 
 class LogSearch:
-    def __init__(self, log_root: str | Path, db_path: str | Path):
+    def __init__(self, log_root: str | Path, db_path: str | Path,
+                 config_dir: str | Path | None = None):
         self.log_root = Path(log_root)
+        self.config_dir = Path(config_dir) if config_dir else None
         self.db_path = str(db_path)
         # 索引更新（ワーカースレッド）と検索（GUIスレッド）が
         # 同じ接続を共有すると、未コミットの削除・挿入が検索に
@@ -112,6 +114,32 @@ class LogSearch:
             self.db.execute("DELETE FROM threads")
             self.db.execute("PRAGMA user_version = 3")
             self.db.commit()
+        # 別のログフォルダ用に作られた search.db を手動コピー
+        # した場合、旧datの本文が検索ヒットとして残らないよう
+        # 索引を捨てる（実datから再索引される）。files の
+        # パスが現在の log_root 配下に無いものがあれば対象。
+        try:
+            root = self.log_root.resolve()
+            stale = False
+            for (path_text,) in self.db.execute(
+                    "SELECT path FROM files").fetchall():
+                path = Path(path_text)
+                if not path.is_absolute():
+                    stale = True
+                    break
+                try:
+                    path.resolve().relative_to(root)
+                except (OSError, ValueError):
+                    stale = True
+                    break
+            if stale:
+                self.db.execute("DELETE FROM files")
+                self.db.execute("DELETE FROM res_fts")
+                self.db.execute("DELETE FROM res_meta")
+                self.db.execute("DELETE FROM threads")
+                self.db.commit()
+        except sqlite3.Error:
+            self.db.rollback()
 
     def _board_path(self, dat_path: Path) -> str:
         """dat の親フォルダをログルート相対パス（posix）で返す。"""
@@ -147,13 +175,23 @@ class LogSearch:
 
         DBファイル自体は開いたままなので消さず、中身だけ
         落とす。索引更新・検索と競合しないよう両ロックを取る。
+        DELETE だけだと本文が空きページや WAL に残るので、
+        VACUUM と WAL チェックポイントで実体も消す。
         """
         with self._index_lock, self._search_lock:
-            self.db.execute("DELETE FROM files")
-            self.db.execute("DELETE FROM res_fts")
-            self.db.execute("DELETE FROM res_meta")
-            self.db.execute("DELETE FROM threads")
-            self.db.commit()
+            try:
+                self.db.execute("DELETE FROM files")
+                self.db.execute("DELETE FROM res_fts")
+                self.db.execute("DELETE FROM res_meta")
+                self.db.execute("DELETE FROM threads")
+                self.db.commit()
+            except sqlite3.Error:
+                self.db.rollback()
+                raise
+            if self.db_path != ":memory:":
+                self.db.execute("VACUUM")
+                self.db.execute(
+                    "PRAGMA wal_checkpoint(TRUNCATE)")
 
     def index_all(self) -> int:
         """変更のあった dat だけ再インデックスする。処理したファイル数を返す。
@@ -192,8 +230,9 @@ class LogSearch:
             changed += 1
         seen_keys: set[tuple[str, str]] = set()
         for dat_path in sorted(self.log_root.rglob("*.dat")):
-            if is_legacy_config_file(dat_path, self.log_root):
-                continue  # Log直下の旧設定datはスレログではない
+            if is_non_log_path(dat_path, self.log_root,
+                               self.config_dir):
+                continue  # 旧設定・config配下のdatはスレログではない
             seen_keys.add((self._board_path(dat_path), dat_path.stem))
             try:
                 stat = dat_path.stat()

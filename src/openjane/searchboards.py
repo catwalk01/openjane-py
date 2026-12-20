@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .loglayout import board_folder
+from .paths import is_non_log_path
 
 # 簡易選択のモード（Janeの1〜5に対応）
 MODE_ACTIVE = "active"            # 1 アクティブな板
@@ -165,7 +166,7 @@ def _board_url_from_log(folder: Path) -> str:
     return max(candidates)[1]
 
 
-def log_board_choices(log_dir) -> list[BoardChoice]:
+def log_board_choices(log_dir, config_dir=None) -> list[BoardChoice]:
     """取得済みログの板フォルダ一覧（datのあるフォルダだけ）。
 
     板一覧（bbsmenu）から消えた板や外部板のログも、実フォルダが
@@ -180,6 +181,8 @@ def log_board_choices(log_dir) -> list[BoardChoice]:
         for cat_dir in sorted(p for p in two_ch.iterdir() if p.is_dir()):
             for board_dir in sorted(
                     p for p in cat_dir.iterdir() if p.is_dir()):
+                if is_non_log_path(board_dir, root, config_dir):
+                    continue
                 if any(board_dir.glob("*.dat")):
                     choices.append(BoardChoice(
                         name=board_dir.name, category=cat_dir.name,
@@ -189,6 +192,8 @@ def log_board_choices(log_dir) -> list[BoardChoice]:
         for board_dir in sorted(p for p in root.iterdir() if p.is_dir()):
             if board_dir.name == "2ch":
                 continue
+            if is_non_log_path(board_dir, root, config_dir):
+                continue  # config/Susie/Sound/skin/VwCache は板でない
             if any(board_dir.glob("*.dat")):
                 choices.append(BoardChoice(
                     name=board_dir.name,

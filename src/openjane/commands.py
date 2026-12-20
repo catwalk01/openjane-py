@@ -24,7 +24,10 @@ class ExternalCommand:
     def run(self, url: str = "", title: str = "") -> None:
         cmd = (self.command.replace("$URL", url)
                .replace("$TITLE", title))
-        subprocess.Popen(shlex.split(cmd), shell=False)
+        # 相対パス指定は作業フォルダではなく exe直下基準
+        from .paths import default_app_dir
+        subprocess.Popen(shlex.split(cmd), shell=False,
+                         cwd=default_app_dir())
 
 
 @dataclass
@@ -50,7 +53,9 @@ class CommandSet:
         for rule in self.url_exec:
             if rule.match(url):
                 cmd = rule.command.replace("$URL", url)
-                subprocess.Popen(shlex.split(cmd), shell=False)
+                from .paths import default_app_dir
+                subprocess.Popen(shlex.split(cmd), shell=False,
+                                 cwd=default_app_dir())
                 return True
         return False
 

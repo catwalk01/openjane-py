@@ -310,10 +310,24 @@ class SubjectFetchGuard:
     def __init__(self) -> None:
         self._seq = 0
         self._applied: dict[str, int] = {}
+        self._floor = 0  # これ以下の世代は無効（ログ一括削除用）
 
     def begin(self) -> int:
         self._seq += 1
         return self._seq
+
+    def invalidate_all(self) -> None:
+        """取得中の subject を全部無効にする（datログ一括削除）。
+
+        削除前に始めた取得が完了して subject・増レス・巡回
+        状態を書き戻さないようにする。以後の取得は通常通り。
+        """
+        self._floor = self._seq
+        self._applied.clear()
+
+    def is_stale(self, seq: int | None) -> bool:
+        """無効化された世代か（反映前に捨てる判定用）。"""
+        return seq is not None and seq <= self._floor
 
     def apply_fresh(self, board_url: str,
                     seq: int | None) -> bool:
@@ -324,6 +338,8 @@ class SubjectFetchGuard:
         """
         if seq is None:
             return True
+        if seq <= self._floor:
+            return False
         if seq < self._applied.get(board_url, 0):
             return False
         self._applied[board_url] = seq

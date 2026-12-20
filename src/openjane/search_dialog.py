@@ -235,7 +235,10 @@ class SearchDialog(QDialog):
         cached = getattr(self, "_log_choices_cache", None)
         if cached is None:
             log_dir = getattr(self.window, "log_dir", None)
-            cached = log_board_choices(log_dir) if log_dir else []
+            cached = log_board_choices(
+                log_dir,
+                config_dir=getattr(self.window, "config_dir", None),
+            ) if log_dir else []
             self._log_choices_cache = cached
             self._log_choice_by_url_cache = None
         return cached

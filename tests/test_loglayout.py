@@ -5,8 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from openjane.loglayout import (BoardLog, board_folder,
-                                migrate_legacy_log_dir)
+from openjane.loglayout import BoardLog, board_folder
 
 RAW = "1234567890.dat<>テストスレ (10)\n".encode("cp932")
 
@@ -57,31 +56,3 @@ def test_head_setting(tmp_path):
     assert lines[0] == "https://greta.5ch.io/poverty/SETTING.TXT"
 
 
-def test_migrate_legacy_log_dir(tmp_path):
-    legacy = tmp_path / "appdata" / "OpenJane-Py" / "Log"
-    (legacy / "2ch" / "雑談系２" / "ニュー速(嫌儲)").mkdir(parents=True)
-    (legacy / "config.json").write_text("{}", encoding="utf-8")
-    (legacy / "favorites.json").write_text("[]", encoding="utf-8")
-    (legacy / "search.db").write_bytes(b"old-db")
-    dat = legacy / "2ch" / "雑談系２" / "ニュー速(嫌儲)" / "9245000000.dat"
-    dat.write_bytes(b"dat-body")
-
-    dest = tmp_path / "exe" / "Log"
-    assert migrate_legacy_log_dir(dest, legacy) is True
-    assert (dest / "config.json").exists()
-    assert (dest / "favorites.json").exists()
-    assert (dest / "2ch" / "雑談系２" / "ニュー速(嫌儲)"
-            / "9245000000.dat").read_bytes() == b"dat-body"
-    # 検索DBは持ち込まない。元フォルダは消さない
-    assert not (dest / "search.db").exists()
-    assert dat.exists()
-    # 2回目は上書きしない
-    (dest / "config.json").write_text('{"new": true}', encoding="utf-8")
-    assert migrate_legacy_log_dir(dest, legacy) is False
-    assert (dest / "config.json").read_text(encoding="utf-8") == '{"new": true}'
-
-
-def test_migrate_legacy_log_dir_no_legacy(tmp_path):
-    dest = tmp_path / "Log"
-    assert migrate_legacy_log_dir(dest, tmp_path / "missing") is False
-    assert not dest.exists()
