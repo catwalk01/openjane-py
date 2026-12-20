@@ -533,15 +533,22 @@ class MenuMixin:
         MenuConfig の並び・非表示を反映した順で返す。
         """
         from .menuconfig import (CONTEXT_CATALOG, MENU_KINDS,
-                                 arrange, label_candidates)
+                                 arrange, label_candidates,
+                                 wanted_variants)
         config = getattr(self, "menu_config", None)
         catalog = {}
         names = self._menu_action_names()
         for kind in MENU_KINDS:
             menu = getattr(self, "_main_menus", {}).get(kind)
             if menu is not None:
-                original = getattr(
-                    menu, "_oj_menu_original", list(menu.actions()))
+                original = list(getattr(
+                    menu, "_oj_menu_original", list(menu.actions())))
+                # 初回適用後に足された項目（ペイン表示トグル等）
+                # もカタログに出す（再適用前でも漏らさない）
+                known = {id(a) for a in original}
+                extras = [a for a in menu.actions()
+                          if id(a) not in known]
+                original = extras + original
                 items = []
                 for action in original:
                     if action.isSeparator():
@@ -557,7 +564,15 @@ class MenuMixin:
             default_index = {item_id: i for i, (item_id, _l)
                              in enumerate(items)}
             if config is not None:
-                hidden = set(config.hidden.get(kind) or [])
+                # 手編集のラベル別名（アクション名でなく表示名）
+                # で隠した項目も「非表示」として見せる
+                hidden = {variant
+                          for entry in (config.hidden.get(kind)
+                                        or [])
+                          for variant in wanted_variants(entry)}
+                hidden |= {item_id for item_id, label in items
+                           if hidden.intersection(
+                               label_candidates(label))}
                 ordered = arrange(
                     [item_id for item_id, _l in items], kind,
                     type(config)(order=config.order),
