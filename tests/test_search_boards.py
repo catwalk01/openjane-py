@@ -304,3 +304,37 @@ def test_search_dialog_adjacent_wiring():
     assert "_search_dialog" in app
     assert 'f"local://{local_key}/"' in app
     assert "thread.res_count = len(thread.res_list)" in app
+
+
+def test_phrase_and_case_sensitive_not_lost_in_fast_path(tmp_path):
+    # FTS即答経路はフレーズ（"..."）を空白分割で壊し、
+    # 大文字小文字の区別もできない。板選択と併用しても
+    # 走査経路へ回って正しく当たること
+    _write_dat(tmp_path / "2ch" / "カテゴリA" / "板",
+               "1700000000", "題", "Hello World です")
+    searcher = LogSearch(tmp_path, tmp_path / "search.db")
+    searcher.index_all()
+    boards = {"2ch/カテゴリA/板"}
+    assert len(searcher.instant_search(
+        '"Hello World"', boards=boards)) == 1
+    assert searcher.instant_search(
+        '"World Hello"', boards=boards) == []
+    assert len(searcher.instant_search(
+        "Hello", case_sensitive=True, boards=boards)) == 1
+    assert searcher.instant_search(
+        "HELLO", case_sensitive=True, boards=boards) == []
+    # 区別なしの単純ANDは従来通り当たる
+    assert len(searcher.instant_search(
+        "HELLO", boards=boards)) == 1
+
+
+def test_resolve_board_includes_external_boards():
+    # 再起動後（registry未登録）でも外部板の正式名・カテゴリで
+    # ログフォルダを決められるよう、板解決候補に外部板を含める
+    boardops = (ROOT / "boardops.py").read_text(encoding="utf-8")
+    assert boardops.count('"external_boards"') >= 2
+    from openjane.model import resolve_board
+    incoming = Board(name="", url="https://example.test/xyz/")
+    external = Board(name="○○板", url=incoming.url,
+                     category="外部板")
+    assert resolve_board(incoming, [external]) is external
