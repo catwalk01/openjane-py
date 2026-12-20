@@ -72,6 +72,21 @@ class VideoOpsMixin:
                 notify=lambda msg: self.statusBar().showMessage(msg))
         return player
 
+    def _save_video_config(self, what: str) -> bool:
+        """config 保存。失敗しても例外で操作自体を止めない。
+
+        値は settings 上に残るので、次の保存（位置・音量・
+        終了時）で一緒に書かれる。成功メッセージで失敗を
+        上書きしないよう、呼び出し側は戻り値で文面を分ける。
+        """
+        try:
+            self.settings.save(self.log_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                f"{what}を保存できませんでした: {e}")
+            return False
+        return True
+
     def _save_video_settings(self, volume: float,
                              rate: float) -> None:
         self.settings.video_volume = volume
@@ -83,8 +98,7 @@ class VideoOpsMixin:
             timer.setSingleShot(True)
             timer.setInterval(500)
             timer.timeout.connect(
-                lambda: self.settings.save(
-                    self.log_dir / "config.json"))
+                lambda: self._save_video_config("音量・再生速度"))
         timer.start()
 
     def _ensure_video_dialog(self, player):
@@ -111,11 +125,11 @@ class VideoOpsMixin:
 
             def save_geometry(values):
                 self.settings.video_viewer_geometry = values
-                self.settings.save(self.log_dir / "config.json")
+                self._save_video_config("動画プレイヤーの位置・サイズ")
 
             def save_top(on):
                 self.settings.video_viewer_always_on_top = on
-                self.settings.save(self.log_dir / "config.json")
+                self._save_video_config("動画プレイヤーの最前面設定")
 
             dialog._on_geometry_changed = save_geometry
             dialog._on_always_on_top_changed = save_top
@@ -126,6 +140,9 @@ class VideoOpsMixin:
 
     def _wire_video_player(self, player) -> None:
         def close_player():
+            # 実体のいる場所だけを閉じる。空の別窓が残って
+            # いても、ドックの動画を閉じずに空窓だけ閉じて
+            # 「閉じた」ことにはしない
             dialog = getattr(self, "_video_dialog", None)
             if dialog is not None and dialog.isVisible() and \
                     player.parent() is dialog:
@@ -133,8 +150,9 @@ class VideoOpsMixin:
             elif self.viewer_dock.isVisible() and \
                     player.parent() is self.viewer_dock:
                 self.viewer_dock.hide()
-            elif dialog is not None:
-                dialog.close()
+            elif dialog is not None and dialog.isVisible() and \
+                    player.parent() is not dialog:
+                dialog.hide()  # 空の窓枠だけ片付ける
 
         player.on_close_requested = close_player
         player.on_window_toggle_requested = \
@@ -143,6 +161,7 @@ class VideoOpsMixin:
     def _show_video_in_window(self, player, *, resume=False):
         was_in_dock = player.parent() is self.viewer_dock
         dialog = self._ensure_video_dialog(player)
+        player.show()  # 退避時の hide() を残さない
         player.set_window_mode(True)
         if was_in_dock and self.viewer_dock.isVisible():
             # ドック側に空のビューア枠を残さない。画像ビューアが
@@ -156,10 +175,19 @@ class VideoOpsMixin:
 
     def _show_video_in_dock(self, player, *, resume=False):
         if player.parent() is not self.viewer_dock:
+            # 画像ビューアがドックにいれば退避してから付け替える
+            self._park_viewer_dock_widget(keep=player)
             self.viewer_dock.setWidget(player)
+            player.show()  # 退避時の hide() を残さない
         dialog = getattr(self, "_video_dialog", None)
         if dialog is not None:
             dialog.hide()
+            if dialog.isFullScreen():
+                # 全画面は一時的な表示。次に別窓へ戻したとき
+                # 全画面で復活しないよう落としておく
+                dialog.setWindowState(
+                    dialog.windowState()
+                    & ~Qt.WindowState.WindowFullScreen)
         player.set_window_mode(False)
         self.viewer_dock.show()
         self.viewer_dock.raise_()
@@ -177,19 +205,43 @@ class VideoOpsMixin:
         # 付け替えで hideEvent が一時停止するので、再生中
         # だったら移した先で続きを再生する
         resume = player.current_is_playing()
+        # 先に付け替えてから好みを保存する。保存失敗で切替
+        # 自体が止まったり、成功メッセージで失敗が消えたり
+        # しないようにする（値は settings に残り次の保存で書く）
         if in_window:
             self.settings.video_viewer_in_window = False
-            self.settings.save(self.log_dir / "config.json")
             self._show_video_in_dock(player, resume=resume)
-            self.statusBar().showMessage(
-                "動画プレイヤーをドックに戻しました")
+            if self._save_video_config("動画プレイヤーの置き方"):
+                self.statusBar().showMessage(
+                    "動画プレイヤーをドックに戻しました")
         else:
             self.settings.video_viewer_in_window = True
-            self.settings.save(self.log_dir / "config.json")
             self._show_video_in_window(player, resume=resume)
+            if self._save_video_config("動画プレイヤーの置き方"):
+                self.statusBar().showMessage(
+                    "動画プレイヤーを別ウィンドウにしました"
+                    "（移動・サイズ変更できます）")
+
+    def toggle_video_window_action(self) -> None:
+        """表示メニュー／keyconf／ジェスチャ用。
+
+        プレイヤーが開いていないときに空の窓やドックを
+        勝手に作らず、理由を出して好みも変えない。
+        """
+        player = getattr(self, "_video_player", None)
+        dialog = getattr(self, "_video_dialog", None)
+        in_window = player is not None and dialog is not None \
+            and dialog.isVisible() and player.parent() is dialog
+        in_dock = player is not None \
+            and self.viewer_dock.isVisible() \
+            and player.parent() is self.viewer_dock
+        if not in_window and not in_dock:
             self.statusBar().showMessage(
-                "動画プレイヤーを別ウィンドウにしました"
-                "（移動・サイズ変更できます）")
+                "動画プレイヤーは開いていません"
+                "（動画を開いてから別ウィンドウ／ドックを"
+                "切り替えてください）")
+            return
+        self.toggle_video_window()
 
     def open_video_player(self, url: str) -> None:
         """動画を内部プレイヤーで開く。別ウィンドウ設定なら窓、
