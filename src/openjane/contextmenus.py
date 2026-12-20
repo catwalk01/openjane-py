@@ -284,7 +284,15 @@ class ContextMenuMixin:
             self.read_state.clear_read(thread.board_url,
                                        thread.dat_name,
                                        keep_marks=True)
-            self.read_state.save(self.log_dir / "readstate.json")
+            try:
+                self.read_state.save(
+                    self.log_dir / "readstate.json")
+            except OSError as e:
+                # 保存できないと再起動で既読・しおりが復活する。
+                # 後続（新着マーク・一覧同期）は止めず理由を出す
+                self.statusBar().showMessage(
+                    "未読に戻しましたが保存できませんでした"
+                    f"（再起動で既読に戻る可能性）: {e}")
             # 未読に戻った分、お気に入りの新着マークも戻す
             note = getattr(self, "_fav_patrol_note_read_changed", None)
             if note is not None:
