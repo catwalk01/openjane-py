@@ -528,7 +528,12 @@ class WriteOpsMixin:
         box.setDefaultButton(cancel_button)
         box.setEscapeButton(cancel_button)
         box.exec()
-        return box.clickedButton() is post_button
+        clicked = box.clickedButton()
+        # ラッパー同一性だけに頼らない（ログ削除確認と同じ理由）
+        return clicked is post_button or (
+            clicked is not None
+            and box.buttonRole(clicked)
+            == QMessageBox.ButtonRole.AcceptRole)
 
     def post_draft_direct(self, draft, on_done) -> None:
         """下書きから書き込み画面を立ち上げずにそのまま投稿する。
