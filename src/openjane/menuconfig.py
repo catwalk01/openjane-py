@@ -66,6 +66,7 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
         "複数のタブを閉じる", "新しいタブで開く",
         "このタブを新しいウィンドウで開く", "分割表示",
         "お気に入りに追加", "新着チェック", "全タブの新着チェック",
+        "更新だけチェック", "オートリロード",
         "レス", "ブラウザで開く", "コピー", "次スレ候補検索",
         "次スレ候補を開く", "前スレ候補検索", "前スレ候補を開く",
         "この板を開く", "このログ削除", "再読み込み",
@@ -75,21 +76,44 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
         "新しいウィンドウで開く", "お気に入りに追加",
         "ブラウザで開く", "コピー", "次スレ候補検索",
         "次スレ候補を開く", "前スレ候補検索", "前スレ候補を開く",
-        "このログ削除",
+        "このログ削除", "選択したN件のログ削除",
     ],
+    # レス番号上・選択時の項目（>>N へレス〜NG追加）は
+    # スレビューとヒント欄で共通経路（_ng_menu_items）。
+    # 状態でラベルが変わる項目は、正規化後の代表形を載せる
     "context.thread_view": [
+        ">>N へレス", ">>N の返信ツリー表示", "返信ツリー表示を解除",
+        ">>N の後にしおり", "しおりを >>N の後へ移す",
+        "しおりを解除", "しおり",
+        ">>N を自分の書き込みにする",
+        ">>N の自分の書き込み指定を解除", "自分の書き込みにする",
+        ">>N をチェック", ">>N の重要レス指定を解除",
+        "このレスをチェック",
+        "NGネームに追加", "NGIDに追加", "NGワードに追加",
         "コピー", "レス", "新着チェック", "更新だけチェック",
+        "オートリロード",
         "お気に入りに追加", "ブラウザで開く", "次スレ候補検索",
         "次スレ候補を開く", "前スレ候補検索", "前スレ候補を開く",
         "この板を開く", "このタブを閉じる",
     ],
     "context.popup": [
-        ">>N へレス", "コピー", "本文をコピー", "すべて選択",
+        ">>N へレス", ">>N の返信ツリー表示", "返信ツリー表示を解除",
+        ">>N の後にしおり", "しおりを >>N の後へ移す",
+        "しおりを解除", "しおり",
+        ">>N を自分の書き込みにする",
+        ">>N の自分の書き込み指定を解除", "自分の書き込みにする",
+        ">>N をチェック", ">>N の重要レス指定を解除",
+        "このレスをチェック",
+        "NGネームに追加", "NGIDに追加", "NGワードに追加",
+        "コピー", "本文をコピー", "すべて選択",
         "URLをコピー", "リンクを開く", "画像／動画を開く",
         "ポップアップを閉じる",
     ],
     "context.favorite": [
-        "開く", "お気に入りから削除", "お気に入り巡回（更新チェック）",
+        "開く", "お気に入りから削除",
+        "選択したN件をお気に入りから削除",
+        "削除するお気に入りを選択してください",
+        "お気に入り巡回（更新チェック）",
         "巡回をキャンセル", "新着のあるお気に入りを1件開く",
         "検索をクリア",
     ],
@@ -118,18 +142,57 @@ def normalize_label(text: str) -> str:
     return label
 
 
+def _strip_trailing_paren(label: str) -> str:
+    """末尾の（…）を入れ子対応で落とす。
+
+    「NGIDに追加（IDなし（ID:???））」のような入れ子でも
+    通常形「NGIDに追加」まで戻れるようにする。
+    """
+    label = label.strip()
+    if not label.endswith("）"):
+        return label
+    depth = 0
+    for i in range(len(label) - 1, -1, -1):
+        if label[i] == "）":
+            depth += 1
+        elif label[i] == "（":
+            depth -= 1
+            if depth == 0:
+                return label[:i].strip()
+    return label
+
+
 def label_candidates(text: str) -> list[str]:
     """照合候補（正規化形＋動的部分を落とした形）。"""
     base = normalize_label(text)
     out = [base]
     stripped = _DYNAMIC.sub("", base).strip()
+    stripped = _strip_trailing_paren(stripped)
     stripped = re.sub(r"(\.\.\.|…)+$", "", stripped).strip()
     if stripped and stripped != base:
         out.append(stripped)
     # 「NGネームに追加「名前」」のように引用が途中にある形
     no_quote = re.sub(r"「[^」]*」", "", base).strip()
+    no_quote = _strip_trailing_paren(no_quote)
+    no_quote = re.sub(r"(\.\.\.|…)+$", "", no_quote).strip()
     if no_quote and no_quote not in out:
         out.append(no_quote)
+    return out
+
+
+def wanted_variants(entry: str) -> list[str]:
+    """hidden/order の指定1件が当たりうる照合形。
+
+    カタログ・手編集の指定は「新着を1つ開く」のように
+    数字入りの実ラベルで書かれるが、項目側の照合IDは
+    正規化で「新着をNつ開く」になる。指定側も同じ正規化を
+    通した形を候補に含めないと、設定画面で隠しても
+    並べ替えても効かない。アクション名はそのまま残す。
+    """
+    out = [entry]
+    for cand in label_candidates(entry):
+        if cand not in out:
+            out.append(cand)
     return out
 
 
@@ -147,9 +210,14 @@ class MenuConfig:
         parser = configparser.ConfigParser(interpolation=None)
         parser.optionxform = str
         try:
-            parser.read(p, encoding="utf-8")
+            # BOM付きで保存されても黙って既定に戻らない
+            parser.read(p, encoding="utf-8-sig")
         except (configparser.Error, UnicodeDecodeError, OSError):
             return cls()
+        # [DEFAULT] に書かれた指定が全セクションへ漏れないように
+        defaults = getattr(parser, "_defaults", None)
+        if isinstance(defaults, dict):
+            defaults.clear()
         hidden: dict[str, list[str]] = {}
         order: dict[str, list[str]] = {}
         for section in parser.sections():
@@ -206,7 +274,9 @@ def arrange(items: list, kind: str, config: MenuConfig,
     位置は元の並びのまま、最後に連続・端のセパレータを掃除する。
     全項目が隠れる場合は hidden を無視する。
     """
-    hidden = set(config.hidden.get(kind) or [])
+    hidden = {variant
+              for entry in (config.hidden.get(kind) or [])
+              for variant in wanted_variants(entry)}
     order = list(config.order.get(kind) or [])
     if not hidden and not order:
         return list(items)
@@ -222,7 +292,8 @@ def arrange(items: list, kind: str, config: MenuConfig,
     if order:
         rank = {}
         for pos, wanted in enumerate(order):
-            rank.setdefault(wanted, pos)
+            for variant in wanted_variants(wanted):
+                rank.setdefault(variant, pos)
 
         def key(pair):
             index, item = pair
@@ -249,3 +320,50 @@ def _clean_separators(items: list, id_of) -> list:
     while out and id_of(out[-1]) is None:
         out.pop()
     return out
+
+
+def merge_catalog_result(original: MenuConfig | None,
+                         edit_state: dict,
+                         reset_kinds=()) -> MenuConfig:
+    """設定画面の編集結果と手編集分を合成した MenuConfig。
+
+    edit_state は kind -> [[id, label, hidden, default_index]]。
+    MenuConfig.ini 手編集分（カタログに無い項目の指定）は
+    保存で消さない。カタログ項目に当たる指定（ラベル別名
+    含む）は画面側の状態が正なので引き継がない。
+    「既定に戻す」した種類（reset_kinds）も引き継がない。
+    """
+    hidden: dict[str, list[str]] = {}
+    order: dict[str, list[str]] = {}
+    reset = set(reset_kinds or ())
+    for kind, entries in (edit_state or {}).items():
+        hid = [e[0] for e in entries if e[2]]
+        if hid and len(hid) < len(entries):
+            hidden[kind] = hid
+        ids = [e[0] for e in entries]
+        default_ids = [e[0] for e in sorted(
+            entries, key=lambda e: e[3])]
+        if ids != default_ids:
+            order[kind] = ids
+        if original is None or kind in reset:
+            continue
+        known = set(ids)
+        for _item_id, label, _h, _d in entries:
+            known.update(label_candidates(label))
+        for entry in (original.hidden.get(kind) or []):
+            if known.isdisjoint(wanted_variants(entry)):
+                hidden.setdefault(kind, [])
+                if entry not in hidden[kind]:
+                    hidden[kind].append(entry)
+        kept_order = [
+            entry for entry in (original.order.get(kind) or [])
+            if known.isdisjoint(wanted_variants(entry))]
+        if kept_order:
+            if kind in order:
+                order[kind] = order[kind] + [
+                    e for e in kept_order if e not in order[kind]]
+            elif ids == default_ids:
+                # 画面では並べ替えていないので手編集の
+                # 順序指定（カタログ外分）をそのまま残す
+                order[kind] = kept_order
+    return MenuConfig(hidden=hidden, order=order)
