@@ -126,9 +126,14 @@ class BoardOpsMixin:
         経由でも、登録済み／開いている板のカテゴリ・正式名を
         保つ（ログフォルダが外部板側へずれないように）。
         """
+        # 外部板も候補に含める（含めないと再起動後、お気に入り
+        # 経由の仮Boardでログフォルダが板名違いにずれる）
+        external = getattr(
+            getattr(self, "external_boards", None), "boards", [])
         return resolve_board(board, [
             self.board_registry.get(board.url),
             *getattr(self, "open_boards", []),
+            *(external or []),
             self.current_board])
 
     def board_log(self, board_url: str) -> BoardLog:
@@ -136,9 +141,13 @@ class BoardOpsMixin:
         if board is None or not board.category:
             # 登録側がカテゴリ無しの仮Boardでも、開いている
             # 板タブ側にカテゴリがあればそちらでフォルダを決める
+            external = getattr(
+                getattr(self, "external_boards", None),
+                "boards", [])
             board = resolve_board(
                 board or Board(name="", url=board_url),
                 [*getattr(self, "open_boards", []),
+                 *(external or []),
                  self.current_board])
         category = board.category if board else ""
         name = board.name if board else ""
