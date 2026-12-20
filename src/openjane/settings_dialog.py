@@ -393,6 +393,33 @@ class SettingsDialog(QDialog):
         self.font_size_thread_tab = QSpinBox(self)
         self.font_size_thread_tab.setRange(8, 32)
         self.font_size_thread_tab.setValue(settings.font_size_thread_tab)
+        # タブの幅・高さpx（板／スレ別、0=自動）。右クリック
+        # 「タブサイズの設定…」と同じ値を共有し、多段タブの
+        # ボタンにも同じ大きさで効く
+        from .tabsize import (MAX_TAB_HEIGHT, MAX_TAB_WIDTH,
+                              sanitize_tab_height,
+                              sanitize_tab_width)
+
+        def tab_size_spin(value, maximum, sanitize):
+            spin = QSpinBox(self)
+            spin.setRange(0, maximum)
+            spin.setSuffix(" px")
+            spin.setSpecialValueText("自動")
+            spin.setValue(sanitize(value))
+            return spin
+
+        self.board_tab_width = tab_size_spin(
+            getattr(settings, "board_tab_width", 0),
+            MAX_TAB_WIDTH, sanitize_tab_width)
+        self.board_tab_height = tab_size_spin(
+            getattr(settings, "board_tab_height", 0),
+            MAX_TAB_HEIGHT, sanitize_tab_height)
+        self.thread_tab_width = tab_size_spin(
+            getattr(settings, "thread_tab_width", 0),
+            MAX_TAB_WIDTH, sanitize_tab_width)
+        self.thread_tab_height = tab_size_spin(
+            getattr(settings, "thread_tab_height", 0),
+            MAX_TAB_HEIGHT, sanitize_tab_height)
         # 色・フォントの領域サイズが表示サイズと同値（Ctrl+ホイール
         # 同期等）のまま表示サイズだけ変えたら、領域側も追随させる
         # ための初期値（apply_to で使う）
@@ -468,6 +495,18 @@ class SettingsDialog(QDialog):
             ("スレ一覧フォントサイズ", self.font_size_list),
             ("板タブフォントサイズ", self.font_size_board_tab),
             ("スレタブフォントサイズ", self.font_size_thread_tab),
+            ("板タブ幅（0=自動、指定は40〜400）",
+             self.board_tab_width),
+            ("板タブ高さ（0=自動、指定は18〜80）",
+             self.board_tab_height),
+            ("スレタブ幅（0=自動、指定は40〜400）",
+             self.thread_tab_width),
+            ("スレタブ高さ（0=自動、指定は18〜80）",
+             self.thread_tab_height),
+            ("", QLabel(
+                "タブの外形サイズです。多段タブのボタンにも"
+                "同じ大きさで効きます。タブ右クリックの"
+                "「タブサイズの設定…」とも共通です", self)),
             ("ホイールスクロール倍率（スレ欄・一覧）",
              self.wheel_scroll_multiplier),
             ("", QLabel(
@@ -1617,6 +1656,19 @@ class SettingsDialog(QDialog):
         settings.font_size_list = self.font_size_list.value()
         settings.font_size_board_tab = self.font_size_board_tab.value()
         settings.font_size_thread_tab = self.font_size_thread_tab.value()
+        from .tabsize import sanitize_tab_height, sanitize_tab_width
+        settings.board_tab_width = sanitize_tab_width(
+            self.board_tab_width.value())
+        settings.board_tab_height = sanitize_tab_height(
+            self.board_tab_height.value())
+        settings.thread_tab_width = sanitize_tab_width(
+            self.thread_tab_width.value())
+        settings.thread_tab_height = sanitize_tab_height(
+            self.thread_tab_height.value())
+        # 旧共通設定を残すと、両方自動に戻したときに移行で
+        # 古い値が復活してしまう（右クリック設定と同じ扱い）
+        settings.tab_width = 0
+        settings.tab_height = 0
         spin_value = self.wheel_scroll_multiplier.value()
         initial = getattr(
             self, "_initial_wheel_scroll_multiplier", None)
