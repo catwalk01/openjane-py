@@ -619,6 +619,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.view_menu.insertAction(
             self.view_menu.actions()[0], list_act)
         self.view_menu.insertAction(list_act, board_act)
+        # メニュー構築後に足した項目にも MenuConfig の
+        # 非表示／順序／文字を当てる（当てないと再起動の
+        # たびに隠したはずのペイン表示トグルが戻る）
+        self.apply_menu_customization()
         self.apply_font_sizes()
         self.apply_area_styles()
         self.apply_multi_row_tabs()
@@ -939,14 +943,18 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # 即反映。保存失敗でも他の設定は保存済みなので、
             # 理由だけ出してメニューは編集結果のままにする
             menu_config = dialog.menu_config_result()
+            menu_error = ""
             if menu_config is not None:
                 self.menu_config = menu_config
                 try:
                     menu_config.save(
                         self.log_dir / "MenuConfig.ini")
                 except OSError as e:
-                    self.statusBar().showMessage(
-                        f"MenuConfig.ini を保存できませんでした: {e}")
+                    # 最後の「設定を保存しました」で上書きされ
+                    # ないよう、最終メッセージへ添える
+                    menu_error = (
+                        f"MenuConfig.ini を保存できませんでした: {e}"
+                        "（再起動でメニュー編集が戻ります）")
             self.apply_menu_customization()
             self.refresh_tab_colors()
             self.apply_column_visibility()
@@ -973,8 +981,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                         "が上書き中）")
                 # 現在タブは reload_skin の再描画で描き直し済み
                 # （ここでも描くと設定保存のたびに二重描画になる）
-            self.statusBar().showMessage(
-                skin_message or "設定を保存しました")
+            message = skin_message or "設定を保存しました"
+            if menu_error:
+                message = f"{menu_error}／{message}"
+            self.statusBar().showMessage(message)
 
     def reload_skin(self) -> str:
         """設定のスキンフォルダ＋スキン名を再起動なしで反映する。
