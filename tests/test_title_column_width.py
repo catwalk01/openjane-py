@@ -158,3 +158,28 @@ def test_tight_header_and_right_edge_alignment():
     viewops = _src("viewops.py")
     assert "header_font_size(s.font_size_list)" in viewops
     assert "apply_header_style" in viewops
+
+
+def test_header_adjacent_leaks_closed():
+    from openjane.colors import header_qss
+    # 見出しQSSでテーマの下線・太字を消さない（ライト/ダーク両方）
+    assert "border-bottom:1px solid #d8dce3" in header_qss({}, "light", 13)
+    assert "border-bottom:1px solid #33373f" in header_qss({}, "dark", 13)
+    assert "font-weight:600" in header_qss({}, "light", 13)
+    assert "border-bottom:1px solid #123456" in header_qss(
+        {"gridline_color": "#123456"}, "light", 13)
+
+    columnops = _src("columnops.py")
+    # since自動拡大分を保存へ混ぜない（ユーザー幅だけ保存）
+    assert "_since_column_user_width" in columnops
+    widths_fn = columnops[columnops.index("def _widths_for_save"):]
+    assert 'widths["since"]' in widths_fn[:900]
+    # 列幅リセット後も大きいフォントでsinceが見切れない
+    reset = columnops[columnops.index("def _reset_column_widths"):]
+    assert "_widen_since_column" in reset[:1200]
+    # 境界ダブルクリック: Qt既定の内容幅リサイズがシグナル後に
+    # 走っても自動幅へ戻るよう、イベント後にも当て直す
+    assert "_on_title_handle_double_clicked" in columnops
+    handler = columnops[
+        columnops.index("def _on_title_handle_double_clicked"):]
+    assert "QTimer.singleShot" in handler[:700]
