@@ -107,7 +107,7 @@ def test_sanitize_widths_and_hours_and_format():
     assert sanitize_column_widths(
         {"増レス": 80, "タイトル": 300, "未知": 10,
          "板": "x", "レス": 99999, "取得": 1}) == {
-        "増レス": 80, "レス": 800, "取得": 24}
+        "増レス": 80, "タイトル": 300, "レス": 800, "取得": 24}
     assert sanitize_column_widths(None) == {}
     assert sanitize_new_mark_hours(0) == 1
     assert sanitize_new_mark_hours("x") == 24
@@ -144,22 +144,24 @@ def test_wiring_fresh_only_and_estimate_labelled():
     boardops = _src("boardops.py")
     # 差分更新は新しく取得した subject のときだけ
     assert "def _show_subject(self, board: Board, raw: bytes,\n" \
-        "                      fresh: bool = False)" in boardops
+        "                      fresh: bool = False," in boardops
     assert "if fresh and entries:" in boardops
     assert "_show_subject(board, result.body, fresh=True)" in boardops
     for name in ("favpatrolops.py", "nextthreadops.py"):
         assert "_show_subject(board, result.body, fresh=True)" \
             in _src(name)
     # キャッシュ表示・NG反映では更新しない
-    assert "_show_subject(board, cached)" in boardops
+    assert "_show_subject(board, cached, display=True)" in boardops
     assert "_show_subject(board, raw)" in boardops
     # 推定であることを列名・ツールチップで明記
     assert "推定値です" in boardops
     assert "推定値です" in _src("app.py")
     # 列幅保持と表示/非表示・！時間設定の配線
     app = _src("app.py")
-    assert "header.sectionResized.connect(" in app
-    assert "def _save_column_widths" in app
+    assert "self._setup_thread_columns(header)" in app
+    columnops = _src("columnops.py")
+    assert "header.sectionResized.connect(" in columnops
+    assert "def _save_column_widths" in columnops
     dialog = _src("settings_dialog.py")
     assert "COLUMNS = THREAD_COLUMNS" in dialog
     assert "new_thread_mark_hours" in dialog
