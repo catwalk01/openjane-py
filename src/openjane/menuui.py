@@ -67,11 +67,20 @@ _ACTION_ICONS: dict[str, str] = {
 # ラベルの部分一致 → アイコン種別（右クリック等の ad-hoc 項目用）。
 # 上から順に当てるので具体的なものを先に置く
 _LABEL_ICONS: list[tuple[str, str]] = [
+    # 具体的なものを汎用（レス・開く・お気に入り等）より先に。
+    # 後ろに置くと「前スレ候補を開く」が開く→next になったり
+    # 「チェック（重要レス）」がレス→pencil になったりする
+    ("キャンセル", "stop"),
+    ("前スレ", "prev"), ("次スレ", "next"),
+    ("チェック（重要", "star"), ("重要レス", "star"),
+    ("自分の書き込み", "check"), ("しおり", "pin"),
+    ("リンクを含む", "link"),
     ("NG", "block"), ("あぼーん", "block"),
     ("コピー", "copy"), ("すべて選択", "copy"),
     ("削除", "trash"), ("閉じる", "close"),
-    ("ロック", "lock"), ("お気に入り", "star"),
-    ("巡回", "refresh"), ("再読み込み", "refresh"),
+    ("ロック", "lock"),
+    ("巡回", "refresh"), ("お気に入り", "star"),
+    ("再読み込み", "refresh"),
     ("新着チェック", "refresh"), ("更新", "refresh"),
     ("ブラウザで開く", "external"), ("リンクを開く", "external"),
     ("検索", "search"), ("抽出", "filter"),
@@ -80,12 +89,9 @@ _LABEL_ICONS: list[tuple[str, str]] = [
     ("設定", "gear"), ("編集", "gear"),
     ("スキン", "image"), ("画像", "image"), ("動画", "image"),
     ("看板", "info"), ("情報", "info"),
-    ("しおり", "pin"), ("チェック（重要", "star"),
-    ("自分の書き込み", "check"),
     ("分割", "split"), ("ウィンドウ", "window"),
-    ("開く", "next"), ("キャンセル", "stop"),
+    ("開く", "next"),
     ("解除", "undo"), ("戻す", "undo"),
-    ("次スレ", "next"), ("前スレ", "prev"),
 ]
 
 _icon_cache: dict[tuple[str, bool], object] = {}
@@ -261,6 +267,26 @@ def apply_to_menu(menu, kind: str, config: MenuConfig, *,
     original = getattr(menu, "_oj_menu_original", None)
     if original is None:
         original = list(menu.actions())
+        menu._oj_menu_original = original
+    else:
+        # 初回適用の後に insertAction された項目（表示メニュー
+        # のペイン表示トグル等）を元の並びへ取り込む。取り
+        # 込まないと再適用のたび組み直しで消えてしまう。
+        # 位置は現在の並びで直前にあった既知項目の後ろ
+        known = {id(a) for a in original}
+        merged = list(original)
+        prev = None
+        for action in menu.actions():
+            if id(action) in known:
+                prev = action
+                continue
+            if prev is None:
+                merged.insert(0, action)
+            else:
+                merged.insert(merged.index(prev) + 1, action)
+            known.add(id(action))
+            prev = action
+        original = merged
         menu._oj_menu_original = original
     names = action_names or {}
 
