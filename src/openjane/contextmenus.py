@@ -844,14 +844,22 @@ class ContextMenuMixin:
     def close_image_viewer_action(self) -> None:
         dialog = getattr(self, "_image_dialog", None)
         viewer = getattr(self, "_image_viewer", None)
-        if dialog is not None and dialog.isVisible():
+        # 実体のいる場所を閉じる（空の別窓だけ閉じて
+        # ドックの画像が残る経路にしない）
+        if dialog is not None and dialog.isVisible() and \
+                viewer is not None and viewer.parent() is dialog:
             dialog.close()
             self.statusBar().showMessage("画像ビューアを閉じました")
         elif viewer is not None and self.viewer_dock.isVisible() \
                 and viewer.parent() is self.viewer_dock:
+            if dialog is not None and dialog.isVisible():
+                dialog.hide()  # 空の窓枠だけ片付ける
             self.viewer_dock.hide()
             self.statusBar().showMessage("画像ビューアを閉じました")
         else:
+            if dialog is not None and dialog.isVisible() and \
+                    (viewer is None or viewer.parent() is not dialog):
+                dialog.hide()
             self.statusBar().showMessage(
                 "画像ビューアは開いていません")
 
@@ -860,16 +868,22 @@ class ContextMenuMixin:
         player = getattr(self, "_video_player", None)
         if player is not None and hasattr(player, "pause_all"):
             player.pause_all()
-        if dialog is not None and dialog.isVisible():
+        if dialog is not None and dialog.isVisible() and \
+                player is not None and player.parent() is dialog:
             dialog.close()
             self.statusBar().showMessage(
                 "動画プレイヤーを閉じました")
         elif player is not None and self.viewer_dock.isVisible() \
                 and player.parent() is self.viewer_dock:
+            if dialog is not None and dialog.isVisible():
+                dialog.hide()  # 空の窓枠だけ片付ける
             self.viewer_dock.hide()
             self.statusBar().showMessage(
                 "動画プレイヤーを閉じました")
         else:
+            if dialog is not None and dialog.isVisible() and \
+                    (player is None or player.parent() is not dialog):
+                dialog.hide()
             self.statusBar().showMessage(
                 "動画プレイヤーは開いていません")
 
