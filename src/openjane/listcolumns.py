@@ -25,8 +25,12 @@ from pathlib import Path
 THREAD_COLUMNS = ["番号", "タイトル", "レス", "取得", "新着", "since",
                   "勢い", "板", "増レス", "最終取得",
                   "最終書込（推定）", "！"]
-DEFAULT_COLUMN_WIDTHS = {0: 48, 2: 56, 3: 56, 4: 56, 5: 116, 6: 72,
-                         7: 130, 8: 56, 9: 116, 10: 116, 11: 32}
+DEFAULT_COLUMN_WIDTHS = {0: 48, 1: 420, 2: 56, 3: 56, 4: 56,
+                         5: 116, 6: 72, 7: 130, 8: 56, 9: 116,
+                         10: 116, 11: 32}
+TITLE_COLUMN = 1
+TITLE_MIN_WIDTH = 60
+TITLE_MAX_WIDTH = 2000
 COL_DELTA = 8
 COL_LAST_FETCH = 9
 COL_LAST_WRITE_EST = 10
@@ -49,14 +53,51 @@ def sanitize_column_widths(value) -> dict:
         return {}
     out = {}
     for name, width in value.items():
-        if name not in THREAD_COLUMNS or name == "タイトル":
+        if name not in THREAD_COLUMNS:
             continue
         if isinstance(width, bool) \
                 or not isinstance(width, (int, float)) \
                 or (isinstance(width, float)
                     and not math.isfinite(width)):
             continue
-        out[name] = max(24, min(800, int(width)))
+        if name == "タイトル":
+            # タイトルはドラッグで固定した幅だけが保存される
+            # （保存が無ければ残り幅いっぱいの自動幅）
+            out[name] = max(TITLE_MIN_WIDTH,
+                            min(TITLE_MAX_WIDTH, int(width)))
+        else:
+            out[name] = max(24, min(800, int(width)))
+    return out
+
+
+def auto_title_width(viewport_width: int, other_widths) -> int:
+    """自動幅時のタイトル列幅（表示中の他列を引いた残り）。
+
+    ウィンドウが狭く残りが足りないときは最小幅を保ち、
+    横スクロールで他列へ届くようにする。
+    """
+    others = sum(max(0, int(w or 0)) for w in other_widths)
+    return max(TITLE_MIN_WIDTH, int(viewport_width or 0) - others)
+
+
+def column_widths_to_save(widths: dict, title_auto: bool) -> dict:
+    """保存する列幅。既定と同じ他列は省き、タイトルは
+    自動幅のとき保存しない（固定したときだけ残す）。"""
+    out = {}
+    for col, name in enumerate(THREAD_COLUMNS):
+        width = widths.get(name)
+        if isinstance(width, bool) \
+                or not isinstance(width, (int, float)) \
+                or (isinstance(width, float)
+                    and not math.isfinite(width)):
+            continue
+        width = int(width)
+        if name == "タイトル":
+            if not title_auto and width >= 24:
+                out[name] = max(TITLE_MIN_WIDTH,
+                                min(TITLE_MAX_WIDTH, width))
+        elif width >= 24 and width != DEFAULT_COLUMN_WIDTHS.get(col):
+            out[name] = min(800, width)
     return out
 
 
@@ -218,3 +259,33 @@ class ListMetaStore:
                 at = 0
             boards[url] = {"at": int(at), "threads": threads}
         return cls(boards)
+
+
+class SubjectFetchGuard:
+    """subject 取得の世代管理（板更新・巡回・次スレ検索で共通）。
+
+    後から始めた取得が先に反映された後で、古い取得結果が
+    後着して増レス・キャッシュ・未読を巻き戻さないようにする。
+    """
+
+    def __init__(self) -> None:
+        self._seq = 0
+        self._applied: dict[str, int] = {}
+
+    def begin(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def apply_fresh(self, board_url: str,
+                    seq: int | None) -> bool:
+        """fresh な subject を反映してよければ True（記録もする）。
+
+        seq が None（世代管理を通っていない経路）は常に反映。
+        既に新しい世代が反映済みなら古い結果として捨てる。
+        """
+        if seq is None:
+            return True
+        if seq < self._applied.get(board_url, 0):
+            return False
+        self._applied[board_url] = seq
+        return True
