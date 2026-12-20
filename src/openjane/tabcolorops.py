@@ -45,7 +45,8 @@ class TabColorOpsMixin:
         total = max(thread.res_count or 0, len(thread.res_list))
         # 一括クローズ（書き込み不可タブを閉じる）と共通判定
         write_ng = is_write_ng(
-            bool(getattr(thread, "dat_dropped", False)), notice, total)
+            bool(getattr(thread, "dat_dropped", False)), notice, total,
+            getattr(thread, "board_url", "") or "")
         read = self.read_state.read_count(
             thread.board_url, thread.dat_name)
         fetched = len(thread.res_list)
