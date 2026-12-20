@@ -13,9 +13,10 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHeaderView, QMenu
 
 from .listcolumns import (DEFAULT_COLUMN_WIDTHS, THREAD_COLUMNS,
-                          TITLE_COLUMN, auto_title_width, clamp_dragged_width,
+                          TITLE_COLUMN, clamp_dragged_width,
                           column_widths_to_save,
-                          sanitize_column_widths)
+                          sanitize_column_widths,
+                          title_display_width)
 
 
 class ColumnOpsMixin:
@@ -32,6 +33,11 @@ class ColumnOpsMixin:
             getattr(self.settings, "thread_column_widths", None))
         # 保存されたタイトル幅があるときだけ固定。無ければ自動幅
         self._title_column_auto = "タイトル" not in saved
+        # 固定幅は表示幅（右端まで埋める分）と分けて持つ。
+        # 表示幅を保存すると、広い画面で開いた幅が狭い画面でも
+        # 残ってしまう
+        self._title_column_fixed_width = saved.get(
+            "タイトル", DEFAULT_COLUMN_WIDTHS[TITLE_COLUMN])
         self._column_widths_dirty = False
         self._applying_column_widths = True
         try:
@@ -67,10 +73,14 @@ class ColumnOpsMixin:
         QTimer.singleShot(0, self._fit_title_column)
 
     def _fit_title_column(self) -> None:
-        """自動幅のときタイトル列を残り幅いっぱいにする。"""
+        """タイトル列で残り幅を埋め、列合計を右端へ揃える。
+
+        固定幅でも合計が viewport に届かなければ広げる
+        （最後の列の右に余白が残り、見出しと下の行の
+        右端・色が揃わなくなるため）。固定幅自体は下限。
+        """
         table = getattr(self, "thread_table", None)
-        if table is None or not getattr(
-                self, "_title_column_auto", True):
+        if table is None:
             return
         if table.isColumnHidden(TITLE_COLUMN):
             return
@@ -78,7 +88,10 @@ class ColumnOpsMixin:
                   for col in range(len(THREAD_COLUMNS))
                   if col != TITLE_COLUMN
                   and not table.isColumnHidden(col)]
-        width = auto_title_width(table.viewport().width(), others)
+        width = title_display_width(
+            table.viewport().width(), others,
+            getattr(self, "_title_column_auto", True),
+            getattr(self, "_title_column_fixed_width", None))
         if width == table.columnWidth(TITLE_COLUMN):
             return
         self._applying_column_widths = True
@@ -100,11 +113,13 @@ class ColumnOpsMixin:
                 self._applying_column_widths = False
         self._column_widths_dirty = True
         if col == TITLE_COLUMN:
-            # ユーザーがドラッグした幅を優先して固定する
+            # ユーザーがドラッグした幅を固定幅（下限）として優先
             self._title_column_auto = False
-        elif getattr(self, "_title_column_auto", True):
+            self._title_column_fixed_width = clamped
+            self._fit_title_column()
+        else:
             # 他列（フォントで広がった since 列含む）が変わったら
-            # 自動幅のタイトルで残りを埋め直す
+            # タイトルで残りを埋め直す（固定でも右端は揃える）
             self._fit_title_column()
         timer = getattr(self, "_column_width_timer", None)
         if timer is not None:
@@ -120,6 +135,8 @@ class ColumnOpsMixin:
 
     def _reset_column_widths(self) -> None:
         self._title_column_auto = True
+        self._title_column_fixed_width = \
+            DEFAULT_COLUMN_WIDTHS[TITLE_COLUMN]
         self._applying_column_widths = True
         try:
             for col, width in DEFAULT_COLUMN_WIDTHS.items():
@@ -146,6 +163,15 @@ class ColumnOpsMixin:
             lambda _checked=False: self._reset_column_widths())
         menu.exec(header.mapToGlobal(pos))
 
+    def _widths_for_save(self) -> dict:
+        widths = {name: self.thread_table.columnWidth(col)
+                  for col, name in enumerate(THREAD_COLUMNS)}
+        if not getattr(self, "_title_column_auto", True):
+            # 右端まで埋めた表示幅ではなく固定幅を保存する
+            widths["タイトル"] = getattr(
+                self, "_title_column_fixed_width", widths["タイトル"])
+        return widths
+
     def _capture_column_widths(self) -> None:
         """現在の列幅を設定オブジェクトへ取り込む（保存はしない）。
 
@@ -156,8 +182,7 @@ class ColumnOpsMixin:
         if table is None:
             return
         self.settings.thread_column_widths = column_widths_to_save(
-            {name: table.columnWidth(col)
-             for col, name in enumerate(THREAD_COLUMNS)},
+            self._widths_for_save(),
             getattr(self, "_title_column_auto", True))
         self._column_widths_dirty = False
         timer = getattr(self, "_column_width_timer", None)
@@ -174,8 +199,7 @@ class ColumnOpsMixin:
         二度と保存されなくなるため）。
         """
         widths = column_widths_to_save(
-            {name: self.thread_table.columnWidth(col)
-             for col, name in enumerate(THREAD_COLUMNS)},
+            self._widths_for_save(),
             getattr(self, "_title_column_auto", True))
         if not getattr(self, "_column_widths_dirty", False) and \
                 widths == sanitize_column_widths(
