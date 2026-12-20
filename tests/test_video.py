@@ -221,3 +221,100 @@ def test_video_detach_window():
     # 分離してもタブは作り直さない（同じ player を付け替える）
     assert "_ensure_video_dialog" in ops
     assert "dialog.layout().addWidget(player)" in ops
+
+
+def test_video_detach_adjacent_paths(tmp_path):
+    """別ウィンドウ化の隣接経路（入口・共有ドック・保存失敗）。"""
+    from openjane.config import Settings
+    from openjane.keyconf import DEFAULT_ACTIONS, DEFAULT_GESTURES
+
+    # 壊れた好み値はオフへ寄せる（文字列・数値で勝手に窓にしない）
+    path = tmp_path / "config.json"
+    for raw, expected in (('"true"', False), ("1", False),
+                          ("true", True), ("false", False)):
+        path.write_text(
+            '{"video_viewer_in_window": %s,'
+            ' "video_viewer_always_on_top": %s}' % (raw, raw),
+            encoding="utf-8")
+        loaded = Settings.load(path)
+        assert loaded.video_viewer_in_window is expected, raw
+        assert loaded.video_viewer_always_on_top is expected, raw
+
+    # 表示メニュー／keyconf／ジェスチャ／アイコン／サンプルへ登録。
+    # 既定キー・既定ジェスチャは付けない（保存済み割り当て不変）。
+    # 表示メニューに入るのでメニューカスタマイズのカタログ
+    # （実メニューから生成）にも自動で出る
+    assert DEFAULT_ACTIONS["toggle_video_window"][0] == ""
+    assert "toggle_video_window" not in DEFAULT_GESTURES.values()
+    menus = (SRC / "menus.py").read_text(encoding="utf-8")
+    assert '"toggle_video_window":' in menus
+    assert 'view_menu.addAction(a["toggle_video_window"])' in menus
+    # triggered(bool) をハンドラへ素通ししない
+    assert "lambda: self.toggle_video_window_action()" in menus
+    menuui = (SRC / "menuui.py").read_text(encoding="utf-8")
+    assert '"toggle_video_window": "window"' in menuui
+    sample = (ROOT / "sample" / "keyconf.ini").read_text(
+        encoding="utf-8")
+    assert "toggle_video_window = \n" in sample
+    assert "toggle_video_window = 動画プレイヤーを" in sample
+
+    # 設定画面でも好みを切り替えられる（初期値・保存とも同期）
+    settings_dialog = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "video_in_window_check" in settings_dialog
+    assert "settings.video_viewer_in_window is True" \
+        in settings_dialog
+    assert "settings.video_viewer_in_window = \\" in settings_dialog
+
+    ops = (SRC / "videoops.py").read_text(encoding="utf-8")
+    # 開いていないときは空の窓／ドックを作らず理由を出す
+    action_body = ops.split(
+        "def toggle_video_window_action")[1].split("def ")[0]
+    assert "動画プレイヤーは開いていません" in action_body
+    assert "_ensure_video_player" not in action_body
+    # 保存失敗で切替が止まらず、成功文で失敗を上書きしない
+    # （付け替え→保存→成功文の順）
+    toggle_body = ops.split(
+        "def toggle_video_window(self)")[1].split(
+            "def toggle_video_window_action")[0]
+    assert toggle_body.index("_show_video_in_dock") < \
+        toggle_body.index("_save_video_config")
+    assert toggle_body.index("_show_video_in_window") < \
+        toggle_body.rindex("_save_video_config")
+    assert "except OSError" in ops
+    assert "を保存できませんでした" in ops
+    # 位置・最前面・音量の保存も同じ経路で包む
+    assert ops.count("_save_video_config(") >= 4
+
+    # 共有ドック: 画像⇔動画の付け替えで旧子を退避し、
+    # 動画は一時停止する。分離後の空ドックは理由表示へ戻す
+    windowops = (SRC / "windowops.py").read_text(encoding="utf-8")
+    assert "def _park_viewer_dock_widget" in windowops
+    assert "pause_all()" in windowops
+    assert "def _ensure_viewer_dock_content" in windowops
+    assert "_ensure_viewer_dock_content()" in windowops
+    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    assert "_park_viewer_dock_widget(keep=viewer)" in popup
+    assert "_park_viewer_dock_widget(keep=player)" in ops
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    assert "self.viewer_placeholder = viewer_scroll" in app
+    assert "画像・動画をクリックするとここに表示" in app
+    # メイン窓終了で別窓も閉じ、位置保存の取りこぼしを防ぐ
+    close_body = app.split("def closeEvent")[1].split("def ")[0]
+    assert "_video_dialog" in close_body
+    assert "dialog.close()" in close_body
+    assert close_body.index("dialog.close()") < \
+        close_body.index("self.settings.save")
+
+    # ドック復帰で全画面を持ち越さない
+    dock_body = ops.split("def _show_video_in_dock")[1].split(
+        "def ")[0]
+    assert "WindowFullScreen" in dock_body
+
+    # 閉じるアクションは実体の場所を閉じる（空窓だけ閉じない）
+    context = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    for name in ("close_image_viewer_action",
+                 "close_video_player_action"):
+        body = context.split(f"def {name}")[1].split("def ")[0]
+        assert "parent() is dialog" in body, name
+        assert "parent() is self.viewer_dock" in body, name
