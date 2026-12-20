@@ -163,8 +163,8 @@ def test_wiring_settings_and_rerender():
     assert "anchor_counts=counts" in threadops
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")
-    # 人気レス閾値変更で2段階目も同期し、抽出OFFでも再描画
-    assert "thresholds[1] = value" in viewops
+    # 人気レス閾値（三段階）変更で2段階目も同期し、抽出OFFでも再描画
+    assert "self.settings.popular_threshold = values[1]" in viewops
     assert "def _rerender_all_tabs" in viewops
     # 表示メニューから閾値を変えた場合も設定画面と揃えて
     # 全タブへ反映する（他タブに古い被アンカー色を残さない）
