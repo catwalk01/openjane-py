@@ -1687,20 +1687,75 @@ class ContextMenuMixin:
         「最近閉じたスレ」へ入り Ctrl+Shift+T で戻せ、セッション
         保存も close_tab が予約する（最後にもう一度予約して、
         一括クローズ後の状態で確実に保存させる）。
+        ログ検索結果（local://）は履歴・セッションに残らず
+        戻せないので対象外にし、件数を知らせる。
+        既知レス数は重複タブ・subjectスナップショット・
+        お気に入り巡回結果・表示中一覧の最大値で見る
+        （取得失敗で古いローカルログを表示中でも、巡回で
+        分かっている新着を「新着なし」として閉じない）。
         """
-        from .tabclose import has_no_new, thread_is_write_ng
+        from .tabclose import has_no_new, thread_is_write_ng, \
+            thread_total
         labels = {"write_ng": "書き込み不可（DAT落ち）のタブ",
                   "no_new": "新着なしのタブ"}
         label = labels[kind]
 
+        def known_total(thread) -> int:
+            total = thread_total(thread)
+            key = (thread.board_url, thread.dat_name)
+            for other, _view in list(self.tabs.values()):
+                if (other.board_url, other.dat_name) == key:
+                    total = max(total, thread_total(other))
+            snapshots = getattr(
+                self, "_board_thread_counts", None) or {}
+            for dat_name, count in snapshots.get(
+                    thread.board_url, ()):
+                if dat_name == thread.dat_name:
+                    total = max(total, count or 0)
+            for entry_thread in getattr(
+                    self, "board_threads", None) or []:
+                if entry_thread.board_url == thread.board_url \
+                        and entry_thread.dat_name == thread.dat_name:
+                    total = max(total, entry_thread.res_count or 0)
+            patrol = getattr(self, "_fav_patrol_state", None)
+            if patrol is None:
+                store_fn = getattr(self, "_fav_patrol_store", None)
+                if callable(store_fn):
+                    try:
+                        patrol = store_fn()
+                    except Exception:  # noqa: BLE001 - 材料なしで続ける
+                        patrol = None
+            entry = patrol.entries.get(key) \
+                if patrol is not None else None
+            if entry is not None and entry.status != "gone":
+                total = max(total, entry.total or 0)
+            return total
+
         def matches(thread) -> bool:
+            if not thread.board_url \
+                    or thread.board_url.startswith("local://"):
+                return False
             if kind == "write_ng":
-                return thread_is_write_ng(thread)
+                return thread_is_write_ng(
+                    thread, total=known_total(thread))
             fetched = len(thread.res_list or [])
-            total = max(thread.res_count or 0, fetched)
             read = self.read_state.read_count(
                 thread.board_url, thread.dat_name)
-            return has_no_new(read, fetched, total)
+            if not has_no_new(read, fetched, known_total(thread)):
+                return False
+            # 手動しおりが取得済みの途中にあれば、既読数が
+            # 進んでいても「ここまで読んだ」先が残っている
+            bookmark = self.read_state.bookmark(
+                thread.board_url, thread.dat_name)
+            return bookmark is None or bookmark >= fetched
+
+        def would_match_local(thread) -> bool:
+            # local:// でなければ対象だった件数（理由表示用）
+            if not (thread.board_url or "").startswith("local://"):
+                return False
+            if kind == "write_ng":
+                return thread_is_write_ng(thread)
+            return False
 
         by_view = {id(v): t for t, v in self.tabs.values()}
         targets = []
@@ -1718,35 +1773,78 @@ class ContextMenuMixin:
         detached = sum(
             1 for view_id, thread in by_view.items()
             if view_id not in in_groups and matches(thread))
+        local_excluded = sum(
+            1 for view_id, thread in by_view.items()
+            if view_id in in_groups and would_match_local(thread))
+        notes = []
+        if detached:
+            notes.append(f"分離ウィンドウの{detached}件は対象外です")
+        if local_excluded:
+            notes.append(
+                f"ログ検索結果の{local_excluded}件は対象外です")
         if not targets:
-            note = (f"（分離ウィンドウの{detached}件は対象外です）"
-                    if detached else "")
+            note = f"（{'、'.join(notes)}）" if notes else ""
             self.statusBar().showMessage(f"{label}はありません{note}")
             return
+        # 現在タブの閲覧位置を最後に記録し直す材料。重複タブを
+        # 全部閉じると、非表示側の古い位置が現在側の位置を
+        # 上書きして開き直したときに巻き戻るため
+        current_thread = getattr(self, "current_thread", None)
+        current_anchor = None
+        target_keys = {(t.board_url, t.dat_name)
+                       for _g, _i, _v, t in targets}
+        if current_thread is not None and (
+                current_thread.board_url,
+                current_thread.dat_name) in target_keys:
+            view = self.active_group.currentWidget() \
+                if getattr(self, "active_group", None) else None
+            if view is not None and hasattr(
+                    view, "capture_scroll_anchor"):
+                current_anchor = view.capture_scroll_anchor()
         refreshing = getattr(self, "_refreshing_threads", set())
-        closed = locked = busy = 0
+        loading_boards = getattr(self, "_loading_boards", set())
+        patrol_checking = getattr(
+            self, "_fav_patrol_checking", set())
+        closed = locked = busy = failed = 0
         # 位置ずれを避けるためグループごとに右から閉じる
         for group, i, view, thread in sorted(
                 targets, key=lambda e: (id(e[0]), -e[1])):
             if view in self.locked_views:
                 locked += 1
                 continue
-            if (thread.board_url, thread.dat_name) in refreshing:
+            key = (thread.board_url, thread.dat_name)
+            if key in refreshing or (
+                    kind == "no_new" and (
+                        thread.board_url in loading_boards
+                        or key in patrol_checking)):
                 busy += 1
                 continue
-            if self.close_tab(i, group):
+            try:
+                done = self.close_tab(i, group)
+            except OSError:
+                # 履歴保存失敗等で全体を途中中断しない
+                failed += 1
+                continue
+            if done:
                 closed += 1
             else:
                 locked += 1
+        if closed and current_thread is not None \
+                and current_anchor is not None:
+            note_position = getattr(
+                self, "_note_view_position", None)
+            if note_position is not None:
+                note_position(current_thread, current_anchor)
         if closed:
             self._schedule_session_save()
-        notes = []
         if locked:
-            notes.append(f"ロック中の{locked}件は残しています")
+            notes.insert(0, f"ロック中の{locked}件は残しています")
         if busy:
-            notes.append(f"更新中の{busy}件は残しています")
-        if detached:
-            notes.append(f"分離ウィンドウの{detached}件は対象外です")
+            notes.insert(
+                1 if locked else 0,
+                f"更新中の{busy}件は残しています")
+        if failed:
+            notes.append(f"保存に失敗した{failed}件は残しています")
         note = f"（{'、'.join(notes)}）" if notes else ""
         self.statusBar().showMessage(
             f"{label}を{closed}件閉じました{note}")
