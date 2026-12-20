@@ -192,6 +192,7 @@ class ThreadOpsMixin:
                   record_position: bool = True) -> bool:
         group = group or self.active_group
         view = group.widget(index)
+        history_save_error = None
         if view in self.locked_views:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
             return False
@@ -236,9 +237,12 @@ class ThreadOpsMixin:
                             thread.title)
                         self.recent_closed.save(
                             self.config_dir / "RecentlyClosed.dat")
-                    except OSError:
+                    except OSError as e:
+                        # 履歴を保存できないだけでタブが閉じない
+                        # のは本末転倒なので、履歴だけ戻して
+                        # 閉じる処理は続け、理由は後で出す
                         self.recent_closed.entries = prev_entries
-                        raise
+                        history_save_error = e
                     self._refresh_history_menu()
                 del self.tabs[key]
                 # そのスレに紐付いた実行済み検索はタブと一緒に
@@ -261,6 +265,10 @@ class ThreadOpsMixin:
         if schedule_collapse is not None:
             schedule_collapse()
         self._schedule_session_save()
+        if history_save_error is not None:
+            self.statusBar().showMessage(
+                "タブは閉じましたが最近閉じたスレの履歴を"
+                f"保存できませんでした: {history_save_error}")
         return True
 
     def restore_closed_tab(self) -> None:
