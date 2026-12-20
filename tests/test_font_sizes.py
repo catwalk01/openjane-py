@@ -274,11 +274,11 @@ def test_font_qss_order_adjacent_surfaces():
     preview = preview[:preview.index("def show(field")]
     assert preview.index("effective_font = _QFont(") < \
         preview.index("preview_table.setStyleSheet(")
-    assert preview.index("horizontalHeader().setStyleSheet(") < \
+    # 見出しは apply_header_style 内で QSS→小さいフォントの順
+    assert preview.index("apply_header_style(") < \
         preview.index("preview_table.setFont(effective_font)")
     assert "preview_table.viewport().setFont(effective_font)" \
         in preview
-    assert "horizontalHeader().viewport().setFont(" in preview
     # 表示中ポップアップへの領域適用は _show_popup と同じ解決
     # （ヒント未指定分はスレビューの実効フォント。アプリ既定へ
     # 戻すとテーマ切替・設定保存で表示中だけ小さくなる）
