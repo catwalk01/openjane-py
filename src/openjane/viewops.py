@@ -692,7 +692,7 @@ class ViewOpsMixin:
             return
         from PySide6.QtGui import QFontMetrics
         needed = QFontMetrics(table.font()).horizontalAdvance(
-            "99/99/99 99:99") + 16
+            "99/99/99 99:99") + 8  # セル左右余白 4px×2
         if table.columnWidth(5) < needed:
             # フォント由来の自動拡大をユーザーのドラッグ幅として
             # 保存しない（sectionResized の保存予約を止める）。
@@ -724,7 +724,9 @@ class ViewOpsMixin:
         set_font(self.board_tree, s.font_size_board)
         set_font(self.fav_tree, s.font_size_board)
         set_font(self.thread_table, s.font_size_list)
-        set_font(self.thread_table.horizontalHeader(), s.font_size_list)
+        from .listcolumns import header_font_size
+        set_font(self.thread_table.horizontalHeader(),
+                 header_font_size(s.font_size_list))
         self._widen_since_column()
         # QTabWidget への setFont はタブバーへ伝わらないことがあるため
         # タブバー自体にも設定する
@@ -1073,8 +1075,10 @@ class ViewOpsMixin:
             from .colors import apply_thread_table_style
             apply_thread_table_style(
                 table, area_style(styles, "list"), self.settings.theme)
-            apply(table.horizontalHeader(), "list",
-                  "QHeaderView::section")
+            from .colors import apply_header_style
+            apply_header_style(
+                table.horizontalHeader(), area_style(styles, "list"),
+                self.settings.theme, self.settings.font_size_list)
             # 表示順基準の偶奇色をセルへ当て直す
             refresh = getattr(self, "_refresh_thread_row_colors", None)
             if refresh is not None:
