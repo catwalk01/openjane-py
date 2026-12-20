@@ -61,9 +61,11 @@ def test_board_filter_distinguishes_same_name_boards(tmp_path):
         date_to=datetime.date(2027, 1, 1),
         boards={"2ch/カテゴリB/同名板", "2ch/カテゴリA/別板"})
     assert {h.title for h in hits} == {"Bのスレ", "別板のスレ"}
-    # 板名だけの指定は同名板すべてに当たる（旧配置用）
-    assert len(searcher.instant_search(
-        "共通の話題", boards={"同名板"})) == 2
+    # 板名だけの指定では当たらない（旧配置の board_path=板名を
+    # 選んだときにカテゴリ違いの同名板へ漏らさないため。
+    # キーは board_path のみ）
+    assert searcher.instant_search(
+        "共通の話題", boards={"同名板"}) == []
     # 対象なしは空（全件へ広げない）
     assert searcher.instant_search("共通の話題", boards=set()) == []
     assert searcher.search("共通の話題", boards=set()) == []
@@ -191,3 +193,114 @@ def test_search_dialog_board_selection_wiring():
     assert dialog.count("_record_search_history") == 2
     choice = BoardChoice(name="板", board_path="2ch/カテゴリ/板")
     assert choice.key == "2ch/カテゴリ/板"
+
+
+def test_old_layout_board_does_not_leak_to_same_name(tmp_path):
+    # 旧配置 <log_dir>/同名板 と 2ch/カテゴリB/同名板
+    _write_dat(tmp_path / "同名板", "1700000000", "旧配置のスレ",
+               "共通の話題です")
+    _write_dat(tmp_path / "2ch" / "カテゴリB" / "同名板",
+               "1700000000", "Bのスレ", "共通の話題です")
+    searcher = LogSearch(tmp_path, tmp_path / "search.db")
+    searcher.index_all()
+    hits = searcher.instant_search("共通の話題", boards={"同名板"})
+    assert [h.title for h in hits] == ["旧配置のスレ"]
+    # 文字列をそのまま渡しても1文字ずつに分解されない
+    assert len(searcher.instant_search(
+        "共通の話題", boards="同名板")) == 1
+
+
+def test_orphan_index_rows_purged(tmp_path):
+    searcher = _make_logs(tmp_path)
+    # files と実datがずれた状態（移行・フォルダ移動相当）:
+    # datを消して files 行も消すと、旧実装では幽霊が残った
+    gone = tmp_path / "2ch" / "カテゴリA" / "別板" / "1700000001.dat"
+    gone.unlink()
+    searcher.db.execute("DELETE FROM files WHERE path LIKE ?",
+                        ("%1700000001.dat",))
+    searcher.db.commit()
+    searcher.index_all()
+    hits = searcher.instant_search("共通の話題")
+    assert {h.title for h in hits} == {"Aのスレ", "Bのスレ"}
+    assert searcher.search_threads("別板") == []
+
+
+def test_concurrent_index_and_search(tmp_path):
+    # 索引更新（別スレッド）と検索が競合しても malformed に
+    # ならず、並行 index_all でも重複行が残らない
+    import threading
+    for board in range(10):
+        for dat in range(5):
+            _write_dat(
+                tmp_path / "2ch" / "カテゴリ" / f"板{board}",
+                f"17000000{dat:02d}", f"スレ{board}-{dat}",
+                "共通の話題です")
+    searcher = LogSearch(tmp_path, tmp_path / "search.db")
+    searcher.index_all()
+    assert len(searcher.instant_search(
+        "共通の話題", limit=1000)) == 50
+    # 全datを書き換えて再索引が必要な状態にする
+    for dat_path in tmp_path.rglob("*.dat"):
+        dat_path.write_bytes(dat_path.read_bytes() + b"\n")
+    errors = []
+
+    def run_index():
+        try:
+            searcher.index_all()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run_index) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    while any(t.is_alive() for t in threads):
+        hits = searcher.instant_search("共通の話題", limit=1000)
+        assert len(hits) == 50  # 更新前スナップショットで欠けない
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert len(searcher.instant_search(
+        "共通の話題", limit=1000)) == 50
+
+
+def test_board_url_from_log_prefers_newest(tmp_path):
+    import os
+    from openjane.searchboards import _board_url_from_log
+    folder = tmp_path / "2ch" / "カテゴリ" / "板"
+    folder.mkdir(parents=True)
+    # 古い setting.idb（移転前URL）と新しい idx（移転後URL）
+    (folder / "setting.idb").write_bytes(
+        "https://old.5ch.io/board/SETTING.TXT\r\n".encode("cp932"))
+    idx_lines = ["題", "", "1", "0", "",
+                 "https://new.5ch.io/board", "0", "0", "", "",
+                 "1", "1", "0"]
+    (folder / "1700000000.idx").write_bytes(
+        ("\r\n".join(idx_lines) + "\r\n").encode("cp932"))
+    os.utime(folder / "setting.idb", (1000, 1000))
+    os.utime(folder / "1700000000.idx", (2000, 2000))
+    assert _board_url_from_log(folder) == "https://new.5ch.io/board/"
+    # 壊れた新しい idx があっても読める idx へ落ちる
+    (folder / "1700000001.idx").write_bytes(b"broken\r\n")
+    os.utime(folder / "1700000001.idx", (3000, 3000))
+    assert _board_url_from_log(folder) == "https://new.5ch.io/board/"
+
+
+def test_search_dialog_adjacent_wiring():
+    dialog = (ROOT / "search_dialog.py").read_text(encoding="utf-8")
+    # URL正規化で寄せる／空URLの幻板を作らない
+    assert "normalize_board_url" in dialog
+    assert 'not getattr(board, "url", "")' in dialog
+    # local:// は board_path で同一性を保つ
+    assert "choice.board_path == key" in dialog
+    # フィルタで隠れた選択を混入させない
+    assert "item.isHidden()" in dialog
+    # 索引失敗の理由表示・開き直しで最新化
+    assert "索引の更新に失敗しました" in dialog
+    assert "def refresh_on_reopen" in dialog
+    # 履歴は実行済みクエリだけ
+    assert "_executed_query" in dialog
+    app = (ROOT / "app.py").read_text(encoding="utf-8")
+    # ダイアログは1つだけ使い回す／local:// に board_path
+    assert "_search_dialog" in app
+    assert 'f"local://{local_key}/"' in app
+    assert "thread.res_count = len(thread.res_list)" in app
