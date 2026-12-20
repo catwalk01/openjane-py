@@ -115,3 +115,38 @@ def test_adjacent_column_width_leaks_closed():
     # 縦スクロールバー出現（viewport幅変化）でも自動幅が追随
     inputops = _src("inputops.py")
     assert "_table.viewport()" in inputops
+
+
+def test_tight_header_and_right_edge_alignment():
+    from openjane.colors import header_qss
+    from openjane.listcolumns import header_font_size, title_display_width
+    # 見出しは本体より小さく、極端な設定でも潰れない
+    assert header_font_size(13) == 11
+    assert header_font_size(8) == 10
+    assert header_font_size("x") == 11
+    # 固定幅でも列合計が届かなければ右端まで埋める
+    others = [40, 44, 44, 44, 104, 52]
+    assert title_display_width(1200, others, False, 420) == \
+        1200 - sum(others)
+    # 狭い画面では固定幅を下限として保つ（横スクロール）
+    assert title_display_width(600, others, False, 420) == 420
+    assert title_display_width(1200, others, True, 420) == \
+        1200 - sum(others)
+    # 見出し全体（最後の列の右の余白含む）に同じ背景を当てる
+    qss = header_qss({"background": "#003300", "font_color": "#ffffff",
+                      "font_family": "", "font_size": 15}, "light", 13)
+    assert "QHeaderView{background-color:#003300}" in qss
+    assert "padding:2px 4px" in qss
+    assert "font-size:13px" in qss
+    # テーマ両対応・未指定はテーマ見出し色
+    assert "#23262c" in header_qss({}, "dark", 13)
+    theme = _src("theme.py")
+    assert theme.count("padding: 2px 4px") >= 2
+    assert "padding: 6px 8px" not in theme
+    # 保存は右端まで埋めた表示幅でなく固定幅
+    columnops = _src("columnops.py")
+    assert "_title_column_fixed_width" in columnops
+    assert "def _widths_for_save" in columnops
+    viewops = _src("viewops.py")
+    assert "header_font_size(s.font_size_list)" in viewops
+    assert "apply_header_style" in viewops
