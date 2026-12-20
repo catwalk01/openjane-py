@@ -1,4 +1,4 @@
-"""MenuConfig.ini — メニュー項目の表示／順序カスタマイズ。
+"""MenuConfig.ini — メニュー項目の表示／順序／文字カスタマイズ。
 
 書式（ログフォルダ直下 MenuConfig.ini）::
 
@@ -6,10 +6,23 @@
     [main.thread]
     hidden = drafts_reply, memo_panel_toggle
     order = check_new, write
+    label.check_new = 更新チェック(&U)
 
     [context.thread_view]
     hidden = コピー
     order = 新着チェック, レス
+    label.>>N へレス = 返信 {n}
+
+表示文字（label.<項目> = 文字）:
+- 空文字は既定に戻す扱い。改行・タブは空白に寄せる
+  （タブでショートカット表示を偽装できない）。
+- ``&`` はそのまま表示される（``&&`` に逃がす）。
+  アクセスキーは末尾の ``(&X)`` 形式だけ有効で、
+  同じメニュー内で重複したら後の項目の分は落とす。
+- 数字入りの項目（``>>12 へレス`` 等）は ``{n}`` で
+  数字を、引用入り（NG追加「名前」等）は ``{q}`` で
+  引用部分を入れられる。書かなければ末尾に補うので
+  対象が分からなくならない。
 
 項目の指定は、アクション名（keyconf.ini と同じ名前）か、
 表示ラベル（ニーモニック ``(&X)`` と末尾の ``…`` を除いた形。
@@ -142,6 +155,12 @@ def normalize_label(text: str) -> str:
     return label
 
 
+def plain_label(text: str) -> str:
+    """表示文字の素の形（(&X) を落とし && を & に戻す）。"""
+    label = _MNEMONIC.sub("", str(text or ""))
+    return label.replace("&&", "&").strip()
+
+
 def _strip_trailing_paren(label: str) -> str:
     """末尾の（…）を入れ子対応で落とす。
 
@@ -196,10 +215,103 @@ def wanted_variants(entry: str) -> list[str]:
     return out
 
 
+_MNEMONIC_SUFFIX = re.compile(r"\(&([A-Za-z0-9])\)\s*$")
+_MAX_LABEL = 80
+
+
+def sanitize_custom_label(text) -> str:
+    """編集された表示文字を保存形へ寄せる（空なら既定に戻す）。
+
+    改行・タブ等の空白は1つの空白へ、長さは上限で切る。
+    アクセスキーだけ（``(&X)`` のみ）は空扱い。
+    """
+    label = re.sub(r"\s+", " ", str(text or "")).strip()
+    label = label[:_MAX_LABEL].strip()
+    if not _MNEMONIC_SUFFIX.sub("", label).strip():
+        return ""
+    return label
+
+
+def custom_label_mnemonic(text: str) -> str | None:
+    """末尾 (&X) のアクセスキー（無ければ None）。"""
+    m = _MNEMONIC_SUFFIX.search(str(text or ""))
+    return m.group(1).upper() if m else None
+
+
+def display_custom_label(text: str, original: str = "",
+                         matched_key: str = "") -> str:
+    """保存形を表示用（QAction.setText 用）へ変換する。
+
+    ``{n}``=元の数字、``{q}``=元の引用部分。書かれていない
+    動的部分は末尾に補う。``&`` は末尾 ``(&X)`` 以外
+    ``&&`` に逃がしてそのまま表示する。
+    """
+    label = sanitize_custom_label(text)
+    if not label:
+        return ""
+    mnemonic = ""
+    m = _MNEMONIC_SUFFIX.search(label)
+    if m:
+        mnemonic = f"(&{m.group(1).upper()})"
+        label = label[:m.start()].rstrip()
+    original = str(original or "")
+    numbers = _NUMBER.findall(original)
+    quoted = re.findall(r"「[^」]*」", original)
+    if "{n}" in label:
+        label = label.replace("{n}", numbers[0] if numbers else "")
+    if "{q}" in label:
+        label = label.replace("{q}", quoted[0] if quoted else "")
+    label = re.sub(r"\s+", " ", label).strip()
+    suffix = []
+    if numbers and "{n}" not in text and "N" in str(matched_key):
+        num = numbers[0]
+        if f">>{num}" in original:
+            suffix.append(f">>{num}")
+        elif f"{num}件" in original:
+            suffix.append(f"{num}件")
+        else:
+            suffix.append(num)
+    if quoted and "{q}" not in text:
+        suffix.append(quoted[0])
+    # 無効理由などの末尾括弧（NGIDに追加（IDなし）等）も
+    # 改名で消さない。項目名自体の括弧はキーに含まれる
+    base = _strip_trailing_paren(original)
+    if base != original:
+        paren = original[len(base):].strip()
+        if paren and paren not in str(matched_key) \
+                and paren not in text:
+            suffix.append(paren)
+    if suffix:
+        label = f"{label}（{' '.join(suffix)}）"
+    return label.replace("&", "&&") + mnemonic
+
+
+def find_custom_label(config: "MenuConfig", kind: str,
+                      ids: list) -> tuple[str, str] | None:
+    """ids（アクション名＋ラベル候補）に当たる表示文字指定。
+
+    完全一致（アクション名・正規化ラベルそのもの）を
+    別名一致（動的部分を落とした形）より優先する。
+    """
+    labels = (config.labels.get(kind) or {}) if config else {}
+    if not labels or not ids:
+        return None
+    for key, text in labels.items():
+        if key in ids:
+            return key, text
+    id_set = set(ids)
+    for key, text in labels.items():
+        if id_set.intersection(wanted_variants(key)):
+            return key, text
+    return None
+
+
 @dataclass
 class MenuConfig:
     hidden: dict[str, list[str]] = field(default_factory=dict)
     order: dict[str, list[str]] = field(default_factory=dict)
+    # kind -> {項目ID（アクション名かラベル）: 表示文字}
+    labels: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "MenuConfig":
@@ -207,7 +319,10 @@ class MenuConfig:
         if not p.exists():
             return cls()
         # ラベルに % があっても補間エラーで全体を落とさない
-        parser = configparser.ConfigParser(interpolation=None)
+        # strict=False: 同じ項目の重複指定は後勝ちで全体を落とさない。
+        # delimiters は = のみ（項目名に : があっても割れない）
+        parser = configparser.ConfigParser(
+            interpolation=None, strict=False, delimiters=("=",))
         parser.optionxform = str
         try:
             # BOM付きで保存されても黙って既定に戻らない
@@ -220,6 +335,7 @@ class MenuConfig:
             defaults.clear()
         hidden: dict[str, list[str]] = {}
         order: dict[str, list[str]] = {}
+        labels: dict[str, dict[str, str]] = {}
         for section in parser.sections():
             if section not in MENU_KINDS:
                 continue
@@ -228,32 +344,48 @@ class MenuConfig:
                     items = _split_items(parser.get(section, key))
                     if items:
                         target[section] = items
-        return cls(hidden=hidden, order=order)
+            for option in parser.options(section):
+                if not option.startswith("label."):
+                    continue
+                item = option[len("label."):].strip()
+                text = sanitize_custom_label(
+                    parser.get(section, option))
+                if item and text:
+                    labels.setdefault(section, {})[item] = text
+        return cls(hidden=hidden, order=order, labels=labels)
 
     def save(self, path: str | Path) -> None:
         lines = [
-            "; MenuConfig.ini — メニュー項目の表示／順序",
+            "; MenuConfig.ini — メニュー項目の表示／順序／文字",
             "; hidden = 隠す項目（アクション名かラベル、カンマ区切り）",
             "; order  = 先頭へ持ってくる項目の順（部分指定可）",
+            "; label.<項目> = 表示文字（空で既定。末尾 (&X) が"
+            "アクセスキー、{n}=数字、{q}=引用部分）",
             "; 全項目を隠す指定は無視されます（メニューを空にしない）",
             "",
         ]
         for kind in MENU_KINDS:
             hidden = self.hidden.get(kind) or []
             order = self.order.get(kind) or []
-            if not hidden and not order:
+            labels = self.labels.get(kind) or {}
+            if not hidden and not order and not labels:
                 continue
             lines.append(f"[{kind}]")
             if hidden:
                 lines.append("hidden = " + ", ".join(hidden))
             if order:
                 lines.append("order = " + ", ".join(order))
+            for item, text in labels.items():
+                text = sanitize_custom_label(text)
+                if item and text:
+                    lines.append(f"label.{item} = {text}")
             lines.append("")
         Path(path).write_text("\n".join(lines), encoding="utf-8")
 
     def is_empty(self) -> bool:
         return not any(self.hidden.values()) \
-            and not any(self.order.values())
+            and not any(self.order.values()) \
+            and not any(self.labels.values())
 
 
 def _split_items(value: str) -> list[str]:
@@ -327,7 +459,9 @@ def merge_catalog_result(original: MenuConfig | None,
                          reset_kinds=()) -> MenuConfig:
     """設定画面の編集結果と手編集分を合成した MenuConfig。
 
-    edit_state は kind -> [[id, label, hidden, default_index]]。
+    edit_state は kind -> [[id, label, hidden, default_index,
+    custom_label]]（custom_label は省略可。空／既定と同じなら
+    表示文字の指定なし）。
     MenuConfig.ini 手編集分（カタログに無い項目の指定）は
     保存で消さない。カタログ項目に当たる指定（ラベル別名
     含む）は画面側の状態が正なので引き継がない。
@@ -335,6 +469,7 @@ def merge_catalog_result(original: MenuConfig | None,
     """
     hidden: dict[str, list[str]] = {}
     order: dict[str, list[str]] = {}
+    labels: dict[str, dict[str, str]] = {}
     reset = set(reset_kinds or ())
     for kind, entries in (edit_state or {}).items():
         hid = [e[0] for e in entries if e[2]]
@@ -345,11 +480,17 @@ def merge_catalog_result(original: MenuConfig | None,
             entries, key=lambda e: e[3])]
         if ids != default_ids:
             order[kind] = ids
+        for entry in entries:
+            custom = sanitize_custom_label(
+                entry[4] if len(entry) > 4 else "")
+            # 既定と同じ文字は指定なし（既定に戻す）
+            if custom and custom != sanitize_custom_label(entry[1]):
+                labels.setdefault(kind, {})[entry[0]] = custom
         if original is None or kind in reset:
             continue
         known = set(ids)
-        for _item_id, label, _h, _d in entries:
-            known.update(label_candidates(label))
+        for entry in entries:
+            known.update(label_candidates(entry[1]))
         for entry in (original.hidden.get(kind) or []):
             if known.isdisjoint(wanted_variants(entry)):
                 hidden.setdefault(kind, [])
@@ -366,4 +507,13 @@ def merge_catalog_result(original: MenuConfig | None,
                 # 画面では並べ替えていないので手編集の
                 # 順序指定（カタログ外分）をそのまま残す
                 order[kind] = kept_order
-    return MenuConfig(hidden=hidden, order=order)
+        for item, text in (original.labels.get(kind)
+                           or {}).items():
+            if known.isdisjoint(wanted_variants(item)):
+                labels.setdefault(kind, {}).setdefault(
+                    item, sanitize_custom_label(text))
+    # 空文字になった手編集分は落とす
+    labels = {kind: {i: t for i, t in items.items() if t}
+              for kind, items in labels.items()}
+    labels = {k: v for k, v in labels.items() if v}
+    return MenuConfig(hidden=hidden, order=order, labels=labels)
