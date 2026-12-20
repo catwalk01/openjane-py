@@ -239,8 +239,13 @@ def header_qss(style: dict, theme: str = "light",
     defaults = table_theme_defaults(theme)
     bg = style.get("background") or defaults["header_bg"]
     fg = style.get("font_color") or defaults["header_fg"]
+    # border:none だけだとテーマ側の見出し下線と太字まで
+    # ウィジェットQSSに上書きされて消えるため、ここでも明示する
+    border = style.get("gridline_color") or defaults["gridline"]
     rules = [f"background-color:{bg}", f"color:{fg}",
              "padding:2px 4px", "border:none",
+             f"border-bottom:1px solid {border}",
+             "font-weight:600",
              f"font-size:{header_font_size(style.get('font_size') or base_font_size)}px"]
     if style.get("font_family"):
         rules.append(f'font-family:"{style["font_family"]}"')
