@@ -185,6 +185,9 @@ class Settings:
     find_multiword: str = "and"     # and/or
     find_incremental: bool = True   # 入力しながら即時検索
     find_width_insensitive: bool = False  # 全角半角一致
+    # 検索の抽出／抽出＋返信ツリーを元タブでなく別タブ
+    # （重複タブ）で開く。既定オフ＝従来通り同じタブで抽出
+    find_extract_in_new_tab: bool = False
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     # タブ色（Xeno式。状態別の色・おまかせ/カスタム・文字色/マーク）
@@ -260,6 +263,10 @@ class Settings:
         obj.find_multiword = _find.multiword
         obj.find_incremental = _find.incremental
         obj.find_width_insensitive = _find.width_insensitive
+        # 既定オフ。明示的に True のときだけ別タブ抽出にする
+        # （手編集の文字列等で勝手にオンにならない）
+        obj.find_extract_in_new_tab = \
+            obj.find_extract_in_new_tab is True
         # 文字サイズは手編集等で 0・巨大値・文字列になっていても
         # 起動時 apply_font_sizes で落ちたり真っ白になったり
         # しないよう、設定画面のスピン範囲へ寄せる

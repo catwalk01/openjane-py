@@ -62,7 +62,22 @@ class ThreadOpsMixin:
             # 件数が残らないよう、このビューの注記を出し直す。
             # 注記なしタブでは、直前が抽出注記だったときだけ消す
             # （取得中等の無関係な表示をタブ切替で消さない）
+            # 別タブ抽出ではボタン状態と検索語を現在のタブへ
+            # 合わせる（元タブで抽出中表示にしない）
+            sync_buttons = getattr(
+                self, "_sync_find_extract_buttons", None)
+            if sync_buttons is not None:
+                sync_buttons()
+            state_for = getattr(self, "_view_extract_state", None)
             view = self.active_group.currentWidget()
+            if state_for is not None and view is not None:
+                state = state_for(view)
+                edit = getattr(self, "find_edit", None)
+                if state is not None and edit is not None \
+                        and edit.currentText() != state[1]:
+                    edit.blockSignals(True)
+                    edit.setEditText(state[1])
+                    edit.blockSignals(False)
             if view is not None and hasattr(view, "_filter_note"):
                 note = view._filter_note
                 if note or getattr(self, "_filter_note_shown", False):
@@ -156,8 +171,9 @@ class ThreadOpsMixin:
             self.on_gesture(seq, view=v, thread=t, source="thread")
         view.on_external = self.open_external
         view.on_thread_link = self.open_thread_link
-        view.on_scroll_position = lambda anchor, t=thread: \
-            self._note_view_position(t, anchor)
+        view.on_scroll_position = lambda anchor, t=thread, v=view: \
+            None if self._view_extract_state(v) is not None \
+            else self._note_view_position(t, anchor)
         # 新規タブの初回描画で前回見ていた位置へジャンプする
         # （既に開いているタブへの移動では仕込まない）
         self._arm_view_position_restore(thread, view)
@@ -195,7 +211,10 @@ class ThreadOpsMixin:
                     anchor = getattr(
                         view, "_pending_scroll_anchor", None) \
                         or getattr(view, "_scroll_snapshot", None)
-                if anchor is not None and record_position:
+                if anchor is not None and record_position \
+                        and self._view_extract_state(view) is None:
+                    # 抽出タブを閉じても元タブの閲覧位置は
+                    # そのまま（抽出側の位置で上書きしない）
                     self._note_view_position(thread, anchor)
                 # ログ検索結果の local:// タブは取得先が無く
                 # 「直前に閉じたスレ」から戻せないので履歴に入れない。
@@ -221,6 +240,10 @@ class ThreadOpsMixin:
                 if on_closed is not None:
                     on_closed(thread)
         group.removeTab(index)
+        sync_buttons = getattr(
+            self, "_sync_find_extract_buttons", None)
+        if sync_buttons is not None:
+            sync_buttons()
         self.refresh_tab_colors()
         # 分割の片側が空になったら畳んで全幅に戻す
         # （一括クローズ途中でも安全なよう遅延判定）
@@ -1050,7 +1073,7 @@ class ThreadOpsMixin:
         self._ref_tree = key
         self._rerender_same_thread_tabs(thread)
 
-    def _tree_collapse_context(self, thread: Thread):
+    def _tree_collapse_context(self, thread: Thread, view=None):
         """このスレの現在の表示文脈と実効表示モードを返す。
 
         戻り値 (context, view_mode)。context は折りたたみ状態の
@@ -1063,7 +1086,13 @@ class ThreadOpsMixin:
         from .tree import PLAIN_CONTEXT
         media = bool(getattr(self, "media_only", False))
         link = bool(getattr(self, "link_only", False))
-        extract_mode = getattr(self, "find_extract_mode", "none")
+        # 別タブ抽出タブはビューごとの状態、他は全タブ共通
+        state_for = getattr(self, "_extract_state_for_view", None)
+        if state_for is not None:
+            extract_mode, _extract_q = state_for(view)
+        else:
+            extract_mode = getattr(self, "find_extract_mode", "none")
+            _extract_q = ""
         ref_tree = getattr(self, "_ref_tree", None)
         if ref_tree is not None and ref_tree[:2] == \
                 (thread.board_url, thread.dat_name):
@@ -1075,8 +1104,9 @@ class ThreadOpsMixin:
             if extract_mode in ("extract", "extract_tree"):
                 extract_query = getattr(
                     self, "_extract_query", None)
-                query = extract_query() \
-                    if callable(extract_query) else ""
+                query = _extract_q or (
+                    extract_query(view)
+                    if callable(extract_query) else "")
                 options = self.find_options() \
                     if callable(getattr(
                         self, "find_options", None)) else None
@@ -1099,8 +1129,9 @@ class ThreadOpsMixin:
             # 文脈に入れると、再描画のたびに折りたたみ文脈が
             # 変わって畳んだ枝が勝手に開く／一致レスが隠れる
             extract_query = getattr(self, "_extract_query", None)
-            query = extract_query() \
-                if callable(extract_query) else ""
+            query = _extract_q or (
+                extract_query(view)
+                if callable(extract_query) else "")
             # 検索方法を変えると同じ検索語でも一致集合が変わる。
             # 文脈に入れないと、前の一致集合で畳んだ枝が新しい
             # 一致レスを隠したままになる
@@ -1127,7 +1158,7 @@ class ThreadOpsMixin:
             return None, view_mode
         return context, view_mode
 
-    def _collapsed_numbers(self, thread: Thread):
+    def _collapsed_numbers(self, thread: Thread, view=None):
         """描画に渡す折りたたみ集合と実効表示モード。
 
         古い文脈（前回の抽出クエリ・返信ツリー起点等）はここで
@@ -1139,15 +1170,31 @@ class ThreadOpsMixin:
         if not isinstance(store, dict):
             store = {}
             self._tree_collapsed = store
-        context, view_mode = self._tree_collapse_context(thread)
+        context, view_mode = self._tree_collapse_context(
+            thread, view=view)
+        # 開いている別タブ抽出タブの折りたたみ文脈は、元タブ
+        # （通常表示）の描画で捨てない
+        keep = []
+        for tab_thread, tab_view in list(
+                getattr(self, "tabs", {}).values()):
+            if (tab_thread.board_url, tab_thread.dat_name) != \
+                    (thread.board_url, thread.dat_name):
+                continue
+            state_for = getattr(
+                self, "_view_extract_state", None)
+            if state_for is not None \
+                    and state_for(tab_view) is not None:
+                keep.append(self._tree_collapse_context(
+                    tab_thread, view=tab_view)[0])
         prune_collapsed(store, thread.board_url, thread.dat_name,
-                        context)
+                        context, keep_contexts=keep)
         if context is None:
             return None, view_mode
         return collapsed_for(store, thread.board_url,
                              thread.dat_name, context), view_mode
 
-    def toggle_tree_collapse(self, number: int, thread=None) -> None:
+    def toggle_tree_collapse(self, number: int, thread=None,
+                             view=None) -> None:
         """ツリー表示の折りたたみ（▼/▶）を切り替える。
 
         thread はクリック元ビューのスレ。状態はスレ×文脈ごとに
@@ -1157,7 +1204,8 @@ class ThreadOpsMixin:
             thread = self.current_thread
         if thread is None:
             return
-        context, _view_mode = self._tree_collapse_context(thread)
+        context, _view_mode = self._tree_collapse_context(
+            thread, view=view)
         if context is None:
             return
         from .tree import toggle_collapsed
@@ -1177,7 +1225,8 @@ class ThreadOpsMixin:
         scrollToAnchor が効かず無反応に見えるため。抽出・NGで
         表示対象外のレスはここでは復活させない。
         """
-        context, _view_mode = self._tree_collapse_context(thread)
+        context, _view_mode = self._tree_collapse_context(
+            thread, view=view)
         if context is None:
             return
         from .tree import ancestors_of, collapsed_for
@@ -1383,11 +1432,21 @@ class ThreadOpsMixin:
                     replacer.apply(r.body) if replacer is not None
                     else r.body)]
         # 検索抽出（抽出／抽出＋ツリー）。NG・人気レス抽出と併用でき、
-        # NGで隠れたレスは抽出でも復活しない
-        extract_mode = getattr(self, "find_extract_mode", "none")
+        # NGで隠れたレスは抽出でも復活しない。別タブ抽出タブは
+        # ビューごとの状態で描き、元タブは通常表示のまま
+        state_for = getattr(self, "_extract_state_for_view", None)
+        if state_for is not None:
+            extract_mode, extract_q = state_for(view)
+        else:
+            extract_mode = getattr(self, "find_extract_mode", "none")
+            extract_q = ""
+        in_extract_tab = getattr(
+            self, "_view_extract_state", None) is not None \
+            and self._view_extract_state(view) is not None
         # 折りたたみはスレ×文脈ごと（通常表示の状態が抽出・返信
         # ツリーの一致レスを隠さない）。実効モードもここで決める
-        collapsed_numbers, view_mode = self._collapsed_numbers(thread)
+        collapsed_numbers, view_mode = self._collapsed_numbers(
+            thread, view=view)
 
         def displayed_count() -> int:
             # 折りたたみで隠れた分を「表示」に数えない
@@ -1410,7 +1469,8 @@ class ThreadOpsMixin:
             # 勝手に抽出し直さない（Enter/抽出ボタンで実行）
             extract_query = getattr(self, "_extract_query", None)
             matcher = self._find_matcher(
-                extract_query() if callable(extract_query) else "")
+                extract_q or (extract_query(view)
+                              if callable(extract_query) else ""))
             if matcher.error:
                 extract_note = matcher.error
             elif not matcher.usable:
@@ -1435,6 +1495,8 @@ class ThreadOpsMixin:
                 visible = [r for r in visible if r.number in keep]
                 label = "抽出＋返信ツリー" \
                     if extract_mode == "extract_tree" else "抽出"
+                if in_extract_tab:
+                    label = f"別タブ{label}"
                 extract_note = (
                     f"{label}「{matcher.query}」: 一致{len(matched)}レス"
                     f"／表示{displayed_count()}レス"

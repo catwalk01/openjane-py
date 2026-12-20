@@ -62,6 +62,7 @@ class FindOpsMixin:
             return
         key = None if global_scope else self._thread_key(thread)
         self._active_find = (query, key)
+        self._active_find_view = None
         # 旧ハイライトは全タブ消す。同じスレの重複タブも例外に
         # しない（実行したタブだけ新しい語で光り、重複側に
         # 前の語のハイライトが残ってしまう。重複側はタブ切替・
@@ -77,6 +78,7 @@ class FindOpsMixin:
 
     def _clear_active_find(self) -> None:
         self._active_find = None
+        self._active_find_view = None
         # 保留中の抽出再描画が、バーを閉じた後などに遅れて
         # 全タブを描き直さないようにする
         self._cancel_find_debounce()
@@ -88,9 +90,12 @@ class FindOpsMixin:
             return
         for _thread, view in list(
                 getattr(self, "tabs", {}).values()):
-            view.setExtraSelections([])
+            # 別タブ抽出タブのハイライトは抽出状態に紐付くので、
+            # 元タブ側の検索・バー閉じで消さない
+            if self._view_extract_state(view) is None:
+                view.setExtraSelections([])
 
-    def _extract_query(self) -> str:
+    def _extract_query(self, view=None) -> str:
         """抽出表示に使う実行済みの検索語（無ければ空）。
 
         抽出の描画が検索バーの現在値を直接読むと、インクリ
@@ -99,10 +104,85 @@ class FindOpsMixin:
         勝手に抽出し直してしまう。抽出は全タブ共通の実行済み
         検索（key=None）だけを材料にする。
         """
+        # 別タブ抽出タブはビューごとの実行済み語が材料
+        state = self._view_extract_state(view) \
+            if view is not None else None
+        if state is not None:
+            return state[1]
         active = getattr(self, "_active_find", None)
         if active is not None and active[1] is None:
             return active[0]
         return ""
+
+    # --- 別タブ抽出（設定 find_extract_in_new_tab） ---
+    # オン時は抽出状態を全タブ共通でなくビューごとに持つ
+    # （view._find_extract_state = (mode, query)）。元タブは
+    # 書き換えず、重複タブ側だけ抽出表示になる。オフ時は
+    # 従来通り find_extract_mode の全タブ共通抽出。
+    def _extract_in_new_tab(self) -> bool:
+        return getattr(getattr(self, "settings", None),
+                       "find_extract_in_new_tab", False) is True
+
+    @staticmethod
+    def _view_extract_state(view):
+        state = getattr(view, "_find_extract_state", None)
+        if isinstance(state, tuple) and len(state) == 2 \
+                and state[0] in ("extract", "extract_tree") \
+                and isinstance(state[1], str) and state[1]:
+            return state
+        return None
+
+    def _extract_state_for_view(self, view):
+        """(mode, query)。別タブ抽出タブならその状態、
+        それ以外は全タブ共通抽出の状態（無ければ none）。"""
+        state = self._view_extract_state(view)
+        if state is not None:
+            return state
+        mode = getattr(self, "find_extract_mode", "none")
+        if mode in ("extract", "extract_tree"):
+            return mode, self._extract_query()
+        return "none", ""
+
+    def _extract_views(self) -> list:
+        """別タブ抽出中の (thread, view) 一覧。"""
+        return [(t, v) for t, v in
+                getattr(self, "tabs", {}).values()
+                if self._view_extract_state(v) is not None]
+
+    def _current_extract_target(self):
+        """抽出の対象 (thread, view)。ジェスチャ元を優先する
+        （分割・分離の反対側で実行してもメイン側に効かない）。"""
+        context = getattr(self, "_gesture_context", None) or {}
+        view = context.get("view")
+        thread = context.get("thread")
+        if view is None:
+            group = getattr(self, "active_group", None)
+            view = group.currentWidget() if group is not None \
+                else None
+        if thread is None:
+            thread = getattr(self, "current_thread", None)
+        if thread is None and view is not None:
+            thread = next((t for t, v in
+                           getattr(self, "tabs", {}).values()
+                           if v is view), None)
+        return thread, view
+
+    def _sync_find_extract_buttons(self) -> None:
+        """抽出ボタンのチェックを現在のタブの状態へ合わせる。
+
+        別タブ抽出ではタブごとに状態が違うので、タブ切替の
+        たびに合わせ直さないと元タブでも抽出中表示になる。
+        """
+        _thread, view = self._current_extract_target()
+        mode, _query = self._extract_state_for_view(view)
+        for key, button in (("extract", getattr(
+                self, "find_extract_button", None)),
+                ("extract_tree", getattr(
+                    self, "find_extract_tree_button", None))):
+            if button is not None:
+                button.blockSignals(True)
+                button.setChecked(mode == key)
+                button.blockSignals(False)
 
     def _on_thread_tab_closed(self, thread) -> None:
         """タブを閉じたら、そのスレに紐付いた実行済み検索を捨てる。
@@ -113,6 +193,14 @@ class FindOpsMixin:
         """
         active = getattr(self, "_active_find", None)
         if active is None or active[1] is None:
+            return
+        scoped = getattr(self, "_active_find_view", None)
+        if scoped is not None and not any(
+                v is scoped for _t, v in
+                getattr(self, "tabs", {}).values()):
+            # 別タブ抽出タブを閉じたら、その語のハイライトを
+            # 元タブへ引き継がない
+            self._clear_active_find()
             return
         key = self._thread_key(thread)
         if active[1] != key:
@@ -128,13 +216,23 @@ class FindOpsMixin:
 
         実行していない／別スレの検索なら旧ハイライトを消す。
         """
+        # 別タブ抽出タブは自分の抽出語で光らせる。元タブ
+        # （同じ板+キー）へは抽出語のハイライトを漏らさない
+        state = self._view_extract_state(view)
+        if state is not None:
+            self._highlight_thread_matches(view, state[1],
+                                           announce=False)
+            return
         active = getattr(self, "_active_find", None)
         if active is not None:
             query, key = active
             if key is None or key == self._thread_key(thread):
-                self._highlight_thread_matches(view, query,
-                                               announce=False)
-                return
+                # 別タブ抽出の実行済み検索は抽出タブ専用
+                scoped = getattr(self, "_active_find_view", None)
+                if scoped is None or scoped is view:
+                    self._highlight_thread_matches(
+                        view, query, announce=False)
+                    return
         view.setExtraSelections([])
 
     def _refresh_all_find_highlights(self) -> None:
@@ -242,11 +340,14 @@ class FindOpsMixin:
         if search is not None:
             self._filter_thread_list(search.currentText(),
                                      announce=True)
-        if getattr(self, "find_extract_mode", "none") != "none":
+        if getattr(self, "find_extract_mode", "none") != "none" \
+                or self._extract_views():
             # 抽出中は実行済みの語を新しい条件で抽出し直す。
             # バーの語が書き換え済みでも未実行ならそちらは使わない
-            # （オプションを触っただけで未実行の語が実行されない）
-            self._apply_find_to_thread()
+            # （オプションを触っただけで未実行の語が実行されない）。
+            # 別タブ抽出は抽出タブだけ描き直す（現在のタブが
+            # 元タブでも、抽出タブ側の条件は更新する）
+            self._rerender_for_extract()
         elif getattr(self, "_active_find", None) is not None:
             # 実行したスレが現在タブとは限らない（別タブ・分離
             # ウィンドウ側）ので全タブへ当て直す
@@ -266,7 +367,9 @@ class FindOpsMixin:
     def toggle_find_bar(self) -> None:
         if self.find_bar.isVisible():
             self.find_bar.hide()
-            # 抽出中まま閉じるとレスが隠れたままになるので解除する
+            # 抽出中まま閉じるとレスが隠れたままになるので解除する。
+            # 別タブ抽出はタブ自体が「抽出: 語」表示で元タブも
+            # 隠れないので、バーを閉じても抽出タブは残す
             if getattr(self, "find_extract_mode", "none") != "none":
                 self.set_find_extract("none", rerender=True)
             # 現在タブだけでなく全タブのハイライトを消す。残すと
@@ -282,8 +385,102 @@ class FindOpsMixin:
             self.find_edit.setFocus()
             self.find_edit.lineEdit().selectAll()
 
+    def _set_find_extract_in_tab(self, mode: str) -> None:
+        """別タブ抽出: 元タブを書き換えず重複タブで抽出する。
+
+        既に抽出タブならそのタブで再抽出／解除する（新しい
+        タブを増やさない）。設定をオフに戻した後も、残った
+        抽出タブではこの経路で解除・再抽出できる。
+        """
+        self._cancel_find_debounce()
+        thread, view = self._current_extract_target()
+        state = self._view_extract_state(view)
+        if mode == "none":
+            if state is None:
+                self._sync_find_extract_buttons()
+                self.statusBar().showMessage(
+                    "このタブは抽出表示ではありません")
+                return
+            query = state[1]
+            view._find_extract_state = None
+            # 解除後はこのタブだけ全表示へ。同じ語のハイライトは
+            # このタブだけに引き継ぐ（元タブへ漏らさない）
+            self._set_active_find(query, thread=thread)
+            self._active_find_view = view
+            sync_title = getattr(self, "_sync_thread_tab_title",
+                                 None)
+            if sync_title is not None:
+                sync_title(thread, view)
+            self.render_thread_tab(thread)
+            self._sync_find_extract_buttons()
+            other_filter = bool(
+                getattr(self, "media_only", False)
+                or getattr(self, "link_only", False)
+                or getattr(self, "popular_only", False)
+                or getattr(self, "_ref_tree", None))
+            self.statusBar().showMessage(
+                "検索抽出を解除しました" if other_filter
+                else "抽出を解除しました（全レス表示）")
+            return
+        query = self.find_edit.currentText().strip()
+        if not query:
+            # 失敗で既存の抽出タブを壊さない
+            self._sync_find_extract_buttons()
+            self.statusBar().showMessage(
+                "抽出する検索語を入力してください")
+            return
+        matcher = self._find_matcher(query)
+        if matcher.error:
+            self._sync_find_extract_buttons()
+            self.statusBar().showMessage(matcher.error)
+            return
+        if thread is None:
+            self._sync_find_extract_buttons()
+            self.statusBar().showMessage(
+                "抽出するスレッドタブがありません")
+            return
+        self._record_search_history(query)
+        # 全タブ共通抽出が残っていたら先に解除する（設定を
+        # 途中でオンにした場合。元タブ含め全表示へ戻してから
+        # 別タブで抽出し直す）
+        if getattr(self, "find_extract_mode", "none") != "none":
+            self.find_extract_mode = "none"
+            self._clear_active_find()
+            self._rerender_all_tabs()
+            thread, view = self._current_extract_target()
+            state = self._view_extract_state(view)
+        if state is not None:
+            # 抽出タブでの再抽出（モード切替含む）
+            view._find_extract_state = (mode, query)
+            target_thread, target_view = thread, view
+        else:
+            # 重複タブを開く。元タブは再描画しないので表示・
+            # 閲覧位置はそのまま。分割時はジェスチャ元グループ、
+            # 分離窓からはメイン側タブで開く（open_thread_new_tab）
+            target_view = self.open_thread_new_tab(thread)
+            target_thread = next(
+                (t for t, v in getattr(self, "tabs", {}).values()
+                 if v is target_view), thread)
+            target_view._find_extract_state = (mode, query)
+        self._set_active_find(query, thread=target_thread)
+        self._active_find_view = target_view
+        sync_title = getattr(self, "_sync_thread_tab_title", None)
+        if sync_title is not None:
+            sync_title(target_thread, target_view)
+        self.render_thread_tab(target_thread)
+        self._sync_find_extract_buttons()
+
     def set_find_extract(self, mode: str, rerender: bool = True) -> None:
         """抽出 / 抽出＋ツリー / 解除（mode: none/extract/extract_tree）。"""
+        if mode not in ("none", "extract", "extract_tree"):
+            mode = "none"
+        # 別タブ設定オン、または現在のタブが別タブ抽出タブ
+        # （設定をオフに戻した後に残った分）はビュー単位で扱う
+        _thread, _view = self._current_extract_target()
+        if self._extract_in_new_tab() \
+                or self._view_extract_state(_view) is not None:
+            self._set_find_extract_in_tab(mode)
+            return
         # 入力デバウンス中の抽出再描画が、切替後に遅れて
         # もう一度全タブを描き直さないようにする
         self._cancel_find_debounce()
@@ -356,7 +553,10 @@ class FindOpsMixin:
                 else "抽出を解除しました（全レス表示）")
 
     def toggle_find_extract_from_menu(self, mode: str) -> None:
-        if getattr(self, "find_extract_mode", "none") == mode:
+        # 別タブ抽出では現在のタブの状態で判定する（元タブで
+        # 同じ項目を押したら解除でなく新しい抽出タブを開く）
+        _thread, view = self._current_extract_target()
+        if self._extract_state_for_view(view)[0] == mode:
             self.set_find_extract("none")
             return
         if not self.find_bar.isVisible():
@@ -377,6 +577,21 @@ class FindOpsMixin:
 
     # --- 入力・ハイライト・次/前 ---
     def _on_find_text_changed(self, text: str) -> None:
+        # 別タブ抽出タブでは、入力がそのタブの再抽出になる
+        _thread, _view = self._current_extract_target()
+        _state = self._view_extract_state(_view)
+        if _state is not None and self.find_options().incremental:
+            query = text.strip()
+            if query:
+                _view._find_extract_state = (_state[0], query)
+                self._set_active_find(query, thread=_thread)
+                self._active_find_view = _view
+                sync_title = getattr(
+                    self, "_sync_thread_tab_title", None)
+                if sync_title is not None:
+                    sync_title(_thread, _view)
+                self._apply_find_to_thread(debounce_extract=True)
+            return
         if not self.find_options().incremental:
             # Enter/次へ/抽出ボタンで確定したときだけ検索する。
             # ただし実行済み検索と違う語になったら旧ハイライトは
@@ -384,7 +599,8 @@ class FindOpsMixin:
             active = getattr(self, "_active_find", None)
             if active is not None and text.strip() != active[0]:
                 if getattr(self, "find_extract_mode",
-                           "none") == "none":
+                           "none") == "none" \
+                        and _state is None:
                     self._clear_active_find()
             return
         # インクリメンタル入力はその場の実行として扱う
@@ -403,7 +619,11 @@ class FindOpsMixin:
         self._apply_find_to_thread(debounce_extract=True)
 
     def _apply_find_to_thread(self, debounce_extract: bool = False) -> None:
-        if getattr(self, "find_extract_mode", "none") != "none":
+        _thread, _view = self._current_extract_target()
+        if getattr(self, "find_extract_mode", "none") != "none" \
+                or self._view_extract_state(_view) is not None:
+            # 別タブ抽出タブが他にあるだけでは、元タブの通常
+            # 検索ハイライトを抽出再描画に化けさせない
             # 抽出は全タブ共通で現在のタブを必要としない。全タブ
             # 分離中（現在のタブなし）でも、入力・オプション変更・
             # 語の消去を分離側の抽出表示へ反映する
@@ -434,12 +654,23 @@ class FindOpsMixin:
         if key is not None and key != self._thread_key(thread):
             view.setExtraSelections([])
             return
+        scoped = getattr(self, "_active_find_view", None)
+        if scoped is not None and scoped is not view:
+            # 別タブ抽出の語を元タブで光らせない
+            view.setExtraSelections([])
+            return
         if query:
             self._highlight_thread_matches(view, query)
         else:
             view.setExtraSelections([])
 
     def _rerender_for_extract(self) -> None:
+        if getattr(self, "find_extract_mode", "none") == "none":
+            # 別タブ抽出は抽出タブだけ描き直す（元タブの表示・
+            # 閲覧位置を動かさない）
+            for thread, _view in self._extract_views():
+                self.render_thread_tab(thread)
+            return
         # 抽出クエリは全タブ共通。現在タブだけ描くと分割・
         # 分離側が旧クエリの抽出結果のまま残り、非表示タブにも
         # 保留印が付かない（表示中＋現在だけ即時、他は表示時）
@@ -454,6 +685,11 @@ class FindOpsMixin:
         寄せ、再描画のタイミングで突然全表示に戻らないように
         する。理由は最後に表示する（抽出注記で上書きしない）。
         """
+        _thread, _view = self._current_extract_target()
+        if self._view_extract_state(_view) is not None:
+            # 別タブ抽出は空・不正な語の実行で壊さない
+            self.statusBar().showMessage(message)
+            return
         self._clear_active_find()
         if getattr(self, "find_extract_mode", "none") != "none":
             self._rerender_for_extract()
@@ -475,7 +711,9 @@ class FindOpsMixin:
             or self.active_group.currentWidget()
         target_thread = context.get("thread") \
             or getattr(self, "current_thread", None)
-        extract = getattr(self, "find_extract_mode", "none") != "none"
+        view_state = self._view_extract_state(view)
+        extract = getattr(self, "find_extract_mode", "none") != "none" \
+            or view_state is not None
         if view is None and not extract:
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
@@ -494,15 +732,28 @@ class FindOpsMixin:
         # Enter/次へ/前へ/F3 は実行。抽出中は全タブ共通、
         # それ以外はこのスレだけに紐付ける（別スレの読み込みで
         # 勝手に検索しない）
-        if getattr(self, "find_extract_mode", "none") != "none":
+        if view_state is not None:
+            # 抽出タブでのEnterはそのタブの再抽出
+            view._find_extract_state = (view_state[0], query)
+            self._set_active_find(query, thread=target_thread)
+            self._active_find_view = view
+            sync_title = getattr(self, "_sync_thread_tab_title",
+                                 None)
+            if sync_title is not None:
+                sync_title(target_thread, view)
+        elif getattr(self, "find_extract_mode", "none") != "none":
             self._set_active_find(query, global_scope=True)
         else:
             self._set_active_find(query, thread=target_thread)
-        if getattr(self, "find_extract_mode", "none") != "none":
+        if extract:
             # 抽出中は現在の検索語で抽出し直してから移動する。
             # 全タブ分離中は移動先が無いだけで、抽出自体は
-            # 全タブ共通の実行として分離側へ反映する
-            self._rerender_for_extract()
+            # 全タブ共通の実行として分離側へ反映する。
+            # 別タブ抽出は対象タブだけ描き直す
+            if view_state is not None:
+                self.render_thread_tab(target_thread)
+            else:
+                self._rerender_for_extract()
             if view is None:
                 view = self.active_group.currentWidget()
             if view is None:

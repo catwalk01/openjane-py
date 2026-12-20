@@ -268,6 +268,12 @@ class SessionOpsMixin:
 
         best: dict[tuple[str, str], tuple] = {}
         for pair in list(getattr(self, "tabs", {}).values()):
+            # 別タブ抽出タブの位置で元タブの閲覧位置を
+            # 上書きしない（保存先が板+キーで共通のため）
+            state_for = getattr(self, "_view_extract_state", None)
+            if state_for is not None \
+                    and state_for(pair[1]) is not None:
+                continue
             thread = pair[0]
             key = (thread.board_url, thread.dat_name)
             if key not in best or rank(pair) >= rank(best[key]):
@@ -474,19 +480,25 @@ class SessionOpsMixin:
         """
         if thread is None or view is None or not thread.title:
             return
+        # 別タブ抽出タブは「[抽出: 語] タイトル」で分かるように
+        # し、描画のたびの同期で通常タイトルへ戻さない
+        from .findquery import extract_tab_title
+        state_for = getattr(self, "_view_extract_state", None)
+        state = state_for(view) if state_for is not None else None
+        display = extract_tab_title(thread.title, state)
         group_of = getattr(self, "_group_of", None)
         group = group_of(view) if group_of is not None else None
         if group is not None:
             index = group.indexOf(view)
             if index >= 0:
-                if group.tabText(index) != thread.title[:24]:
-                    group.setTabText(index, thread.title[:24])
-                group.setTabToolTip(index, thread.title)
+                if group.tabText(index) != display[:24]:
+                    group.setTabText(index, display[:24])
+                group.setTabToolTip(index, display)
             return
         for window in getattr(self, "detached_windows", []):
             if getattr(window, "view", None) is view:
-                window.title = thread.title[:24]
-                window.setWindowTitle(thread.title)
+                window.title = display[:24]
+                window.setWindowTitle(display)
                 return
 
     # --- 起動時復元 ---

@@ -470,7 +470,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.find_extract_button = QPushButton("抽出", self.find_bar)
         self.find_extract_button.setCheckable(True)
         self.find_extract_button.setToolTip(
-            "一致したレスだけを抽出表示（もう一度押すと解除）")
+            "一致したレスだけを抽出表示（もう一度押すと解除）。"
+            "設定→外観→表示で別タブ抽出にもできます")
         self.find_extract_button.toggled.connect(
             lambda on: self._on_find_extract_toggled("extract", on))
         self.find_extract_tree_button = QPushButton(

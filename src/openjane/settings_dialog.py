@@ -452,6 +452,12 @@ class SettingsDialog(QDialog):
         self.split_default_ratio.setSuffix(" %")
         self.split_default_ratio.setValue(sanitize_ratio_percent(
             getattr(settings, "split_default_ratio_percent", 50)))
+        self.find_extract_new_tab_check = QCheckBox(
+            "検索の抽出を別タブで開く"
+            "（元タブはそのまま、抽出タブで解除・再抽出可）", self)
+        self.find_extract_new_tab_check.setChecked(
+            getattr(settings, "find_extract_in_new_tab", False)
+            is True)
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default=従来通り。スキンフォルダ内／実行ファイル直下"
@@ -468,6 +474,12 @@ class SettingsDialog(QDialog):
                 "1.0倍が従来通り。スレ欄・スレ一覧・板一覧／"
                 "お気に入りのホイールに効きます"
                 "（Ctrl+ホイールの文字サイズ変更は除く）", self)),
+            ("", self.find_extract_new_tab_check),
+            ("", QLabel(
+                "オフのときは従来通り同じタブで抽出します。"
+                "オンのときは抽出／抽出＋返信ツリーが"
+                "「抽出: 検索語」付きの別タブで開き、"
+                "元タブの表示・閲覧位置は変わりません", self)),
             ("", self.split_tab_drag_check),
             ("", self.split_drop_to_split_check),
             ("", self.split_remember_ratio_check),
@@ -1572,6 +1584,8 @@ class SettingsDialog(QDialog):
             spin_value = initial
         settings.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(spin_value)
+        settings.find_extract_in_new_tab = \
+            self.find_extract_new_tab_check.isChecked()
         settings.split_tab_drag = \
             self.split_tab_drag_check.isChecked()
         settings.split_drop_to_split = \

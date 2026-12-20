@@ -557,6 +557,15 @@ def compile_find(query: str, options: FindOptions) -> FindMatcher:
 
 # --- 抽出 ------------------------------------------------------------
 
+def extract_tab_title(title: str, state) -> str:
+    """別タブ抽出タブのタブ表示名（抽出中と分かる形）。"""
+    if not state:
+        return title
+    label = "抽出＋返信ツリー" if state[0] == "extract_tree" \
+        else "抽出"
+    return f"[{label}: {state[1]}] {title}"
+
+
 
 def extract_numbers(res_list, matched: set[int],
                     tree: bool) -> set[int]:

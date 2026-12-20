@@ -267,7 +267,8 @@ def toggle_collapsed(store: dict, board_url: str, dat_name: str,
 
 
 def prune_collapsed(store: dict, board_url: str, dat_name: str,
-                    keep_context: tuple) -> None:
+                    keep_context: tuple,
+                    keep_contexts=None) -> None:
     """同じスレの通常表示以外の古い文脈を捨てる。
 
     抽出クエリを変えるたびに文脈が増えて際限なく溜まるのを防ぎ、
@@ -275,8 +276,11 @@ def prune_collapsed(store: dict, board_url: str, dat_name: str,
     （前回の折りたたみで今回の一致レスが隠れない）。
     通常表示（PLAIN_CONTEXT）の状態は残す。
     """
+    keep = {keep_context, PLAIN_CONTEXT}
+    if keep_contexts:
+        # 別タブ抽出タブの文脈は元タブの描画で捨てない
+        keep.update(keep_contexts)
     for key in list(store):
         if key[:2] == (board_url, dat_name) \
-                and key[2] != keep_context \
-                and key[2] != PLAIN_CONTEXT:
+                and key[2] not in keep:
             del store[key]
