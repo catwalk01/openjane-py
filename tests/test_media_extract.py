@@ -132,4 +132,6 @@ def test_media_collapse_context():
     assert base != media
     threadops = _src("threadops.py")
     assert '("popular", popular, media, link)' in threadops
-    assert '("ref", ref_tree[2], media, link)' in threadops
+    assert '("ref", ref_tree[2], media, link,' in threadops
+    # 返信ツリー×検索抽出でも語・モードが文脈に入る
+    assert "extract_part" in threadops
