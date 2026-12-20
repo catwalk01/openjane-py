@@ -289,6 +289,17 @@ class Settings:
                 ("be_checkout_minutes", 0, 0, 1440)):
             setattr(obj, field_name, sanitize_int(
                 getattr(obj, field_name), default, low, high))
+        # タブサイズは0=自動、指定時は押せる下限へ寄せる
+        # （手編集の1px等でタブが潰れたままにならない）
+        from .tabsize import sanitize_tab_height, sanitize_tab_width
+        for field_name in ("tab_width", "board_tab_width",
+                           "thread_tab_width"):
+            setattr(obj, field_name, sanitize_tab_width(
+                getattr(obj, field_name)))
+        for field_name in ("tab_height", "board_tab_height",
+                           "thread_tab_height"):
+            setattr(obj, field_name, sanitize_tab_height(
+                getattr(obj, field_name)))
         # BE最終使用時刻（epoch秒）も有限数だけ残す
         if isinstance(obj.be_last_used, bool) \
                 or not isinstance(obj.be_last_used, (int, float)) \
