@@ -545,11 +545,15 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # ビューア（Ctrl+I で表示・非表示）
         self.viewer_dock = QDockWidget("ビューア", self)
         self.viewer_dock.setObjectName("viewer_dock")
-        self.viewer_label = QLabel("画像をクリックするとここに表示", self)
+        self.viewer_label = QLabel(
+            "画像・動画をクリックするとここに表示", self)
         self.viewer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         viewer_scroll = QScrollArea(self)
         viewer_scroll.setWidget(self.viewer_label)
         viewer_scroll.setWidgetResizable(True)
+        # 動画分離後などドックの中身が無くなったときに戻す
+        # 理由表示として保持する（windowops 側で付け直す）
+        self.viewer_placeholder = viewer_scroll
         self.viewer_dock.setWidget(viewer_scroll)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,
                            self.viewer_dock)
@@ -822,6 +826,17 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self, "_capture_column_widths", None)
         if capture_columns is not None:
             capture_columns()
+        # 別ウィンドウの動画／画像ビューアも閉じる。移動直後の
+        # 位置・サイズ保存デバウンス待ちを取り込み、音を止め、
+        # メイン窓だけ消えてビューア窓が残る／終了を妨げる
+        # 経路を Qt の子窓処理任せにしない
+        for dialog in (getattr(self, "_video_dialog", None),
+                       getattr(self, "_image_dialog", None)):
+            if dialog is not None and dialog.isVisible():
+                try:
+                    dialog.close()
+                except Exception:  # noqa: BLE001 - 終了を妨げない
+                    pass
         self.settings.save(self.log_dir / "config.json")
         state = self.saveState().toBase64().data().decode()
         (self.log_dir / "window_state.txt").write_text(
