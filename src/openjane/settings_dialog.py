@@ -371,6 +371,10 @@ class SettingsDialog(QDialog):
         column_rows.append(("", QLabel(
             "最終書込（推定）はレス数の増加を検知した時刻からの"
             "推定で、実際の最終書込時刻ではありません")))
+        column_rows.append(("", QLabel(
+            "列幅は一覧の見出し境界をドラッグで変更でき、"
+            "タイトル列も含めて覚えます。タイトル列は見出し"
+            "右クリックか境界のダブルクリックで自動幅に戻ります")))
         add_page("外観", "スレ覧項目", form_page(column_rows))
 
         # [外観] 表示
@@ -1357,6 +1361,12 @@ class SettingsDialog(QDialog):
             self.menu_kind_combo.addItem(label, kind)
         layout.addWidget(self.menu_kind_combo)
         catalog = {}
+        # 手編集分（カタログ外項目・ラベル別名）の保持用に
+        # 現在の MenuConfig を控える。保存時にカタログ分だけ
+        # で再構築すると手編集が黙って消えてしまう
+        self._menu_original_config = getattr(
+            window, "menu_config", None)
+        self._menu_reset_kinds = set()
         if window is not None and hasattr(window, "menu_catalog"):
             try:
                 catalog = window.menu_catalog()
@@ -1432,6 +1442,7 @@ class SettingsDialog(QDialog):
             for entry in entries:
                 entry[2] = False
             self._menu_edit_state[kind] = entries
+            self._menu_reset_kinds.add(kind)
             self._menu_edit_kind = None
             show_kind(kind)
 
@@ -1450,25 +1461,14 @@ class SettingsDialog(QDialog):
         """編集結果の MenuConfig（カタログ無しなら None）。"""
         if not getattr(self, "_menu_catalog_available", False):
             return None
-        from .menuconfig import MenuConfig
+        from .menuconfig import merge_catalog_result
         store = getattr(self, "_menu_store_current", None)
         if store is not None:
             store()
-        hidden: dict[str, list[str]] = {}
-        order: dict[str, list[str]] = {}
-        for kind, entries in getattr(
-                self, "_menu_edit_state", {}).items():
-            hid = [e[0] for e in entries if e[2]]
-            if hid and len(hid) < len(entries):
-                hidden[kind] = hid
-            # 既定順と違う場合だけ order を書く（先頭から
-            # 既定と食い違う範囲までで足りるが、単純に全順を書く）
-            ids = [e[0] for e in entries]
-            default_ids = [e[0] for e in sorted(
-                entries, key=lambda e: e[3])]
-            if ids != default_ids:
-                order[kind] = ids
-        return MenuConfig(hidden=hidden, order=order)
+        return merge_catalog_result(
+            getattr(self, "_menu_original_config", None),
+            getattr(self, "_menu_edit_state", {}),
+            getattr(self, "_menu_reset_kinds", set()))
 
     def apply_to(self, settings: Settings) -> None:
         size, tree_width = self.capture_geometry()
