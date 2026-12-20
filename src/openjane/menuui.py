@@ -62,6 +62,7 @@ _ACTION_ICONS: dict[str, str] = {
     "open_thread_board": "folder",
     "save_session_now": "save",
     "close_image_viewer": "close", "close_video_player": "close",
+    "toggle_video_window": "window",
 }
 
 # ラベルの部分一致 → アイコン種別（右クリック等の ad-hoc 項目用）。
