@@ -126,25 +126,43 @@ def _board_url_from_log(folder: Path) -> str:
 
     お気に入り等、カテゴリ・正式名の分からない板でも
     実フォルダへ寄せられるようにするため。読めなければ空。
+    板移転後は古い setting.idb／古い idx のURLが残るので、
+    読めた候補のうち一番新しいファイルのものを返す。
+    先頭の idx が壊れていても後続を試す。
     """
+    candidates: list[tuple[float, str]] = []
     setting = folder / "setting.idb"
     try:
-        if setting.exists():
-            first = setting.read_bytes().decode(
-                "cp932", errors="replace").splitlines()
-            if first and first[0].endswith("SETTING.TXT"):
-                return first[0][:-len("SETTING.TXT")]
+        first = setting.read_bytes().decode(
+            "cp932", errors="replace").splitlines()
+        if first and first[0].endswith("SETTING.TXT"):
+            url = first[0][:-len("SETTING.TXT")]
+            if url.startswith(("http://", "https://")):
+                candidates.append(
+                    (setting.stat().st_mtime,
+                     url.rstrip("/") + "/"))
     except OSError:
         pass
-    for idx in sorted(folder.glob("*.idx"))[:1]:
+    try:
+        idx_files = sorted(folder.glob("*.idx"),
+                           key=lambda p: p.stat().st_mtime,
+                           reverse=True)
+    except OSError:
+        idx_files = []
+    for idx in idx_files[:50]:
         try:
             lines = idx.read_bytes().decode(
                 "cp932", errors="replace").splitlines()
+            mtime = idx.stat().st_mtime
         except OSError:
-            return ""
-        if len(lines) > 5 and lines[5].startswith(("http://", "https://")):
-            return lines[5].rstrip("/") + "/"
-    return ""
+            continue
+        if len(lines) > 5 and lines[5].startswith(
+                ("http://", "https://")):
+            candidates.append((mtime, lines[5].rstrip("/") + "/"))
+            break  # 一番新しい読める idx で十分
+    if not candidates:
+        return ""
+    return max(candidates)[1]
 
 
 def log_board_choices(log_dir) -> list[BoardChoice]:
