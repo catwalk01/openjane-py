@@ -157,9 +157,11 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "post_submit": ("Shift+Return", "書き込み実行（書き込み欄・下書き）"),
     "open_selected_images_spread": (
         "", "選択した画像を見開きで開く"),
-    # Ctrl+A は入力欄・一覧ではそちらの全選択に譲る
-    # （select_all_thread_body_action 側でフォーカス判定）
-    "select_all_thread": ("Ctrl+A", "本文を全部選択"),
+    # Ctrl+A は標準通りスレ全体。入力欄・一覧ではそちらの
+    # 全選択に譲る（select_all_thread_body_action 側で
+    # フォーカス判定）。レス単位は右クリック
+    # 「このレスを全部選択」（アクション名は互換のため据置）
+    "select_all_thread": ("Ctrl+A", "スレ全体を全部選択"),
     "close_image_viewer": ("", "画像ビューアを閉じる"),
     "close_video_player": ("", "動画プレイヤーを閉じる"),
     "toggle_video_window": ("", "動画プレイヤーを別ウィンドウ／ドック切替"),
