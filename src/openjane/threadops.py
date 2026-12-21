@@ -151,6 +151,7 @@ class ThreadOpsMixin:
             self.settings.wheel_scroll_multiplier)
         view._thread_ref = thread
         view.on_image = self.open_image_viewer
+        view.on_image_replace_link = self.open_link_url
         view.on_video = self.open_video_player
         view.on_font_size = lambda delta, t=thread: \
             self.change_thread_font(delta, thread=t)
@@ -1333,6 +1334,7 @@ class ThreadOpsMixin:
         key = (body, embed_images,
                self.settings.link_color,
                self.settings.anchor_link_color,
+               self.ensure_image_replacer().version,
                tuple((rule.before, rule.after, rule.regex)
                      for rule in getattr(
                          getattr(self, "replacer", None),
@@ -1344,7 +1346,8 @@ class ThreadOpsMixin:
         html = body_to_html(
             replaced, embed_images=embed_images,
             link_color=self.settings.link_color,
-            anchor_link_color=self.settings.anchor_link_color)
+            anchor_link_color=self.settings.anchor_link_color,
+            image_classifier=self.image_classifier)
         cache.put(key, html)
         return html
 
@@ -1455,7 +1458,8 @@ class ThreadOpsMixin:
                 r for r in visible
                 if has_image_or_video(
                     replacer.apply(r.body) if replacer is not None
-                    else r.body)]
+                    else r.body,
+                    classifier=self.image_classifier)]
         # リンクレス抽出。人気・画像動画・返信ツリー・検索抽出と
         # AND で併用でき、NGで隠れたレスは復活しない。判定は
         # ReplaceStr 適用後の本文（表示と同じ材料）で行うので、

@@ -693,6 +693,12 @@ class SettingsDialog(QDialog):
         self.video_in_window_check.setChecked(
             settings.video_viewer_in_window is True)
         add_page("ビューア", "キャッシュ", form_page([
+            ("URL補正", QLabel(
+                "config/ImageViewURLReplace.dat でビューアへ"
+                "送るURLを補正できます（リファラ・$VIEWER・"
+                "$EXTRACACHE 等）。設定をOKしたときとファイル"
+                "更新時に再読込します。FLASHは再生できない"
+                "ため外部ブラウザで開きます", self)),
             ("", self.cache_check),
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),

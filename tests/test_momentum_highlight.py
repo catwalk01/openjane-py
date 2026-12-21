@@ -100,6 +100,17 @@ def test_row_color_wiring_and_priority():
     # 選択色は QSS 側がセル文字色より優先（選択中でも読める）
     colors = _src("colors.py")
     assert "::item:selected" in colors
+    # スレ一覧の領域文字色・フォントを指定しても ::item の QSS が
+    # 勢いセルの前景ブラシ・太字を潰さない（通常文字色はパレット）
+    from openjane.colors import area_style, thread_table_qss
+    style = area_style({"list": {"font_color": "#111111",
+                                 "font_family": "MS PGothic",
+                                 "font_size": 16,
+                                 "row_odd_background": "#ffffff"}},
+                       "list")
+    qss = thread_table_qss(style, "light")
+    assert "QTableWidget::item{" not in qss
+    assert "color:#111111" not in qss
     # 設定保存・テーマ切替は apply_area_styles 経由で当て直す
     assert "_refresh_thread_row_colors" in _src("viewops.py")
 

@@ -99,21 +99,50 @@ def is_be_icon_url(url: str) -> bool:
     return url.lower().startswith("sssp://") and is_image_url(url)
 
 
-def _body_image_urls(body: str) -> list[str]:
+def _classifier_kind(classifier, url: str, method: str) -> str:
+    """ImageViewURLReplace 分類器の結果を文字列で得る。
+
+    classifier は URL -> ImageTarget（thumbnail_kind /
+    all_open_kind を持つ）か、URL -> 文字列を返す。
+    """
+    if classifier is None:
+        return ""
+    try:
+        result = classifier(url)
+    except Exception:
+        return ""
+    if isinstance(result, str):
+        return result
+    fn = getattr(result, method, None)
+    return fn() if callable(fn) else ""
+
+
+def _body_image_urls(body: str, classifier=None) -> list[str]:
     urls = []
     for token in _URL_RE.findall(body_url_text(body)):
         core, _suffix = split_url_trailing_punct(token)
-        if is_image_url(core):
+        if is_be_icon_url(core):
+            if is_image_url(core):
+                urls.append(core)
+            continue
+        if classifier is not None:
+            if _classifier_kind(
+                    classifier, core, "thumbnail_kind") == "image":
+                urls.append(core)
+        elif is_image_url(core):
             urls.append(core)
     return urls
 
 
-def image_urls(body: str) -> list[str]:
+def image_urls(body: str, classifier=None) -> list[str]:
     """本文中の画像URLを抜き出す（サムネイル取得用）。
 
     BE アイコンの sssp:// は取得できる https:// に読み替えて返す。
+    classifier（ImageViewURLReplace）があれば補正後の判定で
+    拾い、開かない・FLASH のURLは取得対象にしない。
     """
-    return [https_url(u) for u in _body_image_urls(body)]
+    return [https_url(u)
+            for u in _body_image_urls(body, classifier)]
 
 
 # 選択テキスト用。5chでよくある h 抜き（ttp://）と
@@ -129,7 +158,7 @@ _SELECTED_IMAGE_URL_RE = re.compile(
     re.IGNORECASE)
 
 
-def selected_image_urls(text: str) -> list[str]:
+def selected_image_urls(text: str, classifier=None) -> list[str]:
     """選択テキスト中の画像直リンクを順序保持・重複除去で返す。
 
     BEアイコン（sssp://）は見開きの対象ではないので除く。
@@ -152,7 +181,13 @@ def selected_image_urls(text: str) -> list[str]:
             core = "http://" + core[len("ttp://"):]
         elif core.startswith("//"):
             core = "https:" + core
-        if not is_image_url(core):
+        if classifier is not None:
+            # 全て開く系の判定（$VIEWER/$EXTRACACHE は画像、
+            # $VIEWNOIMAGE は実拡張子、$FLASH は非画像）
+            if _classifier_kind(
+                    classifier, core, "all_open_kind") != "image":
+                continue
+        elif not is_image_url(core):
             continue
         try:
             if not urlparse(core).netloc:
@@ -165,7 +200,7 @@ def selected_image_urls(text: str) -> list[str]:
     return urls
 
 
-def has_image_or_video(body: str) -> bool:
+def has_image_or_video(body: str, classifier=None) -> bool:
     """本文に画像・動画URLを含むか（画像・動画レス抽出用）。
 
     画像はサムネイル表示と同じ拡張子（jpg/png/gif/webp）で判定
@@ -173,9 +208,19 @@ def has_image_or_video(body: str) -> bool:
     BEアイコン（sssp://）はほぼ全レスに付きうるので対象外。
     動画はファイル直リンクとYouTube（video_urls と同じ判定）。
     """
-    for url in _body_image_urls(body):
+    for url in _body_image_urls(body, classifier):
         if not is_be_icon_url(url):
             return True
+    if classifier is not None:
+        # FLASH（非画像ビューアファイル）もメディアとして拾う。
+        # 開かない行にマッチしたURLは拾わない
+        for token in _URL_RE.findall(body_url_text(body)):
+            core, _suffix = split_url_trailing_punct(token)
+            if is_be_icon_url(core):
+                continue
+            if _classifier_kind(
+                    classifier, core, "thumbnail_kind") == "flash":
+                return True
     return bool(video_urls(body))
 
 
@@ -253,7 +298,8 @@ def _style_attr(color: str) -> str:
 
 def body_to_html(body: str, embed_images: bool = False,
                  link_color: str = "",
-                 anchor_link_color: str = "") -> str:
+                 anchor_link_color: str = "",
+                 image_classifier=None) -> str:
     """dat 本文（<br> 含む生テキスト）を表示用HTMLへ。
 
     embed_images=True のとき画像URLの下にサムネイルを埋め込む。
@@ -298,7 +344,11 @@ def body_to_html(body: str, embed_images: bool = False,
                     f"{link_style}>"
                     f'<img class="be-icon" src="{href}" alt="{url}" '
                     f'title="{url}"></a>{suffix}')
-        if embed_images and is_image_url(url):
+        thumb_kind = _classifier_kind(
+            image_classifier, href, "thumbnail_kind") \
+            if image_classifier is not None and not is_be_icon_url(url) \
+            else ("image" if is_image_url(url) else "none")
+        if embed_images and thumb_kind == "image":
             return (f'<a class="image-link" href="{href}"'
                     f"{link_style}>{url}</a>{suffix}<br>"
                     f'<a class="image-link" href="{href}">'
@@ -319,7 +369,8 @@ def body_to_html(body: str, embed_images: bool = False,
                     f'<img class="thumb video-thumb" src="{thumb_src}" '
                     f'alt="{video_title(href)}" '
                     f'title="クリックで再生: {href}"></a>')
-        cls = "image-link" if is_image_url(url) else "url"
+        cls = "image-link" if thumb_kind in (
+            "image", "blocked", "flash") else "url"
         return (f'<a class="{cls}" href="{href}"{link_style}>'
                 f"{url}</a>{suffix}")
     text = _URL_RE.sub(url_repl, text)

@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.colors import (  # noqa: E402
     AREAS, area_style, list_filter_match_colors, list_row_colors,
-    list_selected_colors, qss_rules, row_background,
+    list_selected_colors, list_text_color, qss_rules, row_background,
     sanitize_area_styles, thread_font_style_block, thread_table_qss,
     thread_view_background, thread_view_font, widget_qss)
 from openjane.config import Settings  # noqa: E402
@@ -219,16 +219,33 @@ def test_thread_table_qss():
         "row_odd_background": "#ffffff",
         "row_even_background": "#e8f0fe",
         "gridline_color": "#999999",
-        "font_color": "#111111"}}, "list")
+        "font_color": "#111111",
+        "font_family": "MS PGothic",
+        "font_size": 16}}, "list")
     qss = thread_table_qss(style, "light")
     assert "background-color:#ffffff" in qss
     assert "alternate-background-color:#e8f0fe" in qss
     assert "gridline-color:#999999" in qss
-    # ::item に背景を入れない（偶奇と選択ハイライトを潰さない）
-    item_rule = qss[qss.index("QTableWidget::item{"):]
-    item_rule = item_rule[:item_rule.index("}")]
-    assert "background" not in item_rule
-    assert "color:#111111" in item_rule
+    # ::item に背景・文字色・フォントを入れない（偶奇・選択に加え
+    # 勢い着色等のセル前景と太字を潰さない）。通常文字色は
+    # パレット、フォントは setFont 側で当てる
+    assert "QTableWidget::item{" not in qss
+    assert "color:#111111" not in qss
+    assert "font-family" not in qss
+    assert list_text_color(style, "light") == "#111111"
+    # 文字色・フォントだけの指定では QSS は空でも、パレット／
+    # setFont 側で効く（apply_thread_table_style）
+    font_only = area_style({"list": {"font_color": "#222222",
+                                     "font_size": 16}}, "list")
+    assert thread_table_qss(font_only, "light") == ""
+    assert list_text_color(font_only, "dark") == "#222222"
+    # 未指定・壊れた文字色はテーマ既定（前回の指定色を残さない）
+    assert list_text_color(area_style({}, "list"), "light") == "#1c1e21"
+    assert list_text_color(area_style({}, "list"), "dark") == "#e6e8eb"
+    assert list_text_color({"font_color": "red"}, "light") == "#1c1e21"
+    colors_src = _source("colors.py")
+    assert "QPalette.ColorRole.Text" in colors_src
+    assert "list_text_color(style, theme)" in colors_src
     # 選択行はテーマ色で明示（ライト/ダークで切り替わる）
     assert "QTableWidget::item:selected," in qss
     assert "background:#e3ebfd" in qss

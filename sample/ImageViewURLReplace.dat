@@ -1,0 +1,36 @@
+// ImageViewURLReplace.dat サンプル
+// 配置: config/ImageViewURLReplace.dat
+// （旧配置の実行ファイル直下・Log直下からは初回にコピー移行）
+//
+// 書式（1行1件、タブ区切り）:
+//   検索文字列[tab]補正文字列[tab]リファラ文字列[tab]動作制御パラメータ
+// 検索文字列は正規表現。補正・リファラでは $1（括弧）や
+// $&（マッチ全体）を使える。補正文字列を省略した行に
+// マッチしたリンクは開かず、理由を表示する。
+// 複数のサーバーにマッチし得る正規表現（ホストが固定されて
+// いないもの）にはリファラを送らない。
+//
+// パラメータ:
+//   $EXTRACACHE  キャッシュがあればビューア、無ければ
+//                3列目のURLを外部ブラウザで開く
+//                （ビューアはサーバーへアクセスしない）
+//   $VIEWER      拡張子によらずビューアで開く
+//   $VIEWNOIMAGE ビューアで開くが、全て開く系では実拡張子判断
+//   $FLASH       FLASHとして扱う（再生はできないため
+//                外部ブラウザで開く）
+//   $BREAK       この行で置換を終え、以降の行を見ない
+//   $NOBREAK     <$BREAK> 既定でも以降の行を続ける
+//   $NOEXTCTRL   拡張子に影響しない行として、サムネイル認識・
+//                全て開く系の判定ではスキップする
+//   $EXTCTRL     $NOEXTCTRL の逆
+//   $EXTRACT     3列目のページを取得し、5列目の正規表現で
+//                本文から抽出した値を $EXTRACT1 等に入れる
+// 先頭行の既定値: <$NOEXTCTRL> <$EXACTMODE> <$BREAK>
+// （併記可。< で始まらない行は通常アイテム）
+//
+// 例（使うときは行頭の // を外し、[tab] を実際のタブにする）:
+// http://example\.com/img/(.+)\.html[tab]http://example.com/img/$1
+// http://example\.com/(.+)\.jpg[tab]$&[tab]http://example.com/[tab]$NOEXTCTRL
+// http://viewer\.example\.com/page/(\d+)[tab]http://viewer.example.com/img/$1[tab][tab]$VIEWER$BREAK
+// http://cache\.example\.com/(.+)[tab]$&[tab]$&[tab]$EXTRACACHE
+// http://blocked\.example\.com/.+

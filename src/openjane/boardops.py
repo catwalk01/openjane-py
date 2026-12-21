@@ -234,10 +234,12 @@ class BoardOpsMixin:
             self.load_board(Board(name=target.board_key,
                                   url=target.board_url))
         elif target.kind == "external":
-            self.statusBar().showMessage(
-                "板／スレURLではないため外部ブラウザで開きます: "
-                f"{target.url}")
-            self.open_external(target.url)
+            # 画像・ImageViewURLReplace.dat 対象はビューア等へ
+            if not self.open_link_url(target.url):
+                self.statusBar().showMessage(
+                    "板／スレURLではないため外部ブラウザで"
+                    f"開きます: {target.url}")
+                self.open_external(target.url)
         else:
             self.statusBar().showMessage(
                 f"URLを開けません: {target.reason}")

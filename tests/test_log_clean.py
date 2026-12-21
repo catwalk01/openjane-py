@@ -134,9 +134,10 @@ def test_no_bundled_dat_logs_or_external_defaults():
                     or "__pycache__" in path.parts:
                 continue
             if path.suffix.lower() == ".dat":
-                # 設定サンプル（mouse/command/URLExec）だけ許す
+                # 設定サンプルだけ許す
                 assert path.name in (
-                    "mouse.dat", "command.dat", "URLExec.dat"), path
+                    "mouse.dat", "command.dat", "URLExec.dat",
+                    "ImageViewURLReplace.dat"), path
             if path.suffix.lower() in (".txt", ".ini", ".py",
                                        ".spec", ".html", ".css"):
                 text = path.read_text(

@@ -55,6 +55,20 @@ def test_spread_center_gap_minimized():
     assert "slot_widths[slot]" in viewer
     # フィット時の旧 -4px は単画面側の純粋ロジックにだけ残る
     assert "max(width - 4, 1), max(viewport.height()" not in viewer
+    # スロット幅はラベル幅としても強制する（強制しないと余り配分で
+    # 縦横比の違う2枚・片側テキストの継ぎ目が中央からずれる）。
+    # 原寸・単画面では固定を外してスクロール／中央寄せに戻す
+    assert "label.setFixedWidth(slot_widths[slot])" in viewer
+    assert "label.setMinimumWidth(0)" in viewer
+    assert "label.setMaximumWidth(16777215)" in viewer
+    # 長い失敗文言でコンテナを広げないよう折り返す
+    assert "label.setWordWrap(True)" in viewer
+    # リサイズ・表示・viewport変化の直後はレイアウト未確定で
+    # 旧サイズを読むことがあるため、確定後にも当て直す
+    assert "_fit_refresh_timer" in viewer
+    assert "_schedule_fit_refresh" in viewer
+    assert "QEvent.Type.Resize" in viewer
+    assert "def showEvent" in viewer
 
 
 def test_wheel_and_next_index():

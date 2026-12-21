@@ -46,6 +46,7 @@ from .menus import MenuMixin
 from .viewops import ViewOpsMixin
 from .windowops import WindowOpsMixin
 from .inputops import InputOpsMixin
+from .image_replace_ops import ImageReplaceOpsMixin
 from .popupops import PopupOpsMixin
 from .popup_widget import HoverPopupLabel
 from .threadops import ThreadOpsMixin
@@ -171,7 +172,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
                  FavPatrolMixin, NextThreadMixin, LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
-                 SessionOpsMixin,
+                 SessionOpsMixin, ImageReplaceOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
                  config_dir: Path | None = None):
@@ -211,6 +212,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self.config_dir / "external_boards.json")
         self.write_wait = WriteWait.load(self.config_dir / "WriteWait.ini")
         self.replacer = Replacer.load(self.config_dir / "ReplaceStr.txt")
+        # ImageViewURLReplace.dat（ビューアへ送るURLの補正）。
+        # ファイル更新・設定OKで再読込する
+        self._image_replacer = None
+        self._image_replacer_stamp = None
+        self._image_replacer_checked = 0.0
+        self.ensure_image_replacer(force=True)
         self.commands = CommandSet.load(self.config_dir)
         self.board_customize = BoardCustomize.load(
             self.config_dir / "brdcustomize.ini")
@@ -1000,6 +1007,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     self.settings.image_right_to_left
                 self._image_viewer.fit = self.settings.image_fit
                 self._image_viewer._refresh()
+            # ImageViewURLReplace.dat は設定OKでも再読込する
+            # （再描画はこの後の reload_skin がまとめて行う）
+            self.ensure_image_replacer(
+                force=True, rerender_on_change=False)
             skin_message = self.reload_skin()
             if not skin_message:
                 skin_message = f"スキン: {self.skin_dir}"

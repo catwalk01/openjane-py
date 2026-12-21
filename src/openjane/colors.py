@@ -15,8 +15,8 @@ gridline_color（カラム間の縦線などグリッド線の色）、
 selected_background / selected_color（選択行の背景色・文字色）、
 filter_match_background / filter_match_color（検索で絞り込んだときの
 一致タイトルの背景色・文字色）を持てる。いずれも未指定はテーマ既定。
-表示の優先順位は 選択行 ＞ 絞り込み一致 ＞ 行の偶奇色 で、
-新着太字はどの状態でも保たれる。
+表示の優先順位は 選択行 ＞ 絞り込み一致 ＞ 勢い着色（勢い列）＞
+行の偶奇色 で、新着・勢いの太字はどの状態でも保たれる。
 """
 
 from __future__ import annotations
@@ -408,19 +408,38 @@ def list_filter_match_colors(style: dict,
                          defaults["filter_match_fg"])
 
 
+def list_text_color(style: dict, theme: str = "light") -> str:
+    """スレ一覧の通常文字色（領域指定、未指定・壊れた値はテーマ既定）。
+
+    ::item の QSS color でなくパレット（Text）で当てるための解決。
+    QSS の ::item color はセルの前景ブラシ（勢い着色・新着列
+    アクセント・絞り込み一致の文字色）より優先されてしまうため、
+    通常文字色はパレット側に置き、セル側の色が勝てるようにする。
+    """
+    color = style.get("font_color", "")
+    if isinstance(color, str) and _COLOR_RE.match(color.strip()):
+        return color.strip().lower()
+    return table_theme_defaults(theme)["foreground"]
+
+
 def thread_table_qss(style: dict, theme: str = "light") -> str:
     """スレ一覧（QTableWidget）用 QSS。
 
     背景は QTableWidget 自体（奇数行）と alternate-background-color
-    （偶数行）へ入れ、::item には背景を入れない。::item に背景を
-    入れると偶奇色分けと選択ハイライトの両方を潰してしまうため。
+    （偶数行）へ入れ、::item には背景・文字色・フォントを入れない。
+    ::item に入れると偶奇色分け・選択ハイライトに加え、セルの
+    前景ブラシ（勢い着色・新着列アクセント・絞り込み一致の文字色）
+    と太字フォントまで潰してしまうため。通常文字色はパレット
+    （list_text_color）、フォントは setFont 側で当てる
+    （apply_thread_table_style）。
     選択行は設定色（未指定はテーマ色）を明示して、行背景と
     絞り込み一致ハイライト（セル背景）より優先させる。フォーカスが
     無いとき（:!active）も同じ色にして、複数選択・非フォーカスでも
     選択が見えるようにする。絞り込み一致色はセル背景側で当てる
     （boardops._refresh_thread_row_colors）ので QSS には出さない。
     グリッド線は指定時のみ出す（未指定はテーマ QSS の既定色）。
-    何も指定がなければ空（テーマ任せ）。
+    行色・グリッド線・選択色の指定がなければ空（テーマ任せ。
+    文字色・フォントだけの指定はパレット／setFont 側で効く）。
     """
     odd, even, grid = list_row_colors(style)
     table_rules = []
@@ -430,11 +449,9 @@ def thread_table_qss(style: dict, theme: str = "light") -> str:
         table_rules.append(f"alternate-background-color:{even}")
     if grid:
         table_rules.append(f"gridline-color:{grid}")
-    item_rules = [r for r in qss_rules(style)
-                  if not r.startswith("background-color:")]
     selected_custom = bool(style.get("selected_background")
                            or style.get("selected_color"))
-    if not table_rules and not item_rules and not selected_custom:
+    if not table_rules and not selected_custom:
         return ""
     selected_bg, selected_fg = list_selected_colors(style, theme)
     # 選択色はプロパティでも明示する（::item:selected が効かない
@@ -442,8 +459,6 @@ def thread_table_qss(style: dict, theme: str = "light") -> str:
     table_rules.append(f"selection-background-color:{selected_bg}")
     table_rules.append(f"selection-color:{selected_fg}")
     parts = ["QTableWidget{" + ";".join(table_rules) + "}"]
-    if item_rules:
-        parts.append("QTableWidget::item{" + ";".join(item_rules) + "}")
     parts.append(
         "QTableWidget::item:selected,"
         "QTableWidget::item:selected:!active,"
@@ -471,10 +486,12 @@ def apply_thread_table_style(widget, style: dict,
     # ::item:selected だけだと、フォーカスが無いときや描画経路に
     # よってはテーマ既定へ戻ってしまうため、Active/Inactive 両方へ
     # 同じ色を入れる。未指定に戻したときもテーマ既定を当て直して
-    # 前回のカスタム色を残さない
+    # 前回のカスタム色を残さない。通常文字色もパレット（Text）で
+    # 当てる（::item の QSS color だと勢い着色等のセル前景を潰す）
     try:
         from PySide6.QtGui import QColor, QPalette
         selected_bg, selected_fg = list_selected_colors(style, theme)
+        text_color = QColor(list_text_color(style, theme))
         palette = widget.palette()
         for group in (QPalette.ColorGroup.Active,
                       QPalette.ColorGroup.Inactive,
@@ -484,6 +501,10 @@ def apply_thread_table_style(widget, style: dict,
             palette.setColor(group,
                              QPalette.ColorRole.HighlightedText,
                              QColor(selected_fg))
+            palette.setColor(group, QPalette.ColorRole.Text,
+                             text_color)
+            palette.setColor(group, QPalette.ColorRole.WindowText,
+                             text_color)
         widget.setPalette(palette)
         viewport = widget.viewport()
         if viewport is not None:

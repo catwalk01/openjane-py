@@ -747,6 +747,37 @@ class PopupOpsMixin:
         chain_keys = [entry["key"] for entry in stack]
         if not popup_ancestor_allows(chain_keys, key, level):
             return  # 循環（同じ対象が祖先に既にある）
+        if url_text.lower().startswith(("http://", "https://")):
+            target = self.resolve_image_target(url_text, "open")
+            if target.matched:
+                if target.blocked or target.flash or (
+                        target.extracache and not
+                        self._image_target_cached(target)):
+                    # 開かない／FLASH／キャッシュ無しは理由だけ
+                    # 出す（ホバーでサーバーへ取りに行かない）
+                    reason = target.reason if target.blocked else (
+                        "FLASHはビューアで再生できません"
+                        "（クリックで外部ブラウザ）"
+                        if target.flash else
+                        "キャッシュがありません"
+                        "（クリックで外部ブラウザ）")
+                    skin = self._skin_for_thread(thread)
+                    self._show_popup(
+                        skin.popup_wrap(
+                            f"{html.escape(reason)}<br>"
+                            f'<a href="{html.escape(url_text, quote=True)}">'
+                            f"{html.escape(url_text)}</a>"),
+                        560, skin=skin, level=level,
+                        thread=thread, key=key)
+                elif target.opens_in_viewer():
+                    self.show_image_popup(
+                        url_text, level=level, key=key,
+                        thread=thread, target=target)
+                elif level == 0:
+                    self._schedule_popup_close()
+                else:
+                    self._close_popups_from(level)
+                return
         if is_video_url(url_text):
             kind, video_id = classify_video_url(url_text)
             if kind == "youtube":
@@ -876,6 +907,10 @@ class PopupOpsMixin:
             self.on_res_key(f"jump:{number}", thread=thread,
                             view=view)
             return
+        if url_text.lower().startswith(("http://", "https://")):
+            self.close_popups()
+            if self.open_link_url(url_text):
+                return
         if is_image_popup_url(url_text, ThreadView.IMAGE_EXTS):
             self.close_popups()
             self.open_image_viewer(url_text)
@@ -905,6 +940,8 @@ class PopupOpsMixin:
             return
         click_url = entry.get("click_url") or entry["url"]
         self.close_popups()
+        if self.open_link_url(click_url):
+            return
         if is_video_url(click_url):
             if not self.commands.run_url_exec(click_url):
                 self.open_video_player(click_url)
@@ -914,7 +951,8 @@ class PopupOpsMixin:
     # --- 画像ポップアップ（段対応） ----------------------------------
 
     def show_image_popup(self, url: str, level: int = 0, key=None,
-                         thread=None, click_url: str = "") -> None:
+                         thread=None, click_url: str = "",
+                         target=None) -> None:
         """画像リンクのホバーでポップアップビューアを表示する。
 
         click_url は YouTube サムネイル用で、表示する画像URLと
@@ -930,6 +968,7 @@ class PopupOpsMixin:
             entry = stack[level]
             entry["thread"] = thread
             entry["key"] = key
+            entry["target"] = target
             if click_url:
                 entry["click_url"] = click_url
             else:
@@ -960,6 +999,7 @@ class PopupOpsMixin:
         widget.adjustSize()
         entry = self._set_popup_entry(level, widget, thread, key,
                                       "image", url)
+        entry["target"] = target
         if click_url:
             entry["click_url"] = click_url
         generation = entry["generation"]
@@ -971,7 +1011,9 @@ class PopupOpsMixin:
         epoch = getattr(self, "_log_clean_epoch", 0)
         run_async(
             self,
-            lambda: self._fetch_image_cached(url, cache_dir, proxy),
+            lambda: self.fetch_image_target(target, cache_dir, proxy)
+            if target is not None else
+            self._fetch_image_cached(url, cache_dir, proxy),
             lambda r: self._on_popup_image(
                 url, r, cache_dir, widget, level, generation,
                 epoch=epoch),
@@ -1008,18 +1050,25 @@ class PopupOpsMixin:
                 or (generation is not None and stack[level].get(
                     "generation") != generation):
             return  # 既に別のリンクへ移動済み／閉じられている
-        result, from_cache = packed
-        pixmap = self.decode_image(url, result.body) \
+        result, from_cache = packed[:2]
+        final = packed[2] if len(packed) > 2 else None
+        decode_url = final.url if final is not None else url
+        pixmap = self.decode_image(decode_url, result.body) \
             if result.status == 200 else None
         if pixmap is None:
             if from_cache and result.status == 200:
-                # 壊れたキャッシュは捨てて取り直す（1回だけ）
+                # 壊れたキャッシュは捨てて取り直す（1回だけ。
+                # $EXTRACACHE は取り直しでもサーバーへ行かない）
                 self._discard_image_cache(url, cache_dir)
+                if final is not None:
+                    self._discard_image_cache(final.url, cache_dir)
                 proxy = self.settings.proxy_url
                 run_async(
                     self,
-                    lambda: self._fetch_image_cached(
-                        url, None, proxy),
+                    lambda: self.fetch_image_target(
+                        final, None, proxy)
+                    if final is not None else
+                    self._fetch_image_cached(url, None, proxy),
                     lambda r: self._on_popup_image(
                         url, r, cache_dir, widget, level,
                         generation, epoch=epoch),
@@ -1033,9 +1082,14 @@ class PopupOpsMixin:
             if not from_cache and cache_dir is not None \
                     and self._image_cache_dir() == cache_dir:
                 # 取得中にキャッシュを無効化・移動していたら
-                # 旧フォルダへ書き戻さない
+                # 旧フォルダへ書き戻さない。補正後URLと元URLの
+                # 両方で引けるようにする
                 self._save_image_cache(url, result.body, cache_dir,
                                        epoch=epoch)
+                if final is not None and final.url != url:
+                    self._save_image_cache(
+                        final.url, result.body, cache_dir,
+                        epoch=epoch)
             scaled = pixmap.scaled(
                 480, 360, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
@@ -1074,7 +1128,8 @@ class PopupOpsMixin:
                 two_page=self.settings.image_two_page,
                 right_to_left=self.settings.image_right_to_left,
                 fit=self.settings.image_fit,
-                on_settings_changed=self._save_image_viewer_settings)
+                on_settings_changed=self._save_image_viewer_settings,
+                replacer_provider=self.ensure_image_replacer)
         return self._image_viewer
 
     def _save_image_viewer_settings(self, two_page: bool,
@@ -1098,7 +1153,8 @@ class PopupOpsMixin:
 
     def _add_selected_images_menu_item(self, menu, selected: str) -> None:
         """右クリックメニューへ選択画像の一括オープンを足す。"""
-        urls = selected_image_urls(selected)
+        urls = selected_image_urls(
+            selected, classifier=self.image_classifier)
         if not urls:
             act = menu.addAction(
                 "選択した画像を見開きで開く（画像URLなし）")
@@ -1128,14 +1184,34 @@ class PopupOpsMixin:
             self.statusBar().showMessage(
                 "画像URLを含む範囲が選択されていません")
             return
-        urls = selected_image_urls(selected)
+        urls = selected_image_urls(
+            selected, classifier=self.image_classifier)
         if not urls:
             self.statusBar().showMessage(
                 "選択範囲に画像URLがありません"
-                "（jpg/png/gif/webp の直リンクが対象）")
+                "（画像直リンクと ImageViewURLReplace.dat で"
+                "画像扱いになるURLが対象）")
             return
         total = len(urls)
         urls = urls[:self.SELECTED_IMAGES_MAX]
+        capped = len(urls)
+        # 開く判定でブロック／FLASH／キャッシュ無しを除く
+        targets = []
+        skipped = 0
+        for url in urls:
+            target = self.resolve_image_target(url, "open")
+            if target.blocked or target.flash or (
+                    target.extracache and not
+                    self._image_target_cached(target)):
+                skipped += 1
+                continue
+            targets.append(target)
+        if not targets:
+            self.statusBar().showMessage(
+                "選択した画像は開けませんでした"
+                "（ImageViewURLReplace.dat の指定による）")
+            return
+        urls = targets
         # 最前面ポップアップがビューア窓／ドックを覆わないよう閉じる
         close_popups = getattr(self, "close_popups", None)
         if close_popups is not None:
@@ -1152,9 +1228,11 @@ class PopupOpsMixin:
             else "左開き"
         note = f"（既に開いていた{existing}件はそのまま）" \
             if existing else ""
-        if total > len(urls):
+        if skipped:
+            note += f"（開けない{skipped}件は除きました）"
+        if total > capped:
             note += (f"（上限{self.SELECTED_IMAGES_MAX}件まで、"
-                     f"残り{total - len(urls)}件は開いていません）")
+                     f"残り{total - capped}件は開いていません）")
         save_error = getattr(
             self, "_image_settings_save_error", "")
         if save_error:
@@ -1321,7 +1399,8 @@ class PopupOpsMixin:
                 if url not in seen:
                     seen.add(url)
                     icons.append(url)
-            for url in image_urls(body):
+            for url in image_urls(
+                    body, classifier=self.image_classifier):
                 if url not in seen:
                     seen.add(url)
                     urls.append(url)
@@ -1342,6 +1421,7 @@ class PopupOpsMixin:
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         epoch = getattr(self, "_log_clean_epoch", 0)
+        icon_set = set(icons)
         for url in icons[:60] + urls[:30]:
             # デコード済みがあれば取得もデコードもやり直さない
             # （リロード・再描画のたびに最大90枚を読み直していた）
@@ -1349,10 +1429,16 @@ class PopupOpsMixin:
             if pixmap is not None:
                 self._queue_thumbnail(view, url, pixmap)
                 continue
+            # BEアイコンとYouTubeサムネイルは補正対象外
+            target = None if url in icon_set or \
+                is_youtube_thumbnail_url(url) else \
+                self.resolve_image_target(url, "open")
             run_async(
                 self,
-                lambda u=url: self._fetch_image_cached(
-                    u, cache_dir, proxy),
+                lambda u=url, t=target:
+                self.fetch_image_target(t, cache_dir, proxy)
+                if t is not None else
+                self._fetch_image_cached(u, cache_dir, proxy),
                 lambda r, u=url: self._on_thumbnail(
                     view, u, r, cache_dir, epoch=epoch))
 
@@ -1434,7 +1520,8 @@ class PopupOpsMixin:
     def _on_thumbnail(self, view, url: str, packed,
                       cache_dir: Path | None = None,
                       epoch: int | None = None) -> None:
-        result, from_cache = packed
+        result, from_cache = packed[:2]
+        final = packed[2] if len(packed) > 2 else None
 
         def show(pixmap) -> None:
             self._queue_thumbnail(view, url, pixmap)
@@ -1447,16 +1534,23 @@ class PopupOpsMixin:
             self.statusBar().showMessage(
                 f"{label}を取得できません（{reason}）: {url}")
             return
-        pixmap = self.decode_image(url, result.body)
+        pixmap = self.decode_image(
+            final.url if final is not None else url, result.body)
         if pixmap is None:
             if from_cache:
                 # 壊れたキャッシュは捨てて取り直す（1回だけ。
-                # 取り直し側は from_cache=False なのでループしない）
+                # 取り直し側は from_cache=False なのでループしない。
+                # $EXTRACACHE は取り直しでもサーバーへ行かない）
                 self._discard_image_cache(url, cache_dir)
+                if final is not None:
+                    self._discard_image_cache(final.url, cache_dir)
                 proxy = self.settings.proxy_url
                 run_async(
                     self,
-                    lambda: self._fetch_image_cached(url, None, proxy),
+                    lambda: self.fetch_image_target(
+                        final, None, proxy)
+                    if final is not None else
+                    self._fetch_image_cached(url, None, proxy),
                     lambda r: self._on_thumbnail(
                         view, url, r, cache_dir, epoch=epoch))
                 return
@@ -1468,6 +1562,9 @@ class PopupOpsMixin:
         if not from_cache:
             self._save_image_cache(url, result.body, cache_dir,
                                    epoch=epoch)
+            if final is not None and final.url != url:
+                self._save_image_cache(
+                    final.url, result.body, cache_dir, epoch=epoch)
         if pixmap.width() > 320 or pixmap.height() > 720:
             # 縦長画像を幅320のまま保持するとキャッシュ180枚で
             # メモリが膨らむので、高さも720で頭打ちにする

@@ -64,6 +64,7 @@ CONFIG_FILES = (
     "ReplaceStr.txt",
     "AAList.txt",
     "URLExec.dat",
+    "ImageViewURLReplace.dat",
     "command.dat",
     "SearchEngineList.ini",
     "brdcustomize.ini",
@@ -96,6 +97,7 @@ MIGRATION_MARKER = ".migrated-v1"
 _APP_DIR_FILES = {
     "jane2ch.brd": ("jane2ch.brd",),
     "BEIDList.txt": ("BEIDList.txt", "BEIDlist.txt", "beidlist.txt"),
+    "ImageViewURLReplace.dat": ("ImageViewURLReplace.dat",),
 }
 
 

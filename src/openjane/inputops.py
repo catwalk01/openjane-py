@@ -684,7 +684,9 @@ class InputOpsMixin:
             self.load_board(Board(name=target.board_key,
                                   url=target.board_url))
         elif target.kind == "external":
-            self.open_external(target.url)
+            # 画像・ImageViewURLReplace.dat 対象はビューア等へ
+            if not self.open_link_url(target.url):
+                self.open_external(target.url)
         else:
             self.statusBar().showMessage(
                 f"ドロップされたURLを開けません: {target.reason}")

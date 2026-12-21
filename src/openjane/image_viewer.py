@@ -174,15 +174,35 @@ def tab_title(url: str, limit: int = 24) -> str:
 # --- ビューア本体 ----------------------------------------------------
 
 class _ImagePage:
-    """タブ1枚分の画像状態。"""
+    """タブ1枚分の画像状態。
 
-    def __init__(self, url: str):
-        self.url = url
+    target は ImageViewURLReplace.dat の補正結果
+    （ImageTarget）。url は元リンク、fetch_url が実際に
+    取得するURL（リファラ・抽出・キャッシュ限定も含む）。
+    """
+
+    def __init__(self, url: str, target=None):
+        self.target = target
+        self.url = target.original_url if target is not None else url
+        self.fetch_url = target.url if target is not None else url
         self.pixmap: QPixmap | None = None
         self.body: bytes | None = None
         self.status = "読み込み中…"
         self.cache_path: Path | None = None
         self.load_started = False
+
+    @property
+    def key(self) -> str:
+        # 抽出型は元URLが同一性、それ以外は補正後URLで重複除去
+        if self.target is not None and self.target.needs_extract:
+            return self.url
+        return self.fetch_url
+
+    @property
+    def tooltip(self) -> str:
+        if self.fetch_url and self.fetch_url != self.url:
+            return f"{self.url}\n→ {self.fetch_url}"
+        return self.url
 
 
 class ImageViewerWidget(QWidget):
@@ -191,10 +211,13 @@ class ImageViewerWidget(QWidget):
     def __init__(self, parent=None, *, cache_dir: Path | None = None,
                  proxy: str = "", decode=None, open_external=None,
                  two_page: bool = False, right_to_left: bool = True,
-                 fit: bool = True, on_settings_changed=None):
+                 fit: bool = True, on_settings_changed=None,
+                 replacer_provider=None):
         super().__init__(parent)
         self.cache_dir = cache_dir
         self.proxy = proxy
+        # $EXTRACT の抽出適用に使う現在の ImageURLReplacer
+        self._replacer_provider = replacer_provider
         # decode(url, body) -> QPixmap | None（Susie対応は呼び出し側）
         self._decode = decode
         self._open_external = open_external
@@ -203,6 +226,16 @@ class ImageViewerWidget(QWidget):
         self.fit = fit
         self._on_settings_changed = on_settings_changed
         self.pages: list[_ImagePage] = []
+        # リサイズ直後はレイアウト未確定で viewport が旧サイズの
+        # ことがあるため、確定後にもう一度フィットを当て直す
+        # （全画面・ドック⇔窓・設定保存直後も同じ）。連続リサイズ
+        # ではタイマーを再始動して1回にまとめる。eventFilter は
+        # 生成途中でも呼ばれ得るので先に用意する
+        self._last_viewport_size: tuple[int, int] | None = None
+        self._fit_refresh_timer = QTimer(self)
+        self._fit_refresh_timer.setSingleShot(True)
+        self._fit_refresh_timer.timeout.connect(
+            self._refresh_if_fit)
 
         self.tabs = QTabBar(self)
         self.tabs.setTabsClosable(True)
@@ -225,6 +258,11 @@ class ImageViewerWidget(QWidget):
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setContentsMargins(0, 0, 0, 0)
             label.setMargin(0)
+            # 読み込み中・失敗の文言（例外文字列で長くなり得る）が
+            # スロット幅を超えてコンテナを広げ、フィット表示に
+            # スクロールバーを出さないよう折り返す。画像表示には
+            # 影響しない
+            label.setWordWrap(True)
         container = QWidget(self)
         self._image_row = QHBoxLayout(container)
         self._image_row.setContentsMargins(0, 0, 0, 0)
@@ -247,6 +285,14 @@ class ImageViewerWidget(QWidget):
         layout.addWidget(self.scroll, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
+    def _refresh_if_fit(self) -> None:
+        if self.fit:
+            self._refresh()
+
+    def _schedule_fit_refresh(self) -> None:
+        if self.fit:
+            self._fit_refresh_timer.start(0)
+
     # --- 開く / 閉じる ------------------------------------------------
 
     def open_image(self, url: str) -> int:
@@ -263,31 +309,45 @@ class ImageViewerWidget(QWidget):
         だけ始め、残りはページ送りで表示されたときに取る
         （まとめて開いただけで全件取得しない）。
         """
-        selected: list[str] = []
+        # 文字列URLと ImageTarget（補正済み）の両方を受ける
+        items: list[tuple[str, object]] = []
         seen: set[str] = set()
-        for url in urls or []:
-            url = str(url or "").strip()
-            if url and url not in seen:
-                seen.add(url)
-                selected.append(url)
-        if not selected:
+        for item in urls or []:
+            if isinstance(item, str):
+                url = item.strip()
+                target = None
+                key = url
+            else:
+                target = item
+                url = target.original_url
+                key = url if target.needs_extract else target.url
+            if url and key not in seen:
+                seen.add(key)
+                items.append((key, target, url))
+        if not items:
             return (-1, 0, 0)
-        by_url = {page.url: page for page in self.pages}
+        selected = [key for key, _t, _u in items]
+        by_key = {page.key: page for page in self.pages}
         added = 0
-        for url in selected:
-            page = by_url.get(url)
+        for key, target, url in items:
+            page = by_key.get(key)
             if page is None:
-                page = _ImagePage(url)
-                by_url[url] = page
+                page = _ImagePage(url, target=target)
+                by_key[key] = page
                 added += 1
-            elif page.pixmap is None and page.load_started \
-                    and page.status not in ("", "読み込み中…"):
-                # 前回失敗した画像は開き直しで再試行する
-                page.load_started = False
-                page.status = "読み込み中…"
+            else:
+                if target is not None:
+                    page.target = target
+                    page.url = target.original_url
+                    page.fetch_url = target.url
+                if page.pixmap is None and page.load_started \
+                        and page.status not in ("", "読み込み中…"):
+                    # 前回失敗した画像は開き直しで再試行する
+                    page.load_started = False
+                    page.status = "読み込み中…"
         order, current = batch_image_order(
-            [page.url for page in self.pages], selected)
-        self.pages = [by_url[url] for url in order]
+            [page.key for page in self.pages], selected)
+        self.pages = [by_key[key] for key in order]
         # タブバーを作り直す。currentChanged の連発で途中状態を
         # 描かないようシグナルを止める（tabMoved も出ない）
         self.tabs.blockSignals(True)
@@ -295,8 +355,10 @@ class ImageViewerWidget(QWidget):
             while self.tabs.count():
                 self.tabs.removeTab(0)
             for page in self.pages:
-                index = self.tabs.addTab(tab_title(page.url))
-                self.tabs.setTabToolTip(index, page.url)
+                title_url = page.fetch_url \
+                    if page.fetch_url != page.url else page.url
+                index = self.tabs.addTab(tab_title(title_url))
+                self.tabs.setTabToolTip(index, page.tooltip)
             self.tabs.setCurrentIndex(current)
         finally:
             self.tabs.blockSignals(False)
@@ -312,20 +374,67 @@ class ImageViewerWidget(QWidget):
         if page.pixmap is not None or page.load_started:
             return
         page.load_started = True
+        target = page.target
+        if target is not None and (target.blocked or target.flash):
+            page.status = target.reason or \
+                "ビューアで開けません"
+            return
         if self.cache_dir is not None:
             try:
                 self.cache_dir.mkdir(parents=True, exist_ok=True)
+                for candidate in (page.fetch_url, page.url):
+                    path = image_cache_path(
+                        self.cache_dir, candidate)
+                    if path.exists():
+                        body = path.read_bytes()
+                        if body:
+                            page.cache_path = image_cache_path(
+                                self.cache_dir, page.fetch_url)
+                            if self._set_body(
+                                    page, body, refresh=False):
+                                return
+                            # 壊れたキャッシュは捨てて取り直す
+                            # （$EXTRACACHE は下で理由表示のみ）
+                            for stale in (page.fetch_url,
+                                          page.url):
+                                image_cache_path(
+                                    self.cache_dir,
+                                    stale).unlink(missing_ok=True)
+                            break
                 page.cache_path = image_cache_path(
-                    self.cache_dir, page.url)
-                if page.cache_path.exists():
-                    body = page.cache_path.read_bytes()
-                    if body:
-                        self._set_body(page, body, refresh=False)
-                        return
+                    self.cache_dir, page.fetch_url)
             except OSError:
                 pass  # キャッシュが読めなければ取得に回す
+        if target is not None and target.extracache:
+            # $EXTRACACHE はサーバーへアクセスしない
+            page.status = ("キャッシュがありません"
+                           "（$EXTRACACHE のためサーバーへは"
+                           "アクセスしません）")
+            return
+        if target is not None:
+            from .image_url_replace import fetch_target_image
+            replacer = self._replacer_provider() \
+                if self._replacer_provider is not None else None
+            run_async(
+                self,
+                lambda t=target: fetch_target_image(
+                    t, self.cache_dir, self.proxy, fetch,
+                    image_cache_path, replacer=replacer,
+                    allow_cache_write=False),
+                lambda packed, p=page:
+                self._on_target_loaded(p, packed))
+            return
         run_async(self, lambda u=page.url: fetch(u, proxy=self.proxy),
                   lambda r, p=page: self._on_loaded(p, r))
+
+    def _on_target_loaded(self, page: _ImagePage, packed) -> None:
+        result, _from_cache, final = packed
+        page.target = final
+        page.fetch_url = final.url
+        if self.cache_dir is not None:
+            page.cache_path = image_cache_path(
+                self.cache_dir, final.url)
+        self._on_loaded(page, result)
 
     def _on_tab_moved(self, from_index: int, to_index: int) -> None:
         self.pages = reorder(self.pages, from_index, to_index)
@@ -365,11 +474,24 @@ class ImageViewerWidget(QWidget):
             return
         if self._set_body(page, result.body) \
                 and page.cache_path is not None:
-            page.cache_path.write_bytes(result.body)
+            # デコードできたものだけキャッシュへ（壊れた
+            # レスポンスを残すと次回も同じ失敗になる）。
+            # 補正後URLと元URLの両方で引けるようにする
+            try:
+                page.cache_path.parent.mkdir(
+                    parents=True, exist_ok=True)
+                page.cache_path.write_bytes(result.body)
+                if page.url != page.fetch_url:
+                    image_cache_path(
+                        page.cache_path.parent,
+                        page.url).write_bytes(result.body)
+            except OSError:
+                pass
 
     def _set_body(self, page: _ImagePage, body: bytes,
                   refresh: bool = True) -> bool:
-        pixmap = self._decode(page.url, body) if self._decode else None
+        pixmap = self._decode(page.fetch_url, body) \
+            if self._decode else None
         if pixmap is None:
             pixmap = QPixmap()
             if not pixmap.loadFromData(body):
@@ -402,12 +524,24 @@ class ImageViewerWidget(QWidget):
         if 0 <= nxt < len(self.pages):
             self._ensure_page_loaded(self.pages[nxt])
         viewport = self.scroll.viewport().size()
+        self._last_viewport_size = (viewport.width(),
+                                    viewport.height())
         spread = right is not None
         # 見開き時は中央ギャップをゼロにし、単画面は従来の
         # 間隔のまま（隠れた右ラベルとの間隔は表示に影響しない）
         self._image_row.setSpacing(0 if spread else 2)
         slot_widths = spread_slot_widths(viewport.width(), spread)
         for slot, label in enumerate(self._labels):
+            if spread and self.fit:
+                # スロット幅をラベル幅としても強制する。強制しないと
+                # レイアウトが余りを sizeHint 比で配分し、縦横比の
+                # 違う2枚や片側テキスト（読み込み中・失敗）で継ぎ目が
+                # 中央からずれる。原寸・単画面では固定を外す（大きい
+                # 画像を切らずスクロールできるようにするため）
+                label.setFixedWidth(slot_widths[slot])
+            else:
+                label.setMinimumWidth(0)
+                label.setMaximumWidth(16777215)  # QWIDGETSIZE_MAX
             index = shown[slot] if slot < len(shown) else None
             if index is None or not 0 <= index < len(self.pages):
                 label.clear()
@@ -447,6 +581,14 @@ class ImageViewerWidget(QWidget):
         super().resizeEvent(event)
         if self.fit:
             self._refresh()
+            # この時点では viewport が旧サイズのことがあるため、
+            # レイアウト確定後にも当て直す
+            self._schedule_fit_refresh()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # ドック⇔窓の付け替え直後はレイアウト未確定のことがある
+        self._schedule_fit_refresh()
 
     # --- 設定切替 -----------------------------------------------------
 
@@ -471,6 +613,14 @@ class ImageViewerWidget(QWidget):
     # --- ホイール / キー ----------------------------------------------
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize \
+                and obj is self.scroll.viewport():
+            # スクロールバー出現やタブバー高さ変化など、ビューア
+            # 自体のリサイズを伴わない viewport 変化でも、最後に
+            # 当てたサイズと違えばフィットを当て直す
+            size = (event.size().width(), event.size().height())
+            if size != self._last_viewport_size:
+                self._schedule_fit_refresh()
         if event.type() == QEvent.Type.KeyPress:
             window = self.window()
             if hasattr(window, "toggle_fullscreen"):
@@ -544,11 +694,25 @@ class ImageViewerWidget(QWidget):
         page = self._page_at(global_pos)
         menu = QMenu(self)
         if page is not None:
-            menu.addAction("外部ブラウザで開く",
-                           lambda: self._external(page.url))
-            menu.addAction("URLをコピー",
-                           lambda: QGuiApplication.clipboard()
-                           .setText(page.url))
+            target = page.target
+            external = page.url
+            if target is not None and target.external_url:
+                external = target.external_url
+            elif target is not None and not target.needs_extract:
+                external = page.fetch_url
+            menu.addAction(
+                "外部ブラウザで開く",
+                lambda _checked=False, u=external:
+                self._external(u))
+            menu.addAction(
+                "URLをコピー",
+                lambda _checked=False, u=page.fetch_url:
+                QGuiApplication.clipboard().setText(u))
+            if page.url != page.fetch_url:
+                menu.addAction(
+                    "元URLをコピー",
+                    lambda _checked=False, u=page.url:
+                    QGuiApplication.clipboard().setText(u))
             menu.addAction("画像をコピー",
                            lambda _checked=False, p=page: self._copy_image(p))
             menu.addAction("画像を保存…",
@@ -603,7 +767,7 @@ class ImageViewerWidget(QWidget):
         page = page or self.current_page()
         if page is None or page.pixmap is None:
             return
-        name = tab_title(page.url, limit=128)
+        name = tab_title(page.fetch_url, limit=128)
         if "." not in name:
             name += ".png"
         path, _ = QFileDialog.getSaveFileName(
@@ -611,7 +775,8 @@ class ImageViewerWidget(QWidget):
             "画像 (*.png *.jpg *.jpeg *.gif *.webp *.bmp)")
         if not path:
             return
-        orig = Path(tab_title(page.url, limit=128)).suffix.lower()
+        orig = Path(tab_title(page.fetch_url, limit=128))\
+            .suffix.lower()
         chosen = Path(path).suffix.lower()
         same = chosen == orig or {chosen, orig} <= {".jpg", ".jpeg"}
         if page.body is not None and same:

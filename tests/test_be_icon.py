@@ -85,7 +85,8 @@ def test_cache_path_shared_with_viewer(tmp_path):
     assert "def image_cache_path(cache_dir: Path, url: str) -> Path:" in viewer
     assert "hashlib.sha256(url.encode()).hexdigest()" in viewer
     assert "page.cache_path = image_cache_path(" in viewer
-    assert "self.cache_dir, page.url)" in viewer
+    # 補正後URLと元URLの両方でキャッシュを引く
+    assert "for candidate in (page.fetch_url, page.url):" in viewer
     # 期待するファイル名（ビューアの従来式と同じ）
     digest = hashlib.sha256(ICON_HTTPS.encode()).hexdigest()
     assert (tmp_path / f"{digest}.vch").name.endswith(".vch")

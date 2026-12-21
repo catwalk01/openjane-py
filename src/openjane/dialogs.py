@@ -81,6 +81,8 @@ class ThreadView(QTextBrowser):
         self.wheel_scroll_multiplier = 1.0
         self._wheel_scroll_remainder = 0.0
         self.on_image = lambda url: None
+        # ImageViewURLReplace.dat にマッチしたら True
+        self.on_image_replace_link = lambda url: False
         self.on_video = lambda url: None
         self.on_url_exec = lambda url: False
         # スレURLリンクを内部で開けたら True を返す
@@ -729,6 +731,9 @@ class ThreadView(QTextBrowser):
         number = internal_res_number(text)
         if number is not None:
             self.on_res_key(f"jump:{number}")
+            return
+        if url.scheme().lower() in ("http", "https") \
+                and self.on_image_replace_link(text):
             return
         if url.scheme().lower() in ("http", "https") \
                 and url.path().lower().endswith(self.IMAGE_EXTS):

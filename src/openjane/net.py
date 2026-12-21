@@ -31,11 +31,13 @@ class FetchResult:
 
 def fetch(url: str, *, if_modified_since: str | None = None,
           range_from: int | None = None, timeout: float = 30.0,
-          proxy: str = "") -> FetchResult:
+          proxy: str = "", referer: str = "") -> FetchResult:
     """GET する。range_from 指定時はその位置から差分取得。"""
     req = urllib.request.Request(url)
     req.add_header("User-Agent", USER_AGENT)
     req.add_header("Accept-Encoding", "gzip")
+    if referer:
+        req.add_header("Referer", referer)
     if if_modified_since:
         req.add_header("If-Modified-Since", if_modified_since)
     if range_from is not None and range_from > 0:
@@ -88,7 +90,7 @@ class DownloadResult:
 
 
 def download(url: str, dest: str | Path, *, timeout: float = 60.0,
-             proxy: str = "") -> DownloadResult:
+             proxy: str = "", referer: str = "") -> DownloadResult:
     """ファイルをストリーミングで保存する（動画保存用）。
 
     fetch() と違い全体をメモリへ読まない。一時ファイルへ書いて
@@ -97,6 +99,8 @@ def download(url: str, dest: str | Path, *, timeout: float = 60.0,
     """
     req = urllib.request.Request(url)
     req.add_header("User-Agent", USER_AGENT)
+    if referer:
+        req.add_header("Referer", referer)
     if proxy:
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
