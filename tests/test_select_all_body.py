@@ -129,6 +129,20 @@ def test_menu_ctrl_a_and_action_wiring():
     assert "isinstance(focus, ThreadView)" in context
     # ジェスチャ中はフォーカス先の全選択に化けない
     assert "not self._action_context()" in context
+    # 分割の非アクティブ側にフォーカスがあるときはそちらが対象
+    # （全体ショートカットが keyPressEvent より先に届き、
+    # アクティブ側を選択してしまう経路を塞ぐ）。選択テキスト
+    # 取得（選択画像見開き・NG追加）も同じ対象解決を使う
+    assert "_focused_thread_view" in context
+    assert context.count("_focused_thread_view()") >= 2
+    assert "focus.isVisible()" in context
+    # タブバー上のジェスチャ等で隠れたタブが対象なら前面化してから選択
+    assert "group.setCurrentWidget(view)" in context
+    # フォーカス取得で末尾へ跳ばないよう、選択より先にフォーカス
+    body = context.split("def _select_all_view_body")[1].split(
+        "def select_all_thread_body_action")[0]
+    assert body.index("view.setFocus()") < body.index(
+        "view.select_all_body()")
     # 対象なし・空は理由表示（無反応にしない）
     assert "開いているスレッドタブはありません" in context
     assert "選択できる本文がありません" in context
