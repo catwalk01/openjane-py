@@ -144,6 +144,11 @@ class _VideoPage(QWidget):
         self.ab_a = None
         self.ab_b = None
         self.ab_repeat = False
+        # positionChanged の粒度はバックエンド次第で粗いことが
+        # あるため、A-Bリピート中はタイマーでも位置を見る
+        self._ab_timer = QTimer(self)
+        self._ab_timer.setInterval(100)
+        self._ab_timer.timeout.connect(self._ab_timer_tick)
         self._gif_export = None
         self._ended = False
         self.kind, self.video_id = classify_video_url(url)
@@ -386,6 +391,14 @@ class _VideoPage(QWidget):
                 btn.setChecked(self.ab_repeat)
                 btn.blockSignals(False)
             btn.setEnabled(self.ab_range() is not None)
+        timer = getattr(self, "_ab_timer", None)
+        if timer is not None:
+            if self.ab_repeat and self.ab_range() is not None \
+                    and self.player is not None:
+                if not timer.isActive():
+                    timer.start()
+            elif timer.isActive():
+                timer.stop()
 
     def set_ab_point(self, which: str) -> None:
         if self.player is None:
@@ -421,6 +434,9 @@ class _VideoPage(QWidget):
                 f"{format_time(self.ab_b)} でリピートします"
                 "（全体リピートより優先）")
         self._sync_ab_ui()
+        if self.player is not None:
+            # 既にB点より先で再生中なら次を待たずに戻す
+            self._ab_loop_if_needed(self.player.position())
 
     def _ab_repeat_toggled(self, checked: bool) -> None:
         if checked and self.ab_range() is None:
@@ -432,6 +448,8 @@ class _VideoPage(QWidget):
             return
         self.ab_repeat = bool(checked)
         self._sync_ab_ui()
+        if self.ab_repeat and self.player is not None:
+            self._ab_loop_if_needed(self.player.position())
         self._notify("A-B区間リピートをオンにしました"
                      if self.ab_repeat else
                      "A-B区間リピートをオフにしました")
@@ -464,10 +482,23 @@ class _VideoPage(QWidget):
         return True
 
     def _is_current_visible(self) -> bool:
-        parent = self.parent()
-        current = parent.current_page() \
-            if hasattr(parent, "current_page") else None
-        return current is self and self.isVisible()
+        # ページは QStackedWidget へ入れると親がスタックへ
+        # 付け替わるため、直接の親ではなく祖先からビューア
+        # （current_page を持つもの）を探す。直接の親だけ見ると
+        # 常に「表示中タブではない」になり、A-Bリピートも
+        # 全体リピートの再開も一切効かなかった
+        ancestor = self.parent()
+        while ancestor is not None:
+            if hasattr(ancestor, "current_page"):
+                return ancestor.current_page() is self \
+                    and self.isVisible() \
+                    and ancestor.isVisible()
+            ancestor = ancestor.parent()
+        return False
+
+    def _ab_timer_tick(self) -> None:
+        if self.player is not None and self.is_playing():
+            self._ab_loop_if_needed(self.player.position())
 
     def _restart_if_ended(self) -> bool:
         # EndOfMedia 時点で playbackState がまだ Playing の
@@ -507,6 +538,9 @@ class _VideoPage(QWidget):
             QMediaPlayer.PlaybackState.PlayingState
 
     def stop(self) -> None:
+        timer = getattr(self, "_ab_timer", None)
+        if timer is not None:
+            timer.stop()
         self._cancel_gif_export("タブを閉じたため")
         self._ended = False
         if self.player is not None:
