@@ -1,78 +1,123 @@
-/* OpenJane-Py default skin — モダンカード風 */
-:root {
-  --bg: #f5f6f8;
-  --card: #ffffff;
-  --text: #1c1e21;
-  --muted: #8a9099;
-  --accent: #2f6fed;
-  --name: #1a7f37;
-  --border: #e6e8ec;
-  --new-bg: #fff8e6;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1b1d21;
-    --card: #23262c;
-    --text: #e6e8eb;
-    --muted: #9aa1ab;
-    --accent: #6ea8ff;
-    --name: #3fb950;
-    --border: #33373f;
-    --new-bg: #2e2a1c;
-  }
-}
+/* OpenJane-Py default skin
+   色は OJ トークンで書き、描画時にアプリのテーマ
+   （ライト/ダーク）の実色へ置換される（skin.py の
+   THEME_CSS_PALETTES）。QTextBrowser のリッチテキストが
+   解釈できない CSS（変数・メディアクエリ・ホバー・
+   角丸・影・flex/grid）は使わず、Qt が解釈できる指定
+   （色・余白・罫線・行間）だけで組む。カードを1レス
+   ごとに箱で囲むのではなく、白いシートに細い区切り線を
+   引く形にして情報密度を保つ。 */
 body {
-  background: var(--bg);
-  color: var(--text);
+  background-color: __OJ_BG__;
+  color: __OJ_TEXT__;
   font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
   font-size: 15px;
-  line-height: 1.65;
+  line-height: 1.58;
   margin: 0;
-  padding: 16px 20px 40px;
+  padding: 0;
+}
+.thread-head {
+  background-color: __OJ_SURFACE__;
+  border-bottom: 1px solid __OJ_BORDER__;
+  padding: 14px 14px 10px 14px;
+}
+.thread-title {
+  color: __OJ_TEXT__;
+  font-size: 19px;
+  font-weight: bold;
+  line-height: 1.35;
+  margin: 0;
+}
+.thread-meta {
+  color: __OJ_MUTED__;
+  font-size: 12px;
+  margin-top: 3px;
 }
 .res {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 16px;
-  margin-bottom: 10px;
+  background-color: __OJ_SURFACE__;
+  border-bottom: 1px solid __OJ_BORDER_SOFT__;
+  border-left: 3px solid __OJ_SURFACE__;
+  margin: 0;
+  padding: 7px 14px 8px 11px;
 }
 .res.new {
-  background: var(--new-bg);
-  border-color: #e8d9a8;
+  background-color: __OJ_NEW_BG__;
+  border-bottom: 1px solid __OJ_NEW_BORDER__;
+  border-left: 3px solid __OJ_NEW_BORDER__;
+}
+.res.my { border-left: 3px solid __OJ_ACCENT__; }
+.res.reply { border-left: 3px solid __OJ_ANCHOR__; }
+.res.marked { border-left: 3px solid __OJ_NEW_FG__; }
+.res.popup {
+  border-bottom: 1px solid __OJ_BORDER_SOFT__;
+  padding: 6px 8px 7px 8px;
 }
 .res-head {
+  color: __OJ_MUTED__;
   font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 4px;
+  line-height: 1.4;
+  margin-bottom: 2px;
 }
-.res-head .num { color: var(--accent); font-weight: 700; }
-.res-head .name { color: var(--name); font-weight: 600; }
-.res-head .mail { color: var(--muted); }
-.new-mark {
-  background: #f59e0b;
-  color: #fff;
+.res-head .num { color: __OJ_ACCENT__; font-weight: bold; }
+.res-head .num a { color: __OJ_ACCENT__; text-decoration: none; }
+.res-head .name { color: __OJ_NAME__; font-weight: bold; }
+.res-head .name a { color: __OJ_NAME__; text-decoration: none; }
+.res-head .date { color: __OJ_MUTED__; }
+.res-head .mail { color: __OJ_FAINT__; }
+.badge {
   font-size: 10px;
-  font-weight: 700;
-  border-radius: 4px;
+  font-weight: bold;
   padding: 1px 5px;
-  margin-left: 6px;
 }
-.res-body { word-break: break-all; }
-.res-body a { color: var(--accent); text-decoration: none; }
-.res-body a:hover { text-decoration: underline; }
-.res-body a.anchor { font-weight: 600; }
+.badge-new {
+  background-color: __OJ_NEW_FG__;
+  color: __OJ_SURFACE__;
+}
+.badge-my { background-color: __OJ_MY_BG__; color: __OJ_MY_FG__; }
+.badge-reply { background-color: __OJ_REPLY_BG__; color: __OJ_REPLY_FG__; }
+.badge-marked {
+  background-color: __OJ_MARKED_BG__;
+  color: __OJ_MARKED_FG__;
+}
+.new-mark {
+  background-color: __OJ_NEW_FG__;
+  color: __OJ_SURFACE__;
+  font-size: 10px;
+  font-weight: bold;
+  padding: 1px 5px;
+}
+.res-body {
+  color: __OJ_TEXT__;
+  line-height: 1.58;
+}
+.res-body a { color: __OJ_LINK__; text-decoration: none; }
+.res-body a.anchor { color: __OJ_ANCHOR__; font-weight: bold; }
+.res-body a.url { color: __OJ_LINK__; }
 .res-body img.thumb, .res-body img.video-thumb {
-  max-width: 320px;
-  max-height: 240px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  margin-top: 8px;
+  border: 1px solid __OJ_BORDER__;
+  margin-top: 6px;
+  margin-bottom: 2px;
 }
+.res-body img.be-icon { vertical-align: middle; }
 .bookmark, .new-mark-line {
   text-align: center;
-  color: var(--muted);
   font-size: 12px;
-  padding: 10px 0;
+  font-weight: bold;
+  padding: 6px 14px;
+  margin: 0;
 }
-.new-mark-line { color: #d97706; font-weight: 700; }
+.bookmark {
+  background-color: __OJ_BOOKMARK_BG__;
+  color: __OJ_BOOKMARK_FG__;
+  border-bottom: 1px solid __OJ_BORDER__;
+}
+.new-mark-line {
+  background-color: __OJ_NEW_BG__;
+  color: __OJ_NEW_FG__;
+  border-bottom: 1px solid __OJ_NEW_BORDER__;
+}
+.extract-note {
+  background-color: __OJ_SURFACE__;
+  color: __OJ_MUTED__;
+  padding: 12px 14px;
+}
