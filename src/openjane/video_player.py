@@ -37,7 +37,8 @@ from .asyncutil import _fail_reason, run_async
 from .image_viewer import image_cache_path, reorder
 from .net import download, fetch
 from .video import (PLAYBACK_RATES, classify_video_url, format_time,
-                    sanitize_rate, sanitize_volume, save_filename,
+                    sanitize_rate, sanitize_repeat, sanitize_volume,
+                    save_filename, should_repeat_on_end,
                     video_title, youtube_thumbnail_url)
 
 def apply_media_proxy(proxy: str) -> None:
@@ -77,9 +78,12 @@ class _VideoPage(QWidget):
     def __init__(self, parent, url: str, *, proxy: str = "",
                  cache_dir: Path | None = None, open_external=None,
                  volume: float = 0.8, rate: float = 1.0,
+                 repeat: bool = False,
                  on_settings_changed=None, notify=None):
         super().__init__(parent)
         self.url = url
+        self.repeat = sanitize_repeat(repeat)
+        self._ended = False
         self.kind, self.video_id = classify_video_url(url)
         self.proxy = proxy
         self.cache_dir = cache_dir
@@ -177,6 +181,16 @@ class _VideoPage(QWidget):
             PLAYBACK_RATES.index(sanitize_rate(rate)))
         self.rate_combo.currentIndexChanged.connect(self._rate_changed)
         controls.addWidget(self.rate_combo)
+        self.repeat_btn = QPushButton(
+            "リピート中" if self.repeat else "リピート", self)
+        self.repeat_btn.setCheckable(True)
+        self.repeat_btn.setChecked(self.repeat)
+        self.repeat_btn.setToolTip(
+            "リピート再生（終了したら頭から自動再生）")
+        self.repeat_btn.setAutoDefault(False)
+        self.repeat_btn.setDefault(False)
+        self.repeat_btn.toggled.connect(self._repeat_toggled)
+        controls.addWidget(self.repeat_btn)
         controls.addWidget(QLabel("音量", self))
         self.volume_slider = QSlider(Qt.Orientation.Horizontal, self)
         self.volume_slider.setRange(0, 100)
@@ -202,7 +216,58 @@ class _VideoPage(QWidget):
     def _settings_changed(self) -> None:
         if self._on_settings_changed is not None and self.audio:
             self._on_settings_changed(
-                self.audio.volume(), self.player.playbackRate())
+                self.audio.volume(), self.player.playbackRate(),
+                self.repeat)
+
+    def set_repeat(self, repeat: bool, *,
+                   restart_if_ended: bool = False) -> None:
+        """他タブ／メニュー／設定からの同期（再通知しない）。"""
+        self.repeat = sanitize_repeat(repeat)
+        btn = getattr(self, "repeat_btn", None)
+        if btn is not None:
+            btn.setText("リピート中" if self.repeat else "リピート")
+            if btn.isChecked() != self.repeat:
+                btn.blockSignals(True)
+                btn.setChecked(self.repeat)
+                btn.blockSignals(False)
+        if restart_if_ended and self.repeat:
+            self._restart_if_ended()
+
+    def _repeat_toggled(self, checked: bool) -> None:
+        self.repeat = bool(checked)
+        self.repeat_btn.setText(
+            "リピート中" if self.repeat else "リピート")
+        self._settings_changed()
+        self._notify("動画リピート再生をオンにしました"
+                     if self.repeat else
+                     "動画リピート再生をオフにしました")
+        if self.repeat:
+            # 終端で止まっているところでオンにしたら頭から
+            self._restart_if_ended()
+
+    def _is_current_visible(self) -> bool:
+        parent = self.parent()
+        current = parent.current_page() \
+            if hasattr(parent, "current_page") else None
+        return current is self and self.isVisible()
+
+    def _restart_if_ended(self) -> bool:
+        # EndOfMedia 時点で playbackState がまだ Playing の
+        # バックエンドでも取りこぼさないよう状態では弾かない
+        if self.player is None:
+            return False
+        duration = self.player.duration()
+        if duration <= 0 or self.player.position() < duration:
+            return False
+        if not should_repeat_on_end(
+                self.repeat, is_current=self._is_current_visible(),
+                is_visible=self.isVisible()):
+            return False
+        self._ended = False
+        self.status.setText("")
+        self.player.setPosition(0)
+        self.player.play()
+        return True
 
     def pause(self) -> None:
         if self.player is not None:
@@ -214,6 +279,7 @@ class _VideoPage(QWidget):
             QMediaPlayer.PlaybackState.PlayingState
 
     def stop(self) -> None:
+        self._ended = False
         if self.player is not None:
             self.player.stop()
             self.player.setSource(QUrl())
@@ -282,6 +348,7 @@ class _VideoPage(QWidget):
             # （toggle_play と同じ扱い。終端のまま play しても
             # バックエンド次第で再生が始まらないことがある）
             self.player.setPosition(0)
+        self._ended = False
         self.player.play()
 
     def toggle_play(self) -> None:
@@ -302,6 +369,9 @@ class _VideoPage(QWidget):
         self.play_btn.setText("一時停止" if playing else "再生")
 
     def _on_position(self, position: int) -> None:
+        if self.player is not None and \
+                position < self.player.duration():
+            self._ended = False
         if not self._seeking:
             # 自分の setValue でシークし直さない
             self.seek.blockSignals(True)
@@ -349,6 +419,15 @@ class _VideoPage(QWidget):
             self.status.setText("バッファリング中…")
         elif status == QMediaPlayer.MediaStatus.BufferedMedia:
             self.status.setText("")
+        elif status == QMediaPlayer.MediaStatus.EndOfMedia:
+            self._ended = True
+            # リピート時は表示中タブだけ頭から自動再生。
+            # 見ていないタブ・隠れた窓では音を出さない
+            if not self._restart_if_ended():
+                self.status.setText(
+                    "再生が終わりました" if not self.repeat else
+                    "再生が終わりました（リピートは表示中の"
+                    "タブでのみ頭から再生します）")
 
     def _on_error(self, _error, message: str) -> None:
         self.status.setText(
@@ -393,6 +472,7 @@ class VideoPlayerWidget(QWidget):
     def __init__(self, parent=None, *, proxy: str = "",
                  cache_dir: Path | None = None, open_external=None,
                  volume: float = 0.8, rate: float = 1.0,
+                 repeat: bool = False,
                  on_settings_changed=None, notify=None):
         super().__init__(parent)
         self.proxy = proxy
@@ -400,6 +480,7 @@ class VideoPlayerWidget(QWidget):
         self._open_external = open_external
         self.volume = sanitize_volume(volume)
         self.rate = sanitize_rate(rate)
+        self.repeat = sanitize_repeat(repeat)
         self._on_settings_changed = on_settings_changed
         self._notify = notify
         self.pages: list[_VideoPage] = []
@@ -461,7 +542,7 @@ class VideoPlayerWidget(QWidget):
         page = _VideoPage(
             self, url, proxy=self.proxy, cache_dir=self.cache_dir,
             open_external=self._open_external, volume=self.volume,
-            rate=self.rate,
+            rate=self.rate, repeat=self.repeat,
             on_settings_changed=self._page_settings_changed,
             notify=self._notify)
         self.pages.append(page)
@@ -474,11 +555,42 @@ class VideoPlayerWidget(QWidget):
         return index
 
     def _page_settings_changed(self, volume: float,
-                               rate: float) -> None:
+                               rate: float,
+                               repeat: bool = False) -> None:
         self.volume = sanitize_volume(volume)
         self.rate = sanitize_rate(rate)
+        repeat = sanitize_repeat(repeat)
+        if repeat != self.repeat:
+            self.repeat = repeat
+            # 全タブのボタン表示をそろえる（ドック／別窓／
+            # タブ切替でも同じ設定）。再通知はしない
+            for page in self.pages:
+                page.set_repeat(repeat)
         if self._on_settings_changed is not None:
-            self._on_settings_changed(self.volume, self.rate)
+            self._on_settings_changed(
+                self.volume, self.rate, self.repeat)
+
+    def set_repeat(self, repeat: bool, *,
+                   restart_if_ended: bool = True,
+                   report: bool = True) -> bool:
+        """メニュー／keyconf／設定からの切替。全タブへ同期。"""
+        repeat = sanitize_repeat(repeat)
+        changed = repeat != self.repeat
+        self.repeat = repeat
+        current = self.current_page()
+        for page in self.pages:
+            page.set_repeat(
+                repeat,
+                restart_if_ended=restart_if_ended
+                and page is current)
+        if changed and report and \
+                self._on_settings_changed is not None:
+            self._on_settings_changed(
+                self.volume, self.rate, self.repeat)
+        return self.repeat
+
+    def toggle_repeat(self) -> bool:
+        return self.set_repeat(not self.repeat)
 
     def _on_tab_changed(self, index: int) -> None:
         # 見ていないタブの音を出さない
@@ -569,6 +681,17 @@ class VideoPlayerWidget(QWidget):
             if page is not None:
                 page.toggle_play()
                 return
+        if event.key() == Qt.Key.Key_L and not event.modifiers():
+            # 速度コンボの頭文字選択等を奪わない
+            from PySide6.QtWidgets import QApplication
+            focus = QApplication.focusWidget()
+            if not isinstance(focus, QComboBox):
+                on = self.toggle_repeat()
+                if self._notify is not None:
+                    self._notify(
+                        "動画リピート再生をオンにしました" if on
+                        else "動画リピート再生をオフにしました")
+                return
         if event.key() == Qt.Key.Key_W and event.modifiers() \
                 & Qt.KeyboardModifier.ControlModifier:
             self.close_tab(self.tabs.currentIndex())
@@ -588,6 +711,11 @@ class VideoPlayerWidget(QWidget):
                 lambda: QGuiApplication.clipboard().setText(page.url))
             if page.kind != "youtube":
                 menu.addAction("動画を保存…", page.save_video)
+            repeat_act = menu.addAction("リピート再生")
+            repeat_act.setCheckable(True)
+            repeat_act.setChecked(self.repeat)
+            repeat_act.triggered.connect(
+                lambda checked=False: self.set_repeat(checked))
             menu.addSeparator()
         menu.addAction(
             "ドックに戻す" if self._in_window else "別ウィンドウで開く",
