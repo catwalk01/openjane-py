@@ -583,14 +583,18 @@ class InputOpsMixin:
                         source="thread")
 
     def on_gesture(self, seq: str, view=None, thread=None,
-                   source: str | None = None) -> None:
+                   source: str | None = None, **extra) -> None:
         action = self.gestures.get(seq)
         if action:
             # 実行中だけジェスチャ元を控える（対象解決用）。
-            # 入れ子で呼ばれても元の文脈へ戻す
+            # 入れ子で呼ばれても元の文脈へ戻す。一覧面の
+            # list_thread/list_blank 等、面固有の文脈も
+            # 落とさず渡す（受け口が無いと TypeError で
+            # 一覧上のジェスチャ全体が無反応になる）
             previous = getattr(self, "_gesture_context", None)
             self._gesture_context = {
-                "view": view, "thread": thread, "source": source}
+                "view": view, "thread": thread, "source": source,
+                **extra}
             try:
                 self.run_action(action)
             finally:
