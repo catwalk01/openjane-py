@@ -65,6 +65,49 @@ def thread_identity(board_url, dat_name) -> tuple[str, str]:
     return (normalize_board_url(board_url), key)
 
 
+def thread_key_in(keys, board_url, dat_name) -> bool:
+    """削除済み印・位置記録停止の集合に同じスレがあるか。
+
+    集合へ入れた側と照合する側で板URL表記（http/https・
+    末尾スラッシュ・ホスト大小）や ".dat" 有無が食い違うと、
+    完全一致では印が効かず、オートリロード・取得完了・
+    セッション保存・閉じる直前の位置記録で消したはずの
+    ログ／既読／位置が復活する。正規化キー同士で比べ、
+    旧経路が入れた生キーも正規化して拾う。
+    """
+    if not keys:
+        return False
+    target = thread_identity(board_url, dat_name)
+    if target in keys or (board_url, dat_name) in keys:
+        return True
+    return any(
+        isinstance(key, tuple) and len(key) == 2
+        and thread_identity(key[0], key[1]) == target
+        for key in keys)
+
+
+def add_thread_key(keys, board_url, dat_name) -> None:
+    """印の集合へ正規化キーと生キーの両方を入れる。"""
+    keys.add(thread_identity(board_url, dat_name))
+    keys.add((board_url, dat_name))
+
+
+def discard_thread_key(keys, board_url, dat_name) -> None:
+    """印の集合から同じスレの分を表記ゆれ含め全部外す。
+
+    手動で開き直したときに生キーだけ外れて正規化キーが
+    残ると、以後オートリロード等がずっと止まってしまう。
+    """
+    if not keys:
+        return
+    target = thread_identity(board_url, dat_name)
+    for key in list(keys):
+        if key == (board_url, dat_name) or (
+                isinstance(key, tuple) and len(key) == 2
+                and thread_identity(key[0], key[1]) == target):
+            keys.discard(key)
+
+
 def confirm_enabled(settings, field: str) -> bool:
     """明示的に False のときだけ非表示（壊れた値は表示へ）。"""
     return getattr(settings, field, True) is not False
@@ -91,6 +134,9 @@ def multi_delete_summary(deleted: int, total: int,
     if stats.get("locked_tabs"):
         notes.append(
             f"ロック中タブ{stats['locked_tabs']}件は残しました")
+    if stats.get("failed_tabs"):
+        notes.append(
+            f"タブ{stats['failed_tabs']}件は閉じられませんでした")
     note = "／".join(notes)
     return (f"{deleted}件のログを削除しました"
             + (f"（{note}）" if note else "")
