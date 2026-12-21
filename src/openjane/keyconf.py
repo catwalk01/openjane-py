@@ -155,6 +155,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     # 書き込み欄・下書き／メモ欄の中だけで効く（メイン画面の
     # Shift+Enter＝検索の前へ等を奪わないよう全体には張らない）
     "post_submit": ("Shift+Return", "書き込み実行（書き込み欄・下書き）"),
+    "open_selected_images_spread": (
+        "", "選択した画像を見開きで開く"),
     "close_image_viewer": ("", "画像ビューアを閉じる"),
     "close_video_player": ("", "動画プレイヤーを閉じる"),
     "toggle_video_window": ("", "動画プレイヤーを別ウィンドウ／ドック切替"),
