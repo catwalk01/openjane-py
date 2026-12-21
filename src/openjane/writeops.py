@@ -587,7 +587,8 @@ class WriteOpsMixin:
                             self.load_thread(
                                 thread,
                                 follow_latest=self.settings
-                                .follow_latest_on_update)
+                                .follow_latest_on_update,
+                                clear_popular=True)
                     except Exception:  # noqa: BLE001
                         pass
                 self.statusBar().showMessage(message)
@@ -823,7 +824,8 @@ class WriteOpsMixin:
                 self.load_thread(
                     thread,
                     follow_latest=self.settings
-                    .follow_latest_on_update)
+                    .follow_latest_on_update,
+                    clear_popular=True)
         elif dialog.message_edit.toPlainText().strip() or \
                 dialog.subject_edit.text().strip():
             # 閉じても消えないよう下書きへ自動保存

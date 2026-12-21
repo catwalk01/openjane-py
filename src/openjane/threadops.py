@@ -518,7 +518,8 @@ class ThreadOpsMixin:
 
     def load_thread(self, thread: Thread,
                     follow_latest: bool = False,
-                    activate: bool = True) -> None:
+                    activate: bool = True,
+                    clear_popular: bool = False) -> None:
         # activate=False は全タブチェック・起動時復元用
         # （取得開始のたびに選択中タブを奪わない）
         if thread.board_url.startswith("local://"):
@@ -543,6 +544,12 @@ class ThreadOpsMixin:
         # check_new_only 側で印を見て静かに止める）
         getattr(self, "_log_deleted_keys", set()).discard(
             (thread.board_url, thread.dat_name))
+        if clear_popular:
+            # 明示的な新着チェック／再読み込みでは人気レス抽出を
+            # 解除して全表示に戻す（取得中でも解除する。完了時の
+            # 再描画も全表示になる）。スレを開く通常経路では
+            # clear_popular を渡さないので抽出は維持される
+            self.clear_popular_on_reload()
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
         try:
             self.open_tab(thread, activate=activate)
@@ -652,7 +659,8 @@ class ThreadOpsMixin:
         if self.current_thread is not None:
             self.load_thread(
                 self.current_thread,
-                follow_latest=self.settings.follow_latest_on_update)
+                follow_latest=self.settings.follow_latest_on_update,
+                clear_popular=True)
         else:
             self.statusBar().showMessage(
                 "開いているスレッドはありません")
@@ -667,6 +675,11 @@ class ThreadOpsMixin:
         thread 指定時はそのスレ（タブのダブルクリック更新）、
         無指定時は表示中のスレ。対象なし・更新中は理由を出す
         （オートリロード時は notify_busy=False で静かにする）。
+
+        手動チェック（notify_busy=True）では人気レス抽出を
+        解除する（新着なし304でも全表示へ戻る）。オート
+        リロードでは読んでいる途中で抽出が消えないよう解除
+        しない。
         """
         # QAction.triggered(bool) から直接接続された経路では
         # bool が thread に入る。指定なしとして扱う
@@ -691,6 +704,8 @@ class ThreadOpsMixin:
                     "ログ検索結果は更新できません"
                     "（元の板から開き直してください）")
             return
+        if notify_busy:
+            self.clear_popular_on_reload()
         key = (thread.board_url, thread.dat_name)
         deleted = getattr(self, "_log_deleted_keys", set())
         if key in deleted and not notify_busy:

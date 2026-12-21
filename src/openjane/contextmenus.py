@@ -244,7 +244,8 @@ class ContextMenuMixin:
                            lambda: self.load_thread(
                                thread,
                                follow_latest=self.settings
-                               .follow_latest_on_update))
+                               .follow_latest_on_update,
+                               clear_popular=True))
             menu.addAction("全タブの新着チェック(&X)", self.check_all_tabs_new)
             self._auto_reload_submenu(menu)
             menu.addAction("レス(&R)...",
@@ -269,7 +270,8 @@ class ContextMenuMixin:
                            lambda: self.load_thread(
                                thread,
                                follow_latest=self.settings
-                               .follow_latest_on_update))
+                               .follow_latest_on_update,
+                               clear_popular=True))
         self.customize_context_menu(menu, "context.thread_tab")
         menu.exec(global_pos)
 
@@ -568,7 +570,8 @@ class ContextMenuMixin:
         if thread is not None:
             self.load_thread(
                 thread,
-                follow_latest=self.settings.follow_latest_on_update)
+                follow_latest=self.settings.follow_latest_on_update,
+                clear_popular=True)
 
     def check_new_only_action(self) -> None:
         self.check_new_only(self._action_thread())
@@ -1562,7 +1565,8 @@ class ContextMenuMixin:
                                False, thread=thread))
         menu.addAction("新着チェック(&N)", lambda: self.load_thread(
             thread,
-            follow_latest=self.settings.follow_latest_on_update))
+            follow_latest=self.settings.follow_latest_on_update,
+            clear_popular=True))
         # 右クリックしたビュー（分離・分割の反対側含む）のスレが
         # 対象。無指定だとメイン側の別スレをチェックしてしまう
         menu.addAction("更新だけチェック(&U)",
@@ -1994,6 +1998,6 @@ class ContextMenuMixin:
             self.load_thread(
                 thread,
                 follow_latest=self.settings.follow_latest_on_update,
-                activate=False)
+                activate=False, clear_popular=True)
         return count
 

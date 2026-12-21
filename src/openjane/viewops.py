@@ -29,6 +29,25 @@ class ViewOpsMixin:
         else:
             self.statusBar().showMessage("人気レス抽出: OFF")
 
+    def clear_popular_on_reload(self) -> bool:
+        """明示的なスレ更新で人気レス抽出だけを解除する。
+
+        人気抽出は全タブ共通状態なので、分割・重複・分離タブも
+        一緒に全表示へ戻る（非表示タブは表示時に描き直される）。
+        段階設定（popular_stage）は保持し、検索・画像動画・
+        リンク・返信ツリー抽出には触らない。解除したら True。
+        """
+        if not getattr(self, "popular_only", False):
+            return False
+        self.popular_only = False
+        action = getattr(self, "popular_action", None)
+        if action is not None:
+            action.setChecked(False)
+        # 段階メニューのチェックは選択段階のまま（次回抽出用）
+        self.sync_popular_menu()
+        self._rerender_all_tabs()
+        return True
+
     def toggle_popular_action(self) -> None:
         """人気レス抽出の切替（ジェスチャ／keyconf用）。
 
