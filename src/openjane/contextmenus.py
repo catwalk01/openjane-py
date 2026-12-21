@@ -108,12 +108,20 @@ class ContextMenuMixin:
         menu.addSeparator()
         menu.addAction("新着を1つ開く(&O)", self.open_one_new)
         menu.addSeparator()
-        menu.addAction("お気に入りに追加(&A)",
-                       lambda: self._add_board_favorite(board))
-        menu.addAction("スレッド新規作成(&B)",
-                       lambda: (self.load_board(board),
-                                self.open_write_dialog(True, board=board)))
+        # $LIST の仮想板は実板ではないので、お気に入り・
+        # 新規スレ・板別スキン・看板の対象にしない
+        is_virtual = getattr(board, "category", "") == "外部コマンド"
+        fav_act = menu.addAction(
+            "お気に入りに追加(&A)",
+            lambda: self._add_board_favorite(board))
+        fav_act.setEnabled(not is_virtual)
+        new_act = menu.addAction(
+            "スレッド新規作成(&B)",
+            lambda: (self.load_board(board),
+                     self.open_write_dialog(True, board=board)))
+        new_act.setEnabled(not is_virtual)
         skin_menu = menu.addMenu("板別スキン")
+        skin_menu.setEnabled(not is_virtual)
         skin_menu.addAction("既定スキン",
                             lambda: self._set_board_skin(board, ""))
         from .skin import has_res_html, load_custom_skins
@@ -135,7 +143,11 @@ class ContextMenuMixin:
         menu.addSeparator()
         menu.addAction("ブラウザで開く(&Z)",
                        lambda: self.open_external(board.url))
-        menu.addAction("看板を表示(&V)", lambda: (self.load_board(board), self.show_board_info()))
+        info_act = menu.addAction(
+            "看板を表示(&V)",
+            lambda: (self.load_board(board),
+                     self.show_board_info()))
+        info_act.setEnabled(not is_virtual)
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("板名をコピー",
                             lambda: self._copy_text(board.name))
@@ -2063,7 +2075,8 @@ class ContextMenuMixin:
         view.on_video = self.open_video_player
         view.on_font_size = lambda delta, t=dup: \
             self.change_thread_font(delta, thread=t)
-        view.on_url_exec = self.commands.run_url_exec
+        view.on_url_exec = lambda url: \
+            self.ensure_commands().run_url_exec(url)
         # 重複タブでもクリック元スレ／ビューで処理する（threadops
         # の open_tab と同じ理由）
         view.on_res_key = lambda payload, t=dup, v=view: \

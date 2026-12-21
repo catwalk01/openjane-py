@@ -48,6 +48,7 @@ from .windowops import WindowOpsMixin
 from .inputops import InputOpsMixin
 from .image_replace_ops import ImageReplaceOpsMixin
 from .popupops import PopupOpsMixin
+from .resurlops import ResUrlOpsMixin
 from .popup_widget import HoverPopupLabel
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
@@ -169,7 +170,8 @@ def install_crash_log(log_dir: Path) -> None:
 class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  WindowOpsMixin,
                  ViewOpsMixin, ContextMenuMixin, InputOpsMixin,
-                 PopupOpsMixin, WriteOpsMixin, ThreadOpsMixin,
+                 PopupOpsMixin, ResUrlOpsMixin, WriteOpsMixin,
+                 ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
                  FavPatrolMixin, NextThreadMixin, LogCleanOpsMixin,
                  LogDeleteConfirmMixin,

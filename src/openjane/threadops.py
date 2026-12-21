@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (QDialog, QMessageBox, QTabWidget,
 from .asyncutil import _fail_reason, run_async
 from .dat import parse_dat
 from .dialogs import NGDialog, ThreadView
-from .logdeleteconfirm import discard_thread_key, thread_key_in
+from .logdeleteconfirm import (discard_thread_key,
+                               thread_identity, thread_key_in)
 from .model import Board, Thread
 from .net import fetch, merge_diff
 from .readstate import effective_bookmark
@@ -155,7 +156,8 @@ class ThreadOpsMixin:
         view.on_video = self.open_video_player
         view.on_font_size = lambda delta, t=thread: \
             self.change_thread_font(delta, thread=t)
-        view.on_url_exec = self.commands.run_url_exec
+        view.on_url_exec = lambda url: \
+            self.ensure_commands().run_url_exec(url)
         # クリック元ビュー／スレを束縛する。current_thread 経由だと
         # 分離ウィンドウや分割ビューの非アクティブ側で▼▶・レス番号
         # 右クリックを押したとき、メイン側で表示中の別スレに効いて
@@ -255,6 +257,16 @@ class ThreadOpsMixin:
                     self, "_on_thread_tab_closed", None)
                 if on_closed is not None:
                     on_closed(thread)
+                # 同じスレのタブが他に無ければ保留ジャンプも捨てる
+                pending_jumps = getattr(
+                    self, "_pending_res_jumps", None)
+                if pending_jumps and not any(
+                        thread_identity(t.board_url, t.dat_name)
+                        == thread_identity(thread.board_url,
+                                           thread.dat_name)
+                        for t, _v in self.tabs.values()):
+                    pending_jumps.pop(thread_identity(
+                        thread.board_url, thread.dat_name), None)
         group.removeTab(index)
         sync_buttons = getattr(
             self, "_sync_find_extract_buttons", None)
@@ -658,6 +670,10 @@ class ThreadOpsMixin:
         self._finish_thread_refresh(thread)
         self.statusBar().showMessage(
             f"{thread.title} の更新に失敗しました: {message}")
+        consume = getattr(self, "_consume_pending_res_jump", None)
+        if consume is not None:
+            consume(thread, reason=(
+                f"指定レスへジャンプできませんでした: {message}"))
 
     def reload_thread(self) -> None:
         if self.current_thread is not None:
@@ -793,6 +809,12 @@ class ThreadOpsMixin:
                 self.statusBar().showMessage(
                     "ログ削除済みのため取得結果を保存していません"
                     "（開き直すと取り直します）")
+            consume = getattr(
+                self, "_consume_pending_res_jump", None)
+            if consume is not None:
+                consume(thread, reason=(
+                    "ログ削除済みのため指定レスへ"
+                    "ジャンプできませんでした"))
             return
         old, result = payload
         self._note_server_date(result.date)
@@ -860,6 +882,10 @@ class ThreadOpsMixin:
             self.render_thread_tab(thread)
             self._sync_duplicate_thread_tabs(thread)
             self.statusBar().showMessage(thread.notice)
+            consume = getattr(
+                self, "_consume_pending_res_jump", None)
+            if consume is not None:
+                consume(thread, reason=thread.notice)
             return
         else:
             fail_note = (f"dat の取得に失敗（{_fail_reason(result)}）"
@@ -875,6 +901,10 @@ class ThreadOpsMixin:
             self.render_thread_tab(thread)
             self._sync_duplicate_thread_tabs(thread)
             self.statusBar().showMessage(thread.notice)
+            consume = getattr(
+                self, "_consume_pending_res_jump", None)
+            if consume is not None:
+                consume(thread, reason=thread.notice)
             return
         thread.notice = ""
         if not fail_note:
@@ -946,6 +976,10 @@ class ThreadOpsMixin:
             self.statusBar().showMessage(message)
         else:
             self._restore_note_for(thread)
+        # レス番付きURLクリックの保留ジャンプを描画後に解く
+        consume = getattr(self, "_consume_pending_res_jump", None)
+        if consume is not None:
+            consume(thread)
 
     def _fetch_kako(self, thread: Thread):
         """過去ログ倉庫から dat を探す（.dat.gz → .dat の順）。"""
@@ -973,6 +1007,12 @@ class ThreadOpsMixin:
                 self.statusBar().showMessage(
                     "ログ削除済みのため取得結果を保存していません"
                     "（開き直すと取り直します）")
+            consume = getattr(
+                self, "_consume_pending_res_jump", None)
+            if consume is not None:
+                consume(thread, reason=(
+                    "ログ削除済みのため指定レスへ"
+                    "ジャンプできませんでした"))
             return
         thread.res_list = parse_dat(raw) if raw else []
         thread.dat_dropped = True  # 過去ログは書き込み不可
@@ -986,6 +1026,10 @@ class ThreadOpsMixin:
             self._sync_duplicate_thread_tabs(thread)
             self.statusBar().showMessage(
                 "過去ログも見つかりませんでした（DAT落ち・倉庫なし）")
+            consume = getattr(
+                self, "_consume_pending_res_jump", None)
+            if consume is not None:
+                consume(thread, reason=thread.notice)
             return
         thread.notice = ""
         thread.log_broken = False
@@ -1031,6 +1075,9 @@ class ThreadOpsMixin:
             self.statusBar().showMessage(message)
         else:
             self._restore_note_for(thread)
+        consume = getattr(self, "_consume_pending_res_jump", None)
+        if consume is not None:
+            consume(thread)
 
     def _rerender_same_thread_tabs(self, thread: Thread) -> None:
         """同じスレ（板URL+キー）のタブを全部描き直す。

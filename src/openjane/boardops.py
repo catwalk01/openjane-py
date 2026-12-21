@@ -222,6 +222,10 @@ class BoardOpsMixin:
         from .urlinput import parse_url_input
         target = parse_url_input(self.url_edit.text())
         if target.kind == "thread":
+            if target.has_res_spec:
+                # レス番付きURLは開いてそのレスへジャンプ
+                self.open_res_url_target(target, self.url_edit.text())
+                return
             self.show_pane_right_side("review")
             self.url_edit.setText(target.url)
             self.statusBar().showMessage(
@@ -257,6 +261,10 @@ class BoardOpsMixin:
         target = parse_url_input(url_text)
         if target.kind != "thread":
             return False
+        if target.has_res_spec:
+            # レス番付きURLは開いてそのレスへジャンプ
+            # （既に開いていればそのタブでジャンプ）
+            return self.open_res_url_target(target, url_text)
         self.show_pane_right_side("review")
         self.url_edit.setText(target.url)
         self.statusBar().showMessage(

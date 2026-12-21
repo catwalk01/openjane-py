@@ -128,6 +128,12 @@ class SettingsDialog(QDialog):
         self.embed_check = QCheckBox(
             "画像・動画サムネイルを埋め込む", self)
         self.embed_check.setChecked(settings.embed_images)
+        self.res_url_prefetch_check = QCheckBox(
+            "レス番付きスレURLのホバーで未取得のスレを"
+            "先読みしてポップアップする", self)
+        self.res_url_prefetch_check.setChecked(
+            getattr(settings, "res_url_popup_prefetch", True)
+            is not False)
         self.log_delete_confirm_check = QCheckBox(
             "ログ削除の前に確認ダイアログを表示する", self)
         self.log_delete_confirm_check.setChecked(
@@ -157,6 +163,16 @@ class SettingsDialog(QDialog):
                 "ジャンプが優先されます。", self)),
             ("", self.sound_check),
             ("", self.embed_check),
+            ("", self.res_url_prefetch_check),
+            ("", QLabel(
+                "…/test/read.cgi/板/キー/841 のようなレス番付き"
+                "URLにマウスを乗せると、そのレスをポップアップ"
+                "します。取得済みログがあればそれを使い、無ければ"
+                "先読み取得します。オフにすると取得済みのとき"
+                "だけポップアップし、表示しただけでサーバーへ"
+                "取りに行きません。クリックではそのスレを開いて"
+                "そのレスへジャンプします（オフでも同じ）。",
+                self)),
             ("", self.log_delete_confirm_check),
             ("", self.log_clean_confirm_check),
             ("", QLabel(
@@ -1739,6 +1755,8 @@ class SettingsDialog(QDialog):
             self.restore_position_check.isChecked()
         settings.sound_on_update = self.sound_check.isChecked()
         settings.embed_images = self.embed_check.isChecked()
+        settings.res_url_popup_prefetch = \
+            self.res_url_prefetch_check.isChecked()
         settings.log_delete_confirm = \
             self.log_delete_confirm_check.isChecked()
         settings.log_clean_confirm = \

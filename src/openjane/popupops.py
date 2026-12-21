@@ -26,7 +26,7 @@ from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
                           popup_copy_text, popup_plain_text)
 from .popup_widget import HoverPopupLabel
 from .render import (be_icon_urls, body_to_html, image_urls,
-                     selected_image_urls)
+                     is_be_icon_https_url, selected_image_urls)
 from .video import (classify_video_url, is_video_url,
                     is_youtube_thumbnail_url, video_urls,
                     youtube_thumbnail_url)
@@ -736,6 +736,12 @@ class PopupOpsMixin:
         if level >= MAX_POPUP_DEPTH:
             return
         key = (id(thread), url_text, len(thread.res_list))
+        # レス番付きスレURLは元スレに依らないキーにする
+        # （A→B→A の循環を祖先判定で止めるため）
+        from .resurlops import parse_res_url, res_url_key
+        res_target = parse_res_url(url_text)
+        if res_target is not None:
+            key = res_url_key(res_target)
         stack = self._popup_stack_list()
         if level < len(stack) and stack[level]["key"] == key \
                 and stack[level]["widget"].isVisible():
@@ -764,6 +770,11 @@ class PopupOpsMixin:
         chain_keys = [entry["key"] for entry in stack]
         if not popup_ancestor_allows(chain_keys, key, level):
             return  # 循環（同じ対象が祖先に既にある）
+        if is_be_icon_https_url(url_text):
+            # BEアイコンは補正対象外（sssp:// と同じ扱い）
+            self.show_image_popup(url_text, level=level, key=key,
+                                  thread=thread)
+            return
         if url_text.lower().startswith(("http://", "https://")):
             target = self.resolve_image_target(url_text, "open")
             if target.matched:
@@ -795,6 +806,12 @@ class PopupOpsMixin:
                 else:
                     self._close_popups_from(level)
                 return
+        if res_target is not None:
+            # レス番付きスレURL: そのレスをポップアップ
+            # （取得済みログ優先、未取得は設定で先読み）
+            self.show_res_url_popup(
+                thread, res_target, level, key, url_text)
+            return
         if is_video_url(url_text):
             kind, video_id = classify_video_url(url_text)
             if kind == "youtube":
@@ -935,7 +952,7 @@ class PopupOpsMixin:
         lowered = url_text.lower()
         if lowered.startswith(("http://", "https://")):
             self.close_popups()
-            if self.commands.run_url_exec(url_text):
+            if self.ensure_commands().run_url_exec(url_text):
                 return
             if self.open_thread_link(url_text):
                 return
@@ -960,7 +977,7 @@ class PopupOpsMixin:
         if self.open_link_url(click_url):
             return
         if is_video_url(click_url):
-            if not self.commands.run_url_exec(click_url):
+            if not self.ensure_commands().run_url_exec(click_url):
                 self.open_video_player(click_url)
         else:
             self.open_image_viewer(click_url)
@@ -1101,12 +1118,20 @@ class PopupOpsMixin:
                 # 取得中にキャッシュを無効化・移動していたら
                 # 旧フォルダへ書き戻さない。補正後URLと元URLの
                 # 両方で引けるようにする
-                self._save_image_cache(url, result.body, cache_dir,
-                                       epoch=epoch)
                 if final is not None and final.url != url:
                     self._save_image_cache(
                         final.url, result.body, cache_dir,
                         epoch=epoch)
+                    # 元URLキーへ書くのは $EXTRACT の
+                    # ページ取得省略用だけ。通常の補正で両方へ
+                    # 書くと別ルールの直リンクと衝突する
+                    if getattr(final, "via_extract", False):
+                        self._save_image_cache(
+                            url, result.body, cache_dir,
+                            epoch=epoch)
+                else:
+                    self._save_image_cache(
+                        url, result.body, cache_dir, epoch=epoch)
             scaled = pixmap.scaled(
                 480, 360, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
@@ -1407,6 +1432,11 @@ class PopupOpsMixin:
         urls: list[str] = []
         videos: list[str] = []
         seen: set[str] = set()
+        # YouTubeリンクから生成したサムネイルだけ補正対象外。
+        # 本文に直貼りされた i.ytimg.com は通常の画像として
+        # 補正に当てる
+        generated_thumbs: set[str] = set()
+        direct_urls: set[str] = set()
         replacer = getattr(self, "replacer", None)
         for res in (thread.res_list if visible_res is None
                     else visible_res):
@@ -1418,6 +1448,7 @@ class PopupOpsMixin:
                     icons.append(url)
             for url in image_urls(
                     body, classifier=self.image_classifier):
+                direct_urls.add(url)
                 if url not in seen:
                     seen.add(url)
                     urls.append(url)
@@ -1425,9 +1456,14 @@ class PopupOpsMixin:
                 if url in seen:
                     continue
                 seen.add(url)
+                # ブロック・$EXTRACACHE 等に当たった動画は
+                # サムネイル取得で素通りさせない
+                if self.image_classifier(url).matched:
+                    continue
                 kind, video_id = classify_video_url(url)
                 if kind == "youtube":
                     thumb = youtube_thumbnail_url(video_id)
+                    generated_thumbs.add(thumb)
                     if thumb not in seen:
                         seen.add(thumb)
                         urls.append(thumb)
@@ -1446,9 +1482,11 @@ class PopupOpsMixin:
             if pixmap is not None:
                 self._queue_thumbnail(view, url, pixmap)
                 continue
-            # BEアイコンとYouTubeサムネイルは補正対象外
-            target = None if url in icon_set or \
-                is_youtube_thumbnail_url(url) else \
+            # BEアイコンと生成YouTubeサムネイルは補正対象外
+            # （直貼り ytimg は補正に当てる）
+            target = None if url in icon_set or (
+                url in generated_thumbs
+                and url not in direct_urls) else \
                 self.resolve_image_target(url, "open")
             run_async(
                 self,
@@ -1577,11 +1615,15 @@ class PopupOpsMixin:
                 f"画像として読めませんでした: {url}")
             return
         if not from_cache:
-            self._save_image_cache(url, result.body, cache_dir,
-                                   epoch=epoch)
             if final is not None and final.url != url:
                 self._save_image_cache(
                     final.url, result.body, cache_dir, epoch=epoch)
+                if getattr(final, "via_extract", False):
+                    self._save_image_cache(
+                        url, result.body, cache_dir, epoch=epoch)
+            else:
+                self._save_image_cache(url, result.body, cache_dir,
+                                       epoch=epoch)
         if pixmap.width() > 320 or pixmap.height() > 720:
             # 縦長画像を幅320のまま保持するとキャッシュ180枚で
             # メモリが膨らむので、高さも720で頭打ちにする
