@@ -97,12 +97,15 @@ class BoardLog:
     def dat_path(self, key: str) -> Path:
         return self.folder / f"{key}.dat"
 
+    def idx_path(self, key: str) -> Path:
+        return self.folder / f"{key}.idx"
+
     def load_dat(self, key: str) -> bytes:
         path = self.dat_path(key)
         return path.read_bytes() if path.exists() else b""
 
     def dat_last_modified(self, key: str) -> str | None:
-        lines = _read_lines(self.folder / f"{key}.idx")
+        lines = _read_lines(self.idx_path(key))
         return lines[1] if len(lines) > 1 and lines[1] else None
 
     def save_dat(self, key: str, raw: bytes, title: str, res_count: int,
@@ -110,7 +113,7 @@ class BoardLog:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.dat_path(key).write_bytes(raw)
         now = int(time.time())
-        _write_lines(self.folder / f"{key}.idx", [
+        _write_lines(self.idx_path(key), [
             title, last_modified or "", str(res_count), "0", "",
             self.board_url.rstrip("/"), "0", "0", "", "",
             str(now), str(now), "0"])

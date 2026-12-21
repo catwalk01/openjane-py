@@ -482,9 +482,11 @@ class ContextMenuMixin:
         dat_error = idx_error = None
         dat_existed = False
         deleted_copies = 0
+        from .loglayout import BoardLog
         for folder in self._log_delete_folders(thread):
-            dat_path = folder / f"{dat_key}.dat"
-            idx_path = folder / f"{dat_key}.idx"
+            board_log = BoardLog(folder)
+            dat_path = board_log.dat_path(dat_key)
+            idx_path = board_log.idx_path(dat_key)
             existed = dat_path.exists()
             dat_existed = dat_existed or existed
             try:
