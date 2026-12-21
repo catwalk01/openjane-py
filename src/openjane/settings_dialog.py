@@ -765,6 +765,10 @@ class SettingsDialog(QDialog):
             "（次に動画を開くとき）", self)
         self.video_in_window_check.setChecked(
             settings.video_viewer_in_window is True)
+        self.video_repeat_check = QCheckBox(
+            "動画をリピート再生する（終了したら頭から）", self)
+        self.video_repeat_check.setChecked(
+            settings.video_repeat is True)
         add_page("ビューア", "キャッシュ", form_page([
             ("URL補正", QLabel(
                 "config/ImageViewURLReplace.dat でビューアへ"
@@ -776,7 +780,8 @@ class SettingsDialog(QDialog):
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),
             ("", self.image_fit_check),
-            ("", self.video_in_window_check)]))
+            ("", self.video_in_window_check),
+            ("", self.video_repeat_check)]))
 
         # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
         # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
@@ -1930,6 +1935,8 @@ class SettingsDialog(QDialog):
         settings.image_fit = self.image_fit_check.isChecked()
         settings.video_viewer_in_window = \
             self.video_in_window_check.isChecked()
+        settings.video_repeat = \
+            self.video_repeat_check.isChecked()
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
         # 表示サイズと領域サイズが同値だった領域は、表示サイズの

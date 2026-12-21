@@ -998,6 +998,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # ボタン固定サイズが旧値のまま残る）
             self.apply_tab_size()
             self.apply_wheel_scroll_multiplier()
+            self.apply_video_repeat_setting()
             self.apply_memo_panel_setting(memo_was_enabled)
             # 校正のオン／オフ・ルール変更を開いている
             # メモ欄等へ即反映し、メニューのチェックも同期
