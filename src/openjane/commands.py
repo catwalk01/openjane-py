@@ -187,7 +187,8 @@ def is_url_command(template: str) -> bool:
     kind, rest = split_command_kind(template)
     if kind:
         return False
-    return bool(re.match(r"https?://\S+$", rest.strip()))
+    return bool(re.match(r"https?://\S+$", rest.strip(),
+                         re.IGNORECASE))
 
 
 def command_argv(template: str, ctx: CommandContext) -> list[str]:
@@ -291,6 +292,11 @@ def parse_command_dat(
             pattern=pattern)
         commands.append(item)
         parent = item
+    for cmd in commands:
+        if cmd.children and cmd.command.strip():
+            errors.append(
+                f"「{cmd.name}」: 子項目があるため親のコマンドは"
+                "実行されません（サブメニューとして扱います）")
     return commands, errors
 
 
@@ -308,6 +314,8 @@ class ListEntry:
 def _entry_from_url(url: str, title: str,
                     res_count: int) -> ListEntry | None:
     from .urlinput import parse_url_input
+    if not url.lower().startswith(("http://", "https://")):
+        return None  # file:/ftp: 等の「板」を作らない
     target = parse_url_input(url)
     if target.kind == "thread":
         return ListEntry(board_url=target.board_url,
@@ -410,7 +418,9 @@ class CommandSet:
             if cmd.children:
                 children = [c for c in cmd.children
                             if c.places & places]
-                if children and cmd.places & places:
+                # 親は容器。子の表示場所が合えば出す
+                # （親と子の頭文字が違う書き方も受ける）
+                if children:
                     result.append(ExternalCommand(
                         name=cmd.name, command=cmd.command,
                         places=cmd.places, children=children,
@@ -444,32 +454,60 @@ class CommandSet:
         folder = Path(folder)
         result = cls()
         digest = hashlib.sha1()
-        cmd_file = folder / "command.dat"
-        if cmd_file.exists():
-            raw = cmd_file.read_bytes()
-            digest.update(raw)
-            result.commands, result.errors = parse_command_dat(
-                decode_dat_text(raw))
-        url_file = folder / "URLExec.dat"
-        if url_file.exists():
-            raw = url_file.read_bytes()
-            digest.update(raw)
-            for line in decode_dat_text(raw).splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 2 and not line.startswith("//"):
-                    result.url_exec.append(
-                        URLExecRule(parts[0], parts[1]))
-        engine_file = folder / "SearchEngineList.ini"
-        if engine_file.exists():
-            digest.update(engine_file.read_bytes())
-            parser = configparser.ConfigParser()
+        def read_file(name: str) -> bytes | None:
             try:
-                parser.read(engine_file, encoding="utf-8")
+                raw = (folder / name).read_bytes()
+            except FileNotFoundError:
+                return None
+            except OSError as e:
+                result.errors.append(
+                    f"{name} を読めませんでした: {e}")
+                return None
+            digest.update(raw)
+            return raw
+
+        raw = read_file("command.dat")
+        if raw is not None:
+            result.commands, errors = parse_command_dat(
+                decode_dat_text(raw))
+            result.errors.extend(errors)
+        raw = read_file("URLExec.dat")
+        if raw is not None:
+            for line_no, line in enumerate(
+                    decode_dat_text(raw).splitlines(), 1):
+                if not line.strip() or line.startswith("//"):
+                    continue
+                pattern, sep, command = line.partition("\t")
+                if not sep:
+                    result.errors.append(
+                        f"URLExec.dat {line_no}行目: "
+                        "パターン[tab]コマンド の形式では"
+                        "ありません")
+                    continue
+                try:
+                    re.compile(pattern)
+                except re.error as e:
+                    result.errors.append(
+                        f"URLExec.dat {line_no}行目: "
+                        f"正規表現が不正です（{e}）")
+                    continue
+                result.url_exec.append(
+                    URLExecRule(pattern, command))
+        raw = read_file("SearchEngineList.ini")
+        if raw is not None:
+            # %s を含むURLを補間しない
+            parser = configparser.RawConfigParser()
+            parser.optionxform = str  # エンジン名の大小を保つ
+            try:
+                # Shift_JIS の ini も読めるよう文字列化してから
+                parser.read_string(decode_dat_text(raw))
                 for section in parser.sections():
                     for name, url in parser.items(section):
                         result.search_engines[name] = url
-            except configparser.Error:
-                pass
+            except configparser.Error as e:
+                result.errors.append(
+                    f"SearchEngineList.ini を読めません"
+                    f"でした: {e}")
         if not result.search_engines:
             result.search_engines = {
                 "Google": "https://www.google.com/search?q=%s",
