@@ -373,3 +373,47 @@ def test_search_db_from_other_log_root_is_cleared(tmp_path):
     shutil.copy2(old_log / "search.db", new_log / "search.db")
     fresh = LogSearch(new_log, new_log / "search.db")
     assert fresh.search("旧ログ本文") == []
+
+
+def test_late_config_files_migrate_despite_old_marker(
+        tmp_path, monkeypatch):
+    # .migrated-v1 導入後に追加した command.dat /
+    # ImageViewURLReplace.dat は、移行済みマーカーのある
+    # 既存ユーザーでも旧配置から1回だけ移行される。
+    # 移行後に config 側で消した分は復活しない
+    import json
+    from openjane.paths import migrate_to_config
+    monkeypatch.chdir(tmp_path)
+    app = tmp_path / "app"
+    log = app / "Log"
+    config = app / "config"
+    log.mkdir(parents=True)
+    config.mkdir(parents=True)
+    (config / ".migrated-v1").write_text(json.dumps(
+        {"sources": [str(log.resolve()), str(app.resolve())]}),
+        encoding="utf-8")
+    (app / "Command.dat").write_text("cmd", encoding="utf-8")
+    (log / "ImageViewURLReplace.dat").write_text(
+        "ivur", encoding="utf-8")
+    (log / "favorites.json").write_text("[]", encoding="utf-8")
+    migrated, errors = migrate_to_config(config, [log], app_dir=app)
+    assert errors == []
+    assert (config / "command.dat").read_text(
+        encoding="utf-8") == "cmd"
+    assert (config / "ImageViewURLReplace.dat").read_text(
+        encoding="utf-8") == "ivur"
+    # 後追加でないファイルは従来どおり移行済み扱い
+    assert not (config / "favorites.json").exists()
+    # 消した分は旧配置から復活しない
+    (config / "command.dat").unlink()
+    (config / "ImageViewURLReplace.dat").unlink()
+    migrate_to_config(config, [log], app_dir=app)
+    assert not (config / "command.dat").exists()
+    assert not (config / "ImageViewURLReplace.dat").exists()
+    # 後から増えた旧配置（カスタムログ）からは移行される
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    (custom / "command.dat").write_text("cmd2", encoding="utf-8")
+    migrate_to_config(config, [custom, log], app_dir=app)
+    assert (config / "command.dat").read_text(
+        encoding="utf-8") == "cmd2"
