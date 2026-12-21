@@ -676,9 +676,13 @@ class InputOpsMixin:
         from .urlinput import parse_url_input
         target = parse_url_input(text)
         if target.kind == "thread":
-            self.show_pane_right_side("review")
-            self.load_thread(Thread(board_url=target.board_url,
-                                    dat_name=target.dat_name, title=""))
+            if target.has_res_spec:
+                self.open_res_url_target(target, text.strip())
+            else:
+                self.show_pane_right_side("review")
+                self.load_thread(Thread(
+                    board_url=target.board_url,
+                    dat_name=target.dat_name, title=""))
         elif target.kind == "board":
             self.show_pane_right_side("list")
             self.load_board(Board(name=target.board_key,
