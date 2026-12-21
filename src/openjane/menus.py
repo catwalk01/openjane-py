@@ -553,8 +553,30 @@ class MenuMixin:
             self.config_dir / "MenuConfig.ini")
         self.apply_menu_customization()
 
+    def apply_toolbar_icon_size(self) -> None:
+        """ツールバーのアイコンサイズと余白（高さ）を当てる。
+
+        設定保存・テーマ切替・起動時復元の後（apply_menu_
+        customization 経由）とツールバー構築直後に呼ぶ。
+        アイコン非表示でも余白はサイズ設定どおり詰まる。
+        """
+        toolbar = getattr(self, "main_toolbar", None)
+        if toolbar is None:
+            return
+        from PySide6.QtCore import QSize
+        from .menuui import (sanitize_toolbar_icon_size,
+                             toolbar_stylesheet)
+        size = sanitize_toolbar_icon_size(
+            getattr(self.settings, "toolbar_icon_size", 24))
+        toolbar.setIconSize(QSize(size, size))
+        toolbar.setStyleSheet(toolbar_stylesheet(size))
+        toolbar.updateGeometry()
+        if toolbar.isFloating():
+            toolbar.adjustSize()
+
     def apply_menu_customization(self) -> None:
         from .menuui import apply_to_menu
+        self.apply_toolbar_icon_size()
         config = getattr(self, "menu_config", None)
         if config is None:
             from .menuconfig import MenuConfig
@@ -753,6 +775,7 @@ class MenuMixin:
         go_button.setToolTip("アドレスバーのURLを開く（Enterでも可）")
         go_button.clicked.connect(self.open_board_url)
         address_bar.addWidget(go_button)
+        self.apply_toolbar_icon_size()
 
     def show_about(self) -> None:
         QMessageBox.about(
