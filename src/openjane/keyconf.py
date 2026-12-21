@@ -171,6 +171,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "video_ab_repeat_toggle": ("", "動画A-B区間リピートの切替"),
     "video_ab_clear": ("", "動画A-B区間を解除"),
     "video_gif_export": ("", "動画A-B区間をGIFに切り出し"),
+    "video_stop": ("", "動画を停止（先頭に戻す）"),
     "save_session_now": ("", "現在の状態を保存（次回起動復元用）"),
     "config_backup_now": ("", "設定を今すぐバックアップ"),
     "config_backup_restore": ("", "設定バックアップから復元"),
