@@ -116,6 +116,50 @@ def image_urls(body: str) -> list[str]:
     return [https_url(u) for u in _body_image_urls(body)]
 
 
+# 選択テキスト用。5chでよくある h 抜き（ttp://）と
+# プロトコル相対（//host/…）も受ける。// は https:// の
+# 後半を二重に拾わないよう直前が単語文字・:・/ のものは除く
+_SELECTED_IMAGE_URL_RE = re.compile(
+    r"(?:https?|ttps?|sssp)://[^\s<>\"]+"
+    r"|(?<![\w:/])//[^\s<>\"]+", re.IGNORECASE)
+
+
+def selected_image_urls(text: str) -> list[str]:
+    """選択テキスト中の画像直リンクを順序保持・重複除去で返す。
+
+    BEアイコン（sssp://）は見開きの対象ではないので除く。
+    ttp:// は http://、ttps:// と //host/… は https:// に
+    読み替える。文末の句読点・閉じ括弧はURLに含めない。
+    """
+    from urllib.parse import urlparse
+    urls: list[str] = []
+    seen: set[str] = set()
+    plain = (text or "").replace("\u2029", "\n").replace(
+        "\u2028", "\n")
+    for token in _SELECTED_IMAGE_URL_RE.findall(plain):
+        core, _suffix = split_url_trailing_punct(token)
+        lower = core.lower()
+        if lower.startswith("sssp://"):
+            continue  # BEアイコン
+        if lower.startswith("ttps://"):
+            core = "https://" + core[len("ttps://"):]
+        elif lower.startswith("ttp://"):
+            core = "http://" + core[len("ttp://"):]
+        elif core.startswith("//"):
+            core = "https:" + core
+        if not is_image_url(core):
+            continue
+        try:
+            if not urlparse(core).netloc:
+                continue
+        except ValueError:
+            continue
+        if core not in seen:
+            seen.add(core)
+            urls.append(core)
+    return urls
+
+
 def has_image_or_video(body: str) -> bool:
     """本文に画像・動画URLを含むか（画像・動画レス抽出用）。
 
