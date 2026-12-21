@@ -1105,7 +1105,9 @@ class PopupOpsMixin:
             act.setEnabled(False)
         elif len(urls) == 1:
             menu.addAction(
-                "選択した画像を開く（1件・単画面）",
+                # 見開き設定が既にオンなら次のタブと並ぶため
+                # 「単画面」とは名乗らない（設定は変えない）
+                "選択した画像を開く（1件）",
                 lambda _checked=False, t=selected:
                 self.open_selected_images_spread(t))
         else:
@@ -1117,8 +1119,8 @@ class PopupOpsMixin:
     def open_selected_images_spread(self, selected: str) -> None:
         """選択テキスト中の画像URLをまとめて見開きで開く。
 
-        0件は理由表示、1件は単画面のまま開く（見開き設定は
-        変えない）。2件以上は見開きにし、右開き／左開きは
+        0件は理由表示、1件は見開き設定を変えずに開く
+        （設定がオンなら次のタブと見開き表示になる）。2件以上は見開きにし、右開き／左開きは
         既存設定を使う。既に開いている分は重複タブを作らず
         選択順に寄せる。
         """
@@ -1142,7 +1144,7 @@ class PopupOpsMixin:
         if len(urls) == 1:
             self._open_image_viewer_urls(urls)
             self.statusBar().showMessage(
-                "画像URLが1件のため単画面で開きました")
+                "画像URLが1件のため見開き設定は変えずに開きました")
             return
         _current, added, existing = self._open_image_viewer_urls(
             urls, two_page=True)

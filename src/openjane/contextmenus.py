@@ -986,10 +986,29 @@ class ContextMenuMixin:
             bar = view.verticalScrollBar()
             bar.setValue(bar.maximum())
 
+    def _focused_thread_view(self):
+        """フォーカスのある表示中スレビュー（無ければ None）。
+
+        分割の非アクティブ側をクリックしても active_group は
+        切り替わらないため、Ctrl+A 等の全体アクションが
+        反対側（アクティブ側）のビューを対象にしてしまう。
+        選択・全部選択のようなビュー単位の操作は、ジェスチャ
+        元が無いときフォーカスのある側を正とする。隠れた
+        タブにフォーカスが残っていても対象にしない。
+        """
+        focus = QApplication.focusWidget()
+        if isinstance(focus, ThreadView) and focus.isVisible():
+            return focus
+        return None
+
     def _selected_thread_text(self) -> str:
         # ジェスチャ元ビューの選択を見る（分離・分割の反対側で
-        # 選択しても、メイン側タブの古い選択を登録しない）
-        view = self._action_view()
+        # 選択しても、メイン側タブの古い選択を登録しない）。
+        # ジェスチャでなければフォーカスのある側（分割の
+        # 非アクティブ側で選択してキー／メニュー実行した場合に
+        # アクティブ側の古い選択を開かない）
+        view = self._action_context().get("view") \
+            or self._focused_thread_view() or self._action_view()
         if view is None or not hasattr(view, "textCursor"):
             return ""
         return view.textCursor().selectedText()
@@ -1089,11 +1108,15 @@ class ContextMenuMixin:
 
     def _select_all_view_body(self, view) -> None:
         """指定ビューの本文を全部選択し、コピーできる状態にする。"""
+        # フォーカスを先に移す。選択（カーソルは末尾）後に
+        # フォーカスを移すと、フォーカス取得時のカーソル
+        # 可視化で末尾へ跳び、select_all_body が保った
+        # スクロール位置が崩れる経路を避ける（推定含む）
+        view.setFocus()
         if not view.select_all_body():
             self.statusBar().showMessage(
                 "選択できる本文がありません")
             return
-        view.setFocus()
         self.statusBar().showMessage(
             "本文を全部選択しました（表示中の分だけ）")
 
@@ -1126,13 +1149,31 @@ class ContextMenuMixin:
                     focus.selectAll()
                     return
         if view is None:
-            view = self._action_view()
+            # Ctrl+A の全体ショートカットは ThreadView の
+            # keyPressEvent より先に届くため、分割の
+            # 非アクティブ側にフォーカスがあってもここで
+            # フォーカス側を対象にしないと反対側が選択される
+            view = self._focused_thread_view() \
+                or self._action_view()
         if view is None or not hasattr(view, "select_all_body"):
             self.statusBar().showMessage(
                 "開いているスレッドタブはありません")
             return
-        if self._group_of(view) is not None:
+        group = self._group_of(view)
+        if group is not None:
             self.show_pane_right_side("review")
+            # タブバー上のジェスチャ等で隠れたタブが対象の
+            # ときは前面へ出す（隠れたまま選択しても見えず、
+            # コピーもできない）。前面化の再描画で選択が
+            # 消えないよう、選択より前に行う
+            if group.currentWidget() is not view:
+                group.setCurrentWidget(view)
+            if getattr(self, "active_group", None) is not group:
+                activate = getattr(self, "_activate_group", None)
+                if activate is not None:
+                    activate(group)
+                else:
+                    self.active_group = group
         self._select_all_view_body(view)
 
     def open_selected_images_spread_action(self) -> None:
