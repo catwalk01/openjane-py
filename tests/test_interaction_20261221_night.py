@@ -280,4 +280,4 @@ def test_focus_guard_wiring_only_for_key_and_menu():
         "def select_all_thread_body_action")[1] \
         .split("def open_selected_images_spread_action")[0]
     assert '_action_focus_kind() == "viewer"' in select_all
-    assert "ビューアにフォーカスがある間は本文を" in select_all
+    assert "ビューアにフォーカスがある間はスレ全体を" in select_all
