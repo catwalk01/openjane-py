@@ -789,7 +789,7 @@ class ThreadView(QTextBrowser):
         super().mouseMoveEvent(event)
 
     def select_all_body(self) -> bool:
-        """表示中の本文を全部選択する（抽出中は表示分だけ）。
+        """スレ全体（表示中の分）を全部選択する（抽出中は抽出分）。
 
         文書にあるのは描画済みのレスだけなので、人気・検索・
         画像動画・リンク抽出や返信ツリー表示中は、その表示分が
@@ -806,6 +806,105 @@ class ThreadView(QTextBrowser):
         bar.setValue(pos[0])
         h_bar.setValue(pos[1])
         return bool(self.textCursor().selectedText())
+
+    def _res_entries(self):
+        """表示順のレス境界一覧（resselect.res_selection_range 用）。
+
+        境界マーカー（ojresstartN／ojresendN）の位置を優先し、
+        空アンカーが文書に残らなかった場合に備えて番号
+        アンカー（name="resN"／href="resnum:N"）の位置も拾う。
+        同じ番号が複数回出るスキンでは最初の出現だけ使う
+        （スクロール位置保持のアンカー取得と揃える）。
+        """
+        import re as _re
+        found: dict[int, list] = {}
+        order: list[int] = []
+
+        def entry(number):
+            if number not in found:
+                found[number] = [number, None, None, None, None]
+                order.append(number)
+            return found[number]
+
+        document = self.document()
+        block = document.firstBlock()
+        while block.isValid():
+            iterator = block.begin()
+            while not iterator.atEnd():
+                fragment = iterator.fragment()
+                fmt = fragment.charFormat()
+                pos = fragment.position()
+                for name in fmt.anchorNames():
+                    match = _re.fullmatch(
+                        r"ojres(start|end)(\d+)", name)
+                    if match:
+                        e = entry(int(match.group(2)))
+                        slot = 1 if match.group(1) == "start" else 2
+                        if e[slot] is None:
+                            e[slot] = pos
+                        continue
+                    match = _re.fullmatch(r"res(\d+)", name)
+                    if match:
+                        e = entry(int(match.group(1)))
+                        if e[3] is None:
+                            e[3] = pos
+                            e[4] = block.position()
+                href = fmt.anchorHref() or ""
+                match = _re.fullmatch(r"resnum:(\d+)", href)
+                if match:
+                    e = entry(int(match.group(1)))
+                    if e[3] is None:
+                        e[3] = pos
+                        e[4] = block.position()
+                iterator += 1
+            block = block.next()
+        # 境界マーカーだけの出現（番号アンカー無しスキン）も
+        # 表示順に並ぶよう、開始位置順に整える
+        entries = [tuple(found[n]) for n in order]
+        entries.sort(key=lambda e: (
+            e[1] if e[1] is not None
+            else e[3] if e[3] is not None else 0))
+        return entries
+
+    def select_res(self, number: int) -> bool:
+        """その番号のレス内容だけを全部選択する。
+
+        対象は表示済み文書のそのレス分だけ（NGあぼーんは
+        あぼーん表示だけ、ReplaceStr適用後の表示だけが
+        選択される）。表示に無いレス（抽出・透明あぼーん等）
+        は False。スクロール位置は跳ばさない。選択後は
+        そのままコピー・選択画像見開きが使える。
+        """
+        from .resselect import res_selection_range
+        document = self.document()
+        doc_end = max(0, document.characterCount() - 1)
+        rng = res_selection_range(
+            self._res_entries(), number, doc_end,
+            self.toPlainText())
+        if rng is None:
+            return False
+        bar = self.verticalScrollBar()
+        h_bar = self.horizontalScrollBar()
+        pos = (bar.value(), h_bar.value())
+        cursor = self.textCursor()
+        cursor.setPosition(rng[0])
+        from PySide6.QtGui import QTextCursor
+        cursor.setPosition(
+            rng[1], QTextCursor.MoveMode.KeepAnchor)
+        self.setTextCursor(cursor)
+        bar.setValue(pos[0])
+        h_bar.setValue(pos[1])
+        return bool(self.textCursor().selectedText().strip())
+
+    def res_number_at(self, pos) -> int | None:
+        """表示位置 pos を含むレス番号（レスの外なら None）。"""
+        from .resselect import res_number_at_position
+        document = self.document()
+        doc_end = max(0, document.characterCount() - 1)
+        return res_number_at_position(
+            self._res_entries(),
+            self.cursorForPosition(pos).position(),
+            doc_end, self.toPlainText())
 
     def note_scroll_position(self) -> None:
         """意図的に移動した直後の位置を控える。
@@ -826,7 +925,9 @@ class ThreadView(QTextBrowser):
         key = event.key()
         if key == Qt.Key.Key_A and event.modifiers() == \
                 Qt.KeyboardModifier.ControlModifier:
-            # 本文を全部選択（表示分だけ）。全体アクションの
+            # スレ全体を全部選択（表示分だけ。Ctrl+A は
+            # 標準通りスレ全体で、レス単位は右クリック）。
+            # 全体アクションの
             # Ctrl+A が届かない分離ウィンドウでも効かせる。
             # 検索欄等の入力欄ではこのビューにフォーカスが
             # 無いので、そちらの全選択を奪わない

@@ -23,7 +23,8 @@ from .net import FetchResult, fetch
 from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
                           internal_res_number, is_image_popup_url,
                           levels_to_close, popup_ancestor_allows,
-                          popup_copy_text, popup_plain_text)
+                          popup_copy_text, popup_plain_text,
+                          popup_res_segments)
 from .popup_widget import HoverPopupLabel
 from .render import (be_icon_urls, body_to_html, image_urls,
                      is_be_icon_https_url, selected_image_urls)
@@ -452,6 +453,13 @@ class PopupOpsMixin:
         # のでNGあぼーん・ReplaceStrで伏せた内容は漏れない
         entry["plain_text"] = popup_plain_text(text)
         widget._popup_plain_text = entry["plain_text"]
+        # 「このレスを全部選択」用に、表示済みHTMLの境界
+        # マーカーからレスごとの選択範囲を控える（NG・
+        # ReplaceStrで伏せた内容は表示HTMLに無いので漏れない。
+        # 画像ポップアップ等マーカー無しは空になる）
+        entry["res_segments"] = popup_res_segments(
+            text, entry["plain_text"])
+        widget._popup_res_segments = entry["res_segments"]
         self._move_popup_on_screen(widget)
         widget.show()
         widget.raise_()
@@ -618,6 +626,34 @@ class PopupOpsMixin:
                              selected)
         if added:
             menu.addSeparator()
+        # ポップアップ本文上（レス番号・アンカー以外）の
+        # 右クリックでも、そのポップアップに表示されている
+        # レスを全部選択できるようにする。複数レス表示
+        # （ID・被アンカー元等）では番号を選ぶサブメニュー。
+        # レス番号上では _ng_menu_items 側で出したので重ねない
+        from .popup_chain import internal_res_number as _irn
+        if not anchor.startswith("resnum:") and _irn(anchor) is None:
+            segments = entry.get("res_segments") or getattr(
+                widget, "_popup_res_segments", None) or {}
+            numbers = sorted(segments)
+            select_res = getattr(self, "_select_res_in_view", None)
+            if numbers and select_res is not None:
+                if len(numbers) == 1:
+                    number = numbers[0]
+                    menu.addAction(
+                        f">>{number} このレスを全部選択",
+                        lambda _checked=False, w=widget, n=number:
+                        select_res(w, n))
+                else:
+                    sub = menu.addMenu("このレスを全部選択")
+                    sub.setWindowFlag(
+                        Qt.WindowType.WindowStaysOnTopHint, True)
+                    for number in numbers:
+                        sub.addAction(
+                            f">>{number} このレスを全部選択",
+                            lambda _checked=False, w=widget,
+                            n=number: select_res(w, n))
+                menu.addSeparator()
         if copy_text is not None and (selected or plain):
             if selected:
                 menu.addAction(
@@ -629,6 +665,8 @@ class PopupOpsMixin:
                     lambda _checked=False, t=popup_copy_text("", plain):
                     copy_text(t))
             if plain:
+                # ポップアップ全体の選択。レス単位はレス番号
+                # 右クリックの「このレスを全部選択」が担当。
                 # 部分選択中でも全体へ広げられるよう常に出す
                 # （コピー・選択画像見開きの前段）。plain は
                 # 空白行圧縮済みでラベル実テキストより短い
@@ -1017,6 +1055,7 @@ class PopupOpsMixin:
         widget = self._popup_widget(level, "image")
         widget._popup_hover_url = ""
         widget._popup_plain_text = ""
+        widget._popup_res_segments = {}
         widget.clear()
         widget.setStyleSheet(_IMAGE_POPUP_STYLE)
         # 文字段の再利用でも失敗文・読み込み中が旧フォント・

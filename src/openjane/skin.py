@@ -285,7 +285,12 @@ def aboon_label(number: int, *, my_post: bool = False,
         (my_post, "自分の書き込み"), (reply, "返信"),
         (marked, "重要")) if flag]
     suffix = f"（{'・'.join(marks)}）" if marks else ""
-    return f"<b>{number}</b> あぼーん{suffix}"
+    # 「このレスを全部選択」の境界マーカー（文字なし）。
+    # あぼーん表示だけが選択対象になり、元の内容は漏れない
+    from .resselect import RES_END_MARKER, RES_START_MARKER
+    return (RES_START_MARKER.format(number=number)
+            + f"<b>{number}</b> あぼーん{suffix}"
+            + RES_END_MARKER.format(number=number))
 
 
 def id_popup_html(res_list, ident: str, rules, is_ng=None,
@@ -349,8 +354,12 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
         num_style = number_style(num_color)
         num_html = (f'<span style="{num_style}">{res.number}</span>'
                     if num_style else str(res.number))
-        parts.append(f"<b>{num_html}</b> 名前:{name} {date}<br>"
-                     f"{make_body(res.body)}")
+        from .resselect import RES_END_MARKER, RES_START_MARKER
+        parts.append(
+            RES_START_MARKER.format(number=res.number)
+            + f"<b>{num_html}</b> 名前:{name} {date}<br>"
+            f"{make_body(res.body)}"
+            + RES_END_MARKER.format(number=res.number))
     if len(posts) > limit:
         parts.append(f"…他 {len(posts) - limit} 件")
     text = "<br>".join(parts)
@@ -1431,7 +1440,12 @@ class Skin:
             out = out.replace("<MESSAGENOBR/>", nobr)
             out = out.replace("<MESSAGENOBR>", nobr)
         out = out.replace("<MESSAGE/>", body_html)
-        return out
+        # 「このレスを全部選択」の境界マーカー（文字なしの
+        # 空アンカー）。表示・コピー・検索には出ず、選択範囲
+        # の開始／終了だけを示す。本表示・ポップアップ共通
+        from .resselect import RES_END_MARKER, RES_START_MARKER
+        return (RES_START_MARKER.format(number=res.number) + out
+                + RES_END_MARKER.format(number=res.number))
 
 
 def load_custom_skins(folder: str | Path,

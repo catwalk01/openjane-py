@@ -1189,8 +1189,43 @@ class ContextMenuMixin:
             return
         self.toggle_ref_tree(ref_tree[2], thread=thread)
 
+    def _select_res_in_view(self, view, number: int) -> None:
+        """その番号のレス内容だけを全部選択する。
+
+        スレビューでもポップアップ（ヒント欄）でも同じ項目
+        から呼ぶ。対象は表示済みのそのレス分だけなので、
+        NGあぼーん・ReplaceStrで伏せた内容は漏れない。
+        選択後はそのままコピー・選択画像見開きが使える。
+        """
+        select_res = getattr(view, "select_res", None)
+        if select_res is not None:
+            # フォーカスを先に移す（選択後に移すとカーソル
+            # 可視化でスクロールが跳ぶ経路を避ける。スレ全体
+            # 選択と同じ順序）
+            view.setFocus()
+            if not select_res(number):
+                self.statusBar().showMessage(
+                    f">>{number} は表示されていないため"
+                    "選択できません（抽出・あぼーん等）")
+                return
+        else:
+            # ポップアップ（QLabel）: 表示時に控えたレス区間を
+            # 選択する。フォーカスは奪わない設計のまま
+            segments = getattr(
+                view, "_popup_res_segments", None) or {}
+            segment = segments.get(number)
+            if segment is None or not hasattr(
+                    view, "setSelection"):
+                self.statusBar().showMessage(
+                    f">>{number} はこのポップアップに"
+                    "表示されていないため選択できません")
+                return
+            view.setSelection(segment[0], segment[1])
+        self.statusBar().showMessage(
+            f">>{number} このレスを全部選択しました")
+
     def _select_all_view_body(self, view) -> None:
-        """指定ビューの本文を全部選択し、コピーできる状態にする。"""
+        """指定ビューのスレ全体（表示分）を全部選択する。"""
         # フォーカスを先に移す。選択（カーソルは末尾）後に
         # フォーカスを移すと、フォーカス取得時のカーソル
         # 可視化で末尾へ跳び、select_all_body が保った
@@ -1201,12 +1236,14 @@ class ContextMenuMixin:
                 "選択できる本文がありません")
             return
         self.statusBar().showMessage(
-            "本文を全部選択しました（表示中の分だけ）")
+            "スレ全体を全部選択しました（表示中の分だけ）")
 
     def select_all_thread_body_action(self) -> None:
-        """本文を全部選択（Ctrl+A／ジェスチャ／メニュー）。
+        """スレ全体を全部選択（Ctrl+A／ジェスチャ／メニュー）。
 
-        表示中の分だけが対象（抽出中は抽出分）。入力欄・
+        Ctrl+A は標準通りスレ全体（表示中の分だけ、抽出中は
+        抽出分）。レス単位の選択はレス番号／本文右クリックの
+        「このレスを全部選択」。入力欄・
         一覧にフォーカスがあるときは全体ショートカットで
         そちらの全選択を奪わず、フォーカス先を全選択する。
         ジェスチャ元ビューが分かればそちら（分離・分割の
@@ -1221,7 +1258,7 @@ class ContextMenuMixin:
             # 入力欄と違いビューア側に全選択は無いので理由表示
             if self._action_focus_kind() == "viewer":
                 self.statusBar().showMessage(
-                    "ビューアにフォーカスがある間は本文を"
+                    "ビューアにフォーカスがある間はスレ全体を"
                     "全部選択しません（スレ表示をクリック"
                     "してから実行してください）")
                 return
@@ -1743,6 +1780,46 @@ class ContextMenuMixin:
                 # （分割・分離の反対側でもそのスレ宛てになる）。
                 # ログ検索結果・DAT落ち・1000レス到達・>>0 は
                 # 理由付きで無効化する（実行側でも同じ判定）
+                # このレスを全部選択: その番号のレス内容だけを
+                # 選択する（コピー・選択画像見開きの前段）。
+                # 表示に無いレス（不存在・抽出・透明あぼーん・
+                # ポップアップ外）は理由付きで無効化し、別レス
+                # やスレ全体を選択してしまわない
+                if res is None:
+                    act = menu.addAction(
+                        f">>{number} このレスを全部選択"
+                        "（そのレスがありません）")
+                    act.setEnabled(False)
+                elif hasattr(view, "select_res"):
+                    visible_numbers = getattr(
+                        view, "_visible_res_numbers", None)
+                    if visible_numbers is not None and \
+                            number not in visible_numbers:
+                        act = menu.addAction(
+                            f">>{number} このレスを全部選択"
+                            "（表示されていません）")
+                        act.setEnabled(False)
+                    else:
+                        menu.addAction(
+                            f">>{number} このレスを全部選択",
+                            lambda _checked=False, v=view,
+                            n=number:
+                            self._select_res_in_view(v, n))
+                else:
+                    segments = getattr(
+                        view, "_popup_res_segments", None) or {}
+                    if number in segments:
+                        menu.addAction(
+                            f">>{number} このレスを全部選択",
+                            lambda _checked=False, v=view,
+                            n=number:
+                            self._select_res_in_view(v, n))
+                    else:
+                        act = menu.addAction(
+                            f">>{number} このレスを全部選択"
+                            "（このポップアップに表示されて"
+                            "いません）")
+                        act.setEnabled(False)
                 from .anchorreply import reply_blocked_reason
                 blocked = reply_blocked_reason(thread, number)
                 if not blocked:
@@ -1973,16 +2050,31 @@ class ContextMenuMixin:
             if ng_selected:
                 self._add_selected_images_menu_item(
                     menu, ng_selected)
-        # 本文を全部選択: 選択の有無によらず出す（コピーや
-        # 選択画像見開きの前段）。対象は表示中の分だけ
-        # （抽出中は抽出分）。空なら理由付きで無効化する
+        # このレスを全部選択: レス番号上では _ng_menu_items
+        # 側で出したので、ここでは本文上（番号以外）の
+        # 右クリックで、その位置のレスを対象に出す。
+        # スレタイ・しおり等のレス外では出さない
+        from .popup_chain import internal_res_number as _irn
+        if not anchor.startswith("resnum:") \
+                and _irn(anchor) is None:
+            at_number = view.res_number_at(pos) \
+                if hasattr(view, "res_number_at") else None
+            if at_number is not None:
+                menu.addAction(
+                    f">>{at_number} このレスを全部選択",
+                    lambda _checked=False, v=view, n=at_number:
+                    self._select_res_in_view(v, n))
+        # スレ全体を全部選択: 選択の有無によらず出す（コピー
+        # や選択画像見開きの前段）。対象は表示中の分だけ
+        # （抽出中は抽出分）で、レス単位とは名前で区別する。
+        # 空なら理由付きで無効化する
         if view.document().characterCount() <= 1:
             act = menu.addAction(
-                "本文を全部選択（本文がありません）")
+                "スレ全体を全部選択（本文がありません）")
             act.setEnabled(False)
         else:
             menu.addAction(
-                "本文を全部選択",
+                "スレ全体を全部選択",
                 lambda _checked=False, v=view:
                 self._select_all_view_body(v))
         menu.addSeparator()
