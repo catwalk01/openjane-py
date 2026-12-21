@@ -468,13 +468,13 @@ class MenuMixin:
             getattr(self.settings, "menu_icons_enabled", True)
             is not False)
         tool_menu.addAction(self.menu_icons_action)
-        if self.commands.commands:
-            cmd_menu = tool_menu.addMenu("外部コマンド")
-            for cmd in self.commands.commands:
-                action = QAction(cmd.name, self)
-                action.triggered.connect(
-                    lambda _=False, c=cmd: self._run_command(c))
-                cmd_menu.addAction(action)
+        # 外部コマンド（command.dat）。表示直前に再読込チェック
+        # して作り直すので、ファイル編集が再起動なしで効く
+        # （aboutToShow は QMenu の実在シグナル）
+        self._command_menu = tool_menu.addMenu("外部コマンド")
+        self._command_menu.aboutToShow.connect(
+            self._refresh_command_menu)
+        self._refresh_command_menu()
 
         window_menu = menu_bar.addMenu("窓(&W)")
         self.always_on_top_action = QAction("最前面に固定", self)
@@ -675,11 +675,10 @@ class MenuMixin:
                 sub.addAction(action)
 
     def _run_command(self, cmd) -> None:
-        thread = self.current_thread
-        url = thread.thread_url if thread else (
-            self.current_board.url if self.current_board else "")
-        title = thread.title if thread else ""
-        cmd.run(url=url, title=title)
+        # 旧経路互換。現在は commandops の共通実行を通る
+        self.run_external_command(
+            cmd, self._command_context(
+                text=self._current_selection_text()))
 
     def _build_toolbar(self) -> None:
         toolbar = QToolBar("ツールバー", self)
