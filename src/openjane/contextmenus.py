@@ -1087,6 +1087,54 @@ class ContextMenuMixin:
             return
         self.toggle_ref_tree(ref_tree[2], thread=thread)
 
+    def _select_all_view_body(self, view) -> None:
+        """指定ビューの本文を全部選択し、コピーできる状態にする。"""
+        if not view.select_all_body():
+            self.statusBar().showMessage(
+                "選択できる本文がありません")
+            return
+        view.setFocus()
+        self.statusBar().showMessage(
+            "本文を全部選択しました（表示中の分だけ）")
+
+    def select_all_thread_body_action(self) -> None:
+        """本文を全部選択（Ctrl+A／ジェスチャ／メニュー）。
+
+        表示中の分だけが対象（抽出中は抽出分）。入力欄・
+        一覧にフォーカスがあるときは全体ショートカットで
+        そちらの全選択を奪わず、フォーカス先を全選択する。
+        ジェスチャ元ビューが分かればそちら（分離・分割の
+        反対側含む）を対象にする。
+        """
+        view = self._action_context().get("view")
+        # ジェスチャ実行中は描いた場所が対象。フォーカスが
+        # 一覧等に残っていてもそちらの全選択に化けさせない
+        if view is None and not self._action_context():
+            focus = QApplication.focusWidget()
+            if focus is not None and not isinstance(focus, ThreadView):
+                from PySide6.QtWidgets import (
+                    QAbstractItemView, QAbstractSpinBox, QComboBox,
+                    QLineEdit, QPlainTextEdit, QTextEdit)
+                if isinstance(focus, QComboBox):
+                    edit = focus.lineEdit()
+                    if edit is not None:
+                        edit.selectAll()
+                        return
+                elif isinstance(focus, (QLineEdit, QPlainTextEdit,
+                                        QTextEdit, QAbstractSpinBox,
+                                        QAbstractItemView)):
+                    focus.selectAll()
+                    return
+        if view is None:
+            view = self._action_view()
+        if view is None or not hasattr(view, "select_all_body"):
+            self.statusBar().showMessage(
+                "開いているスレッドタブはありません")
+            return
+        if self._group_of(view) is not None:
+            self.show_pane_right_side("review")
+        self._select_all_view_body(view)
+
     def open_selected_images_spread_action(self) -> None:
         """選択範囲の画像URLをまとめて見開きで開く（キー／ジェスチャ）。"""
         selected = self._selected_thread_text()
@@ -1771,7 +1819,19 @@ class ContextMenuMixin:
             if ng_selected:
                 self._add_selected_images_menu_item(
                     menu, ng_selected)
-            menu.addSeparator()
+        # 本文を全部選択: 選択の有無によらず出す（コピーや
+        # 選択画像見開きの前段）。対象は表示中の分だけ
+        # （抽出中は抽出分）。空なら理由付きで無効化する
+        if view.document().characterCount() <= 1:
+            act = menu.addAction(
+                "本文を全部選択（本文がありません）")
+            act.setEnabled(False)
+        else:
+            menu.addAction(
+                "本文を全部選択",
+                lambda _checked=False, v=view:
+                self._select_all_view_body(v))
+        menu.addSeparator()
         # >>N へレスだけ無効で通常レスが有効だと矛盾するので、
         # 書けないスレではこちらも理由付きで無効化する
         from .anchorreply import reply_blocked_reason

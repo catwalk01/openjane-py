@@ -783,6 +783,25 @@ class ThreadView(QTextBrowser):
         self.on_hover(QUrl(anchor) if anchor else QUrl(""))
         super().mouseMoveEvent(event)
 
+    def select_all_body(self) -> bool:
+        """表示中の本文を全部選択する（抽出中は表示分だけ）。
+
+        文書にあるのは描画済みのレスだけなので、人気・検索・
+        画像動画・リンク抽出や返信ツリー表示中は、その表示分が
+        選択される（コピー・選択画像見開きの対象と一致する）。
+        selectAll で末尾へ跳ばないようスクロール位置は保つ。
+        空（未取得・本文なし）なら False。
+        """
+        if self.document().characterCount() <= 1:
+            return False
+        bar = self.verticalScrollBar()
+        h_bar = self.horizontalScrollBar()
+        pos = (bar.value(), h_bar.value())
+        self.selectAll()
+        bar.setValue(pos[0])
+        h_bar.setValue(pos[1])
+        return bool(self.textCursor().selectedText())
+
     def note_scroll_position(self) -> None:
         """意図的に移動した直後の位置を控える。
 
@@ -800,6 +819,14 @@ class ThreadView(QTextBrowser):
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
+        if key == Qt.Key.Key_A and event.modifiers() == \
+                Qt.KeyboardModifier.ControlModifier:
+            # 本文を全部選択（表示分だけ）。全体アクションの
+            # Ctrl+A が届かない分離ウィンドウでも効かせる。
+            # 検索欄等の入力欄ではこのビューにフォーカスが
+            # 無いので、そちらの全選択を奪わない
+            self.select_all_body()
+            return
         if key == Qt.Key.Key_Escape:
             # 重ねポップアップを閉じる（ポップアップ自体は
             # フォーカスを奪わないのでキー入力はここへ来る）

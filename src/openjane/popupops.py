@@ -628,10 +628,14 @@ class PopupOpsMixin:
                     "本文をコピー",
                     lambda _checked=False, t=popup_copy_text("", plain):
                     copy_text(t))
-            if plain and not selected:
-                # plain は空白行圧縮済みでラベル実テキストより
-                # 短いことがある。HTML長を上限に渡して末尾まで
-                # 選択する（Qt側で実長に丸められる）
+            if plain:
+                # 部分選択中でも全体へ広げられるよう常に出す
+                # （コピー・選択画像見開きの前段）。plain は
+                # 空白行圧縮済みでラベル実テキストより短い
+                # ことがある。HTML長を上限に渡して末尾まで
+                # 選択する（Qt側で実長に丸められる）。
+                # ポップアップはフォーカスを奪わない設計の
+                # まま、メニューからだけ選択する
                 menu.addAction(
                     "すべて選択",
                     lambda _checked=False, w=widget:
