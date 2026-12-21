@@ -20,6 +20,42 @@ from dataclasses import dataclass
 USER_AGENT = "Monazilla/1.00 OpenJane-Py/0.1.0"
 
 
+class _RefererSafeRedirectHandler(
+        urllib.request.HTTPRedirectHandler):
+    """別ホスト・https→http へのリダイレクトで Referer を落とす。
+
+    urllib 既定はリダイレクト先へも Referer をそのまま
+    転送するため、補正で付けたリファラが別サーバーへ
+    漏れる。同ホスト内のリダイレクトでは維持する。
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers,
+                         newurl):
+        new = super().redirect_request(
+            req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        from urllib.parse import urlparse
+        old = urlparse(req.full_url)
+        dest = urlparse(newurl)
+        if (old.hostname or "").lower() != \
+                (dest.hostname or "").lower() or (
+                old.scheme.lower() == "https"
+                and dest.scheme.lower() == "http"):
+            new.remove_header("Referer")
+            # unredirected_hdrs 側にも残さない
+            new.unredirected_hdrs.pop("Referer", None)
+        return new
+
+
+def _opener(proxy: str = ""):
+    handlers = [_RefererSafeRedirectHandler()]
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler(
+            {"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(*handlers)
+
+
 @dataclass
 class FetchResult:
     status: int  # 200 / 206 / 304 / 404 / 416 ... / 0=接続失敗
@@ -31,7 +67,8 @@ class FetchResult:
 
 def fetch(url: str, *, if_modified_since: str | None = None,
           range_from: int | None = None, timeout: float = 30.0,
-          proxy: str = "", referer: str = "") -> FetchResult:
+          proxy: str = "", referer: str = "",
+          max_bytes: int = 0) -> FetchResult:
     """GET する。range_from 指定時はその位置から差分取得。"""
     req = urllib.request.Request(url)
     req.add_header("User-Agent", USER_AGENT)
@@ -43,17 +80,33 @@ def fetch(url: str, *, if_modified_since: str | None = None,
     if range_from is not None and range_from > 0:
         # 末尾1バイトを重ねて取る（dat が壊れていないかの確認用）
         req.add_header("Range", f"bytes={range_from - 1}-")
-    if proxy:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-    else:
-        # 未設定時は環境変数/システムのプロキシ設定に従う
-        opener = urllib.request.build_opener()
+    # proxy 未設定時は環境変数/システム設定に従う
+    # （build_opener は ProxyHandler を自動で足す）
+    opener = _opener(proxy)
     try:
         with opener.open(req, timeout=timeout) as resp:
-            body = resp.read()
+            if max_bytes > 0:
+                body = resp.read(max_bytes + 1)
+                if len(body) > max_bytes:
+                    return FetchResult(
+                        status=0, body=b"",
+                        error=f"レスポンスが大きすぎます"
+                              f"（上限{max_bytes // (1024 * 1024)}"
+                              "MB）")
+            else:
+                body = resp.read()
             if resp.headers.get("Content-Encoding") == "gzip":
-                body = gzip.decompress(body)
+                if max_bytes > 0:
+                    import zlib
+                    body = zlib.decompressobj(31).decompress(
+                        body, max_bytes + 1)
+                    if len(body) > max_bytes:
+                        return FetchResult(
+                            status=0, body=b"",
+                            error="展開後のレスポンスが"
+                                  "大きすぎます")
+                else:
+                    body = gzip.decompress(body)
             return FetchResult(status=resp.status, body=body,
                                last_modified=resp.headers.get("Last-Modified"),
                                date=resp.headers.get("Date"))
@@ -101,11 +154,7 @@ def download(url: str, dest: str | Path, *, timeout: float = 60.0,
     req.add_header("User-Agent", USER_AGENT)
     if referer:
         req.add_header("Referer", referer)
-    if proxy:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-    else:
-        opener = urllib.request.build_opener()
+    opener = _opener(proxy)
     dest = Path(dest)
     tmp = Path(f"{dest}.part")
     try:
