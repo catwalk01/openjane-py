@@ -63,6 +63,10 @@ class CommandOpsMixin:
         self.commands = loaded
         self._commands_stamp = stamp
         if changed:
+            # 編集前の $LIST 抽出条件で再読み込みしない
+            specs = getattr(self, "_command_list_specs", None)
+            if specs:
+                specs.clear()
             if loaded.errors:
                 status = getattr(self, "statusBar", None)
                 if status is not None:
@@ -192,6 +196,18 @@ class CommandOpsMixin:
         menu = getattr(self, "_command_menu", None)
         if menu is None:
             return
+        if getattr(self, "_refreshing_command_menu", False):
+            return  # ensure_commands 経由の再入で二重に足さない
+        self._refreshing_command_menu = True
+        try:
+            self._refresh_command_menu_inner(menu)
+        finally:
+            self._refreshing_command_menu = False
+
+    def _refresh_command_menu_inner(self, menu) -> None:
+        # 先に再読込してから作り直す（clear 後に変更検知で
+        # 再入して項目が二重になるのを防ぐ）
+        self.ensure_commands()
         menu.clear()
         context = self._command_context(
             text=self._current_selection_text())
@@ -257,7 +273,8 @@ class CommandOpsMixin:
             return
         if is_url_command(template):
             url = substitute(template, context).strip()
-            if not re.match(r"https?://\S+$", url):
+            if not re.match(r"https?://\S+$", url,
+                            re.IGNORECASE):
                 self.statusBar().showMessage(
                     f"外部コマンド「{cmd.name}」のURLが"
                     f"不正です: {url}")
@@ -294,13 +311,18 @@ class CommandOpsMixin:
             self.statusBar().showMessage(
                 "$VIEW のURLが空です")
             return
+        if not url.lower().startswith(("http://", "https://")):
+            # $TEXT/$INPUT 由来の file: 等を外部へ渡さない
+            self.statusBar().showMessage(
+                f"$VIEW のURLが不正です: {url}")
+            return
         if self.open_link_url(url):
             return
         if self.open_thread_link(url):
             return
         from .video import is_video_url
         if is_video_url(url):
-            if not self.commands.run_url_exec(url):
+            if not self.ensure_commands().run_url_exec(url):
                 self.open_video_player(url)
             return
         self.statusBar().showMessage(
@@ -316,12 +338,24 @@ class CommandOpsMixin:
             return
         thread = context.thread if isinstance(
             context.thread, Thread) else None
-        # 画像はホバーと同じ画像ポップアップで見る
+        # 画像はホバーと同じ画像ポップアップで見る。
+        # 補正に当たったURLはブロック・$FLASH・$EXTRACACHE・
+        # 補正後非画像も含めて補正経路に寄せ、元URLを
+        # 素通りで取得しない
         target = self.resolve_image_target(url, "open")
-        if target.matched and not target.blocked \
-                and not target.flash and target.opens_in_viewer():
-            self.show_image_popup(url, level=0, thread=thread,
-                                  target=target)
+        if target.matched:
+            if target.blocked or target.flash or \
+                    target.extracache:
+                self.open_image_target(target)
+                return
+            if target.opens_in_viewer():
+                self.show_image_popup(
+                    url, level=0, thread=thread, target=target)
+                return
+            url = target.url  # 補正後のページをちょっと見する
+        elif not url.lower().startswith(("http://", "https://")):
+            self.statusBar().showMessage(
+                f"$CHOTTO のURLが不正です: {url}")
             return
         from .render import is_image_url
         if is_image_url(url):
@@ -331,7 +365,8 @@ class CommandOpsMixin:
         proxy = self.settings.proxy_url
         run_async(
             self,
-            lambda: fetch(url, proxy=proxy),
+            lambda: fetch(url, proxy=proxy,
+                          max_bytes=8 * 1024 * 1024),
             lambda r: self._show_chotto_result(url, r, thread),
             on_error=lambda m: self.statusBar().showMessage(
                 f"ちょっと見の取得に失敗しました: {m}"))
@@ -368,7 +403,8 @@ class CommandOpsMixin:
 
     # --- $LIST（板として表示） ---------------------------------------
     def open_command_list(self, cmd, url: str) -> None:
-        if not re.match(r"https?://\S+$", url or ""):
+        if not re.match(r"https?://\S+$", url or "",
+                        re.IGNORECASE):
             self.statusBar().showMessage(
                 f"外部コマンド「{cmd.name}」の $LIST URLが"
                 f"不正です: {url}")
@@ -402,24 +438,35 @@ class CommandOpsMixin:
         specs = getattr(self, "_command_list_specs", {}) or {}
         _name, url, pattern = specs.get(
             board.url, (board.name, board.url, ""))
-        generation = getattr(self, "_command_list_generation", 0) + 1
-        self._command_list_generation = generation
+        # 世代は板（URL）ごと。別板の取得で互いを捨てない
+        generations = getattr(
+            self, "_command_list_generations", None)
+        if generations is None:
+            generations = self._command_list_generations = {}
+        generation = generations.get(board.url, 0) + 1
+        generations[board.url] = generation
+        start_board = getattr(self, "current_board", None)
+        start_url = start_board.url \
+            if start_board is not None else ""
         self.show_pane_right_side("list")
         self.statusBar().showMessage(
             f"{board.name} の一覧を取得中… {url}")
         proxy = self.settings.proxy_url
         run_async(
             self,
-            lambda: fetch(url, proxy=proxy),
+            lambda: fetch(url, proxy=proxy,
+                          max_bytes=8 * 1024 * 1024),
             lambda r: self._show_command_list_result(
-                board, pattern, r, generation),
+                board, pattern, r, generation, start_url),
             on_error=lambda m: self.statusBar().showMessage(
                 f"{board.name} の取得に失敗しました: {m}"))
 
     def _show_command_list_result(self, board: Board, pattern: str,
-                                  result, generation: int) -> None:
-        if generation != getattr(
-                self, "_command_list_generation", 0):
+                                  result, generation: int,
+                                  start_url: str = "") -> None:
+        generations = getattr(
+            self, "_command_list_generations", {}) or {}
+        if generation != generations.get(board.url, 0):
             return  # 古い取得結果で新しい一覧を上書きしない
         if result.status != 200:
             self.statusBar().showMessage(
@@ -439,20 +486,36 @@ class CommandOpsMixin:
                           res_count=e.res_count)
                    for e in entries
                    if not self.ng_filter.is_ng_thread(e.title)]
-        # 板タブ（開いた板をタブで保持）。load_board と同じ扱い
+        # 板タブ（開いた板をタブで保持）。load_board と同じ扱い。
+        # 取得中に別板へ移っていたら表示を引き戻さず、
+        # タブだけ作って一覧は次に選んだときに取り直す
+        current = getattr(self, "current_board", None)
+        moved_away = current is not None and start_url \
+            and current.url not in (start_url, board.url)
         urls = [b.url for b in self.open_boards]
         if board.url in urls:
             index = urls.index(board.url)
             self.open_boards[index] = board
             self.board_tabs.setTabText(index, board.name)
-            self.board_tabs.setCurrentIndex(index)
+            if not moved_away:
+                self.board_tabs.setCurrentIndex(index)
         else:
             self.open_boards.append(board)
             from PySide6.QtWidgets import QWidget
             index = self.board_tabs.addTab(QWidget(), board.name)
-            self.board_tabs.setCurrentIndex(index)
+            if not moved_away:
+                self.board_tabs.setCurrentIndex(index)
         self.board_tabs.setTabToolTip(
             index, f"{board.name}\n{board.url}")
+        if moved_away:
+            self.statusBar().showMessage(
+                f"{board.name}: スレッド {len(threads)} 件"
+                "（タブに用意しました）")
+            schedule = getattr(
+                self, "_schedule_session_save", None)
+            if schedule is not None:
+                schedule()
+            return
         self.current_board = board
         self.url_edit.setText(board.url)
         self.setWindowTitle(f"OpenJane-Py [{board.name}]")
