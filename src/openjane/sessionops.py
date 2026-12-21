@@ -69,6 +69,9 @@ class SessionOpsMixin:
 
     def _save_session_state(self, force: bool = False) -> bool:
         """セッションと閲覧位置を保存する。書けたら True。"""
+        # バックアップ復元後は旧セッション・既読を書き戻さない
+        if getattr(self, "_backup_restored_pending", False):
+            return True
         ok = True
         try:
             session = self._build_session()
