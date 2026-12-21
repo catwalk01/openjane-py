@@ -5,7 +5,8 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication
 
 from .dialogs import DetachedThreadWindow, ThreadView
-from .logdeleteconfirm import multi_delete_summary, thread_identity
+from .logdeleteconfirm import (add_thread_key, multi_delete_summary,
+                               thread_identity, thread_key_in)
 from .model import Board, Thread
 
 
@@ -367,14 +368,17 @@ class ContextMenuMixin:
         self.load_board(board)
 
     def _close_tabs_for_deleted_thread(
-            self, thread: Thread) -> tuple[int, int]:
-        """削除したスレの開いているタブを閉じる。(閉じた数, ロック数)。
+            self, thread: Thread) -> tuple[int, int, int]:
+        """削除したスレの開いているタブを閉じる。
 
-        重複・抽出タブや分離ウィンドウも対象。ロック中は
-        残して数だけ返す（ステータスバーで知らせるため、
-        _close_thread_view の理由表示で上書きしない）。
+        (閉じた数, ロック数, 閉じられなかった数)。重複・抽出
+        タブや分離ウィンドウも対象。ロック中と、閉じる処理を
+        しても残った分は数だけ返す（ステータスバーで知らせる
+        ため、_close_thread_view の理由表示で上書きしない。
+        残った分を数えないと「ログを削除」表示だけが出て
+        タブが閉じていないことに気づけない）。
         """
-        closed = locked = 0
+        closed = locked = failed = 0
         locked_views = getattr(self, "locked_views", set())
         target = thread_identity(thread.board_url, thread.dat_name)
         for tab_thread, view in list(
@@ -395,7 +399,9 @@ class ContextMenuMixin:
                 if hasattr(self, "_group_of") else None
             if not still_open and group is None:
                 closed += 1
-        return closed, locked
+            else:
+                failed += 1
+        return closed, locked, failed
 
     def _log_delete_folders(self, thread: Thread) -> list:
         """削除対象datがあり得る板フォルダ一覧（重複除去）。
@@ -442,6 +448,37 @@ class ContextMenuMixin:
     def _delete_thread_log(self, thread: Thread,
                            confirm: bool = True,
                            stats: dict | None = None) -> bool:
+        """ログ削除の全入口共通ガード。消したら True。
+
+        ジェスチャ／メニュー経由（delete_log_action）には
+        例外時の理由表示があるが、右クリックから直接呼ぶ
+        経路には無かった。確認・フォルダ解決・履歴処理で
+        例外が出ても無反応／クラッシュだけにならないよう、
+        ここで受けて理由と crash.log を残す（dat削除後の
+        例外では一部削除済みの可能性も知らせる）。
+        """
+        try:
+            return self._purge_thread_log(
+                thread, confirm=confirm, stats=stats)
+        except Exception as e:  # noqa: BLE001 - 無反応にしない
+            import traceback
+            try:
+                with open(self.log_dir / "crash.log", "a",
+                          encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            except (OSError, AttributeError, TypeError):
+                pass
+            if stats is not None:
+                stats["partial"] = stats.get("partial", 0) + 1
+            self.statusBar().showMessage(
+                "ログ削除で失敗しました"
+                f"（一部削除済みの可能性があります）: {e}"
+                "（詳細は Log/crash.log）")
+            return False
+
+    def _purge_thread_log(self, thread: Thread,
+                                 confirm: bool = True,
+                                 stats: dict | None = None) -> bool:
         """ログ（dat/idx）と既読・閲覧位置を消す。消したら True。
 
         右クリック・Deleteキー・マウスジェスチャの共通経路。
@@ -528,8 +565,10 @@ class ContextMenuMixin:
         deleted = getattr(self, "_log_deleted_keys", None)
         if deleted is None:
             deleted = self._log_deleted_keys = set()
-        deleted.add((thread.board_url, dat_key))
-        deleted.add((thread.board_url, thread.dat_name))
+        # 照合側（タブ・取得・セッション）の表記ゆれでも
+        # 効くよう正規化キーも入れる
+        add_thread_key(deleted, thread.board_url, dat_key)
+        add_thread_key(deleted, thread.board_url, thread.dat_name)
         # 履歴（最近閉じた／読んだ／書いた）からも外す。
         # 残すと履歴・Ctrl+Shift+T から開き直して
         # 消したはずのログが再取得で復活する
@@ -574,22 +613,27 @@ class ContextMenuMixin:
         # ように見え、再取得で復活する入口にもなるので閉じる
         # （ロック中は残して件数を知らせる）
         try:
-            closed_tabs, locked_tabs = \
+            closed_tabs, locked_tabs, failed_tabs = \
                 self._close_tabs_for_deleted_thread(thread)
         except Exception as e:  # noqa: BLE001 - 最終表示は出す
-            closed_tabs, locked_tabs = 0, 0
+            closed_tabs, locked_tabs, failed_tabs = 0, 0, 0
             step_errors.append(f"タブを閉じる処理: {e}")
         if closed_tabs:
             notes += f"（タブ{closed_tabs}件を閉じました）"
         if locked_tabs:
             notes += (f"（ロック中タブ{locked_tabs}件は"
                       "残しました）")
+        if failed_tabs:
+            notes += (f"（タブ{failed_tabs}件は"
+                      "閉じられませんでした）")
         if stats is not None:
             # 複数削除の最終表示用（個別表示は上書きされる）
             stats["closed_tabs"] = \
                 stats.get("closed_tabs", 0) + closed_tabs
             stats["locked_tabs"] = \
                 stats.get("locked_tabs", 0) + locked_tabs
+            stats["failed_tabs"] = \
+                stats.get("failed_tabs", 0) + failed_tabs
             if idx_error is not None or history_error is not None \
                     or read_error is not None or step_errors:
                 stats["partial"] = stats.get("partial", 0) + 1
@@ -733,7 +777,7 @@ class ContextMenuMixin:
                 with open(self.log_dir / "crash.log", "a",
                           encoding="utf-8") as f:
                     f.write(traceback.format_exc() + "\n")
-            except (OSError, AttributeError):
+            except (OSError, AttributeError, TypeError):
                 pass
             self.statusBar().showMessage(
                 f"ログを削除できませんでした: {e}"
@@ -2152,7 +2196,9 @@ class ContextMenuMixin:
         count = 0
         for thread, _view in list(self.tabs.values()):
             key = (thread.board_url, thread.dat_name)
-            if key in seen or key in deleted or key in refreshing \
+            if key in seen or key in refreshing \
+                    or thread_key_in(deleted, thread.board_url,
+                                     thread.dat_name) \
                     or not thread.board_url \
                     or not thread.dat_name \
                     or thread.board_url.startswith("local://"):

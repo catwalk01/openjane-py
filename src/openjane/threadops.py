@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QMessageBox, QTabWidget,
 from .asyncutil import _fail_reason, run_async
 from .dat import parse_dat
 from .dialogs import NGDialog, ThreadView
+from .logdeleteconfirm import discard_thread_key, thread_key_in
 from .model import Board, Thread
 from .net import fetch, merge_diff
 from .readstate import effective_bookmark
@@ -223,9 +224,10 @@ class ThreadOpsMixin:
                 # 開き直して消したはずのログが復活しないように。
                 # 手動で取り直せば印が外れて通常どおり入る）
                 if not thread.board_url.startswith("local://") \
-                        and (thread.board_url, thread.dat_name) \
-                        not in getattr(self, "_log_deleted_keys",
-                                       set()):
+                        and not thread_key_in(
+                            getattr(self, "_log_deleted_keys",
+                                    set()),
+                            thread.board_url, thread.dat_name):
                     # 保存に失敗したらメモリ上の履歴も戻す
                     # （開いたままのタブが「最近閉じたスレ」に
                     # 入って次回保存で永続化されないように）
@@ -542,8 +544,9 @@ class ThreadOpsMixin:
         # 手動で開く／取得するのは削除済みログの取り直し意思
         # 表示なので、削除済み印を外す（オートリロードは
         # check_new_only 側で印を見て静かに止める）
-        getattr(self, "_log_deleted_keys", set()).discard(
-            (thread.board_url, thread.dat_name))
+        discard_thread_key(
+            getattr(self, "_log_deleted_keys", set()),
+            thread.board_url, thread.dat_name)
         if clear_popular:
             # 明示的な新着チェック／再読み込みでは人気レス抽出を
             # 解除して全表示に戻す（取得中でも解除する。完了時の
@@ -708,12 +711,14 @@ class ThreadOpsMixin:
             self.clear_popular_on_reload()
         key = (thread.board_url, thread.dat_name)
         deleted = getattr(self, "_log_deleted_keys", set())
-        if key in deleted and not notify_busy:
+        if thread_key_in(deleted, thread.board_url,
+                         thread.dat_name) and not notify_busy:
             # オートリロードで削除済みログを取り直さない。
             # 手動チェック（notify_busy=True）は取り直す意思
             # 表示として印を外して進む
             return
-        deleted.discard(key)
+        discard_thread_key(deleted, thread.board_url,
+                           thread.dat_name)
         if key in self._refreshing_threads:
             if notify_busy:
                 self.statusBar().showMessage(
@@ -771,8 +776,9 @@ class ThreadOpsMixin:
 
     def _log_deleted_during_fetch(self, thread: Thread) -> bool:
         """取得中にログ削除されたか（完了で復活させない判定）。"""
-        return (thread.board_url, thread.dat_name) in getattr(
-            self, "_log_deleted_keys", set())
+        return thread_key_in(
+            getattr(self, "_log_deleted_keys", set()),
+            thread.board_url, thread.dat_name)
 
     def on_dat(self, thread: Thread, payload,
                follow_latest: bool = False,
