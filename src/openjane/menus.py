@@ -179,6 +179,9 @@ class MenuMixin:
             # triggered(bool) の bool を受け取らない
             "toggle_video_window":
                 lambda: self.toggle_video_window_action(),
+            # triggered(bool) の bool を受け取らない
+            "toggle_video_repeat":
+                lambda: self.toggle_video_repeat_action(),
             "save_session_now": self.save_session_now_action,
             "config_backup_now": self.config_backup_now_action,
             "config_backup_restore":
@@ -342,6 +345,11 @@ class MenuMixin:
         self.view_menu = view_menu
         view_menu.addAction(a["toggle_viewer"])
         view_menu.addAction(a["toggle_video_window"])
+        self.video_repeat_action = a["toggle_video_repeat"]
+        self.video_repeat_action.setCheckable(True)
+        self.video_repeat_action.setChecked(
+            self.settings.video_repeat is True)
+        view_menu.addAction(self.video_repeat_action)
         self.memo_panel_action = a["memo_panel_toggle"]
         self.memo_panel_action.setCheckable(True)
         self.memo_panel_action.setChecked(False)
