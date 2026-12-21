@@ -77,7 +77,9 @@ def test_delete_log_purges_history_and_stays_deleted():
     check = threadops.split("def check_new_only")[1] \
         .split("def _is_current_thread")[0]
     assert "not notify_busy" in check
-    assert "deleted.discard(key)" in check
+    # 表記ゆれでも削除済み印が効き、手動では全部外れる
+    assert "thread_key_in(deleted" in check
+    assert "discard_thread_key(deleted" in check
     # Deleteキー・一覧右クリック・ジェスチャが同じ複数削除経路
     assert "_delete_selected_logs()" in _src("inputops.py")
     assert "選択した{len(selected)}件のログ削除" in ctx
@@ -184,7 +186,7 @@ def test_delete_log_adjacent_round2():
     assert "_log_deleted_keys" in sessionops
     # 全タブチェックは削除済み・更新中を外し件数も実態に合わせる
     check_all = ctx.split("def check_all_tabs_new(self)")[1]
-    assert "key in deleted" in check_all
+    assert "thread_key_in(deleted" in check_all
     assert "key in refreshing" in check_all
     # 分離窓のロック中タブはタブへ戻さず理由表示
     close_view = ctx.split("def _close_thread_view")[1] \
