@@ -566,11 +566,14 @@ def thread_font_style_block(family: str, size: int) -> str:
     head = max(6, round(size * 13 / 15))
     small = max(6, round(size * 12 / 15))
     tiny = max(6, round(size * 10 / 15))
+    title = max(6, round(size * 19 / 15))
     return ("<style>"
             f"body,div,p,dt,dd,li,td,th,blockquote{{{main}}}"
             f".res-head{{font-size:{head}px}}"
+            f".thread-title{{font-size:{title}px}}"
+            f".thread-meta{{font-size:{small}px}}"
             f".bookmark,.new-mark-line{{font-size:{small}px}}"
-            f".new-mark{{font-size:{tiny}px}}"
+            f".new-mark,.badge{{font-size:{tiny}px}}"
             "</style>")
 
 _FONT_TAG_RE = re.compile(r"<font\b([^>]*)>", re.IGNORECASE)
