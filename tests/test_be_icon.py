@@ -85,8 +85,10 @@ def test_cache_path_shared_with_viewer(tmp_path):
     assert "def image_cache_path(cache_dir: Path, url: str) -> Path:" in viewer
     assert "hashlib.sha256(url.encode()).hexdigest()" in viewer
     assert "page.cache_path = image_cache_path(" in viewer
-    # 補正後URLと元URLの両方でキャッシュを引く
-    assert "for candidate in (page.fetch_url, page.url):" in viewer
+    # キャッシュは補正後URLキーで引く。元URLキーは
+    # $EXTRACACHE / $EXTRACT のときだけ（衝突防止）
+    assert "candidates = (page.fetch_url, page.url)" in viewer
+    assert "target.extracache" in viewer
     # 期待するファイル名（ビューアの従来式と同じ）
     digest = hashlib.sha256(ICON_HTTPS.encode()).hexdigest()
     assert (tmp_path / f"{digest}.vch").name.endswith(".vch")
@@ -109,7 +111,8 @@ def test_thumbnail_fetch_uses_vwcache_and_reports_failure():
     assert "を取得できません" in body
     assert "画像として読めませんでした" in body
     # 成功時はキャッシュ保存、壊れたキャッシュは捨てて取り直す
-    assert "_save_image_cache(url, result.body, cache_dir," in body
+    assert "_save_image_cache(" in body
+    assert "via_extract" in body  # 元URLキーは抽出経由だけ
     assert "epoch=epoch" in body  # 一括削除前の取得は書き戻さない
     assert "_discard_image_cache(url, cache_dir)" in body
     # キャッシュフォルダは設定（image_cache / image_cache_path）に従う
@@ -125,7 +128,8 @@ def test_popup_image_also_cached_with_reason():
     body = body[:body.index("def decode_image")]
     # ホバーポップアップも VwCache 経由（アイコンでも同じ）
     assert "_fetch_image_cached(url, cache_dir, proxy)" in body
-    assert "_save_image_cache(url, result.body, cache_dir," in body
+    assert "_save_image_cache(" in body
+    assert "via_extract" in body
     assert "epoch=epoch" in body  # 一括削除前の取得は書き戻さない
     # 失敗理由を表示する
     assert "取得に失敗（{reason}）" in body
