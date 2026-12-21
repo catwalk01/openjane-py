@@ -25,3 +25,9 @@ See https://docs.python.org/3/license.html.
 Executable builds are produced with PyInstaller, which is distributed
 under the GPL with an exception permitting distribution of bundled
 applications under their own license.
+
+## Pillow
+
+GIF export uses Pillow, distributed under the MIT-CMU license.
+See https://python-pillow.github.io/ and
+https://pypi.org/project/Pillow/.
