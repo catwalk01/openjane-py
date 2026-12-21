@@ -41,8 +41,10 @@ a = Analysis(
            (str(ROOT / "THIRD_PARTY_NOTICES.md"), ".")],
     # 動画プレイヤーは遅延import（無い環境でも起動させるため）
     # なので、フックが確実に走るよう明示する
+    # PIL はGIF切り出しで遅延importするため明示する
     hiddenimports=["PySide6.QtMultimedia",
-                   "PySide6.QtMultimediaWidgets"],
+                   "PySide6.QtMultimediaWidgets",
+                   "PIL.Image"],
     hookspath=[],
     runtime_hooks=[],
     excludes=EXCLUDES,
