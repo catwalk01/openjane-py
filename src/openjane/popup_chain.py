@@ -154,3 +154,31 @@ def popup_plain_text(html_text: str) -> str:
 def popup_copy_text(selected: str, plain: str) -> str:
     """コピー対象: 選択範囲があれば選択、無ければ本文全体。"""
     return selected if selected else plain
+
+
+def popup_res_segments(html_text: str, plain: str) -> dict:
+    """ポップアップHTML内のレス境界マーカーから選択範囲を作る。
+
+    戻り値は {レス番号: (開始位置, 長さ)}。位置は plain
+    （popup_plain_text で作ったコピー用テキスト）内の文字位置。
+    表示済みHTML（NGあぼーん・ReplaceStr適用後）だけから
+    作るので、伏せた内容は選択対象に入らない。同じレスが
+    複数回出る場合は最初の1つ。plain 内で見つからない
+    セグメントは落とす（ずれた位置を選択しない）。
+    """
+    from .resselect import RES_MARKER_RE
+    segments: dict[int, tuple[int, int]] = {}
+    cursor = 0
+    for match in RES_MARKER_RE.finditer(html_text or ""):
+        number = int(match.group(1))
+        if number in segments:
+            continue
+        segment = popup_plain_text(match.group(2))
+        if not segment:
+            continue
+        found = (plain or "").find(segment, cursor)
+        if found < 0:
+            continue
+        segments[number] = (found, len(segment))
+        cursor = found + len(segment)
+    return segments
