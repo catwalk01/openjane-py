@@ -188,6 +188,7 @@ class MenuMixin:
                 self.video_ab_repeat_toggle_action,
             "video_ab_clear": self.video_ab_clear_action,
             "video_gif_export": self.video_gif_export_action,
+            "video_stop": self.video_stop_action,
             "save_session_now": self.save_session_now_action,
             "config_backup_now": self.config_backup_now_action,
             "config_backup_restore":
