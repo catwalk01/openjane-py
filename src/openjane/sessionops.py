@@ -111,6 +111,11 @@ class SessionOpsMixin:
                 getattr(self, "open_boards", [])):
             if b.url in cleared_external:
                 continue
+            if getattr(b, "category", "") == "外部コマンド":
+                # $LIST の仮想板は再実行が必要な仕様なので
+                # セッションに残さない（実板として復元して
+                # subject を取りに行くのを防ぐ）
+                continue
             # category はログフォルダ（カテゴリ/板名）を決める。
             # 落として復元すると外部板フォルダ側を見に行って
             # ローカルログ・subjectキャッシュを見失う
@@ -577,7 +582,8 @@ class SessionOpsMixin:
                     board = Board(
                         name=item["name"], url=item["url"],
                         category=item.get("category", ""))
-                    self.board_registry[board.url] = board
+                    if board.category != "外部コマンド":
+                        self.board_registry[board.url] = board
                 if i == session.active_board:
                     active = board
                 if board.url in [b.url for b in self.open_boards]:
