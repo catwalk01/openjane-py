@@ -60,6 +60,26 @@ def spread_indices(current: int, count: int, two_page: bool,
     return (current, current + 1)
 
 
+def spread_slot_widths(viewport_width: int,
+                       spread: bool) -> tuple[int, int]:
+    """左右スロット幅。見開き時は合計が表示幅と一致し、
+    中央に余白を作らない（奇数幅は右側へ1px寄せる）。
+    単画面は従来どおり左右余白分を引いた幅を左に返す。"""
+    width = max(int(viewport_width), 1)
+    if not spread:
+        return (max(width - 4, 1), 0)
+    left = width // 2
+    return (max(left, 1), max(width - left, 1))
+
+
+def spread_alignment(slot: int, spread: bool) -> str:
+    """画像の水平寄せ。見開き時は左ページを右端、右ページを
+    左端へ寄せて中央で接するようにし、単画面は中央。"""
+    if not spread:
+        return "center"
+    return "right" if slot == 0 else "left"
+
+
 def wheel_step(angle_delta_y: int) -> int:
     """ホイール量からタブ移動方向（+1=次 / -1=前 / 0=なし）。"""
     if angle_delta_y < 0:
@@ -203,12 +223,14 @@ class ImageViewerWidget(QWidget):
         self._labels = [QLabel(self), QLabel(self)]
         for label in self._labels:
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setContentsMargins(0, 0, 0, 0)
+            label.setMargin(0)
         container = QWidget(self)
-        row = QHBoxLayout(container)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(2)
+        self._image_row = QHBoxLayout(container)
+        self._image_row.setContentsMargins(0, 0, 0, 0)
+        self._image_row.setSpacing(2)
         for label in self._labels:
-            row.addWidget(label, 1)
+            self._image_row.addWidget(label, 1)
         self.scroll = QScrollArea(self)
         self.scroll.setWidget(container)
         self.scroll.setWidgetResizable(True)
@@ -380,10 +402,16 @@ class ImageViewerWidget(QWidget):
         if 0 <= nxt < len(self.pages):
             self._ensure_page_loaded(self.pages[nxt])
         viewport = self.scroll.viewport().size()
+        spread = right is not None
+        # 見開き時は中央ギャップをゼロにし、単画面は従来の
+        # 間隔のまま（隠れた右ラベルとの間隔は表示に影響しない）
+        self._image_row.setSpacing(0 if spread else 2)
+        slot_widths = spread_slot_widths(viewport.width(), spread)
         for slot, label in enumerate(self._labels):
             index = shown[slot] if slot < len(shown) else None
             if index is None or not 0 <= index < len(self.pages):
                 label.clear()
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 if slot == 0 and not self.pages:
                     label.setText("画像をクリックするとここに表示")
                 label.setVisible(slot == 0)
@@ -391,12 +419,23 @@ class ImageViewerWidget(QWidget):
             label.setVisible(True)
             page = self.pages[index]
             if page.pixmap is None:
+                # 読み込み中・失敗の文言は各画面の中央で読めるように
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 label.setText(page.status)
                 continue
+            # 高さで決まる画像でも中央に隙間が残らないよう、
+            # 左ページは右端、右ページは左端へ寄せる
+            align = spread_alignment(slot, spread)
+            horizontal = {
+                "left": Qt.AlignmentFlag.AlignLeft,
+                "right": Qt.AlignmentFlag.AlignRight,
+                "center": Qt.AlignmentFlag.AlignHCenter,
+            }[align]
+            label.setAlignment(
+                horizontal | Qt.AlignmentFlag.AlignVCenter)
             if self.fit:
-                width = viewport.width() // (2 if right is not None else 1)
                 scaled = page.pixmap.scaled(
-                    max(width - 4, 1), max(viewport.height() - 4, 1),
+                    slot_widths[slot], max(viewport.height() - 4, 1),
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation)
                 label.setPixmap(scaled)
