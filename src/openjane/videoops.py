@@ -68,6 +68,7 @@ class VideoOpsMixin:
                 open_external=self.open_external,
                 volume=self.settings.video_volume,
                 rate=self.settings.video_rate,
+                repeat=self.settings.video_repeat,
                 on_settings_changed=self._save_video_settings,
                 notify=lambda msg: self.statusBar().showMessage(msg))
         return player
@@ -87,10 +88,18 @@ class VideoOpsMixin:
             return False
         return True
 
+    def _sync_video_repeat_action(self) -> None:
+        action = getattr(self, "video_repeat_action", None)
+        if action is not None:
+            action.setChecked(self.settings.video_repeat is True)
+
     def _save_video_settings(self, volume: float,
-                             rate: float) -> None:
+                             rate: float,
+                             repeat: bool = False) -> None:
         self.settings.video_volume = volume
         self.settings.video_rate = rate
+        self.settings.video_repeat = repeat is True
+        self._sync_video_repeat_action()
         # 音量スライダーのドラッグで config を書き続けない
         timer = getattr(self, "_video_settings_timer", None)
         if timer is None:
@@ -98,8 +107,47 @@ class VideoOpsMixin:
             timer.setSingleShot(True)
             timer.setInterval(500)
             timer.timeout.connect(
-                lambda: self._save_video_config("音量・再生速度"))
+                lambda: self._save_video_config(
+                    "動画プレイヤー設定（音量・速度・リピート）"))
         timer.start()
+
+    def toggle_video_repeat_action(self) -> None:
+        """表示メニュー／keyconf／ジェスチャ用リピート切替。
+
+        プレイヤーが無くても設定として切り替えて保存する
+        （次に動画を開いたときから効く）。開いていれば
+        全タブのボタンと同期し、終端で止まっている表示中
+        タブはオンにした時点で頭から再生する。
+        """
+        player = getattr(self, "_video_player", None)
+        if player is not None:
+            on = player.toggle_repeat()
+            # 保存は _save_video_settings の遅延保存に乗る。
+            # 終了直前でも取りこぼさないよう即時保存もする
+            saved = self._save_video_config("動画リピート設定")
+        else:
+            on = not (self.settings.video_repeat is True)
+            self.settings.video_repeat = on
+            self._sync_video_repeat_action()
+            saved = self._save_video_config("動画リピート設定")
+        if saved:
+            self.statusBar().showMessage(
+                "動画リピート再生をオンにしました"
+                "（終了したら頭から自動再生）" if on else
+                "動画リピート再生をオフにしました")
+
+    def apply_video_repeat_setting(self) -> None:
+        """設定画面OK後の反映（保存は設定側で済んでいる）。
+
+        終端で止まっている動画を勝手に再生し直さない
+        （次に終わったときからリピートする）。
+        """
+        self._sync_video_repeat_action()
+        player = getattr(self, "_video_player", None)
+        if player is not None:
+            player.set_repeat(
+                self.settings.video_repeat is True,
+                restart_if_ended=False, report=False)
 
     def _ensure_video_dialog(self, player):
         dialog = getattr(self, "_video_dialog", None)
