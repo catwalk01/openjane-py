@@ -213,7 +213,7 @@ class MenuMixin:
                 with open(self.log_dir / "crash.log", "a",
                           encoding="utf-8") as f:
                     f.write(traceback.format_exc() + "\n")
-            except (OSError, AttributeError):
+            except (OSError, AttributeError, TypeError):
                 pass
             self.statusBar().showMessage(
                 f"アクション {name} を実行できませんでした: {e}"
