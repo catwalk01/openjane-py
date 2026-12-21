@@ -51,8 +51,9 @@ def test_gesture_context_targets_origin_view_and_thread():
     delete = ctx.split("def delete_log_action")[1] \
         .split("def close_tab_unread_action")[0]
     assert 'source == "list"' in delete
-    # NG選択・スクロール・ロックはジェスチャ元ビューを見る
-    assert ctx.count("view = self._action_view()") == 4
+    # NG選択・スクロール・ロック・本文全選択はジェスチャ元
+    # ビューを見る（_selected_thread_text 経由の分も含む）
+    assert ctx.count("view = self._action_view()") == 5
 
 
 def test_delete_log_purges_history_and_stays_deleted():
