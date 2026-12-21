@@ -281,9 +281,13 @@ def test_bookmark_and_newmark_survive_extraction(tmp_path):
 def test_aboon_popup_keeps_mark_labels():
     from openjane.model import Res
     from openjane.skin import aboon_label, id_popup_html
+    # 境界マーカー付き（「このレスを全部選択」用、文字なし）
     assert aboon_label(3, my_post=True) == \
-        "<b>3</b> あぼーん（自分の書き込み）"
-    assert aboon_label(3) == "<b>3</b> あぼーん"
+        '<a name="ojresstart3"></a><b>3</b> あぼーん' \
+        '（自分の書き込み）<a name="ojresend3"></a>'
+    assert aboon_label(3) == \
+        '<a name="ojresstart3"></a><b>3</b> あぼーん' \
+        '<a name="ojresend3"></a>'
     res_list = [Res(number=3, name="名無し", mail="",
                     date_id="ID:abc", body="秘密", title="")]
     html = id_popup_html(
