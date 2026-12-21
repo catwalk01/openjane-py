@@ -99,6 +99,50 @@ def is_be_icon_url(url: str) -> bool:
     return url.lower().startswith("sssp://") and is_image_url(url)
 
 
+def is_be_icon_https_url(url: str) -> bool:
+    """BE アイコンの https 読み替え先かどうか。
+
+    本文HTMLでは sssp:// の href が https://img.5ch.io/ico/…
+    になるため、ホバー・クリック側でも補正対象外と判定
+    できるよう読み替え先の形でも見分ける（直貼りの
+    https アイコンURLも同じ扱い）。
+    """
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") \
+        and (parsed.hostname or "").lower() in (
+            "img.5ch.io", "img.5ch.net") \
+        and (parsed.path or "").lower().startswith("/ico/") \
+        and is_image_url(url)
+
+
+def _classifier_target(classifier, url: str):
+    """分類器の結果オブジェクト（文字列分類器では None）。"""
+    if classifier is None:
+        return None
+    try:
+        result = classifier(url)
+    except Exception:
+        return None
+    return None if isinstance(result, str) else result
+
+
+def _video_suppressed(classifier, url: str) -> bool:
+    """ImageViewURLReplace に当たった動画URLか。
+
+    ブロック・$FLASH・$EXTRACACHE・$VIEWER 等に当たった
+    動画/YouTube を動画サムネイル経路で素通りさせると、
+    無アクセス保証やブロックが表示だけで破れる。当たった
+    URLは動画として扱わず、クリック時の補正経路に寄せる。
+    """
+    target = _classifier_target(classifier, url)
+    return bool(target is not None
+                and getattr(target, "matched", False))
+
+
 def _classifier_kind(classifier, url: str, method: str) -> str:
     """ImageViewURLReplace 分類器の結果を文字列で得る。
 
@@ -221,7 +265,8 @@ def has_image_or_video(body: str, classifier=None) -> bool:
             if _classifier_kind(
                     classifier, core, "thumbnail_kind") == "flash":
                 return True
-    return bool(video_urls(body))
+    return any(not _video_suppressed(classifier, url)
+               for url in video_urls(body))
 
 
 def has_link(body: str) -> bool:
@@ -354,6 +399,8 @@ def body_to_html(body: str, embed_images: bool = False,
                     f'<a class="image-link" href="{href}">'
                     f'<img class="thumb" src="{href}" loading="lazy"></a>')
         kind, video_id = classify_video_url(href)
+        if kind and _video_suppressed(image_classifier, href):
+            kind = ""
         if kind:
             if not embed_images:
                 return (f'<a class="video-link" href="{href}"'
