@@ -69,7 +69,10 @@ class VideoOpsMixin:
                 volume=self.settings.video_volume,
                 rate=self.settings.video_rate,
                 repeat=self.settings.video_repeat,
+                gif_fps=self.settings.video_gif_fps,
+                gif_width=self.settings.video_gif_width,
                 on_settings_changed=self._save_video_settings,
+                on_gif_settings_changed=self._save_gif_settings,
                 notify=lambda msg: self.statusBar().showMessage(msg))
         return player
 
@@ -136,6 +139,34 @@ class VideoOpsMixin:
                 "（終了したら頭から自動再生）" if on else
                 "動画リピート再生をオフにしました")
 
+    def _save_gif_settings(self, fps: int, width: int) -> None:
+        self.settings.video_gif_fps = fps
+        self.settings.video_gif_width = width
+        self._save_video_config("GIF切り出し設定")
+
+    def _video_ab_action(self, method: str) -> None:
+        player = getattr(self, "_video_player", None)
+        if player is None or not player.pages:
+            self.statusBar().showMessage(
+                "動画タブを開いてからA-B区間を操作してください")
+            return
+        getattr(player, method)()
+
+    def video_ab_set_a_action(self) -> None:
+        self._video_ab_action("set_ab_point_a")
+
+    def video_ab_set_b_action(self) -> None:
+        self._video_ab_action("set_ab_point_b")
+
+    def video_ab_repeat_toggle_action(self) -> None:
+        self._video_ab_action("toggle_ab_repeat")
+
+    def video_ab_clear_action(self) -> None:
+        self._video_ab_action("clear_ab")
+
+    def video_gif_export_action(self) -> None:
+        self._video_ab_action("export_gif")
+
     def apply_video_repeat_setting(self) -> None:
         """設定画面OK後の反映（保存は設定側で済んでいる）。
 
@@ -148,6 +179,9 @@ class VideoOpsMixin:
             player.set_repeat(
                 self.settings.video_repeat is True,
                 restart_if_ended=False, report=False)
+            player.set_gif_settings(
+                self.settings.video_gif_fps,
+                self.settings.video_gif_width)
 
     def _ensure_video_dialog(self, player):
         dialog = getattr(self, "_video_dialog", None)
