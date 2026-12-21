@@ -19,7 +19,8 @@ from .logclean import (delete_legacy_state_copies, delete_scanned,
                        strip_external_boards)
 from .logdeleteconfirm import (DONT_SHOW_AGAIN_LABEL,
                                LOG_CLEAN_CONFIRM_FIELD,
-                               confirm_enabled, log_clean_options)
+                               add_thread_key, confirm_enabled,
+                               log_clean_options)
 from .paths import default_app_dir
 
 
@@ -36,6 +37,29 @@ class LogCleanOpsMixin:
             else Path(self.log_dir) / "VwCache"
 
     def clean_all_logs_action(self) -> None:
+        """datログ一括削除の入口ガード。
+
+        ツールメニューから直接押した経路には run_action の
+        例外時理由表示が無い。集計・ダイアログ・実行の
+        どこで例外が出ても無反応／クラッシュだけにならず、
+        実行途中の失敗では一部削除済みの可能性を知らせる。
+        """
+        try:
+            self._clean_all_logs_action_inner()
+        except Exception as e:  # noqa: BLE001 - 無反応にしない
+            import traceback
+            try:
+                with open(self.log_dir / "crash.log", "a",
+                          encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            except (OSError, AttributeError, TypeError):
+                pass
+            self.statusBar().showMessage(
+                "datログ一括削除で失敗しました"
+                f"（一部削除済みの可能性があります）: {e}"
+                "（詳細は Log/crash.log）")
+
+    def _clean_all_logs_action_inner(self) -> None:
         """datログ一括削除ダイアログを開く。"""
         from PySide6.QtWidgets import (QCheckBox, QDialog,
                                        QDialogButtonBox, QLabel,
@@ -231,14 +255,17 @@ class LogCleanOpsMixin:
             deleted_keys = self._log_deleted_keys = set()
         for key in list(getattr(self, "_refreshing_threads",
                                 set()) or set()):
-            deleted_keys.add(key)
+            if isinstance(key, tuple) and len(key) == 2:
+                add_thread_key(deleted_keys, key[0], key[1])
+            else:
+                deleted_keys.add(key)
         open_threads = [thread for thread, _view
                         in list(getattr(self, "tabs", {}).values())]
         for thread in open_threads:
             if thread.board_url and thread.dat_name \
                     and not thread.board_url.startswith("local://"):
-                deleted_keys.add((thread.board_url,
-                                  thread.dat_name))
+                add_thread_key(deleted_keys, thread.board_url,
+                               thread.dat_name)
                 suppress = getattr(
                     self, "_suppress_position_recording", None)
                 if suppress is not None:
@@ -374,7 +401,7 @@ class LogCleanOpsMixin:
             legacy_names, self.log_dir, self.config_dir,
             app_dir=default_app_dir()))
 
-        closed_tabs = locked_tabs = 0
+        closed_tabs = locked_tabs = failed_tabs = 0
         if close_tabs:
             for _thread, view in list(
                     getattr(self, "tabs", {}).values()):
@@ -385,6 +412,10 @@ class LogCleanOpsMixin:
                 self._close_thread_view(view)
                 if len(self.tabs) < before:
                     closed_tabs += 1
+                else:
+                    # 閉じられなかった分を数えないと成功表示
+                    # だけが出てタブ残りに気づけない
+                    failed_tabs += 1
         # 板一覧・ログ一覧の行は材料（subject・ログ）が消えた
         # ので空にする。板タブ自体は残り、更新すればサーバ側
         # の一覧を取り直せる。お気に入り一覧表示中（source="")
@@ -425,6 +456,9 @@ class LogCleanOpsMixin:
                 "タブを閉じない設定のため開いたままです")
         if locked_tabs:
             notes.append(f"ロック中タブ{locked_tabs}件は残しました")
+        if failed_tabs:
+            notes.append(
+                f"タブ{failed_tabs}件は閉じられませんでした")
         if result.missing_files:
             notes.append(
                 f"既に消えていた{result.missing_files}件")
