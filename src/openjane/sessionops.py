@@ -22,6 +22,8 @@ from PySide6.QtCore import QTimer
 # 読むと libEGL の無い環境で純粋ロジックのテストまで落ちるため
 # 遅延importにする
 
+from .logdeleteconfirm import (add_thread_key, discard_thread_key,
+                               thread_identity, thread_key_in)
 from .model import Board, Thread
 from .readstate import clamp_position
 from .scroll_anchor import ScrollAnchor
@@ -160,7 +162,8 @@ class SessionOpsMixin:
         deleted = getattr(self, "_log_deleted_keys", set())
         entries = [(t, v, g) for t, v, g in entries
                    if not t.board_url.startswith("local://")
-                   and (t.board_url, t.dat_name) not in deleted]
+                   and not thread_key_in(deleted, t.board_url,
+                                         t.dat_name)]
         tabs = [{"board_url": t.board_url, "dat_name": t.dat_name,
                  "title": t.title, "group": group}
                 for t, _view, group in entries]
@@ -222,8 +225,9 @@ class SessionOpsMixin:
             # ログ検索結果タブの位置は板が特定できず、同名板の
             # 別カテゴリと衝突するので記録しない
             return
-        if (thread.board_url, thread.dat_name) in getattr(
-                self, "_position_suppressed", ()):
+        if thread_key_in(
+                getattr(self, "_position_suppressed", ()),
+                thread.board_url, thread.dat_name):
             # 未読として閉じる／ログ削除で消した位置を、開いた
             # ままの重複タブや定期保存で復活させない
             return
@@ -467,18 +471,21 @@ class SessionOpsMixin:
         suppressed = getattr(self, "_position_suppressed", None)
         if suppressed is None:
             suppressed = self._position_suppressed = set()
-        suppressed.add((thread.board_url, thread.dat_name))
+        add_thread_key(suppressed, thread.board_url,
+                       thread.dat_name)
+        target = thread_identity(thread.board_url, thread.dat_name)
         for tab_thread, view in list(
                 getattr(self, "tabs", {}).values()):
-            if tab_thread.board_url == thread.board_url \
-                    and tab_thread.dat_name == thread.dat_name:
+            if thread_identity(tab_thread.board_url,
+                               tab_thread.dat_name) == target:
                 view._restore_position_pending = None
 
     def _allow_position_recording(self, thread: Thread) -> None:
         """開き直し・取得し直しで位置記録を再開する。"""
         if thread is not None:
-            getattr(self, "_position_suppressed", set()).discard(
-                (thread.board_url, thread.dat_name))
+            discard_thread_key(
+                getattr(self, "_position_suppressed", set()),
+                thread.board_url, thread.dat_name)
 
     def _sync_thread_tab_title(self, thread: Thread, view) -> None:
         """取得で分かったスレタイをタブ／分離窓の表示へ反映する。
