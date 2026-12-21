@@ -1017,9 +1017,18 @@ class ViewOpsMixin:
         self.apply_area_styles()
         self.refresh_tab_colors()
 
-    def apply_theme(self, theme: str) -> None:
+    def apply_theme(self, theme: str,
+                    rerender: bool = True) -> None:
         from .theme import THEMES
+        previous = getattr(self.settings, "theme", "light")
         self.settings.theme = theme if theme in THEMES else "light"
+        theme_changed = self.settings.theme != previous
+        # 既定スキンの色はテーマ別パレットで描画時に決まる。
+        # スキン側へ伝え、開いているタブを描き直さないと
+        # ウィジェットだけダークでスレビューがライトのまま残る
+        skin = getattr(self, "skin", None)
+        if skin is not None:
+            skin.set_theme(self.settings.theme)
         QApplication.instance().setStyleSheet(THEMES[self.settings.theme])
         # 既定の種類・サイズは QSS の * ではなくアプリフォントで
         # 与える。QSS で font-family/font-size を指定すると各
@@ -1045,6 +1054,14 @@ class ViewOpsMixin:
         # メニューアイコンはテーマで線色が変わる
         if getattr(self, "_main_menus", None):
             self.apply_menu_customization()
+        if theme_changed and rerender \
+                and getattr(self, "thread_tabs", None) is not None \
+                and getattr(self, "tabs", None):
+            # 古いテーマ色のポップアップを残さない
+            close = getattr(self, "close_popups", None)
+            if callable(close):
+                close()
+            self._rerender_all_tabs()
 
     def set_theme_action(self, theme: str) -> None:
         self.apply_theme(theme)
