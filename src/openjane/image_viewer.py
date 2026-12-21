@@ -369,6 +369,34 @@ class ImageViewerWidget(QWidget):
             self._refresh()
         return (current, added, len(selected) - added)
 
+    def refresh_targets(self, replacer) -> None:
+        """補正ルール再読込時に未取得ページを引き直す。
+
+        取得済み・取得中のページはそのまま（表示中の画像を
+        差し替えない）。未取得分は旧補正でサーバーへ行か
+        ないよう新しいルールで解決し直す。
+        """
+        changed = False
+        for page in self.pages:
+            if page.load_started or page.pixmap is not None:
+                continue
+            if page.target is None and replacer is None:
+                continue
+            target = replacer.resolve(page.url, "open") \
+                if replacer is not None else None
+            page.target = target
+            page.fetch_url = target.url \
+                if target is not None else page.url
+            page.status = "読み込み中…"
+            changed = True
+        if changed:
+            for index, page in enumerate(self.pages):
+                title_url = page.fetch_url \
+                    if page.fetch_url != page.url else page.url
+                self.tabs.setTabText(index, tab_title(title_url))
+                self.tabs.setTabToolTip(index, page.tooltip)
+            self._refresh()
+
     def _ensure_page_loaded(self, page: _ImagePage) -> None:
         """表示される画像の取得を1回だけ始める（キャッシュ優先）。"""
         if page.pixmap is not None or page.load_started:
@@ -382,7 +410,13 @@ class ImageViewerWidget(QWidget):
         if self.cache_dir is not None:
             try:
                 self.cache_dir.mkdir(parents=True, exist_ok=True)
-                for candidate in (page.fetch_url, page.url):
+                candidates = (page.fetch_url, page.url) \
+                    if target is not None and (
+                        target.extracache
+                        or target.needs_extract
+                        or getattr(target, "via_extract", False)) \
+                    else (page.fetch_url,)
+                for candidate in candidates:
                     path = image_cache_path(
                         self.cache_dir, candidate)
                     if path.exists():
@@ -395,8 +429,7 @@ class ImageViewerWidget(QWidget):
                                 return
                             # 壊れたキャッシュは捨てて取り直す
                             # （$EXTRACACHE は下で理由表示のみ）
-                            for stale in (page.fetch_url,
-                                          page.url):
+                            for stale in candidates:
                                 image_cache_path(
                                     self.cache_dir,
                                     stale).unlink(missing_ok=True)
@@ -481,7 +514,10 @@ class ImageViewerWidget(QWidget):
                 page.cache_path.parent.mkdir(
                     parents=True, exist_ok=True)
                 page.cache_path.write_bytes(result.body)
-                if page.url != page.fetch_url:
+                if page.url != page.fetch_url and getattr(
+                        page.target, "via_extract", False):
+                    # 元URLキーへ書くのは $EXTRACT の
+                    # ページ取得省略用だけ（衝突防止）
                     image_cache_path(
                         page.cache_path.parent,
                         page.url).write_bytes(result.body)
@@ -838,6 +874,9 @@ class ImageViewerDialog(QDialog):
             lambda _i: self._sync_title())
         if url:
             self.open_image(url)
+
+    def refresh_targets(self, replacer) -> None:
+        self.viewer.refresh_targets(replacer)
 
     def _sync_title(self) -> None:
         page = self.viewer.current_page()
