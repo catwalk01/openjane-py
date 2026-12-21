@@ -40,6 +40,69 @@ from .model import Res, Thread
 _ID_RE = re.compile(r"ID:(\S+)")
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
 
+# 既定スキン（skins/default）の style.css は色を __OJ_色名__ の
+# トークンで書く。QTextBrowser のリッチテキストは CSS 変数
+# var(--x) も @media (prefers-color-scheme) も解釈しないため、
+# そのままでは色指定が無効になって無骨な表示になる。描画時に
+# アプリのテーマ（ライト/ダーク）の実色へ置換することで、
+# Qt が解釈できる CSS の範囲で両テーマに対応させる。
+# トークンの無い Jane 系スキンは一切書き換えない。
+THEME_CSS_PALETTES = {
+    "light": {
+        "BG": "#f4f5f7", "SURFACE": "#ffffff",
+        "TEXT": "#20242b", "MUTED": "#626b78",
+        "FAINT": "#98a0ab", "ACCENT": "#3563c9",
+        "ACCENT_SOFT": "#edf2fb", "LINK": "#2f62b8",
+        "ANCHOR": "#b23a6d", "NAME": "#2e7d4f",
+        "BORDER": "#dfe3e8", "BORDER_SOFT": "#e9ecf0",
+        "NEW_BG": "#fff7e0", "NEW_BORDER": "#ecd9a0",
+        "NEW_FG": "#8a5f00",
+        "MY_BG": "#e3ecfd", "MY_FG": "#2f56a3",
+        "REPLY_BG": "#fde8f1", "REPLY_FG": "#a8325f",
+        "MARKED_BG": "#fff0d6", "MARKED_FG": "#8a5a08",
+        "BOOKMARK_BG": "#edf2fb", "BOOKMARK_FG": "#4a6390",
+    },
+    "dark": {
+        "BG": "#17191d", "SURFACE": "#1f2228",
+        "TEXT": "#e8eaed", "MUTED": "#a7aeb9",
+        "FAINT": "#7d8590", "ACCENT": "#8ab4f8",
+        "ACCENT_SOFT": "#232d42", "LINK": "#8ab4f8",
+        "ANCHOR": "#f08bb4", "NAME": "#7bc98f",
+        "BORDER": "#343a44", "BORDER_SOFT": "#2b3038",
+        "NEW_BG": "#2d2818", "NEW_BORDER": "#5c4d22",
+        "NEW_FG": "#f2c94c",
+        "MY_BG": "#26365c", "MY_FG": "#b9d2ff",
+        "REPLY_BG": "#472336", "REPLY_FG": "#ffb3cd",
+        "MARKED_BG": "#45351a", "MARKED_FG": "#ffd28a",
+        "BOOKMARK_BG": "#232d42", "BOOKMARK_FG": "#b9c8e8",
+    },
+}
+_THEME_TOKEN_RE = re.compile(r"__OJ_([A-Z_]+)__")
+
+
+def sanitize_theme(theme) -> str:
+    return theme if theme in THEME_CSS_PALETTES else "light"
+
+
+def resolve_theme_css(css: str, theme: str = "light",
+                      background: str = "",
+                      foreground: str = "") -> str:
+    """style.css の __OJ_*__ トークンをテーマの実色へ置換する。
+
+    attrib.ini の背景色・基本文字色があるスキンでは BG/TEXT は
+    そちらを優先する（Jane スキンの色指定を壊さない）。
+    未知のトークンは残さず、テーマの文字色へ寄せる。
+    """
+    if not css or "__OJ_" not in css:
+        return css or ""
+    palette = dict(THEME_CSS_PALETTES[sanitize_theme(theme)])
+    if background and _COLOR_RE.match(background):
+        palette["BG"] = background
+    if foreground and _COLOR_RE.match(foreground):
+        palette["TEXT"] = foreground
+    return _THEME_TOKEN_RE.sub(
+        lambda m: palette.get(m.group(1), palette["TEXT"]), css)
+
 
 def extract_id(date_id: str) -> str | None:
     """date_id から ID を取り出す。ID非表示（???）は同一人物として
@@ -861,7 +924,10 @@ def unify_new_res_message_font(res: str, new_res: str) -> str:
 
 
 class Skin:
-    def __init__(self, folder: str | Path):
+    def __init__(self, folder: str | Path, theme: str = "light"):
+        # 既定スキンの色トークンを解決するテーマ。Jane 系
+        # スキン（トークン無し）では表示に影響しない
+        self.theme = sanitize_theme(theme)
         # 指定フォルダ直下に Res.html が無ければサブフォルダを探す
         resolved, reason = find_skin_dir(folder)
         self.folder = resolved if resolved is not None else Path(folder)
@@ -893,6 +959,13 @@ class Skin:
         self.css = self._read("style.css")
         self._skinpath_uri: str | None = None
         self._normalize_templates()
+
+    def set_theme(self, theme: str) -> bool:
+        """色トークン解決用テーマを切り替える。変わったら True。"""
+        theme = sanitize_theme(theme)
+        changed = theme != self.theme
+        self.theme = theme
+        return changed
 
     @property
     def is_valid(self) -> bool:
@@ -957,6 +1030,13 @@ class Skin:
         """
         background = self.background or ""
         base = self.attribs.get(0, ("", 0))[0]
+        if "__OJ_" in (self.css or ""):
+            # 既定スキン等、色トークンを使うスキンはテーマの
+            # 背景・文字色をビューポート／body 属性／ポップ
+            # アップ枠にも当て、余白だけ別色にならないように
+            palette = THEME_CSS_PALETTES[self.theme]
+            background = background or palette["BG"]
+            base = base or palette["TEXT"]
         if background and not base:
             r = int(background[1:3], 16)
             g = int(background[3:5], 16)
@@ -966,16 +1046,29 @@ class Skin:
         return background, base
 
     def popup_wrap(self, fragment: str) -> str:
-        """ポップアップHTMLへスキンの背景色・基本文字色を付ける。"""
+        """ポップアップHTMLへスキンの背景色・基本文字色を付ける。
+
+        色トークンを使うスキン（既定スキン）では style.css も
+        含める。ポップアップは QLabel 描画で文書側の <style> が
+        無いため、含めないと PopupRes.html のクラス指定が
+        一切効かず本表示と見た目が食い違う。トークンの無い
+        Jane 系スキンでは従来通り CSS を含めない（body 規則等で
+        ポップアップが崩れるのを避ける）。
+        """
         background, base = self.base_colors()
         rules = []
         if background:
             rules.append(f"background-color:{background}")
         if base:
             rules.append(f"color:{base}")
-        if not rules:
+        style = ""
+        if "__OJ_" in (self.css or ""):
+            style = "<style>" + resolve_theme_css(
+                self.css, self.theme, background, base) + "</style>"
+        if not rules and not style:
             return fragment
-        return (f'<div style="{";".join(rules)};padding:6px">'
+        return (style
+                + f'<div style="{";".join(rules)};padding:6px">'
                 f"{fragment}</div>")
 
     def popup_stylesheet(self) -> str:
@@ -993,7 +1086,9 @@ class Skin:
             rules.append(f"background:{background}")
         if base:
             rules.append(f"color:{base}")
-        rules.append("border:1px solid #888888")
+        border = (THEME_CSS_PALETTES[self.theme]["BORDER"]
+                  if "__OJ_" in (self.css or "") else "#888888")
+        rules.append(f"border:1px solid {border}")
         rules.append("padding:6px")
         return ";".join(rules) + ";"
 
@@ -1005,7 +1100,8 @@ class Skin:
             rules.append(f"background-color:{background}")
         if base:
             rules.append(f"color:{base}")
-        css = self.css or ""
+        css = resolve_theme_css(self.css or "", self.theme,
+                                background, base)
         if rules:
             css = "body{" + ";".join(rules) + "}" + css
         return f"<style>{css}</style>" if css else ""
@@ -1132,7 +1228,10 @@ class Skin:
                         and bookmark_at in row["descendant_numbers"])
                     extra = ("・新着あり" if has_new else "") + \
                         ("・しおり（ここまで読んだ）含む" if has_bookmark else "")
-                    note = (f' <span style="color:#888">'
+                    muted = (THEME_CSS_PALETTES[self.theme]["MUTED"]
+                             if "__OJ_" in (self.css or "")
+                             else "#888888")
+                    note = (f' <span style="color:{muted}">'
                             f'（返信{row["descendants"]}件を'
                             f'折りたたみ中{extra}）</span>'
                             if row["collapsed"] else "")
@@ -1140,13 +1239,16 @@ class Skin:
                     rendered = (
                         '<table cellspacing="0" cellpadding="0"><tr>'
                         f'<td valign="top" style="white-space:nowrap;'
-                        f'color:#999;font-family:monospace">'
+                        f'color:{muted};font-family:monospace">'
                         f'{guide}{toggle}</td>'
                         f'<td valign="top">{rendered}{note}</td>'
                         '</tr></table>')
                 else:
                     indent = depth * 24
-                    border = ('border-left:2px solid #ccc;'
+                    guide = (THEME_CSS_PALETTES[self.theme]["BORDER"]
+                             if "__OJ_" in (self.css or "")
+                             else "#cccccc")
+                    border = (f'border-left:2px solid {guide};'
                               'padding-left:8px' if depth else '')
                     rendered = (f'<div style="margin-left:{indent}px;'
                                 f'{border}">{rendered}</div>')
@@ -1332,7 +1434,8 @@ class Skin:
         return out
 
 
-def load_custom_skins(folder: str | Path) -> dict[str, "Skin"]:
+def load_custom_skins(folder: str | Path,
+                      theme: str = "light") -> dict[str, "Skin"]:
     """CustomSkin.ini（板別スキン）を読み込む。
 
     [スキンの名前]
@@ -1360,9 +1463,9 @@ def load_custom_skins(folder: str | Path) -> dict[str, "Skin"]:
         except (UnicodeDecodeError, configparser.Error):
             continue
     skins: dict[str, Skin] = {}
-    base = Skin(folder)
+    base = Skin(folder, theme=theme)
     for section in parser.sections():
-        skin = Skin(folder)
+        skin = Skin(folder, theme=theme)
         skin.header = parser.get(section, "Header", fallback=base.header)
         skin.res = parser.get(section, "Res", fallback=base.res)
         skin.new_res = parser.get(section, "NewRes", fallback=base.new_res)
