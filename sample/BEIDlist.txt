@@ -1,0 +1,3 @@
+# BEアカウント一覧（1行1件）: メールアドレス:パスワード
+# 例:
+# example@example.com:password
