@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication
 
 from .dialogs import DetachedThreadWindow, ThreadView
-from .logdeleteconfirm import multi_delete_summary
+from .logdeleteconfirm import multi_delete_summary, thread_identity
 from .model import Board, Thread
 
 
@@ -187,6 +187,8 @@ class ContextMenuMixin:
     def _thread_tab_menu_at(self, group, index, global_pos) -> None:
         from PySide6.QtWidgets import QMenu
         if index < 0 or index >= group.count():
+            self.statusBar().showMessage(
+                "タブの上で実行してください")
             return
         view = group.widget(index)
         thread = next((t for t, v in self.tabs.values() if v is view), None)
@@ -374,19 +376,68 @@ class ContextMenuMixin:
         """
         closed = locked = 0
         locked_views = getattr(self, "locked_views", set())
+        target = thread_identity(thread.board_url, thread.dat_name)
         for tab_thread, view in list(
                 getattr(self, "tabs", {}).values()):
-            if tab_thread.board_url != thread.board_url \
-                    or tab_thread.dat_name != thread.dat_name:
+            if thread_identity(tab_thread.board_url,
+                               tab_thread.dat_name) != target:
                 continue
             if view in locked_views:
                 locked += 1
                 continue
-            before = len(self.tabs)
             self._close_thread_view(view)
-            if len(self.tabs) < before:
+            # 辞書から消えただけでは数えない（removeTab前に
+            # 例外が出ると見えているタブだけ残るため）
+            still_open = any(
+                v is view for _t, v in getattr(
+                    self, "tabs", {}).values())
+            group = self._group_of(view) \
+                if hasattr(self, "_group_of") else None
+            if not still_open and group is None:
                 closed += 1
         return closed, locked
+
+    def _log_delete_folders(self, thread: Thread) -> list:
+        """削除対象datがあり得る板フォルダ一覧（重複除去）。
+
+        板レジストリ・開いている板・外部板・現在の板で
+        カテゴリ／板名の解決が食い違うと board_log の
+        フォルダだけ見て「消した」つもりで実datが残る。
+        同一板（正規化URL一致）の候補は全部見る。
+        """
+        from .loglayout import board_folder
+        folders = []
+        seen = set()
+
+        def add(folder):
+            key = str(folder)
+            if key not in seen:
+                seen.add(key)
+                folders.append(folder)
+
+        try:
+            add(self.board_log(thread.board_url).folder)
+        except Exception:  # noqa: BLE001 - 候補列挙は続ける
+            pass
+        target = thread_identity(thread.board_url, "")[0]
+        boards = []
+        registry = getattr(self, "board_registry", None) or {}
+        boards.extend(registry.values())
+        boards.extend(getattr(self, "open_boards", []) or [])
+        external = getattr(
+            getattr(self, "external_boards", None), "boards", [])
+        boards.extend(external or [])
+        current = getattr(self, "current_board", None)
+        if current is not None:
+            boards.append(current)
+        for board in boards:
+            if board is None or thread_identity(
+                    getattr(board, "url", ""), "")[0] != target:
+                continue
+            add(board_folder(
+                self.log_dir, getattr(board, "category", "") or "",
+                getattr(board, "name", "") or "", thread.board_url))
+        return folders
 
     def _delete_thread_log(self, thread: Thread,
                            confirm: bool = True,
@@ -421,19 +472,31 @@ class ContextMenuMixin:
             if not proceed:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return False
-        log = self.board_log(thread.board_url)
+        dat_key = thread_identity(
+            thread.board_url, thread.dat_name)[1]
         # dat と idx は個別に消す。dat が消えた後に idx で
         # 失敗したとき「削除できませんでした」とだけ出すと、
-        # 実態（dat消失・既読/履歴は残る）と表示がずれる
+        # 実態（dat消失・既読/履歴は残る）と表示がずれる。
+        # フォルダ解決の食い違いで実datが残らないよう、
+        # 同一板の候補フォルダ全部から消す
         dat_error = idx_error = None
-        try:
-            log.dat_path(thread.dat_name).unlink(missing_ok=True)
-        except OSError as e:
-            dat_error = e
-        try:
-            log.idx_path(thread.dat_name).unlink(missing_ok=True)
-        except OSError as e:
-            idx_error = e
+        dat_existed = False
+        deleted_copies = 0
+        for folder in self._log_delete_folders(thread):
+            dat_path = folder / f"{dat_key}.dat"
+            idx_path = folder / f"{dat_key}.idx"
+            existed = dat_path.exists()
+            dat_existed = dat_existed or existed
+            try:
+                dat_path.unlink(missing_ok=True)
+                if existed:
+                    deleted_copies += 1
+            except OSError as e:
+                dat_error = dat_error or e
+            try:
+                idx_path.unlink(missing_ok=True)
+            except OSError as e:
+                idx_error = idx_error or e
         if dat_error is not None:
             # 使用中・権限不足で消せないのに既読だけ消して
             # 「削除しました」と出さない（複数件削除でも
@@ -444,17 +507,26 @@ class ContextMenuMixin:
             return False
         idx_note = (f"（idxは削除できませんでした: {idx_error}）"
                     if idx_error is not None else "")
+        if not dat_existed:
+            idx_note += "（ログファイルは既にありませんでした）"
+        elif deleted_copies > 1:
+            idx_note += f"（{deleted_copies}か所のログを削除）"
         # ログを消したら既読・閲覧位置も消す（開き直したときに
         # 消したはずの途中位置へ飛ばないように）。開いたままの
         # タブの定期保存・閉じる直前の記録で復活しないよう、
         # 取得し直すまで位置記録も止める
-        self._suppress_position_recording(thread)
+        step_errors: list[str] = []
+        try:
+            self._suppress_position_recording(thread)
+        except Exception as e:  # noqa: BLE001 - 後段を止めない
+            step_errors.append(f"閲覧位置の記録停止: {e}")
         # 削除後にタブを閉じても「最近閉じたスレ」へ入れず、
         # オートリロードでも取り直さない（手動で開き直す／
         # 新着チェックするまでは削除済みのままにする）
         deleted = getattr(self, "_log_deleted_keys", None)
         if deleted is None:
             deleted = self._log_deleted_keys = set()
+        deleted.add((thread.board_url, dat_key))
         deleted.add((thread.board_url, thread.dat_name))
         # 履歴（最近閉じた／読んだ／書いた）からも外す。
         # 残すと履歴・Ctrl+Shift+T から開き直して
@@ -465,8 +537,10 @@ class ContextMenuMixin:
                 ("recent_read", "RecentlyRead.dat"),
                 ("recent_wrote", "RecentlyWrote.dat")):
             recent = getattr(self, attr, None)
-            if recent is not None and recent.remove(
-                    thread.board_url, thread.dat_name):
+            if recent is not None and (
+                    recent.remove(thread.board_url, dat_key)
+                    or recent.remove(
+                        thread.board_url, thread.dat_name)):
                 try:
                     recent.save(self.config_dir / filename)
                 except OSError as e:
@@ -474,22 +548,35 @@ class ContextMenuMixin:
                     history_error = e
         refresh = getattr(self, "_refresh_history_menu", None)
         if refresh is not None:
-            refresh()
+            try:
+                refresh()
+            except Exception as e:  # noqa: BLE001
+                step_errors.append(f"履歴メニュー更新: {e}")
         notes = idx_note + (
             f"（履歴を保存できませんでした: {history_error}）"
             if history_error is not None else "") + confirm_note
-        self.read_state.clear_read(thread.board_url, thread.dat_name)
         read_error = None
         try:
+            self.read_state.clear_read(thread.board_url, dat_key)
+            if dat_key != thread.dat_name:
+                self.read_state.clear_read(
+                    thread.board_url, thread.dat_name)
             self.read_state.save(self.config_dir / "readstate.json")
-        except OSError as e:
+        except Exception as e:  # noqa: BLE001 - 後段を止めない
             read_error = e
-        self._sync_thread_list_row(thread)
+        try:
+            self._sync_thread_list_row(thread)
+        except Exception as e:  # noqa: BLE001
+            step_errors.append(f"一覧行の同期: {e}")
         # 消したログのタブが開いたままだと「削除できていない」
         # ように見え、再取得で復活する入口にもなるので閉じる
         # （ロック中は残して件数を知らせる）
-        closed_tabs, locked_tabs = \
-            self._close_tabs_for_deleted_thread(thread)
+        try:
+            closed_tabs, locked_tabs = \
+                self._close_tabs_for_deleted_thread(thread)
+        except Exception as e:  # noqa: BLE001 - 最終表示は出す
+            closed_tabs, locked_tabs = 0, 0
+            step_errors.append(f"タブを閉じる処理: {e}")
         if closed_tabs:
             notes += f"（タブ{closed_tabs}件を閉じました）"
         if locked_tabs:
@@ -502,8 +589,10 @@ class ContextMenuMixin:
             stats["locked_tabs"] = \
                 stats.get("locked_tabs", 0) + locked_tabs
             if idx_error is not None or history_error is not None \
-                    or read_error is not None:
+                    or read_error is not None or step_errors:
                 stats["partial"] = stats.get("partial", 0) + 1
+        if step_errors:
+            notes += "（一部失敗: " + "／".join(step_errors) + "）"
         if read_error is not None:
             self.statusBar().showMessage(
                 "ログは削除しましたが既読を保存できませんでした: "
@@ -593,6 +682,38 @@ class ContextMenuMixin:
         pane = getattr(self, "list_pane", None)
         return pane is not None and pane.isAncestorOf(focus)
 
+    def _delete_logs(self, selected: list) -> None:
+        """選択分（1件以上）のログ削除。確認は1回だけ。"""
+        # 同一スレの重複（表記ゆれ含む）は1回だけ消す
+        unique, seen = [], set()
+        for thread in selected:
+            key = thread_identity(thread.board_url, thread.dat_name)
+            if key not in seen:
+                seen.add(key)
+                unique.append(thread)
+        if len(unique) == 1:
+            self._delete_thread_log(unique[0])
+            return
+        proceed, confirm_note = self._confirm_log_delete(
+            f"選択した{len(unique)}件のスレのログを"
+            "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
+            "開いているタブも閉じます（ロック中は残ります）。"
+            "元に戻せません。")
+        if not proceed:
+            self.statusBar().showMessage("ログ削除をやめました")
+            return
+        stats: dict = {}
+        deleted = 0
+        for t in unique:
+            try:
+                if self._delete_thread_log(
+                        t, confirm=False, stats=stats):
+                    deleted += 1
+            except Exception:  # noqa: BLE001 - 残りを続ける
+                stats["partial"] = stats.get("partial", 0) + 1
+        self.statusBar().showMessage(multi_delete_summary(
+            deleted, len(unique), stats, confirm_note))
+
     def delete_log_action(self) -> None:
         """ログを削除: 一覧側なら選択中、そうでなければ現在のスレ。
 
@@ -600,7 +721,23 @@ class ContextMenuMixin:
         フォーカスが残ったままスレ表示上で描いても、一覧の
         選択分を消さない。逆に一覧上で描けば現在のスレを
         消さない）。キー割り当てではフォーカスで判定する。
+        どの入口でも無反応にせず、対象なし・失敗は理由を出す。
         """
+        try:
+            self._delete_log_action_inner()
+        except Exception as e:  # noqa: BLE001 - 無反応にしない
+            import traceback
+            try:
+                with open(self.log_dir / "crash.log", "a",
+                          encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            except (OSError, AttributeError):
+                pass
+            self.statusBar().showMessage(
+                f"ログを削除できませんでした: {e}"
+                "（詳細は Log/crash.log）")
+
+    def _delete_log_action_inner(self) -> None:
         source = self._action_context().get("source")
         if source == "board":
             # 板一覧にはスレ選択が無い。素通りすると表示中の
@@ -609,10 +746,43 @@ class ContextMenuMixin:
                 "板一覧からはログを削除できません"
                 "（スレ一覧かスレ表示で実行してください）")
             return
+        if source == "fav":
+            # お気に入り上で描いたジェスチャは選択中のお気に入り
+            # スレが対象（板お気に入りは対象外で理由表示）
+            favs = self._selected_favorites() \
+                if hasattr(self, "_selected_favorites") else []
+            selected = [
+                Thread(board_url=f.board_url, dat_name=f.dat_name,
+                       title=f.name)
+                for f in favs
+                if getattr(f, "kind", "") == "thread"
+                and f.board_url and f.dat_name]
+            if not selected:
+                self.statusBar().showMessage(
+                    "ログを削除するお気に入りスレが"
+                    "選択されていません")
+                return
+            self._delete_logs(selected)
+            return
         if source == "list" or (source is None
                                 and self._list_focused()):
+            context = self._action_context()
+            if context.get("list_blank"):
+                self.statusBar().showMessage(
+                    "ログを削除するスレの行で実行してください")
+                return
             selected = [t for t in self._selected_table_threads()
                         if t.board_url and t.dat_name]
+            list_thread = context.get("list_thread")
+            if list_thread is not None and list_thread.board_url \
+                    and list_thread.dat_name and not any(
+                        thread_identity(t.board_url, t.dat_name)
+                        == thread_identity(
+                            list_thread.board_url,
+                            list_thread.dat_name)
+                        for t in selected):
+                # 描き始めの行が選択外ならその行だけが対象
+                selected = [list_thread]
             if not selected:
                 row = self.thread_table.currentRow()
                 # 絞り込みで隠れた現在行は対象にしない
@@ -627,23 +797,7 @@ class ContextMenuMixin:
                 self.statusBar().showMessage(
                     "ログを削除するスレが選択されていません")
                 return
-            if len(selected) == 1:
-                self._delete_thread_log(selected[0])
-                return
-            proceed, confirm_note = self._confirm_log_delete(
-                f"選択した{len(selected)}件のスレのログを"
-                "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
-                "開いているタブも閉じます（ロック中は残ります）。"
-                "元に戻せません。")
-            if not proceed:
-                self.statusBar().showMessage("ログ削除をやめました")
-                return
-            stats: dict = {}
-            deleted = sum(1 for t in selected
-                          if self._delete_thread_log(
-                              t, confirm=False, stats=stats))
-            self.statusBar().showMessage(multi_delete_summary(
-                deleted, len(selected), stats, confirm_note))
+            self._delete_logs(selected)
             return
         thread = self._current_thread_or_reason()
         if thread is not None:
@@ -955,9 +1109,15 @@ class ContextMenuMixin:
         from PySide6.QtWidgets import QMenu
         item = self.thread_table.itemAt(pos)
         if item is None:
+            self.statusBar().showMessage(
+                "スレの行で実行してください")
             return
         thread = self._table_thread(item.row())
         if thread is None or not thread.dat_name:
+            self.statusBar().showMessage(
+                "この行からはログを削除できません"
+                "（ログ一覧等。元の板のスレ一覧から"
+                "削除してください）")
             return
         # 右クリックした行が複数選択の中なら選択を保ち、外なら
         # その行だけを選択し直す（別の選択分を誤って開かない）
@@ -1587,6 +1747,8 @@ class ContextMenuMixin:
         menu.addSeparator()
         menu.addAction("この板を開く(&B)",
                        lambda: self._open_thread_board(thread))
+        menu.addAction("このログ削除(&D)",
+                       lambda: self._delete_thread_log(thread))
         menu.addAction("このタブを閉じる(&C)",
                        lambda: self._close_thread_view(view))
         # 最前面の重ねポップアップがメニューを覆って項目を

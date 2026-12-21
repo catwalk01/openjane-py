@@ -28,6 +28,10 @@ class MultiRowTabBar(QWidget):
         self.on_context_menu = None  # (index, global_pos) -> None
         self.on_double_click = None  # (index) -> None。ダブルクリック更新用
         self.on_tab_drag = None  # (index) -> None。タブドラッグ開始用
+        self.on_gesture = None  # (seq, index) -> None。右ドラッグ用
+        self._gesture_points: list = []
+        self._gesture_index = -1
+        self._gesture_done = False
         self._drag_candidate = None
         self.is_locked = None  # (index) -> bool。ロック中は🔒を付ける
         # (index) -> (文字色, マーク色 or None, 状態ラベル) or None。
@@ -207,11 +211,59 @@ class MultiRowTabBar(QWidget):
             Qt.ContextMenuPolicy.CustomContextMenu)
         button.customContextMenuRequested.connect(
             lambda pos, i=index, b=button:
-            self.on_context_menu(i, b.mapToGlobal(pos))
-            if self.on_context_menu else None)
+            self._button_context_menu(i, b, pos))
         return button
 
+    def _button_context_menu(self, index, button, pos) -> None:
+        # ジェスチャ直後の右クリックメニューは出さない
+        if self._gesture_done:
+            self._gesture_done = False
+            return
+        if self.on_context_menu:
+            self.on_context_menu(index, button.mapToGlobal(pos))
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        # 多段ボタン上の右ボタンドラッグもジェスチャにする
+        # （通常タブバー・スレ表示と揃える。ここが無いと
+        # 多段表示中だけジェスチャが無反応になる）
+        if obj in self.buttons and self.on_gesture is not None:
+            if event.type() == QEvent.Type.MouseButtonPress and \
+                    event.button() == Qt.MouseButton.RightButton:
+                self._gesture_points = [
+                    event.position().toPoint()]
+                # ボタンは位置で再利用されるのでタブ実体も控える
+                self._gesture_index = self.buttons.index(obj)
+                self._gesture_view = self.tabs.widget(
+                    self._gesture_index)
+                return False
+            if event.type() == QEvent.Type.MouseMove and \
+                    self._gesture_points:
+                if event.buttons() & Qt.MouseButton.RightButton:
+                    self._gesture_points.append(
+                        event.position().toPoint())
+                else:
+                    self._gesture_points = []
+                return False
+            if event.type() == QEvent.Type.MouseButtonRelease and \
+                    event.button() == Qt.MouseButton.RightButton and \
+                    self._gesture_points:
+                from .keyconf import gesture_sequence
+                points = [(p.x(), p.y())
+                          for p in self._gesture_points]
+                view = getattr(self, "_gesture_view", None)
+                index = self.tabs.indexOf(view) \
+                    if view is not None else self._gesture_index
+                self._gesture_points = []
+                seq = gesture_sequence(points)
+                if seq and index >= 0:
+                    self._gesture_done = True
+                    QTimer.singleShot(
+                        200,
+                        lambda: setattr(
+                            self, "_gesture_done", False))
+                    self.on_gesture(seq, index)
+                    return True
+                return False
         # 多段ボタンからのタブドラッグ（左ボタンで一定距離動かしたら
         # 開始。クリックだけなら通常のタブ切替のまま）
         if obj in self.buttons and self.on_tab_drag is not None:

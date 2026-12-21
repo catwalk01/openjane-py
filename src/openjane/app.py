@@ -419,6 +419,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         upper_layout.setSpacing(0)
         from .tabbar import MultiRowTabBar
         self.board_multi_bar = MultiRowTabBar(self.board_tabs, self)
+        self.board_multi_bar.installEventFilter(self)
         upper_layout.addWidget(self.board_multi_bar)
         upper_layout.addWidget(self.board_tabs)
         self.list_search = QComboBox(self)

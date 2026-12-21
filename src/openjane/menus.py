@@ -180,7 +180,11 @@ class MenuMixin:
         self.actions: dict[str, QAction] = {}
         for name, handler in handlers.items():
             action = QAction(self.keyconf.captions[name], self)
-            action.triggered.connect(handler)
+            # triggered(bool) の bool を無引数ハンドラへ渡さない
+            # （渡ると TypeError で無反応になる経路を断つ。
+            # 全ハンドラは無引数で受ける前提）
+            action.triggered.connect(
+                lambda _checked=False, h=handler: h())
             key = self.keyconf.keys.get(name, "")
             # post_submit は書き込み欄・下書きの中だけで効かせる。
             # 全体に張ると検索バーの Shift+Enter（前へ）を奪う
@@ -197,11 +201,23 @@ class MenuMixin:
 
     def run_action(self, name: str) -> None:
         action = self.actions.get(name)
-        if action is not None:
-            action.trigger()
-        else:
+        if action is None:
             self.statusBar().showMessage(
                 f"アクション {name} は未対応です")
+            return
+        try:
+            action.trigger()
+        except Exception as e:  # noqa: BLE001 - 無反応にしない
+            import traceback
+            try:
+                with open(self.log_dir / "crash.log", "a",
+                          encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            except (OSError, AttributeError):
+                pass
+            self.statusBar().showMessage(
+                f"アクション {name} を実行できませんでした: {e}"
+                "（詳細は Log/crash.log）")
 
     def _build_menus(self) -> None:
         """JaneXeno式メニュー: 板覧/スレ覧/スレ/お気に入り/検索/更新/

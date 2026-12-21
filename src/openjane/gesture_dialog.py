@@ -53,7 +53,9 @@ class GestureCanvas(QWidget):
                             int(event.position().y())))
         self.update()
         from .keyconf import gesture_sequence
-        seq = gesture_sequence(self.points, threshold=16)
+        # 実行時と同じ閾値で判定する（編集画面で描けた
+        # 小さいジェスチャが本番で別方向列になるのを防ぐ）
+        seq = gesture_sequence(self.points)
         if seq:
             self.on_sequence(seq)
 

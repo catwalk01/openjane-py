@@ -50,6 +50,21 @@ def message_box_yes(result, clicked_standard=None) -> bool:
     return False
 
 
+def thread_identity(board_url, dat_name) -> tuple[str, str]:
+    """同一スレ判定キー（板URL表記ゆれ・.dat有無を吸収）。
+
+    一覧のスレと開いているタブで http/https・末尾スラッシュ・
+    dat_name の ".dat" 有無が食い違うと、ログだけ消えて
+    タブが残る（逆も）ため、削除とタブクローズはこのキーで
+    照合する。
+    """
+    from .postguard import normalize_board_url
+    key = (dat_name or "").strip()
+    if key.lower().endswith(".dat"):
+        key = key[:-4]
+    return (normalize_board_url(board_url), key)
+
+
 def confirm_enabled(settings, field: str) -> bool:
     """明示的に False のときだけ非表示（壊れた値は表示へ）。"""
     return getattr(settings, field, True) is not False

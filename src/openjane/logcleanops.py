@@ -420,6 +420,9 @@ class LogCleanOpsMixin:
             notes.append(f"お気に入り{removed_favorites}件")
         if closed_tabs:
             notes.append(f"タブ{closed_tabs}件を閉じました")
+        if not close_tabs and getattr(self, "tabs", None):
+            notes.append(
+                "タブを閉じない設定のため開いたままです")
         if locked_tabs:
             notes.append(f"ロック中タブ{locked_tabs}件は残しました")
         if result.missing_files:

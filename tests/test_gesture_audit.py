@@ -36,9 +36,10 @@ def test_gesture_context_targets_origin_view_and_thread():
     # スレ表示（通常・重複タブ）のジェスチャはビュー／スレ束縛
     assert threadops.count('source="thread"') == 1
     assert ctx.count('source="thread"') == 1
-    # 一覧／板一覧で描いた場所も渡す
-    assert 'source="list"' in inputops
-    assert '"board")' in inputops
+    # 一覧／板一覧／お気に入り／タブバーで描いた場所も渡す
+    assert '"source": "list"' in inputops
+    assert '("board_tree", "board")' in inputops
+    assert '("fav_tree", "fav")' in inputops
     # 実行中だけ文脈を入れ、終わったら戻す
     assert "_gesture_context" in inputops
     assert "finally:" in inputops.split("def on_gesture")[1] \

@@ -164,16 +164,18 @@ class InputOpsMixin:
                     if item is not None and item.row() == row and \
                             moved <= QApplication.startDragDistance():
                         self.on_thread_chosen(item)
-        # 右ボタンドラッグのジェスチャ（板一覧・スレッド一覧の表示部だけ。
-        # ステータスバーや検索欄の右ドラッグまで拾わない）
-        gesture_views = tuple(
-            w.viewport() for w in (getattr(self, "board_tree", None),
-                                   getattr(self, "thread_table", None))
-            if w is not None)
-        if obj in gesture_views:
+        # 右ボタンドラッグのジェスチャ（板一覧・お気に入り・
+        # スレッド一覧・タブバーの表示部だけ。ステータスバーや
+        # 検索欄の右ドラッグまで拾わない）。お気に入りや
+        # タブバー上で描いても無反応にならないよう面を揃える
+        gesture_context = self._gesture_surface_context(
+            obj, event.position().toPoint()
+            if hasattr(event, "position") else None)
+        if gesture_context is not None:
             if event.type() == QEvent.Type.MouseButtonPress and \
                     event.button() == Qt.MouseButton.RightButton:
                 self._gesture_points = [event.position().toPoint()]
+                self._gesture_surface = gesture_context
                 return False
             if event.type() == QEvent.Type.MouseMove and \
                     getattr(self, "_gesture_points", None):
@@ -183,13 +185,17 @@ class InputOpsMixin:
                 else:
                     # 右ボタンを離したあとの移動で軌跡を伸ばさない
                     self._gesture_points = []
+                    self._gesture_surface = None
                 return False
             if event.type() == QEvent.Type.MouseButtonRelease and \
                     event.button() == Qt.MouseButton.RightButton and \
                     getattr(self, "_gesture_points", None):
                 from .keyconf import gesture_sequence
                 points = [(p.x(), p.y()) for p in self._gesture_points]
+                context = getattr(self, "_gesture_surface", None) \
+                    or gesture_context
                 self._gesture_points = []
+                self._gesture_surface = None
                 seq = gesture_sequence(points)
                 if seq:
                     self._gesture_done = True
@@ -200,11 +206,9 @@ class InputOpsMixin:
                         lambda: setattr(self, "_gesture_done", False))
                     # 未割り当てでも右クリックメニューを出さず理由を表示
                     # （スレ表示欄のジェスチャと挙動をそろえる）。
-                    # 描いた場所（一覧／板一覧）も渡す（ログ削除の
-                    # 対象判定をフォーカス任せにしない）
-                    self.on_gesture(
-                        seq, source="list" if obj is
-                        self.thread_table.viewport() else "board")
+                    # 描いた場所も渡す（ログ削除の対象判定を
+                    # フォーカス任せにしない）
+                    self.on_gesture(seq, **context)
                     return True
                 return False
         # ホイールスクロール倍率（スレ一覧・板一覧／お気に入り）。
@@ -353,12 +357,18 @@ class InputOpsMixin:
                 self.load_thread(thread)
             return True
         if key == Qt.Key.Key_Delete:
-            if thread is not None:
-                # ジェスチャ／右クリックと同じ経路にする
-                # （複数選択なら選択分全部・確認1回・既定いいえ。
-                # datだけ消すと idx・既読・閲覧位置が残り、
-                # 開き直したときに消したはずの位置へ飛ぶ）
-                self._delete_selected_logs()
+            if event.modifiers() & (
+                    Qt.KeyboardModifier.ShiftModifier
+                    | Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.AltModifier
+                    | Qt.KeyboardModifier.MetaModifier):
+                return False
+            # ジェスチャ／右クリックと同じ経路にする
+            # （複数選択なら選択分全部・確認1回・既定いいえ。
+            # 現在行が無くても選択分を対象にし、対象なしは
+            # 理由表示。datだけ消すと idx・既読・閲覧位置が
+            # 残り、開き直したときに消したはずの位置へ飛ぶ）
+            self._delete_selected_logs()
             return True
         if key == Qt.Key.Key_Escape:
             self.thread_table.clearSelection()
@@ -494,6 +504,83 @@ class InputOpsMixin:
         event.acceptProposedAction()
         self.handle_tab_drop(group, index, edge_orientation=edge)
         return True
+
+    def _gesture_surface_context(self, obj, pos):
+        """ジェスチャを受け付ける面なら on_gesture 用文脈を返す。
+
+        対象外の面は None。タブバーは押下位置のタブ（空き
+        領域なら現在タブ）を対象にし、板タブ／板一覧は
+        source="board"、お気に入りは source="fav"。
+        """
+        for attr, source in (("board_tree", "board"),
+                             ("fav_tree", "fav")):
+            widget = getattr(self, attr, None)
+            if widget is not None and obj is widget.viewport():
+                return {"source": source}
+        table = getattr(self, "thread_table", None)
+        if table is not None and obj is table.viewport():
+            # 描き始めの行を対象に束縛する（選択中の別スレを
+            # 消さない。空白部は対象なしとして理由表示側へ）
+            item = table.itemAt(pos) if pos is not None else None
+            thread = self._table_thread(item.row()) \
+                if item is not None else None
+            return {"source": "list", "list_thread": thread,
+                    "list_blank": item is None}
+        # スレタブバー（分割の両側）
+        for group in (getattr(self, "thread_tabs", None),
+                      getattr(self, "thread_tabs_b", None)):
+            if group is None or obj is not group.tabBar():
+                continue
+            index = obj.tabAt(pos) if pos is not None else -1
+            if index < 0:
+                index = group.currentIndex()
+            view = group.widget(index) if index >= 0 else None
+            thread = None
+            if view is not None:
+                finder = getattr(self, "_thread_for_view", None)
+                thread = finder(view) if finder is not None else None
+                if thread is None:
+                    thread = next(
+                        (t for t, v in getattr(
+                            self, "tabs", {}).values() if v is view),
+                        None)
+            return {"view": view, "thread": thread,
+                    "source": "thread"}
+        board_tabs = getattr(self, "board_tabs", None)
+        if board_tabs is not None and obj is board_tabs.tabBar():
+            return {"source": "board"}
+        # 多段タブバーの空き領域（ボタン上は tabbar 側で処理）
+        for attr, source in (("board_multi_bar", "board"),
+                             ("thread_multi_bar", "thread"),
+                             ("thread_multi_bar_b", "thread")):
+            bar = getattr(self, attr, None)
+            if bar is not None and obj is bar:
+                if source == "board":
+                    return {"source": "board"}
+                group = getattr(bar, "tabs", None)
+                view = group.currentWidget() \
+                    if group is not None else None
+                thread = None
+                if view is not None:
+                    thread = next(
+                        (t for t, v in getattr(
+                            self, "tabs", {}).values() if v is view),
+                        None)
+                return {"view": view, "thread": thread,
+                        "source": "thread"}
+        return None
+
+    def _on_tab_bar_gesture(self, group, seq: str,
+                            index: int) -> None:
+        """多段タブボタン上のジェスチャ（押したタブが対象）。"""
+        view = group.widget(index) if group is not None else None
+        thread = None
+        if view is not None:
+            thread = next(
+                (t for t, v in getattr(
+                    self, "tabs", {}).values() if v is view), None)
+        self.on_gesture(seq, view=view, thread=thread,
+                        source="thread")
 
     def on_gesture(self, seq: str, view=None, thread=None,
                    source: str | None = None) -> None:

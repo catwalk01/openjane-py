@@ -353,6 +353,14 @@ class LeftPaneMixin:
         self.statusBar().showMessage(message)
         return True
 
+    def _delete_favorite_logs(self) -> None:
+        """選択中のお気に入りスレのログを削除（登録は残す）。"""
+        self._gesture_context = {"source": "fav"}
+        try:
+            self.delete_log_action()
+        finally:
+            self._gesture_context = None
+
     def _fav_tree_menu(self, pos) -> None:
         from PySide6.QtWidgets import QMenu
         tree = self.fav_tree
@@ -378,6 +386,19 @@ class LeftPaneMixin:
                      else f"選択した{len(favs)}件をお気に入りから削除(&D)")
             act = menu.addAction(label, self.delete_selected_favorites)
             act.setEnabled(bool(favs))
+            # スレお気に入りはログ削除もできる（お気に入り
+            # 自体は残る。板お気に入りだけなら理由表示）
+            thread_favs = [f for f in favs
+                           if getattr(f, "kind", "") == "thread"
+                           and f.board_url and f.dat_name]
+            log_label = (
+                "このログ削除(&L)" if len(thread_favs) <= 1
+                else f"選択した{len(thread_favs)}件のログ削除(&L)")
+            log_act = menu.addAction(
+                log_label,
+                lambda _checked=False:
+                self._delete_favorite_logs())
+            log_act.setEnabled(bool(thread_favs))
         # 巡回は選択・絞り込みによらず全お気に入りが対象
         menu.addSeparator()
         running = bool(getattr(self, "_fav_patrol_running", False))

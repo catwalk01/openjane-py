@@ -525,6 +525,9 @@ class ViewOpsMixin:
     def apply_multi_row_tabs(self) -> None:
         self.board_multi_bar.on_context_menu = \
             lambda index, pos: self._board_tab_menu_at(index, pos)
+        self.board_multi_bar.on_gesture = \
+            lambda seq, index: self.on_gesture(
+                seq, source="board")
         self.board_multi_bar.is_locked = lambda index: \
             0 <= index < len(self.open_boards) and \
             self.open_boards[index].url in self.locked_boards
@@ -535,6 +538,9 @@ class ViewOpsMixin:
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)
+        self.thread_multi_bar.on_gesture = \
+            lambda seq, index: self._on_tab_bar_gesture(
+                self.thread_tabs, seq, index)
         self.thread_multi_bar.is_locked = lambda index: \
             self.thread_tabs.widget(index) in self.locked_views
         self.thread_multi_bar.on_double_click = lambda index: \
@@ -568,6 +574,8 @@ class ViewOpsMixin:
         if bar_b is not None and group_b is not None:
             bar_b.on_context_menu = lambda index, pos: \
                 self._thread_tab_menu_at(group_b, index, pos)
+            bar_b.on_gesture = lambda seq, index: \
+                self._on_tab_bar_gesture(group_b, seq, index)
             bar_b.is_locked = lambda index: \
                 group_b.widget(index) in self.locked_views
             bar_b.on_double_click = lambda index: \
