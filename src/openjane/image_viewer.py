@@ -78,6 +78,27 @@ def next_index(current: int, count: int, step: int,
     return max(0, min(count - 1, current + move))
 
 
+def batch_image_order(existing: list, selected: list) -> tuple[list, int]:
+    """選択画像を連続した並びで開くためのタブ順と現在位置。
+
+    既に開いている選択画像は元の位置から外し、選択順の
+    ブロックとして、最初にあった選択画像の位置（無ければ
+    末尾）へ置く。見開きの相手が選択順の次になるように
+    するためで、選択外タブの相対順は保つ。
+    selected は重複除去済みを前提とする。
+    """
+    if not selected:
+        return list(existing), -1
+    selected_set = set(selected)
+    rest = [url for url in existing if url not in selected_set]
+    positions = [i for i, url in enumerate(existing)
+                 if url in selected_set]
+    insert_at = min(positions) if positions else len(rest)
+    insert_at = min(insert_at, len(rest))
+    order = rest[:insert_at] + list(selected) + rest[insert_at:]
+    return order, insert_at
+
+
 def reorder(items: list, from_index: int, to_index: int) -> list:
     """タブのドラッグ並べ替えに合わせて中身の並びも動かす。"""
     items = list(items)
@@ -141,6 +162,7 @@ class _ImagePage:
         self.body: bytes | None = None
         self.status = "読み込み中…"
         self.cache_path: Path | None = None
+        self.load_started = False
 
 
 class ImageViewerWidget(QWidget):
@@ -207,25 +229,81 @@ class ImageViewerWidget(QWidget):
 
     def open_image(self, url: str) -> int:
         """画像をタブで開く。既に開いていればそのタブへ移動。"""
-        for i, page in enumerate(self.pages):
-            if page.url == url:
-                self.tabs.setCurrentIndex(i)
-                return i
-        page = _ImagePage(url)
-        self.pages.append(page)
-        index = self.tabs.addTab(tab_title(url))
-        self.tabs.setTabToolTip(index, url)
-        self.tabs.setCurrentIndex(index)
+        return self.open_images([url])[0]
+
+    def open_images(self, urls, *, two_page: bool | None = None
+                    ) -> tuple[int, int, int]:
+        """複数画像をまとめて開く。(現在位置, 新規数, 既存数)。
+
+        選択順に連続するよう既存タブも並べ替え、先頭を選択
+        する。two_page=True で見開きにし、右開き／左開きの
+        設定はそのまま使う。取得は表示分（と次の見開き分）
+        だけ始め、残りはページ送りで表示されたときに取る
+        （まとめて開いただけで全件取得しない）。
+        """
+        selected: list[str] = []
+        seen: set[str] = set()
+        for url in urls or []:
+            url = str(url or "").strip()
+            if url and url not in seen:
+                seen.add(url)
+                selected.append(url)
+        if not selected:
+            return (-1, 0, 0)
+        by_url = {page.url: page for page in self.pages}
+        added = 0
+        for url in selected:
+            page = by_url.get(url)
+            if page is None:
+                page = _ImagePage(url)
+                by_url[url] = page
+                added += 1
+            elif page.pixmap is None and page.load_started \
+                    and page.status not in ("", "読み込み中…"):
+                # 前回失敗した画像は開き直しで再試行する
+                page.load_started = False
+                page.status = "読み込み中…"
+        order, current = batch_image_order(
+            [page.url for page in self.pages], selected)
+        self.pages = [by_url[url] for url in order]
+        # タブバーを作り直す。currentChanged の連発で途中状態を
+        # 描かないようシグナルを止める（tabMoved も出ない）
+        self.tabs.blockSignals(True)
+        try:
+            while self.tabs.count():
+                self.tabs.removeTab(0)
+            for page in self.pages:
+                index = self.tabs.addTab(tab_title(page.url))
+                self.tabs.setTabToolTip(index, page.url)
+            self.tabs.setCurrentIndex(current)
+        finally:
+            self.tabs.blockSignals(False)
+        if two_page is not None and two_page != self.two_page:
+            self.two_page = two_page
+            self._settings_changed()
+        else:
+            self._refresh()
+        return (current, added, len(selected) - added)
+
+    def _ensure_page_loaded(self, page: _ImagePage) -> None:
+        """表示される画像の取得を1回だけ始める（キャッシュ優先）。"""
+        if page.pixmap is not None or page.load_started:
+            return
+        page.load_started = True
         if self.cache_dir is not None:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            page.cache_path = image_cache_path(self.cache_dir, url)
-            if page.cache_path.exists():
-                self._set_body(page, page.cache_path.read_bytes())
-                return index
-        run_async(self, lambda u=url: fetch(u, proxy=self.proxy),
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                page.cache_path = image_cache_path(
+                    self.cache_dir, page.url)
+                if page.cache_path.exists():
+                    body = page.cache_path.read_bytes()
+                    if body:
+                        self._set_body(page, body, refresh=False)
+                        return
+            except OSError:
+                pass  # キャッシュが読めなければ取得に回す
+        run_async(self, lambda u=page.url: fetch(u, proxy=self.proxy),
                   lambda r, p=page: self._on_loaded(p, r))
-        self._refresh()
-        return index
 
     def _on_tab_moved(self, from_index: int, to_index: int) -> None:
         self.pages = reorder(self.pages, from_index, to_index)
@@ -267,7 +345,8 @@ class ImageViewerWidget(QWidget):
                 and page.cache_path is not None:
             page.cache_path.write_bytes(result.body)
 
-    def _set_body(self, page: _ImagePage, body: bytes) -> bool:
+    def _set_body(self, page: _ImagePage, body: bytes,
+                  refresh: bool = True) -> bool:
         pixmap = self._decode(page.url, body) if self._decode else None
         if pixmap is None:
             pixmap = QPixmap()
@@ -275,12 +354,14 @@ class ImageViewerWidget(QWidget):
                 pixmap = None
         if pixmap is None:
             page.status = "画像として読めませんでした"
-            self._refresh()
+            if refresh:
+                self._refresh()
             return False
         page.pixmap = pixmap
         page.body = body
         page.status = ""
-        self._refresh()
+        if refresh:
+            self._refresh()
         return True
 
     # --- 表示 ---------------------------------------------------------
@@ -290,6 +371,14 @@ class ImageViewerWidget(QWidget):
         left, right = spread_indices(current, len(self.pages),
                                      self.two_page, self.right_to_left)
         shown = [left, right]
+        # 表示分と次の見開きの先頭だけ取得を始める
+        # （まとめて開いた残り全部は取りに行かない）
+        for index in shown:
+            if index is not None and 0 <= index < len(self.pages):
+                self._ensure_page_loaded(self.pages[index])
+        nxt = current + (2 if self.two_page else 1)
+        if 0 <= nxt < len(self.pages):
+            self._ensure_page_loaded(self.pages[nxt])
         viewport = self.scroll.viewport().size()
         for slot, label in enumerate(self._labels):
             index = shown[slot] if slot < len(shown) else None
@@ -645,7 +734,11 @@ class ImageViewerDialog(QDialog):
         super().closeEvent(event)
 
     def open_image(self, url: str) -> None:
-        self.viewer.open_image(url)
+        self.open_images([url])
+
+    def open_images(self, urls, *, two_page: bool | None = None
+                    ) -> tuple[int, int, int]:
+        result = self.viewer.open_images(urls, two_page=two_page)
         self._sync_title()
         # 最小化中は show() だけでは戻らないことがある。
         # 最大化・全画面は解除せず最小化ビットだけ落とす
@@ -656,3 +749,4 @@ class ImageViewerDialog(QDialog):
         self.show()
         self.raise_()
         self.activateWindow()
+        return result
