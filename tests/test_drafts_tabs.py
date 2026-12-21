@@ -153,6 +153,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
         "aboutToShow",  # QMenu（PySide6スタブで確認）
+        "canceled",  # QProgressDialog（同上）
         "itemChanged",  # QListWidget（同上）
         "itemActivated",  # QListWidget（PySide6スタブで確認）
         # QLabel.linkHovered/linkActivated(QString)（スタブで確認）
