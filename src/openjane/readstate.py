@@ -315,15 +315,29 @@ class ReadState:
         閉じる」）では自分のレス・重要レスの記録だけ残す。
         ログ削除では残さない。
         """
-        key = self._key(board_url, dat_name)
-        entry = self.entries.pop(key, None)
-        if keep_marks and entry:
+        # 板URL表記・.dat有無のゆれで別キーに残った同じスレの
+        # 既読・位置・しおりも一緒に消す（残すと開き直した
+        # ときに消したはずの位置へ飛ぶ／既読が復活する）
+        from .logdeleteconfirm import thread_identity
+        target = thread_identity(board_url, dat_name)
+        popped = []
+        for entry_key in list(self.entries):
+            url, sep, dat = entry_key.rpartition("|")
+            if sep and thread_identity(url, dat) == target:
+                popped.append(self.entries.pop(entry_key))
+        if keep_marks and popped:
             from .resmarks import sanitize_numbers
-            kept = {name: sanitize_numbers(entry.get(name))
-                    for name in ("my_posts", "marked")}
-            kept = {k: v for k, v in kept.items() if v}
+            kept = {}
+            for name in ("my_posts", "marked"):
+                numbers: list[int] = []
+                for entry in popped:
+                    numbers.extend(
+                        sanitize_numbers(entry.get(name)))
+                numbers = sanitize_numbers(numbers)
+                if numbers:
+                    kept[name] = numbers
             if kept:
-                self.entries[key] = {
+                self.entries[self._key(board_url, dat_name)] = {
                     "read": 0, "opened": int(time.time()), **kept}
         self.version += 1
 
