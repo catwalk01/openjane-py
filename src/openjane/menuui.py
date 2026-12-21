@@ -108,6 +108,44 @@ _LABEL_ICONS: list[tuple[str, str]] = [
 
 _icon_cache: dict[tuple[str, bool], object] = {}
 
+# ツールバーアイコンサイズ（px）。中=24 が従来の既定。
+# 小=16 は画面領域を広く使いたい人向けで、余白も詰める
+TOOLBAR_ICON_SIZES = (16, 24, 32)
+DEFAULT_TOOLBAR_ICON_SIZE = 24
+
+
+def sanitize_toolbar_icon_size(value) -> int:
+    """壊れた手編集値は既定へ、近い値は選択肢へ寄せる。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return DEFAULT_TOOLBAR_ICON_SIZE
+    return min(TOOLBAR_ICON_SIZES,
+               key=lambda size: abs(size - value))
+
+
+def toolbar_stylesheet(size) -> str:
+    """アイコンサイズに連動する余白（ツールバー高さ）。
+
+    中（既定）は空文字でテーマ既定のまま。小はボタン・
+    検索欄の余白も詰めないと、検索欄の高さが支配して
+    ツールバーが細くならない。大は余白も広げる。
+    """
+    size = sanitize_toolbar_icon_size(size)
+    if size == DEFAULT_TOOLBAR_ICON_SIZE:
+        return ""
+    if size < DEFAULT_TOOLBAR_ICON_SIZE:
+        return (
+            "QToolBar#main_toolbar { padding: 2px 6px; spacing: 2px; }"
+            "QToolBar#main_toolbar QToolButton {"
+            " padding: 2px 4px; border-radius: 6px; }"
+            "QToolBar#main_toolbar QComboBox { padding: 1px 6px; }"
+            "QToolBar#main_toolbar QLineEdit { padding: 1px 6px; }")
+    return (
+        "QToolBar#main_toolbar { padding: 6px 8px; spacing: 6px; }"
+        "QToolBar#main_toolbar QToolButton {"
+        " padding: 8px 12px; border-radius: 8px; }"
+        "QToolBar#main_toolbar QComboBox { padding: 8px 10px; }"
+        "QToolBar#main_toolbar QLineEdit { padding: 8px 10px; }")
+
 
 def icon_kind_for(action_name: str | None, label: str) -> str | None:
     if action_name and action_name in _ACTION_ICONS:
