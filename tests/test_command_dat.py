@@ -220,3 +220,76 @@ def test_wiring():
     paths = (ROOT / "src/openjane/paths.py").read_text(
         encoding="utf-8")
     assert '"command.dat": ("command.dat", "Command.dat")' in paths
+
+
+def test_submenu_child_place_differs_from_parent():
+    # 親は容器。子の頭文字の場所で表示される
+    commands, errors = parse_command_dat(
+        "親=\n\t+レス番子=tool $NUMBER\n\t/スレ欄子=tool\n")
+    assert errors == []
+    from openjane.commands import CommandSet
+    cs = CommandSet(commands=commands)
+    resnum = cs.commands_for("resnum")
+    assert [c.name for c in resnum[0].children] == ["レス番子"]
+    thread = cs.commands_for("thread")
+    assert [c.name for c in thread[0].children] == ["スレ欄子"]
+    # 親コマンド併記は警告になる
+    _c, errors2 = parse_command_dat(
+        "親=tool\n\t子=tool2\n")
+    assert any("親のコマンド" in e for e in errors2)
+
+
+def test_load_broken_layout_does_not_crash(tmp_path):
+    from openjane.commands import CommandSet
+    (tmp_path / "command.dat").mkdir()  # フォルダ
+    (tmp_path / "SearchEngineList.ini").write_bytes(
+        "[検索]\n例=https://example.com/?q=%s\n".encode(
+            "cp932"))
+    (tmp_path / "URLExec.dat").write_text(
+        "([invalid\ttool\n"
+        "example\\.com\ttool $URL\textra\n"
+        "区切りなし行\n", encoding="utf-8")
+    cs = CommandSet.load(tmp_path)
+    assert cs.errors  # 理由が残る
+    assert cs.search_engines.get("例", "").startswith(
+        "https://example.com/")
+    # タブを含むコマンドは切り捨てられない
+    assert cs.url_exec[0].command == "tool $URL\textra"
+
+
+def test_list_extract_rejects_non_http():
+    entries = extract_list_entries(
+        '<a href="file://host/board/1700000000">x</a>'
+        '<a href="https://example.com/board/1700000001">y</a>',
+        r'href="([^"]+)">([^<]+)', "https://example.com/")
+    assert [e.dat_name for e in entries] == ["1700000001"]
+
+
+def test_url_command_case_insensitive():
+    from openjane.commands import is_url_command
+    assert is_url_command("HTTPS://example.com/?q=$TEXTU")
+    assert not is_url_command("file:///etc/passwd")
+
+
+def test_menu_refresh_and_view_scheme_wiring():
+    ops = (ROOT / "src/openjane/commandops.py").read_text(
+        encoding="utf-8")
+    # メニュー二重防止の再入ガード
+    assert "_refreshing_command_menu" in ops
+    # $VIEW のスキーム検証
+    assert "$VIEW のURLが不正です" in ops
+    # 世代は板ごと
+    assert "_command_list_generations" in ops
+    # URLExec は再読込後のルールを使う
+    for name in ("threadops.py", "contextmenus.py",
+                 "image_replace_ops.py", "popupops.py"):
+        src = (ROOT / "src/openjane" / name).read_text(
+            encoding="utf-8")
+        assert "self.commands.run_url_exec" not in src, name
+    # 仮想板はセッションに残さない・板タブ操作対象外
+    session = (ROOT / "src/openjane/sessionops.py").read_text(
+        encoding="utf-8")
+    assert '"外部コマンド"' in session
+    context = (ROOT / "src/openjane/contextmenus.py").read_text(
+        encoding="utf-8")
+    assert "is_virtual" in context
