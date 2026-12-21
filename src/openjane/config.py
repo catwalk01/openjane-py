@@ -134,6 +134,7 @@ class Settings:
     image_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
     video_volume: float = 0.8           # 動画プレイヤーの音量（0〜1）
     video_rate: float = 1.0             # 動画プレイヤーの再生速度（0.5〜2）
+    video_repeat: bool = False          # 動画リピート（ループ）再生
     video_viewer_always_on_top: bool = False  # 動画プレイヤー最前面
     video_viewer_geometry: list = field(default_factory=list)  # [x,y,w,h]
     video_viewer_in_window: bool = False  # 別ウィンドウで開く（ドックより優先）
@@ -375,9 +376,11 @@ class Settings:
         obj.area_styles = sanitize_area_styles(obj.area_styles)
         from .tabcolors import sanitize_tab_colors
         obj.tab_colors = sanitize_tab_colors(obj.tab_colors)
-        from .video import sanitize_rate, sanitize_volume
+        from .video import (sanitize_rate, sanitize_repeat,
+                            sanitize_volume)
         obj.video_volume = sanitize_volume(obj.video_volume)
         obj.video_rate = sanitize_rate(obj.video_rate)
+        obj.video_repeat = sanitize_repeat(obj.video_repeat)
         obj.video_viewer_always_on_top = \
             obj.video_viewer_always_on_top is True
         obj.video_viewer_geometry = _sanitize_geometry(
