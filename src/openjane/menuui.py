@@ -73,6 +73,7 @@ _ACTION_ICONS: dict[str, str] = {
     "video_ab_set_a": "pin", "video_ab_set_b": "pin",
     "video_ab_repeat_toggle": "refresh",
     "video_ab_clear": "close", "video_gif_export": "image",
+    "video_stop": "stop",
 }
 
 # ラベルの部分一致 → アイコン種別（右クリック等の ad-hoc 項目用）。
@@ -81,7 +82,7 @@ _LABEL_ICONS: list[tuple[str, str]] = [
     # 具体的なものを汎用（レス・開く・お気に入り等）より先に。
     # 後ろに置くと「前スレ候補を開く」が開く→next になったり
     # 「チェック（重要レス）」がレス→pencil になったりする
-    ("キャンセル", "stop"),
+    ("キャンセル", "stop"), ("停止", "stop"),
     ("前スレ", "prev"), ("次スレ", "next"),
     ("チェック（重要", "star"), ("重要レス", "star"),
     ("自分の書き込み", "check"), ("しおり", "pin"),
