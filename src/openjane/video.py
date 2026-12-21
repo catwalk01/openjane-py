@@ -163,6 +163,22 @@ def sanitize_rate(value) -> float:
                key=lambda choice: abs(choice - rate))
 
 
+def sanitize_repeat(value) -> bool:
+    """リピート設定。明示的な True のときだけオン
+    （手編集の文字列等で勝手にオンにならない）。"""
+    return value is True
+
+
+def should_repeat_on_end(repeat, *, is_current: bool,
+                         is_visible: bool) -> bool:
+    """再生終了で頭へ戻してよいか。
+
+    見ていないタブ・隠れたドック／窓で勝手に再生を
+    再開して音を出さないよう、表示中のタブだけに限る。
+    """
+    return bool(repeat and is_current and is_visible)
+
+
 def sanitize_volume(value) -> float:
     """音量を 0.0〜1.0 へ寄せる（壊れた値は 0.8）。"""
     if isinstance(value, bool) \
