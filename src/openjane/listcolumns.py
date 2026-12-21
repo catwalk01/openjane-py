@@ -31,13 +31,57 @@ DEFAULT_COLUMN_WIDTHS = {0: 40, 1: 420, 2: 44, 3: 44, 4: 44,
 TITLE_COLUMN = 1
 TITLE_MIN_WIDTH = 60
 TITLE_MAX_WIDTH = 2000
+COL_MOMENTUM = 6
 COL_DELTA = 8
 COL_LAST_FETCH = 9
 COL_LAST_WRITE_EST = 10
 COL_NEW_MARK = 11
 
 DEFAULT_NEW_MARK_HOURS = 24
+# 勢い着色（閾値以上の勢いセルを赤く太字にする）
+DEFAULT_MOMENTUM_THRESHOLD = 10000
+MAX_MOMENTUM_THRESHOLD = 10000000
+DEFAULT_MOMENTUM_COLOR = "#d32f2f"
 _MAX_BOARDS = 200
+
+
+def sanitize_momentum_threshold(value) -> int:
+    """勢い着色の閾値を安全な整数へ寄せる（壊れた値は既定）。"""
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or (isinstance(value, float)
+                and not math.isfinite(value)):
+        return DEFAULT_MOMENTUM_THRESHOLD
+    return max(0, min(MAX_MOMENTUM_THRESHOLD, int(value)))
+
+
+def sanitize_momentum_color(value) -> str:
+    """勢い着色の文字色を #rrggbb へ寄せる（壊れた値は既定の赤）。"""
+    if isinstance(value, str):
+        color = value.strip().lower()
+        if len(color) == 7 and color[0] == "#" and all(
+                c in "0123456789abcdef" for c in color[1:]):
+            return color
+    return DEFAULT_MOMENTUM_COLOR
+
+
+def momentum_highlighted(value, enabled, threshold) -> bool:
+    """勢い値が着色対象か（表示丸めでなく生の値で判定する）。
+
+    勢いが分からない行（空欄・数値でない・NaN）は着色しない。
+    閾値ちょうどは「以上」として着色する。
+    """
+    if enabled is not True:
+        return False
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or (isinstance(value, float)
+                and not math.isfinite(value)):
+        return False
+    # 勢い0は未取得・空欄行の比較値でもあるので、閾値0でも
+    # 空欄セルを着色しない
+    return value > 0 and \
+        value >= sanitize_momentum_threshold(threshold)
 
 
 def sanitize_new_mark_hours(value) -> int:
