@@ -10,7 +10,7 @@ if (-not (Test-Path ".venv-win")) {
 }
 & ".venv-win\Scripts\Activate.ps1"
 python -m pip install --upgrade pip
-python -m pip install "PySide6>=6.6" pyinstaller
+python -m pip install "PySide6>=6.6" pyinstaller pillow
 
 if ($OneFile) { $env:ONEFILE = "1" }
 python -m PyInstaller --noconfirm --clean packaging\openjane.spec
