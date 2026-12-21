@@ -61,6 +61,7 @@ from .listcolumns import THREAD_COLUMNS
 from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
 from .commands import CommandSet
+from .commandops import CommandOpsMixin
 from .config import Settings
 from .dat import parse_dat
 from .external import ExternalBoards
@@ -173,6 +174,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  FavPatrolMixin, NextThreadMixin, LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
+                 CommandOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
                  config_dir: Path | None = None):
@@ -218,7 +220,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self._image_replacer_stamp = None
         self._image_replacer_checked = 0.0
         self.ensure_image_replacer(force=True)
+        # command.dat（外部コマンド）。ファイル更新・設定OKで再読込
         self.commands = CommandSet.load(self.config_dir)
+        self._commands_stamp = None
+        self._commands_checked = 0.0
+        self._command_list_specs = {}
         self.board_customize = BoardCustomize.load(
             self.config_dir / "brdcustomize.ini")
         self.susie = SusieLoader(self.config_dir / "Susie",
@@ -1011,6 +1017,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # （再描画はこの後の reload_skin がまとめて行う）
             self.ensure_image_replacer(
                 force=True, rerender_on_change=False)
+            # command.dat も設定OKで再読込する
+            self.ensure_commands(force=True)
             skin_message = self.reload_skin()
             if not skin_message:
                 skin_message = f"スキン: {self.skin_dir}"

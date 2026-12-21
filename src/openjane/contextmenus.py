@@ -1389,6 +1389,11 @@ class ContextMenuMixin:
                             self._copy_thread_url(thread))
         menu.addSeparator()
         self._add_next_thread_menu(menu, thread)
+        # 外部コマンド（command.dat の % と無印。対象は右クリック行）
+        self._add_command_submenu(
+            menu, "list",
+            self._command_context(
+                thread=thread, link=self._thread_url(thread)))
         menu.addSeparator()
         if len(selected) > 1:
             # 複数選択中の右クリックでは、開く操作と揃えて
@@ -2002,6 +2007,23 @@ class ContextMenuMixin:
         menu.addSeparator()
         self._add_next_thread_menu(menu, thread)
         menu.addSeparator()
+        # 外部コマンド（command.dat の / と無印。レス番上では
+        # + の項目も $NUMBER 付きで出す）
+        from .popup_chain import internal_res_number
+        number = ""
+        if anchor.startswith("resnum:"):
+            number = anchor[7:]
+        else:
+            found = internal_res_number(anchor)
+            number = str(found) if found is not None else ""
+        link = anchor if anchor.lower().startswith(
+            ("http://", "https://")) else ""
+        command_context = self._command_context(
+            thread=thread, text=ng_selected, link=link,
+            number=number)
+        self._add_command_submenu(
+            menu, ("thread", "resnum") if number else "thread",
+            command_context)
         menu.addAction("この板を開く(&B)",
                        lambda: self._open_thread_board(thread))
         menu.addAction("このログ削除(&D)",

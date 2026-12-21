@@ -680,6 +680,23 @@ class PopupOpsMixin:
                     "スレURLをコピー",
                     lambda _checked=False, t=thread: copy_thread_url(t))
             menu.addSeparator()
+        if thread is not None:
+            # 外部コマンド（command.dat）。レス番上では + も出す
+            from .popup_chain import internal_res_number
+            number = ""
+            if anchor.startswith("resnum:"):
+                number = anchor[7:]
+            else:
+                found = internal_res_number(anchor)
+                number = str(found) if found is not None else ""
+            command_context = self._command_context(
+                thread=thread, text=selected, link=link_url,
+                number=number)
+            if self._add_command_submenu(
+                    menu,
+                    ("thread", "resnum") if number else "thread",
+                    command_context):
+                menu.addSeparator()
         menu.addAction("ポップアップを閉じる", self.close_popups)
         # メニュー表示中は猶予クローズで消えないように止める
         timer = getattr(self, "_popup_close_timer", None)

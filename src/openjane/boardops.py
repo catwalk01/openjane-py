@@ -308,6 +308,13 @@ class BoardOpsMixin:
             self.statusBar().showMessage("先に板を開いてください")
 
     def load_board(self, board: Board) -> None:
+        if board.category == "外部コマンド":
+            # $LIST の仮想板。subject.txt は取りに行かず、
+            # 抽出条件が残っていればページを取り直す
+            loader = getattr(self, "_load_command_list_board", None)
+            if loader is not None:
+                loader(board)
+                return
         # 開いている板・選択中板の変化をセッションへ
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
