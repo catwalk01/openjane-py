@@ -180,6 +180,9 @@ class MenuMixin:
             "toggle_video_window":
                 lambda: self.toggle_video_window_action(),
             "save_session_now": self.save_session_now_action,
+            "config_backup_now": self.config_backup_now_action,
+            "config_backup_restore":
+                self.config_backup_restore_action,
         }
         self.actions: dict[str, QAction] = {}
         used_keys: set[str] = set()
@@ -459,6 +462,12 @@ class MenuMixin:
         tool_menu = menu_bar.addMenu("ツール(&O)")
         tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
         tool_menu.addAction(a["clean_all_logs"])
+        backup_menu = tool_menu.addMenu("設定バックアップ")
+        backup_menu.addAction(a["config_backup_now"])
+        backup_menu.addAction(a["config_backup_restore"])
+        backup_menu.addAction(
+            "バックアップフォルダを開く",
+            self.open_backup_folder_action)
         for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
             tool_menu.addAction(a[name])
         tool_menu.addAction(a["menu_customize"])
