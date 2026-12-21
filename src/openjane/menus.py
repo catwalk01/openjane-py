@@ -170,6 +170,8 @@ class MenuMixin:
             "menu_customize": lambda: self.open_settings(),
             "menu_icons_toggle": lambda: self.toggle_menu_icons(),
             "post_submit": self.post_submit_action,
+            "open_selected_images_spread":
+                self.open_selected_images_spread_action,
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
             # triggered(bool) の bool を受け取らない
