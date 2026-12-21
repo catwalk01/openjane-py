@@ -210,13 +210,16 @@ def test_fetched_unread_emphasis():
         "def _refresh_thread_row_colors"):]
     body = body[:body.index("def _filter_thread_list")]
     assert "Qt.ItemDataRole.UserRole + 3" in body
-    assert "font.setBold(fetched_unread)" in body
-    assert "unread_fg if fetched_unread and col == 4" in body
+    # 太字は新着（タイトル・新着列）と勢い着色で共通処理
+    assert "momentum_hot if col == COL_MOMENTUM" in body
+    assert "else fetched_unread" in body
+    assert "if fetched_unread and col == 4:" in body
+    assert "fg = unread_fg" in body
     # ダーク/ライトで読める色に切り替える
     assert "#ff8a80" in body and "#c62828" in body
     # 絞り込みハイライトが新着色より優先（if 側にある）
     assert body.index("QColor(filter_bg)") < \
-        body.index("unread_fg if fetched_unread")
+        body.index("fg = unread_fg")
     # 文字サイズ変更でも太字が表フォントに追随する
     viewops = _src("viewops.py")
     apply_fonts = viewops[viewops.index("def apply_font_sizes"):]
