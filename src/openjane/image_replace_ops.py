@@ -12,7 +12,8 @@ from pathlib import Path
 
 from .image_url_replace import ImageTarget, ImageURLReplacer
 from .image_viewer import image_cache_path
-from .render import is_be_icon_url, is_image_url
+from .render import (is_be_icon_https_url,
+                     is_be_icon_url, is_image_url)
 from .video import is_video_url
 
 
@@ -56,6 +57,18 @@ class ImageReplaceOpsMixin:
             thumbs = getattr(self, "_thumb_pixmap_cache", None)
             if thumbs is not None:
                 thumbs.clear()
+            video_thumbs = getattr(
+                self, "_video_pixmap_cache", None)
+            if video_thumbs is not None:
+                video_thumbs.clear()
+            # 開いているビューアの未取得ページも新しい補正で
+            # 引き直す（旧補正のまま取得しない）
+            for attr in ("_image_viewer", "_image_dialog"):
+                viewer = getattr(self, attr, None)
+                refresh = getattr(
+                    viewer, "refresh_targets", None)
+                if refresh is not None:
+                    refresh(replacer)
             if replacer.errors:
                 status = getattr(self, "statusBar", None)
                 if status is not None:
@@ -157,7 +170,8 @@ class ImageReplaceOpsMixin:
         BEアイコン（sssp://）は対象外。
         """
         text = (url or "").strip()
-        if not text or is_be_icon_url(text):
+        if not text or is_be_icon_url(text) \
+                or is_be_icon_https_url(text):
             return False
         if not text.lower().startswith(("http://", "https://")):
             return False
@@ -167,7 +181,7 @@ class ImageReplaceOpsMixin:
                 return True
             # 補正後は非画像: URLExec→スレ→動画→外部の順
             corrected = target.url
-            if self.commands.run_url_exec(corrected):
+            if self.ensure_commands().run_url_exec(corrected):
                 return True
             if self.open_thread_link(corrected):
                 return True
