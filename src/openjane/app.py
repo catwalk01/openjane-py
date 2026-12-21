@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .brd import BrdStore
+from .backupops import BackupOpsMixin
 from .boardops import BoardOpsMixin
 from .columnops import ColumnOpsMixin
 from .contextmenus import ContextMenuMixin
@@ -176,7 +177,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  FavPatrolMixin, NextThreadMixin, LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
-                 CommandOpsMixin,
+                 CommandOpsMixin, BackupOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
                  config_dir: Path | None = None):
@@ -676,6 +677,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 戻って見える問題への対処）
         self.reapply_fonts_after_startup()
         QTimer.singleShot(0, self.reapply_fonts_after_startup)
+        # 設定バックアップ（自動検知タイマー＋期間世代判定）。
+        # セッション復元等の初期書き込みが終わってから基準を
+        # 取る（起動直後の状態保存で自動世代を作らない）
+        self._init_config_backup()
 
 
     # --- ショートカット系ハンドラ ---
@@ -834,6 +839,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
 
     def closeEvent(self, event) -> None:
+        # バックアップ復元後はメモリ上の旧設定・セッションを
+        # 書き戻さない（復元した config を上書きしてしまう）。
+        # 再起動で復元内容が効く
+        if getattr(self, "_backup_restored_pending", False):
+            super().closeEvent(event)
+            return
         # 開いている板/スレタブ・選択中・閲覧位置を保存する。
         # 次回開くかどうかは設定 restore_session が決める
         # （オフでも記録しておくと、オンに戻したとき最新の
@@ -882,6 +893,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         list_state = self.list_pane.saveState().toBase64().data().decode()
         (self.config_dir / "window_state_list.txt").write_text(
             list_state, encoding="ascii")
+        # 設定変更の静止待ちが残っていたら最後に自動世代を取る
+        try:
+            self.flush_pending_auto_backup()
+        except Exception:  # noqa: BLE001 - 終了を妨げない
+            pass
         super().closeEvent(event)
 
     def _play_sound(self, name: str = "new") -> None:
@@ -1043,6 +1059,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             if settings_error:
                 message = f"{settings_error}／{message}"
             self.statusBar().showMessage(message)
+            # 期間バックアップをオンにした直後にも判定する
+            self.note_backup_settings_changed()
 
     def reload_skin(self) -> str:
         """設定のスキンフォルダ＋スキン名を再起動なしで反映する。

@@ -187,6 +187,63 @@ class SettingsDialog(QDialog):
                 self)),
             ("テーマ", self.theme_combo)]))
 
+        # [基本] バックアップ（config/ 一式の世代管理）
+        from .backup import sanitize_keep as _sanitize_keep
+        self.backup_auto_check = QCheckBox(
+            "設定を変更するたびに自動でバックアップする", self)
+        self.backup_auto_check.setChecked(
+            getattr(settings, "backup_auto_enabled", True)
+            is not False)
+        self.backup_periodic_check = QCheckBox(
+            "1日毎・1週間毎・1ヶ月毎にもバックアップする", self)
+        self.backup_periodic_check.setChecked(
+            getattr(settings, "backup_periodic_enabled", True)
+            is not False)
+        self.backup_interval_spin = QSpinBox(self)
+        self.backup_interval_spin.setRange(0, 1440)
+        self.backup_interval_spin.setSuffix(" 分（既定1、0=間引かない）")
+        _interval = getattr(
+            settings, "backup_auto_interval_minutes", 1)
+        self.backup_interval_spin.setValue(
+            _interval if isinstance(_interval, int)
+            and not isinstance(_interval, bool)
+            and 0 <= _interval <= 1440 else 1)
+        self.backup_keep_spins = {}
+        _keep_rows = []
+        for _kind, _label, _attr in (
+                ("manual", "手動の保持世代数", "backup_keep_manual"),
+                ("auto", "自動（設定変更）の保持世代数",
+                 "backup_keep_auto"),
+                ("daily", "日次の保持世代数", "backup_keep_daily"),
+                ("weekly", "週次の保持世代数",
+                 "backup_keep_weekly"),
+                ("monthly", "月次の保持世代数",
+                 "backup_keep_monthly")):
+            _spin = QSpinBox(self)
+            _spin.setRange(1, 100)
+            _spin.setValue(_sanitize_keep(
+                getattr(settings, _attr, None), _kind))
+            self.backup_keep_spins[_attr] = _spin
+            _keep_rows.append((_label, _spin))
+        add_page("基本", "バックアップ", form_page([
+            ("", self.backup_auto_check),
+            ("", self.backup_periodic_check),
+            ("自動の間引き間隔", self.backup_interval_spin),
+            *_keep_rows,
+            ("", QLabel(
+                "対象は config/ 配下の設定・状態ファイル一式"
+                "（config.json、MenuConfig.ini、keyconf.ini、"
+                "mouse.dat、jane2ch.brd、NG・お気に入り・既読・"
+                "下書き・command.dat・ImageViewURLReplace.dat 等）"
+                "で、Log/ の dat ログは含みません。保存先は "
+                "config/backups/ の zip です。config.json の平文"
+                "パスワードも含むため、フォルダごと他人へ渡す"
+                "ときは注意してください（暗号化はしません）。"
+                "手動バックアップと復元はツール→設定バック"
+                "アップから。復元前に現在の設定は自動で退避"
+                "され、復元後は再起動が必要です。保持世代数を"
+                "超えた古い世代は自動で消えます。", self))]))
+
         # [基本] 書き込み
         self.default_name = QLineEdit(settings.default_name, self)
         self.default_mail = QLineEdit(settings.default_mail, self)
@@ -1761,6 +1818,14 @@ class SettingsDialog(QDialog):
             self.log_delete_confirm_check.isChecked()
         settings.log_clean_confirm = \
             self.log_clean_confirm_check.isChecked()
+        settings.backup_auto_enabled = \
+            self.backup_auto_check.isChecked()
+        settings.backup_periodic_enabled = \
+            self.backup_periodic_check.isChecked()
+        settings.backup_auto_interval_minutes = \
+            self.backup_interval_spin.value()
+        for _attr, _spin in self.backup_keep_spins.items():
+            setattr(settings, _attr, _spin.value())
         settings.theme = "dark" if self.theme_combo.currentIndex() else "light"
         from .write_identity import (global_fixed_set_after_settings,
                                      normalize_mail, normalize_name)
