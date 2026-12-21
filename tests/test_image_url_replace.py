@@ -361,3 +361,124 @@ def test_delphi_named_group():
     assert not r.errors
     assert r.resolve("http://example.com/5").url == \
         "http://example.com/5.jpg"
+
+
+def test_video_thumbnail_suppressed_when_rule_matches():
+    # ブロック・$EXTRACACHE に当たった動画/YouTube は
+    # サムネイル枠も画像動画抽出も素通りしない
+    r = parse(
+        "http://blocked\\.example\\.com/.+\\.mp4\n"
+        "https://www\\.youtube\\.com/watch\\?v=(\\w+)"
+        "\thttps://www.youtube.com/watch?v=$1"
+        "\thttps://www.youtube.com/\t$EXTRACACHE\n")
+    body = ("http://blocked.example.com/a.mp4 "
+            "https://www.youtube.com/watch?v=abc123 "
+            "http://ok.example.com/b.mp4")
+    html = body_to_html(body, embed_images=True,
+                        image_classifier=r.resolve)
+    assert "video-thumb" in html  # ok の分だけ
+    assert html.count('class="thumb video-thumb"') == 1
+    assert has_image_or_video(
+        "http://blocked.example.com/a.mp4",
+        classifier=r.resolve) is False
+    assert has_image_or_video(
+        "http://ok.example.com/b.mp4",
+        classifier=r.resolve) is True
+
+
+def test_referer_alternation_and_partial_match_suppressed():
+    r = parse(
+        "http://sub\\.example\\.com/(.+)"
+        "|http://other\\.com/(.+)"
+        "\t$&\thttp://sub.example.com/secret\n")
+    t = r.resolve("http://other.com/a.jpg")
+    assert t.referer == ""
+    r2 = parse(
+        "http://example\\.com/img/"
+        "\thttp://example.com/img2/\t""http://example.com/secret\n")
+    t2 = r2.resolve(
+        "http://evil.com/?u=http://example.com/img/x.jpg")
+    assert t2.referer == ""
+    # 先頭一致の通常形では従来どおり送る
+    t3 = r2.resolve("http://example.com/img/x.jpg")
+    assert t3.referer == "http://example.com/secret"
+
+
+def test_referer_cleared_on_chain_host_change():
+    r = parse(
+        "http://a\\.example\\.com/(.+\\.jpg)"
+        "\thttp://a.example.com/$1"
+        "\thttp://a.example.com/secret\n"
+        "http://a\\.example\\.com/(.+)"
+        "\thttp://b.other.com/$1\n")
+    t = r.resolve("http://a.example.com/x.jpg")
+    assert t.url == "http://b.other.com/x.jpg"
+    assert "secret" not in t.referer
+
+
+def test_nested_quantifier_rule_skipped():
+    r = parse("(a+)+$\thttp://example.com/\n"
+              "http://example\\.com/(.+)\\.html\t"
+              "http://example.com/$1.jpg\n")
+    assert len(r.rules) == 1
+    assert any("入れ子" in e for e in r.errors)
+    assert r.resolve(
+        "http://example.com/a.html").url.endswith("a.jpg")
+
+
+def test_extract_scheme_and_relative_url(tmp_path):
+    # 抽出元が file:// の行は開かない
+    r = parse(
+        "http://example\\.com/page/(\\d+)"
+        "\t$EXTRACT1\tfile:///etc/hostname\t$EXTRACT"
+        "\t<img src=\"([^\"]+)\"\n")
+    t = r.resolve("http://example.com/page/3")
+    assert t.blocked
+    # 相対URLの抽出結果は抽出元基準で解決する
+    r2 = parse(
+        "http://example\\.com/page/(\\d+)"
+        "\t$EXTRACT1\thttp://example.com/page/$1\t$EXTRACT"
+        "\t<img src=\"([^\"]+)\"\n")
+    t2 = r2.resolve("http://example.com/page/3")
+    t2 = r2.apply_extract(
+        t2, '<img src="/img/3.jpg">')
+    assert t2.url == "http://example.com/img/3.jpg"
+    assert t2.via_extract
+
+
+def test_cache_key_no_collision(tmp_path):
+    # page→a.jpg の本文が a.jpg キーへ書かれず、後続の
+    # a.jpg→b.jpg が旧画像を掴まない
+    r = parse(
+        "http://example\\.com/page"
+        "\thttp://example.com/a.jpg\t\t$BREAK\n"
+        "http://example\\.com/a\\.jpg"
+        "\thttp://example.com/b.jpg\n")
+    calls = []
+
+    def fake_fetch(url, proxy="", referer=""):
+        calls.append(url)
+        return FetchResult(status=200,
+                           body=url.encode())
+
+    t = r.resolve("http://example.com/page")
+    result, _c, _f = fetch_target_image(
+        t, tmp_path, "", fake_fetch, image_cache_path,
+        replacer=r)
+    assert result.body == b"http://example.com/a.jpg"
+    t2 = r.resolve("http://example.com/a.jpg")
+    result2, from_cache2, _f2 = fetch_target_image(
+        t2, tmp_path, "", fake_fetch, image_cache_path,
+        replacer=r)
+    assert not from_cache2
+    assert result2.body == b"http://example.com/b.jpg"
+
+
+def test_be_icon_https_detection():
+    from openjane.render import is_be_icon_https_url
+    assert is_be_icon_https_url(
+        "https://img.5ch.io/ico/4ou.gif")
+    assert not is_be_icon_https_url(
+        "https://example.com/ico/4ou.gif")
+    assert not is_be_icon_https_url(
+        "https://img.5ch.io/other/4ou.gif")
