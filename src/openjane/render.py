@@ -26,7 +26,7 @@ _ANCHOR_RE = re.compile(r"&gt;&gt;(\d+(?:-\d+)?)")
 _URL_RE = re.compile(r"(?:https?|sssp)://[^\s<>\"]+", re.IGNORECASE)
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 # URLの直後に付く文中の句読点・閉じ括弧（URLの一部ではない）
-_URL_TRAILING_PUNCT = "。、・…！？）】」』〉》"
+_URL_TRAILING_PUNCT = "。、・…！？（）【】「」『』〈〉《》"
 _URL_TRAILING_ASCII = ".,;:!?'\""
 
 
@@ -118,10 +118,15 @@ def image_urls(body: str) -> list[str]:
 
 # 選択テキスト用。5chでよくある h 抜き（ttp://）と
 # プロトコル相対（//host/…）も受ける。// は https:// の
-# 後半を二重に拾わないよう直前が単語文字・:・/ のものは除く
+# 後半を二重に拾わないよう直前が単語文字・:・/ のものは除く。
+# 空白なしで「a.jpg|b.jpg」「a.jpg、b.jpg」と並ぶ貼り方でも
+# 1つのURLに融合しないよう、区切りとして使われる |・`・
+# 日本語の句読点／括弧はURLに含めない（末尾の句読点切り分け
+# だけでは、後ろに次のURLが続く形を分けられない）
 _SELECTED_IMAGE_URL_RE = re.compile(
-    r"(?:https?|ttps?|sssp)://[^\s<>\"]+"
-    r"|(?<![\w:/])//[^\s<>\"]+", re.IGNORECASE)
+    r"(?:https?|ttps?|sssp)://[^\s<>\"|`。、・…！？（）【】「」『』〈〉《》]+"
+    r"|(?<![\w:/])//[^\s<>\"|`。、・…！？（）【】「」『』〈〉《》]+",
+    re.IGNORECASE)
 
 
 def selected_image_urls(text: str) -> list[str]:
