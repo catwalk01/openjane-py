@@ -98,6 +98,7 @@ _APP_DIR_FILES = {
     "jane2ch.brd": ("jane2ch.brd",),
     "BEIDList.txt": ("BEIDList.txt", "BEIDlist.txt", "beidlist.txt"),
     "ImageViewURLReplace.dat": ("ImageViewURLReplace.dat",),
+    "command.dat": ("command.dat", "Command.dat"),
 }
 
 
