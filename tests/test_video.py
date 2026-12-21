@@ -194,8 +194,9 @@ def test_video_close_button():
     assert "close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)" in src
     assert "close_btn.setAutoDefault(False)" in src
     # 終端まで見て閉じた動画を開き直したら頭から再生する
+    # （A-Bリピート中はA点から。全体より区間が優先）
     play_body = src.split("def play(self)")[1].split("def ")[0]
-    assert "setPosition(0)" in play_body
+    assert "setPosition(ab[0] if ab else 0)" in play_body
 
 
 def test_video_detach_window():
