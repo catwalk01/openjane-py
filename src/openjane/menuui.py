@@ -65,6 +65,7 @@ _ACTION_ICONS: dict[str, str] = {
     "open_thread_board": "folder",
     "save_session_now": "save",
     "open_selected_images_spread": "image",
+    "select_all_thread": "copy",
     "close_image_viewer": "close", "close_video_player": "close",
     "toggle_video_window": "window",
 }
@@ -82,6 +83,7 @@ _LABEL_ICONS: list[tuple[str, str]] = [
     ("リンクを含む", "link"),
     ("NG", "block"), ("あぼーん", "block"),
     ("コピー", "copy"), ("すべて選択", "copy"),
+    ("全部選択", "copy"),
     ("削除", "trash"), ("閉じる", "close"),
     ("ロック", "lock"),
     ("巡回", "refresh"), ("お気に入り", "star"),
