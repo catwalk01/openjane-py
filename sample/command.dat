@@ -1,2 +1,48 @@
-// 名前	コマンド（$URL $TITLE を置換）
-ブラウザで開く	xdg-open $URL
+// command.dat — 外部コマンド（Jane Doe / Xeno 互換）
+// config/command.dat に置く。旧配置（実行ファイル直下・Log直下）
+// からは初回に config/ へコピー移行される。
+// ファイルを書き換えると再起動なしで反映される（設定OKでも再読込）。
+//
+// 書式: 名前=コマンド
+// 名前の頭文字で表示場所が決まる:
+//   * ツール→外部コマンド のみ
+//   / スレ欄右クリック のみ
+//   + レス番クリックメニュー
+//   % スレ一覧右クリック のみ
+//   無印はツール／スレ欄／スレ一覧
+// サブメニュー: 親項目= の次の行から [tab]子項目=コマンド
+// 旧形式の 名前[tab]コマンド も読める。
+//
+// 置換キーワード:
+//   $TEXT 選択文字列 / $TEXTE URLエンコード(Shift_JIS)
+//   $TEXTU・$TEXTIU UTF-8でURLエンコード
+//   $TEXTX・$TEXTIX・$TEXTIE EUCでURLエンコード
+//   $LINK カーソル位置のリンク / $URL スレURL / $TITLE スレタイ
+//   $NUMBER レス番 / $BOARDNAME 板名 / $BURL 板URL
+//   $BBSNAME 板フォルダ名 / $HOST ホスト名 / $DATNAME スレキー
+//   $INPUT 入力ダイアログ / $INPUTE・$INPUTU・$INPUTX 入力+エンコード
+//   $BASEPATH exeのフォルダ / $LOGPATH ログフォルダ
+//   $LOCALDAT ローカルのdat / $LOCALIDX ローカルのidx
+// コマンド先頭の指定:
+//   $LIST URL[tab]抽出正規表現  ページからスレリンクを抽出して板表示
+//     （正規表現のグループ1=スレURL、2=タイトル、3=レス数。
+//       省略時は read.cgi 形式のリンクを拾う）
+//   $VIEW URL    ビューアで表示
+//   $CHOTTO URL  ちょっと見ビューア（ポップアップ）
+// URL単体のコマンドは外部ブラウザ、それ以外は外部プロセス
+// （シェルは使わず、選択文字列は1引数に収まる）。
+//
+Google検索=http://www.google.co.jp/search?hl=ja&q=$TEXTU
+おすすめ２ちゃんねる=$CHOTTO $BURLi/$DATNAME.html
+キーワードを表示=$CHOTTO http://p2.2ch.io/getf.cgi?$URL
+// スレタイ検索用（$LIST の例）
+//ttsearch=$LIST http://ttsearch.net/s.cgi?k=$TEXTIE&N=200	</a> <a href="(http.+?)/l100".+?\d{1,4}\s+(.+?)\s+\([0-9. ]+/日\)</a></td><td>(\d{1,4})
+//domo2ch=$LIST http://www.domo2.net/search/search.cgi?word=$TEXTIX&tnum=200	<TD><A href="(http://[^ ">]+?)/l50" target="_blank">(.+?)</A></TD><TD>(\d{1,4})</TD>
+//2ch検索=$LIST http://find.2ch.net/?STR=$TEXTIX&COUNT=50&TYPE=TITLE&BBS=ALL	<dt><a href="(http.+?)/[-0-9]+?">(.+?)</a> \((\d{1,4})\)
+//2ch検索のリンクを開く=$LIST $LINK	<dt><a href="(http.+?)/[-0-9]+?">(.+?)</a> \((\d{1,4})\)
+// Googleを使ってスレッドをレス内容で検索（サブメニューの例）
+Googleで2ch全文検索=
+	指定なし=$LIST http://www.google.com/search?num=100&lr=lang_ja&ie=UTF-8&q=$TEXTIU+site:2ch.net&as_qdr=all
+	24時間以内=$LIST http://www.google.com/search?num=100&lr=lang_ja&ie=UTF-8&q=$TEXTIU+site:2ch.net&as_qdr=d
+	１週間以内=$LIST http://www.google.com/search?num=100&lr=lang_ja&ie=UTF-8&q=$TEXTIU+site:2ch.net&as_qdr=w
+	１ヶ月以内=$LIST http://www.google.com/search?num=100&lr=lang_ja&ie=UTF-8&q=$TEXTIU+site:2ch.net&as_qdr=m
