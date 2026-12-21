@@ -12,7 +12,9 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "openjane"
 
 def _logic():
     tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
-    names = {"spread_indices", "wheel_step", "next_index", "tab_title"}
+    names = {"spread_indices", "spread_slot_widths",
+             "spread_alignment", "wheel_step", "next_index",
+             "tab_title"}
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes} == names
@@ -30,6 +32,29 @@ def test_spread_indices():
     assert f(2, 3, True, True) == (2, None)        # 次が無い
     assert f(0, 1, True, True) == (0, None)
     assert f(-1, 0, True, True) == (-1, None)
+
+
+def test_spread_center_gap_minimized():
+    logic = _logic()
+    widths = logic["spread_slot_widths"]
+    # 見開き時は左右合計が表示幅ちょうどで中央余白なし
+    assert widths(1000, True) == (500, 500)
+    assert widths(1001, True) == (500, 501)
+    assert sum(widths(999, True)) == 999
+    # 単画面は従来の左右余白を維持
+    assert widths(1000, False) == (996, 0)
+    align = logic["spread_alignment"]
+    # 左ページは右端、右ページは左端へ寄せて中央で接する
+    assert align(0, True) == "right"
+    assert align(1, True) == "left"
+    assert align(0, False) == "center"
+    assert align(1, False) == "center"
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    assert "self._image_row.setSpacing(0 if spread else 2)" in viewer
+    assert "label.setMargin(0)" in viewer
+    assert "slot_widths[slot]" in viewer
+    # フィット時の旧 -4px は単画面側の純粋ロジックにだけ残る
+    assert "max(width - 4, 1), max(viewport.height()" not in viewer
 
 
 def test_wheel_and_next_index():
