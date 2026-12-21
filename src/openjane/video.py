@@ -185,3 +185,115 @@ def sanitize_volume(value) -> float:
             or not isinstance(value, (int, float)):
         return 0.8
     return max(0.0, min(1.0, float(value)))
+
+
+# --- A-B区間 -------------------------------------------------------
+
+# 区間として認める最小の長さ（これ未満は誤操作として弾く）
+AB_MIN_MS = 100
+
+
+def normalize_ab(a, b, duration: int = 0):
+    """A/B点（ミリ秒）を検証して (a, b) か None を返す。
+
+    どちらか未設定・逆転・短すぎる区間は None。duration が
+    分かれば範囲内へ寄せる。
+    """
+    if a is None or b is None:
+        return None
+    try:
+        a, b = int(a), int(b)
+    except (TypeError, ValueError):
+        return None
+    a = max(0, a)
+    b = max(0, b)
+    if duration and duration > 0:
+        a = min(a, int(duration))
+        b = min(b, int(duration))
+    if b - a < AB_MIN_MS:
+        return None
+    return (a, b)
+
+
+def ab_loop_target(position: int, a, b, *, enabled: bool,
+                   is_current: bool, is_visible: bool):
+    """A-Bリピートで戻る先（A点）。戻さないときは None。
+
+    全体リピートより優先する（B点が終端でもA点へ戻る）。
+    見ていないタブ・隠れた窓では再生を再開しない。
+    """
+    if not enabled or not is_current or not is_visible:
+        return None
+    ab = normalize_ab(a, b)
+    if ab is None:
+        return None
+    return ab[0] if position >= ab[1] else None
+
+
+# --- GIF切り出し ---------------------------------------------------
+
+GIF_FPS_CHOICES = (5, 10, 15, 20)
+# 0 = 原寸（ただし GIF_MAX_WIDTH で頭打ち。巨大GIF防止）
+GIF_WIDTH_CHOICES = (0, 320, 480, 640, 800)
+GIF_MAX_WIDTH = 800
+GIF_MAX_FRAMES = 300
+GIF_MAX_SECONDS = 60
+
+
+def sanitize_gif_fps(value) -> int:
+    try:
+        fps = int(value)
+    except (TypeError, ValueError):
+        return 10
+    return min(GIF_FPS_CHOICES, key=lambda c: abs(c - fps))
+
+
+def sanitize_gif_width(value) -> int:
+    try:
+        width = int(value)
+    except (TypeError, ValueError):
+        return 480
+    return min(GIF_WIDTH_CHOICES, key=lambda c: abs(c - width))
+
+
+def gif_frame_timestamps(a: int, b: int, fps: int) -> list[int]:
+    """区間 [a, b) を fps で刻んだフレーム時刻（ミリ秒）。"""
+    fps = sanitize_gif_fps(fps)
+    if b <= a:
+        return []
+    step = 1000.0 / fps
+    count = int((b - a) / step)
+    return [int(a + i * step) for i in range(max(1, count))]
+
+
+def gif_export_problem(a: int, b: int, fps: int) -> str:
+    """切り出せない理由（空文字なら可）。"""
+    if b - a < AB_MIN_MS:
+        return "区間が短すぎます（A点とB点を設定してください）"
+    if b - a > GIF_MAX_SECONDS * 1000:
+        return (f"区間が長すぎます（{GIF_MAX_SECONDS}秒まで。"
+                "A-B区間を短くしてください）")
+    frames = len(gif_frame_timestamps(a, b, fps))
+    if frames > GIF_MAX_FRAMES:
+        return (f"フレーム数が多すぎます（{frames}枚、上限"
+                f"{GIF_MAX_FRAMES}枚。fpsを下げるか区間を"
+                "短くしてください）")
+    return ""
+
+
+def scaled_gif_size(width: int, height: int,
+                    target_width: int) -> tuple[int, int]:
+    """GIFの出力サイズ（拡大はしない、偶数へ寄せる）。"""
+    if width <= 0 or height <= 0:
+        return (0, 0)
+    limit = target_width if target_width > 0 else GIF_MAX_WIDTH
+    out_w = min(width, limit)
+    out_h = max(1, round(height * out_w / width))
+    return (max(2, out_w - out_w % 2), max(2, out_h - out_h % 2))
+
+
+def gif_filename(url: str, a: int, b: int) -> str:
+    """GIF保存ダイアログの初期ファイル名。"""
+    base = save_filename(url).rsplit(".", 1)[0] or "video"
+    return f"{base}_{format_time(a).replace(':', '-')}" \
+        f"_{format_time(b).replace(':', '-')}.gif"
