@@ -143,3 +143,20 @@ def test_ab_gif_wiring():
     assert "video_gif_fps_combo" in settings
     # Pillow同梱（遅延importをPyInstallerに拾わせる）
     assert '"PIL.Image"' in spec
+
+
+def test_ab_loop_current_page_ancestor_walk():
+    # 回帰: ページは QStackedWidget へ入れると親がスタックへ
+    # 付け替わる。直接の親に current_page を聞くと常に
+    # 「表示中ではない」になり A-Bリピートが一切効かなかった
+    player = (SRC / "video_player.py").read_text(encoding="utf-8")
+    body = player.split("def _is_current_visible")[1] \
+        .split("def _ab_timer_tick")[0]
+    assert "while ancestor is not None" in body
+    assert "ancestor = ancestor.parent()" in body
+    assert "ancestor.current_page() is self" in body
+    assert "parent.current_page()" not in body
+    # positionChanged の粒度に頼らない定期監視もある
+    assert "self._ab_timer.timeout.connect(self._ab_timer_tick)" \
+        in player
+    assert "self._ab_timer.setInterval(100)" in player
