@@ -51,9 +51,16 @@ def test_gesture_context_targets_origin_view_and_thread():
     delete = ctx.split("def delete_log_action")[1] \
         .split("def close_tab_unread_action")[0]
     assert 'source == "list"' in delete
-    # NG選択・スクロール・ロック・本文全選択はジェスチャ元
-    # ビューを見る（_selected_thread_text 経由の分も含む）
-    assert ctx.count("view = self._action_view()") == 5
+    # スクロール・ロック等はジェスチャ元ビューを見る。
+    # NG選択（_selected_thread_text）と本文全選択は
+    # ジェスチャ元＞フォーカスのある側＞アクティブ側の順
+    # （分割の非アクティブ側でキー実行しても反対側を対象に
+    # しないため。ジェスチャ元が最優先なのは変わらない）
+    assert ctx.count("view = self._action_view()") == 3
+    assert ctx.count("_focused_thread_view()") >= 2
+    assert 'self._action_context().get("view")' in ctx.split(
+        "def _selected_thread_text")[1].split(
+        "def ng_add_word_selection_action")[0]
 
 
 def test_delete_log_purges_history_and_stays_deleted():
