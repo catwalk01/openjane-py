@@ -9,7 +9,7 @@ if not exist .venv-win (
 )
 call .venv-win\Scripts\activate.bat
 python -m pip install --upgrade pip || goto :error
-python -m pip install "PySide6>=6.6" pyinstaller || goto :error
+python -m pip install "PySide6>=6.6" pyinstaller pillow || goto :error
 
 rem 既定は onedir。単一 exe にしたい場合は次行の rem を外す
 rem set ONEFILE=1
