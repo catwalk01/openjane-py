@@ -206,6 +206,11 @@ class Settings:
     hidden_columns: list = field(default_factory=list)  # スレ覧の非表示列
     thread_column_widths: dict = field(default_factory=dict)  # スレ覧列幅 {列名:px}
     new_thread_mark_hours: int = 24  # ！マーク（作成から何時間以内か）
+    # 勢い着色（閾値以上の勢いセルを着色＋太字。既定オン・
+    # 10000以上・赤。設定→外観→スレ覧項目で変更）
+    momentum_highlight_enabled: bool = True
+    momentum_highlight_threshold: int = 10000
+    momentum_highlight_color: str = "#d32f2f"
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
     external_browser: str = ""          # 外部ブラウザのパス（空=既定）
@@ -430,11 +435,22 @@ class Settings:
             if not isinstance(value, bool):
                 setattr(obj, field_name, default)
         from .listcolumns import (sanitize_column_widths,
+                                  sanitize_momentum_color,
+                                  sanitize_momentum_threshold,
                                   sanitize_new_mark_hours)
         obj.thread_column_widths = sanitize_column_widths(
             obj.thread_column_widths)
         obj.new_thread_mark_hours = sanitize_new_mark_hours(
             obj.new_thread_mark_hours)
+        # 勢い着色は既定オン。明示的に False のときだけオフ
+        # （手編集の文字列等で勝手に切れない／色が壊れても赤へ）
+        obj.momentum_highlight_enabled = \
+            obj.momentum_highlight_enabled is not False
+        obj.momentum_highlight_threshold = \
+            sanitize_momentum_threshold(
+                obj.momentum_highlight_threshold)
+        obj.momentum_highlight_color = sanitize_momentum_color(
+            obj.momentum_highlight_color)
         obj.hidden_columns = [
             col for col in obj.hidden_columns
             if isinstance(col, str)] \
