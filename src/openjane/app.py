@@ -192,7 +192,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.skin_dir = skin_dir
         self.settings = Settings.load(
             self.config_dir / "config.json")
-        self.skin = Skin(skin_dir)
+        self.skin = Skin(skin_dir, theme=self.settings.theme)
         self.searcher = LogSearch(self.log_dir,
                                   self.log_dir / "search.db",
                                   config_dir=self.config_dir)
@@ -956,7 +956,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     "（再起動で戻ります）")
             self.ng_filter.transparent = self.settings.ng_transparent
             self.poster.session_id = self.settings.session_id
-            self.apply_theme(self.settings.theme)
+            # 設定保存経路はこの後 reload_skin が再描画するので
+            # テーマ切替側では再描画しない（二重描画回避）
+            self.apply_theme(self.settings.theme, rerender=False)
             self.apply_font_sizes()
             self.apply_area_styles()
             # 設定画面で変えたタブ幅・高さを多段ボタンと
@@ -1038,7 +1040,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self._rerender_all_tabs()
             return f"スキンを反映できません: {resolved.reason}"
         folder = resolved.folder
-        skin = Skin(folder)
+        skin = Skin(folder, theme=self.settings.theme)
         if not skin.is_valid:
             self._rerender_all_tabs()
             return f"スキンを反映できません: {skin.load_error}"
