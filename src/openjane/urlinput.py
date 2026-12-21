@@ -32,6 +32,70 @@ class UrlTarget:
     board_key: str = ""
     dat_name: str = ""
     reason: str = ""
+    # レス指定（…/841、…/841-850、…/l50 等）。0=指定なし。
+    # res_start<0 は「末尾から |res_start| 件」（l50）。
+    # res_end=0 は「末尾まで」。
+    res_start: int = 0
+    res_end: int = 0
+
+    @property
+    def has_res_spec(self) -> bool:
+        return self.res_start != 0
+
+
+def parse_res_spec(spec: str) -> tuple[int, int]:
+    """read.cgi のレス指定を (開始, 終了) へ。指定でなければ (0, 0)。
+
+    841 / 841-850 / 841- / -850 / l50（末尾50件）/ 末尾 n 付き
+    （841n・841-850n は read.cgi の表示オプション）。
+    終了0は末尾まで、開始負数は末尾からの件数。
+    """
+    text = (spec or "").strip().lower()
+    if text.endswith("n") and len(text) > 1:
+        text = text[:-1]
+    m = re.fullmatch(r"l(\d+)", text)
+    if m:
+        count = int(m.group(1))
+        return (-count, 0) if count > 0 else (0, 0)
+    m = re.fullmatch(r"(\d+)(?:-(\d*))?", text)
+    if m:
+        start = int(m.group(1))
+        if start <= 0:
+            return (0, 0)
+        end_text = m.group(2)
+        if end_text is None:
+            return (start, start)
+        return (start, int(end_text) if end_text else 0)
+    m = re.fullmatch(r"-(\d+)", text)
+    if m:
+        end = int(m.group(1))
+        return (1, end) if end > 0 else (0, 0)
+    return (0, 0)
+
+
+def resolve_res_range(start: int, end: int,
+                      count: int) -> tuple[int, int, str]:
+    """レス指定を実レス数に当てて (開始, 終了, 理由) を返す。
+
+    範囲が実在しなければ開始=0で理由を返す。部分的に
+    はみ出す場合は実在分へ丸め、理由にその旨を入れる。
+    """
+    if count <= 0:
+        return (0, 0, "レスがありません")
+    if start < 0:  # l50: 末尾から
+        lo = max(1, count + start + 1)
+        return (lo, count, "")
+    if start <= 0:
+        return (1, count, "")
+    if start > count:
+        return (0, 0, f">>{start} はありません（全{count}レス）")
+    hi = count if end <= 0 else min(end, count)
+    if hi < start:
+        return (0, 0, f">>{start}-{end} はありません（全{count}レス）")
+    note = ""
+    if end > count:
+        note = f"（{end}番までは無く、全{count}レスまで）"
+    return (start, hi, note)
 
 
 def _invalid(reason: str) -> UrlTarget:
@@ -87,9 +151,13 @@ def parse_url_input(text: str) -> UrlTarget:
             thread_url = (f"{origin}/{prefix}/test/read.cgi/"
                           f"{board_key}/{key}/" if prefix else
                           f"{origin}/test/read.cgi/{board_key}/{key}/")
+            res_start, res_end = (0, 0)
+            if len(segments) > i + 4:
+                res_start, res_end = parse_res_spec(segments[i + 4])
             return UrlTarget(kind="thread", url=thread_url,
                              board_url=board_url, board_key=board_key,
-                             dat_name=key)
+                             dat_name=key, res_start=res_start,
+                             res_end=res_end)
 
     # dat直リンク: 板/dat/キー.dat、板/kako/…/キー.dat(.gz)
     dat_m = re.fullmatch(r"(\d+)\.dat(\.gz)?",
