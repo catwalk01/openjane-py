@@ -25,7 +25,10 @@ from PySide6.QtWidgets import (
 )
 
 from .config import Settings
-from .listcolumns import THREAD_COLUMNS, sanitize_new_mark_hours
+from .listcolumns import (MAX_MOMENTUM_THRESHOLD, THREAD_COLUMNS,
+                          sanitize_momentum_color,
+                          sanitize_momentum_threshold,
+                          sanitize_new_mark_hours)
 from .scrollspeed import (MAX_WHEEL_SCROLL_MULTIPLIER,
                           MIN_WHEEL_SCROLL_MULTIPLIER,
                           sanitize_wheel_scroll_multiplier)
@@ -432,6 +435,71 @@ class SettingsDialog(QDialog):
             getattr(settings, "new_thread_mark_hours", 24)))
         column_rows.append(
             ("！マーク（作成から）", self.new_thread_mark_hours))
+        # 勢い着色（閾値以上の勢いセルを着色＋太字）
+        self.momentum_highlight_check = QCheckBox(
+            "勢いが閾値以上のスレを着色する", self)
+        self.momentum_highlight_check.setChecked(
+            getattr(settings, "momentum_highlight_enabled", True)
+            is not False)
+        self.momentum_highlight_threshold = QSpinBox(self)
+        self.momentum_highlight_threshold.setRange(
+            0, MAX_MOMENTUM_THRESHOLD)
+        self.momentum_highlight_threshold.setSuffix(
+            " 以上（既定10000）")
+        self.momentum_highlight_threshold.setValue(
+            sanitize_momentum_threshold(getattr(
+                settings, "momentum_highlight_threshold", 10000)))
+        self._momentum_highlight_color = sanitize_momentum_color(
+            getattr(settings, "momentum_highlight_color", ""))
+        momentum_color_row = QWidget(self)
+        momentum_color_layout = QHBoxLayout(momentum_color_row)
+        momentum_color_layout.setContentsMargins(0, 0, 0, 0)
+        self.momentum_highlight_color_button = QPushButton(
+            self._momentum_highlight_color, momentum_color_row)
+        self.momentum_highlight_preview = QLabel(
+            "12345.6", momentum_color_row)
+
+        def refresh_momentum_preview() -> None:
+            self.momentum_highlight_color_button.setText(
+                self._momentum_highlight_color)
+            self.momentum_highlight_preview.setStyleSheet(
+                f"color:{self._momentum_highlight_color};"
+                "font-weight:bold")
+            enabled = self.momentum_highlight_check.isChecked()
+            self.momentum_highlight_threshold.setEnabled(enabled)
+            self.momentum_highlight_color_button.setEnabled(enabled)
+            self.momentum_highlight_preview.setEnabled(enabled)
+
+        def pick_momentum_color(_checked: bool = False) -> None:
+            from PySide6.QtGui import QColor
+            from PySide6.QtWidgets import QColorDialog
+            color = QColorDialog.getColor(
+                QColor(self._momentum_highlight_color), self,
+                "勢い着色の文字色を選択")
+            if color.isValid():
+                self._momentum_highlight_color = \
+                    sanitize_momentum_color(color.name())
+                refresh_momentum_preview()
+
+        self.momentum_highlight_color_button.clicked.connect(
+            pick_momentum_color)
+        self.momentum_highlight_check.toggled.connect(
+            lambda _checked: refresh_momentum_preview())
+        momentum_color_layout.addWidget(
+            self.momentum_highlight_color_button)
+        momentum_color_layout.addWidget(
+            self.momentum_highlight_preview)
+        momentum_color_layout.addStretch(1)
+        refresh_momentum_preview()
+        column_rows.append(("", self.momentum_highlight_check))
+        column_rows.append(
+            ("勢い着色の閾値", self.momentum_highlight_threshold))
+        column_rows.append(
+            ("勢い着色の文字色", momentum_color_row))
+        column_rows.append(("", QLabel(
+            "勢い列の値が閾値以上のセルだけ着色して太字に"
+            "します（お気に入り一覧でも同様。選択中は選択色が"
+            "優先され、太字だけ残ります）", self)))
         column_rows.append(("", QLabel(
             "最終書込（推定）はレス数の増加を検知した時刻からの"
             "推定で、実際の最終書込時刻ではありません")))
@@ -1719,6 +1787,14 @@ class SettingsDialog(QDialog):
             if not check.isChecked()]
         settings.new_thread_mark_hours = sanitize_new_mark_hours(
             self.new_thread_mark_hours.value())
+        settings.momentum_highlight_enabled = \
+            self.momentum_highlight_check.isChecked()
+        settings.momentum_highlight_threshold = \
+            sanitize_momentum_threshold(
+                self.momentum_highlight_threshold.value())
+        settings.momentum_highlight_color = \
+            sanitize_momentum_color(
+                self._momentum_highlight_color)
         settings.font_size = self.font_size.value()
         settings.font_size_board = self.font_size_board.value()
         settings.font_size_list = self.font_size_list.value()

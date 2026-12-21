@@ -29,7 +29,10 @@ from .dat import (
 )
 from .favorites import Favorite
 from .list_order import has_fetched_unread, unread_first_order
-from .listcolumns import (ListMetaStore, format_epoch, is_new_mark)
+from .listcolumns import (COL_MOMENTUM, ListMetaStore, format_epoch,
+                          is_new_mark, momentum_highlighted,
+                          sanitize_momentum_color,
+                          sanitize_momentum_threshold)
 from .loglayout import BoardLog, board_folder
 from .model import Board, Thread, resolve_board
 from .net import fetch
@@ -1184,8 +1187,11 @@ class BoardOpsMixin:
         絞り込み・再読み込みの後も偶奇が保たれる。未指定の行は
         ブラシを外してテーマの偶奇色分けに任せる。表示の優先順位は
         選択行（QSS の ::item:selected とパレット）＞ 絞り込み一致
-        タイトル（設定色、未指定はテーマ既定）＞ 行の偶奇色。
-        選択中かつ一致の行は選択色で読め、新着太字は保たれる。
+        タイトル（設定色、未指定はテーマ既定）＞ 勢い着色
+        （閾値以上の勢いセルだけ文字色＋太字）＞ 行の偶奇色。
+        選択中は選択色で読め、勢い・新着の太字は保たれる。
+        絞り込み一致はタイトル列だけなので勢い列とは競合しない。
+        お気に入り一覧も同じ表・同じ経路なので同様に効く。
 
         query 省略時は絞り込み欄の現在値を使う。テーマ切替や
         設定保存（apply_area_styles）・Sキーソートから呼ぶときに
@@ -1208,6 +1214,16 @@ class BoardOpsMixin:
         # ようにする。行背景・絞り込みハイライト・選択色は従来通り
         dark = getattr(self.settings, "theme", "light") == "dark"
         unread_fg = QBrush(QColor("#ff8a80" if dark else "#c62828"))
+        # 勢い着色（既定オン・10000以上・赤）。判定は表示用の
+        # 丸め値でなくセルの比較値（生の勢い）で行う
+        momentum_enabled = getattr(
+            self.settings, "momentum_highlight_enabled", True) \
+            is not False
+        momentum_threshold = sanitize_momentum_threshold(getattr(
+            self.settings, "momentum_highlight_threshold", 10000))
+        momentum_fg = QBrush(QColor(sanitize_momentum_color(getattr(
+            self.settings, "momentum_highlight_color", ""))))
+        momentum_tip = f"勢い {momentum_threshold} 以上"
         base_font = self.thread_table.font()
         visible_index = 0
         for row in range(self.thread_table.rowCount()):
@@ -1224,6 +1240,13 @@ class BoardOpsMixin:
             fetched_unread = bool(title_item is not None
                                   and title_item.data(
                                       Qt.ItemDataRole.UserRole + 3))
+            momentum_item = self.thread_table.item(
+                row, COL_MOMENTUM)
+            momentum_hot = momentum_item is not None and \
+                momentum_highlighted(
+                    momentum_item.data(
+                        Qt.ItemDataRole.UserRole + 1),
+                    momentum_enabled, momentum_threshold)
             for col in range(self.thread_table.columnCount()):
                 item = self.thread_table.item(row, col)
                 if item is None:
@@ -1236,21 +1259,34 @@ class BoardOpsMixin:
                     fg = QBrush(QColor(filter_fg))
                 else:
                     bg = brush
-                    fg = unread_fg if fetched_unread and col == 4 \
-                        else QBrush()
+                    if fetched_unread and col == 4:
+                        fg = unread_fg
+                    elif momentum_hot and col == COL_MOMENTUM:
+                        # 勢い着色。選択中は QSS の選択色が
+                        # セル文字色より優先されるので読める
+                        fg = momentum_fg
+                    else:
+                        fg = QBrush()
                 # 変わっていないセルは触らない（絞り込みの
                 # キー入力ごとに全セルへ当て直すと再描画が重い）
                 if item.background() != bg:
                     item.setBackground(bg)
                 if item.foreground() != fg:
                     item.setForeground(fg)
-                if col in (1, 4):
+                if col in (1, 4, COL_MOMENTUM):
                     # 現在の表フォント基準で太字だけ切り替える
-                    # （文字サイズ・種類の設定を凍らせない）
+                    # （文字サイズ・種類の設定を凍らせない。
+                    # 領域フォント自体が太字ならそれも保つ）
                     font = QFont(base_font)
-                    font.setBold(fetched_unread)
+                    font.setBold(base_font.bold() or (
+                        momentum_hot if col == COL_MOMENTUM
+                        else fetched_unread))
                     if item.font() != font:
                         item.setFont(font)
+                if col == COL_MOMENTUM:
+                    tip = momentum_tip if momentum_hot else ""
+                    if item.toolTip() != tip:
+                        item.setToolTip(tip)
 
     # --- 過去ログ検索 ---
     def _filter_thread_list(self, text: str,
