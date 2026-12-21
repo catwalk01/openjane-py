@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import save_with_backup
+from .logdeleteconfirm import thread_identity
 
 
 def _clean_index(value, count: int, default: int = -1) -> int:
@@ -244,18 +245,22 @@ class RecentList:
         self.limit = limit
 
     def add(self, board_url: str, dat_name: str, title: str) -> None:
+        # 板URL表記・.dat有無のゆれで同じスレが履歴に二重に
+        # 残ると、ログ削除で片方だけ外れて Ctrl+Shift+T 等から
+        # 消したはずのログが再取得で復活する
+        target = thread_identity(board_url, dat_name)
         self.entries = [e for e in self.entries
-                        if not (e.board_url == board_url
-                                and e.dat_name == dat_name)]
+                        if thread_identity(e.board_url,
+                                           e.dat_name) != target]
         self.entries.insert(0, RecentEntry(board_url, dat_name, title,
                                            int(time.time())))
         del self.entries[self.limit:]
 
     def remove(self, board_url: str, dat_name: str) -> bool:
         """指定スレを履歴から外す。外したら True（ログ削除用）。"""
+        target = thread_identity(board_url, dat_name)
         kept = [e for e in self.entries
-                if not (e.board_url == board_url
-                        and e.dat_name == dat_name)]
+                if thread_identity(e.board_url, e.dat_name) != target]
         removed = len(kept) != len(self.entries)
         self.entries = kept
         return removed
