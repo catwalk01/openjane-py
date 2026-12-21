@@ -86,6 +86,11 @@ class Settings:
     log_clean_close_tabs: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像・動画サムネイル埋め込み
+    # レス番付きスレURL（…/read.cgi/板/キー/841）のホバーで、
+    # 未取得のスレを先読み取得してポップアップする（既定オン。
+    # オフでは取得済みログがあるときだけポップアップし、
+    # 表示しただけでサーバーへ取りに行かない）
+    res_url_popup_prefetch: bool = True
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス2段階目の閾値
     # 人気レス抽出で使う段階（1〜3）。閾値は被アンカー色分けの
@@ -396,6 +401,9 @@ class Settings:
         obj.proofread_enabled = obj.proofread_enabled is not False
         # メニューアイコンも既定オン。明示的に False のときだけオフ
         obj.menu_icons_enabled = obj.menu_icons_enabled is not False
+        # レスURL先読みも既定オン。明示的に False のときだけオフ
+        obj.res_url_popup_prefetch = \
+            obj.res_url_popup_prefetch is not False
         from .proofread import (sanitize_long_sentence_limit,
                                 sanitize_proofread_rules)
         obj.proofread_rules = sanitize_proofread_rules(
