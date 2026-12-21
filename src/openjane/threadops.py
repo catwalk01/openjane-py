@@ -1610,7 +1610,8 @@ class ThreadOpsMixin:
         custom = self.board_customize.for_board(thread.board_url)
         if custom.skin:
             from .skin import load_custom_skins
-            custom_skins = load_custom_skins(self.skin_dir)
+            custom_skins = load_custom_skins(
+                self.skin_dir, theme=self.settings.theme)
             section = next(
                 (name for name in custom_skins
                  if name.lower() == custom.skin.lower()), None)
@@ -1620,7 +1621,8 @@ class ThreadOpsMixin:
                 sibling = find_child_dir(
                     self.skin_dir.parent, custom.skin)
                 if sibling is not None and has_res_html(sibling):
-                    candidate = Skin(sibling)
+                    candidate = Skin(sibling,
+                                     theme=self.settings.theme)
                     if candidate.is_valid:
                         skin = candidate
         # ポップアップ（PopupRes）とスキン内ローカル画像で
@@ -1662,7 +1664,7 @@ class ThreadOpsMixin:
         if extract_note and not visible:
             html = html.replace(
                 "</body></html>",
-                f'<div class="res-body">'
+                f'<div class="extract-note">'
                 f'{_html.escape(extract_note)}</div>'
                 "</body></html>", 1)
         if view_bg:
