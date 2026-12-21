@@ -1659,6 +1659,24 @@ class SettingsDialog(QDialog):
             getattr(settings, "menu_icons_enabled", True)
             is not False)
         layout.addWidget(self.menu_icons_check)
+        icon_size_row = QHBoxLayout()
+        icon_size_row.addWidget(QLabel(
+            "ツールバーのアイコンサイズ", self))
+        self.toolbar_icon_size_combo = QComboBox(self)
+        for _size, _label in ((16, "小（16px）"),
+                              (24, "中（24px・既定）"),
+                              (32, "大（32px）")):
+            self.toolbar_icon_size_combo.addItem(_label, _size)
+        from .menuui import sanitize_toolbar_icon_size
+        _current = sanitize_toolbar_icon_size(
+            getattr(settings, "toolbar_icon_size", 24))
+        self.toolbar_icon_size_combo.setCurrentIndex(
+            self.toolbar_icon_size_combo.findData(_current))
+        icon_size_row.addWidget(self.toolbar_icon_size_combo)
+        icon_size_row.addWidget(QLabel(
+            "小にするとツールバーの高さも詰まります", self))
+        icon_size_row.addStretch(1)
+        layout.addLayout(icon_size_row)
         layout.addWidget(QLabel(
             "メニューを選んで、チェックで表示／非表示、"
             "上下ボタンで順序を変えられます。項目を"
@@ -1871,6 +1889,9 @@ class SettingsDialog(QDialog):
             self.proofread_check.isChecked()
         settings.menu_icons_enabled = \
             self.menu_icons_check.isChecked()
+        from .menuui import sanitize_toolbar_icon_size
+        settings.toolbar_icon_size = sanitize_toolbar_icon_size(
+            self.toolbar_icon_size_combo.currentData())
         from .proofread import sanitize_proofread_rules
         settings.proofread_rules = sanitize_proofread_rules({
             rule: check.isChecked()
