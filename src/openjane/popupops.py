@@ -25,7 +25,8 @@ from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
                           levels_to_close, popup_ancestor_allows,
                           popup_copy_text, popup_plain_text)
 from .popup_widget import HoverPopupLabel
-from .render import be_icon_urls, body_to_html, image_urls
+from .render import (be_icon_urls, body_to_html, image_urls,
+                     selected_image_urls)
 from .video import (classify_video_url, is_video_url,
                     is_youtube_thumbnail_url, video_urls,
                     youtube_thumbnail_url)
@@ -636,6 +637,9 @@ class PopupOpsMixin:
                     lambda _checked=False, w=widget:
                     w.setSelection(0, len(w.text())))
             menu.addSeparator()
+        if selected:
+            self._add_selected_images_menu_item(menu, selected)
+            menu.addSeparator()
         # リンク上: URLコピーとクリック相当の「開く」
         link_url = anchor if anchor.lower().startswith(
             ("http://", "https://", "mailto:")) else ""
@@ -1075,11 +1079,91 @@ class PopupOpsMixin:
         self.settings.image_two_page = two_page
         self.settings.image_right_to_left = right_to_left
         self.settings.image_fit = fit
-        self.settings.save(self.config_dir / "config.json")
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except OSError as e:
+            # 表示には反映済み。保存失敗で見開き切替自体を
+            # 例外で止めない。一括オープンの成功表示に消され
+            # ないよう呼び出し側へも残す
+            self._image_settings_save_error = str(e)
+            self.statusBar().showMessage(
+                f"画像ビューア設定を保存できませんでした: {e}")
+
+    # 選択からまとめて開く上限（全選択で数百タブ作らない）
+    SELECTED_IMAGES_MAX = 100
+
+    def _add_selected_images_menu_item(self, menu, selected: str) -> None:
+        """右クリックメニューへ選択画像の一括オープンを足す。"""
+        urls = selected_image_urls(selected)
+        if not urls:
+            act = menu.addAction(
+                "選択した画像を見開きで開く（画像URLなし）")
+            act.setEnabled(False)
+        elif len(urls) == 1:
+            menu.addAction(
+                "選択した画像を開く（1件・単画面）",
+                lambda _checked=False, t=selected:
+                self.open_selected_images_spread(t))
+        else:
+            menu.addAction(
+                f"選択した画像を見開きで開く（{len(urls)}件）",
+                lambda _checked=False, t=selected:
+                self.open_selected_images_spread(t))
+
+    def open_selected_images_spread(self, selected: str) -> None:
+        """選択テキスト中の画像URLをまとめて見開きで開く。
+
+        0件は理由表示、1件は単画面のまま開く（見開き設定は
+        変えない）。2件以上は見開きにし、右開き／左開きは
+        既存設定を使う。既に開いている分は重複タブを作らず
+        選択順に寄せる。
+        """
+        if not (selected or "").strip():
+            self.statusBar().showMessage(
+                "画像URLを含む範囲が選択されていません")
+            return
+        urls = selected_image_urls(selected)
+        if not urls:
+            self.statusBar().showMessage(
+                "選択範囲に画像URLがありません"
+                "（jpg/png/gif/webp の直リンクが対象）")
+            return
+        total = len(urls)
+        urls = urls[:self.SELECTED_IMAGES_MAX]
+        # 最前面ポップアップがビューア窓／ドックを覆わないよう閉じる
+        close_popups = getattr(self, "close_popups", None)
+        if close_popups is not None:
+            close_popups()
+        self._image_settings_save_error = ""
+        if len(urls) == 1:
+            self._open_image_viewer_urls(urls)
+            self.statusBar().showMessage(
+                "画像URLが1件のため単画面で開きました")
+            return
+        _current, added, existing = self._open_image_viewer_urls(
+            urls, two_page=True)
+        direction = "右開き" if self.settings.image_right_to_left \
+            else "左開き"
+        note = f"（既に開いていた{existing}件はそのまま）" \
+            if existing else ""
+        if total > len(urls):
+            note += (f"（上限{self.SELECTED_IMAGES_MAX}件まで、"
+                     f"残り{total - len(urls)}件は開いていません）")
+        save_error = getattr(
+            self, "_image_settings_save_error", "")
+        if save_error:
+            note += f"（見開き設定を保存できませんでした: {save_error}）"
+        self.statusBar().showMessage(
+            f"選択した画像{len(urls)}件を見開き（{direction}）"
+            f"で開きました{note}")
 
     def open_image_viewer(self, url: str) -> None:
         """画像をタブで開く。ビューアドック表示中はドックに、
         そうでなければビューア窓にタブ追加する。"""
+        self._open_image_viewer_urls([url])
+
+    def _open_image_viewer_urls(self, urls, *, two_page=None):
+        """複数画像をドック／窓のビューアでまとめて開く。"""
         viewer = self._ensure_image_viewer()
         if self.viewer_dock.isVisible():
             # 窓へ移した後も dock.widget() が古い参照を返すことが
@@ -1094,9 +1178,9 @@ class PopupOpsMixin:
             # （最大化・最前面・全画面のままだと本体を覆う）
             if self._image_dialog is not None:
                 self._image_dialog.hide()
-            viewer.open_image(url)
+            result = viewer.open_images(urls, two_page=two_page)
             viewer.setFocus()
-            return
+            return result
         if self._image_dialog is None:
             self._image_dialog = ImageViewerDialog(
                 self, viewer=viewer)
@@ -1144,7 +1228,8 @@ class PopupOpsMixin:
             self._image_dialog.viewer = viewer
             self._image_dialog.layout().addWidget(viewer)
             viewer.show()  # 退避時の hide() を残さない
-        self._image_dialog.open_image(url)
+        return self._image_dialog.open_images(
+            urls, two_page=two_page)
 
     def _image_cache_dir(self) -> Path | None:
         """VwCache フォルダ（設定で無効なら None）。"""

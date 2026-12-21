@@ -1087,6 +1087,15 @@ class ContextMenuMixin:
             return
         self.toggle_ref_tree(ref_tree[2], thread=thread)
 
+    def open_selected_images_spread_action(self) -> None:
+        """選択範囲の画像URLをまとめて見開きで開く（キー／ジェスチャ）。"""
+        selected = self._selected_thread_text()
+        if not selected.strip():
+            self.statusBar().showMessage(
+                "画像URLを含む範囲が選択されていません")
+            return
+        self.open_selected_images_spread(selected)
+
     def close_image_viewer_action(self) -> None:
         dialog = getattr(self, "_image_dialog", None)
         viewer = getattr(self, "_image_viewer", None)
@@ -1757,6 +1766,11 @@ class ContextMenuMixin:
             menu.addSeparator()
         if selected:
             menu.addAction("コピー(&C)", view.copy)
+            # 選択範囲の外を右クリックした場合はNG項目と同様に
+            # 離れた場所の選択画像を開かない
+            if ng_selected:
+                self._add_selected_images_menu_item(
+                    menu, ng_selected)
             menu.addSeparator()
         # >>N へレスだけ無効で通常レスが有効だと矛盾するので、
         # 書けないスレではこちらも理由付きで無効化する
