@@ -769,6 +769,22 @@ class SettingsDialog(QDialog):
             "動画をリピート再生する（終了したら頭から）", self)
         self.video_repeat_check.setChecked(
             settings.video_repeat is True)
+        from .video import (GIF_FPS_CHOICES, GIF_WIDTH_CHOICES,
+                            sanitize_gif_fps, sanitize_gif_width)
+        self.video_gif_fps_combo = QComboBox(self)
+        for fps in GIF_FPS_CHOICES:
+            self.video_gif_fps_combo.addItem(f"{fps} fps", fps)
+        self.video_gif_fps_combo.setCurrentIndex(
+            GIF_FPS_CHOICES.index(
+                sanitize_gif_fps(settings.video_gif_fps)))
+        self.video_gif_width_combo = QComboBox(self)
+        for width in GIF_WIDTH_CHOICES:
+            self.video_gif_width_combo.addItem(
+                "原寸（最大800px）" if width == 0
+                else f"幅 {width}px", width)
+        self.video_gif_width_combo.setCurrentIndex(
+            GIF_WIDTH_CHOICES.index(
+                sanitize_gif_width(settings.video_gif_width)))
         add_page("ビューア", "キャッシュ", form_page([
             ("URL補正", QLabel(
                 "config/ImageViewURLReplace.dat でビューアへ"
@@ -781,7 +797,9 @@ class SettingsDialog(QDialog):
             ("", self.image_rtl_check),
             ("", self.image_fit_check),
             ("", self.video_in_window_check),
-            ("", self.video_repeat_check)]))
+            ("", self.video_repeat_check),
+            ("GIF切り出し fps", self.video_gif_fps_combo),
+            ("GIF切り出し 幅", self.video_gif_width_combo)]))
 
         # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
         # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
@@ -1937,6 +1955,10 @@ class SettingsDialog(QDialog):
             self.video_in_window_check.isChecked()
         settings.video_repeat = \
             self.video_repeat_check.isChecked()
+        settings.video_gif_fps = \
+            self.video_gif_fps_combo.currentData()
+        settings.video_gif_width = \
+            self.video_gif_width_combo.currentData()
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
         # 表示サイズと領域サイズが同値だった領域は、表示サイズの

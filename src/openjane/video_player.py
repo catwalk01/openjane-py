@@ -17,17 +17,23 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
+    QProgressDialog,
     QPushButton,
     QSlider,
     QStackedWidget,
+    QStyle,
+    QStyleOptionSlider,
     QTabBar,
     QVBoxLayout,
     QWidget,
@@ -36,10 +42,16 @@ from PySide6.QtWidgets import (
 from .asyncutil import _fail_reason, run_async
 from .image_viewer import image_cache_path, reorder
 from .net import download, fetch
-from .video import (PLAYBACK_RATES, classify_video_url, format_time,
+from .video import (GIF_FPS_CHOICES, GIF_WIDTH_CHOICES,
+                    PLAYBACK_RATES, ab_loop_target,
+                    classify_video_url, format_time,
+                    gif_export_problem, gif_filename,
+                    gif_frame_timestamps, normalize_ab,
+                    sanitize_gif_fps, sanitize_gif_width,
                     sanitize_rate, sanitize_repeat, sanitize_volume,
-                    save_filename, should_repeat_on_end,
-                    video_title, youtube_thumbnail_url)
+                    save_filename, scaled_gif_size,
+                    should_repeat_on_end, video_title,
+                    youtube_thumbnail_url)
 
 def apply_media_proxy(proxy: str) -> None:
     """QtMultimedia の取得にも設定プロキシを効かせる。
@@ -72,6 +84,44 @@ except Exception as e:  # noqa: BLE001 - 無くてもアプリは起動させる
     _MULTIMEDIA_ERROR = str(e)
 
 
+class _SeekSlider(QSlider):
+    """A-B区間をシークバー上に帯で表示するスライダー。"""
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.ab_a = None
+        self.ab_b = None
+
+    def set_ab(self, a, b) -> None:
+        self.ab_a, self.ab_b = a, b
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        ab = normalize_ab(self.ab_a, self.ab_b, self.maximum())
+        if ab is None or self.maximum() <= 0:
+            return
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        groove = self.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider, option,
+            QStyle.SubControl.SC_SliderGroove, self)
+        if groove.width() <= 0:
+            return
+        x1 = groove.x() + groove.width() * ab[0] // self.maximum()
+        x2 = groove.x() + groove.width() * ab[1] // self.maximum()
+        painter = QPainter(self)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(33, 150, 243, 110))
+        painter.drawRect(x1, groove.y(), max(2, x2 - x1),
+                         groove.height())
+        painter.setBrush(QColor(33, 150, 243, 230))
+        painter.drawRect(x1, groove.y() - 2, 2, groove.height() + 4)
+        painter.drawRect(max(x1, x2 - 2), groove.y() - 2, 2,
+                         groove.height() + 4)
+        painter.end()
+
+
 class _VideoPage(QWidget):
     """タブ1枚分（動画ファイル再生 or YouTube案内）。"""
 
@@ -79,10 +129,22 @@ class _VideoPage(QWidget):
                  cache_dir: Path | None = None, open_external=None,
                  volume: float = 0.8, rate: float = 1.0,
                  repeat: bool = False,
-                 on_settings_changed=None, notify=None):
+                 gif_fps: int = 10, gif_width: int = 480,
+                 on_settings_changed=None,
+                 on_gif_settings_changed=None, notify=None):
         super().__init__(parent)
         self.url = url
         self.repeat = sanitize_repeat(repeat)
+        self.gif_fps = sanitize_gif_fps(gif_fps)
+        self.gif_width = sanitize_gif_width(gif_width)
+        self._on_gif_settings_changed = on_gif_settings_changed
+        # A-B区間はタブ（動画）ごとに保持する。ドック／別窓の
+        # 付け替えでは同じウィジェットなので区間もそのまま。
+        # 再起動後は残さない（再生位置自体を覚えていないため）
+        self.ab_a = None
+        self.ab_b = None
+        self.ab_repeat = False
+        self._gif_export = None
         self._ended = False
         self.kind, self.video_id = classify_video_url(url)
         self.proxy = proxy
@@ -162,7 +224,7 @@ class _VideoPage(QWidget):
         self.play_btn = QPushButton("一時停止", self)
         self.play_btn.clicked.connect(self.toggle_play)
         controls.addWidget(self.play_btn)
-        self.seek = QSlider(Qt.Orientation.Horizontal, self)
+        self.seek = _SeekSlider(self)
         self.seek.setRange(0, 0)
         self.seek.sliderPressed.connect(
             lambda: setattr(self, "_seeking", True))
@@ -207,6 +269,53 @@ class _VideoPage(QWidget):
         controls.addWidget(ext_btn)
         layout.addLayout(controls)
 
+        ab_row = QHBoxLayout()
+        self.ab_a_btn = QPushButton("A点", self)
+        self.ab_a_btn.setToolTip(
+            "現在位置をA点にする（プレイヤー内で I キー）")
+        self.ab_a_btn.clicked.connect(
+            lambda _checked=False: self.set_ab_point("a"))
+        ab_row.addWidget(self.ab_a_btn)
+        self.ab_b_btn = QPushButton("B点", self)
+        self.ab_b_btn.setToolTip(
+            "現在位置をB点にする（プレイヤー内で O キー）。"
+            "A点とそろうとA-Bリピートがオンになる")
+        self.ab_b_btn.clicked.connect(
+            lambda _checked=False: self.set_ab_point("b"))
+        ab_row.addWidget(self.ab_b_btn)
+        self.ab_repeat_btn = QPushButton("A-Bリピート", self)
+        self.ab_repeat_btn.setCheckable(True)
+        self.ab_repeat_btn.setToolTip(
+            "B点に来たらA点へ戻って再生する"
+            "（全体リピートより優先）")
+        self.ab_repeat_btn.toggled.connect(
+            self._ab_repeat_toggled)
+        ab_row.addWidget(self.ab_repeat_btn)
+        self.ab_clear_btn = QPushButton("区間解除", self)
+        self.ab_clear_btn.clicked.connect(
+            lambda _checked=False: self.clear_ab())
+        ab_row.addWidget(self.ab_clear_btn)
+        self.ab_label = QLabel("A-B区間: 未設定", self)
+        ab_row.addWidget(self.ab_label)
+        ab_row.addStretch(1)
+        self.gif_btn = QPushButton("GIF切り出し", self)
+        self.gif_btn.setToolTip(
+            "A-B区間（未設定なら全体）をアニメーションGIFに"
+            "切り出す")
+        self.gif_btn.clicked.connect(
+            lambda _checked=False: self.export_gif())
+        ab_row.addWidget(self.gif_btn)
+        for btn in (self.ab_a_btn, self.ab_b_btn,
+                    self.ab_repeat_btn, self.ab_clear_btn,
+                    self.gif_btn):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+            # フォーカスを残すとSpace（再生/一時停止のつもり）で
+            # A点が再設定される等、誤爆する
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        layout.addLayout(ab_row)
+        self._sync_ab_ui()
+
     # --- 共通 ---------------------------------------------------------
 
     def _external(self) -> None:
@@ -245,6 +354,115 @@ class _VideoPage(QWidget):
             # 終端で止まっているところでオンにしたら頭から
             self._restart_if_ended()
 
+    # --- A-B区間 ------------------------------------------------------
+
+    def ab_range(self):
+        duration = self.player.duration() if self.player else 0
+        return normalize_ab(self.ab_a, self.ab_b, duration)
+
+    def _sync_ab_ui(self) -> None:
+        seek = getattr(self, "seek", None)
+        if seek is not None and hasattr(seek, "set_ab"):
+            seek.set_ab(self.ab_a, self.ab_b)
+        label = getattr(self, "ab_label", None)
+        if label is not None:
+            if self.ab_a is None and self.ab_b is None:
+                text = "A-B区間: 未設定"
+            else:
+                a = format_time(self.ab_a) \
+                    if self.ab_a is not None else "--:--"
+                b = format_time(self.ab_b) \
+                    if self.ab_b is not None else "--:--"
+                text = f"A-B区間: {a} - {b}"
+                if self.ab_range() is not None:
+                    text += f"（{format_time(self.ab_b - self.ab_a)}）"
+            label.setText(text)
+        btn = getattr(self, "ab_repeat_btn", None)
+        if btn is not None:
+            btn.setText("A-Bリピート中" if self.ab_repeat
+                        else "A-Bリピート")
+            if btn.isChecked() != self.ab_repeat:
+                btn.blockSignals(True)
+                btn.setChecked(self.ab_repeat)
+                btn.blockSignals(False)
+            btn.setEnabled(self.ab_range() is not None)
+
+    def set_ab_point(self, which: str) -> None:
+        if self.player is None:
+            self._notify("このタブではA-B区間を設定できません")
+            return
+        position = max(0, self.player.position())
+        if which == "a":
+            self.ab_a = position
+            if self.ab_b is not None and self.ab_b <= position:
+                # AがBを追い越したらBは無効。黙って逆転させない
+                self.ab_b = None
+                self.ab_repeat = False
+                self._notify(
+                    f"A点を {format_time(position)} にしました"
+                    "（B点より後ろだったためB点を解除）")
+            else:
+                self._notify(
+                    f"A点を {format_time(position)} にしました")
+        else:
+            if self.ab_a is not None and position <= self.ab_a:
+                self._notify(
+                    "B点はA点より後ろで設定してください"
+                    f"（A点 {format_time(self.ab_a)}）")
+                return
+            self.ab_b = position
+            self._notify(
+                f"B点を {format_time(position)} にしました")
+        if self.ab_range() is not None and not self.ab_repeat:
+            # 区間がそろったらそのままリピートを始める
+            self.ab_repeat = True
+            self._notify(
+                f"A-B区間 {format_time(self.ab_a)} - "
+                f"{format_time(self.ab_b)} でリピートします"
+                "（全体リピートより優先）")
+        self._sync_ab_ui()
+
+    def _ab_repeat_toggled(self, checked: bool) -> None:
+        if checked and self.ab_range() is None:
+            self.ab_repeat = False
+            self._sync_ab_ui()
+            self._notify(
+                "A点とB点を設定してからA-Bリピートを"
+                "オンにしてください")
+            return
+        self.ab_repeat = bool(checked)
+        self._sync_ab_ui()
+        self._notify("A-B区間リピートをオンにしました"
+                     if self.ab_repeat else
+                     "A-B区間リピートをオフにしました")
+
+    def toggle_ab_repeat(self) -> None:
+        self._ab_repeat_toggled(not self.ab_repeat)
+
+    def clear_ab(self) -> None:
+        if self.ab_a is None and self.ab_b is None:
+            self._notify("A-B区間は設定されていません")
+            return
+        self.ab_a = self.ab_b = None
+        self.ab_repeat = False
+        self._sync_ab_ui()
+        self._notify("A-B区間を解除しました")
+
+    def _ab_loop_if_needed(self, position: int) -> bool:
+        """B点到達でA点へ。全体リピートより優先。"""
+        if self.player is None or not self.is_playing():
+            return False
+        target = ab_loop_target(
+            position, self.ab_a, self.ab_b,
+            enabled=self.ab_repeat,
+            is_current=self._is_current_visible(),
+            is_visible=self.isVisible())
+        if target is None:
+            return False
+        self._ended = False
+        self.player.setPosition(target)
+        return True
+
     def _is_current_visible(self) -> bool:
         parent = self.parent()
         current = parent.current_page() \
@@ -259,13 +477,23 @@ class _VideoPage(QWidget):
         duration = self.player.duration()
         if duration <= 0 or self.player.position() < duration:
             return False
-        if not should_repeat_on_end(
+        # A-B区間リピートが全体リピートより優先
+        ab = self.ab_range() if self.ab_repeat else None
+        if ab is not None:
+            if not should_repeat_on_end(
+                    True, is_current=self._is_current_visible(),
+                    is_visible=self.isVisible()):
+                return False
+            start = ab[0]
+        elif not should_repeat_on_end(
                 self.repeat, is_current=self._is_current_visible(),
                 is_visible=self.isVisible()):
             return False
+        else:
+            start = 0
         self._ended = False
         self.status.setText("")
-        self.player.setPosition(0)
+        self.player.setPosition(start)
         self.player.play()
         return True
 
@@ -279,6 +507,7 @@ class _VideoPage(QWidget):
             QMediaPlayer.PlaybackState.PlayingState
 
     def stop(self) -> None:
+        self._cancel_gif_export("タブを閉じたため")
         self._ended = False
         if self.player is not None:
             self.player.stop()
@@ -345,9 +574,10 @@ class _VideoPage(QWidget):
         elif self.player.duration() > 0 and \
                 self.player.position() >= self.player.duration():
             # 終端まで見て閉じた動画を開き直したら頭から
-            # （toggle_play と同じ扱い。終端のまま play しても
+            # （A-Bリピート中はA点から。終端のまま play しても
             # バックエンド次第で再生が始まらないことがある）
-            self.player.setPosition(0)
+            ab = self.ab_range() if self.ab_repeat else None
+            self.player.setPosition(ab[0] if ab else 0)
         self._ended = False
         self.player.play()
 
@@ -358,10 +588,11 @@ class _VideoPage(QWidget):
                 QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
         else:
-            # 終端で止まっていたら頭から
+            # 終端で止まっていたら頭から（A-Bリピート中はA点）
             if self.player.duration() > 0 and \
                     self.player.position() >= self.player.duration():
-                self.player.setPosition(0)
+                ab = self.ab_range() if self.ab_repeat else None
+                self.player.setPosition(ab[0] if ab else 0)
             self.play()
 
     def _on_state(self, state) -> None:
@@ -369,6 +600,8 @@ class _VideoPage(QWidget):
         self.play_btn.setText("一時停止" if playing else "再生")
 
     def _on_position(self, position: int) -> None:
+        if self._ab_loop_if_needed(position):
+            position = self.ab_a
         if self.player is not None and \
                 position < self.player.duration():
             self._ended = False
@@ -424,15 +657,300 @@ class _VideoPage(QWidget):
             # リピート時は表示中タブだけ頭から自動再生。
             # 見ていないタブ・隠れた窓では音を出さない
             if not self._restart_if_ended():
+                looping = self.repeat or (
+                    self.ab_repeat and self.ab_range() is not None)
                 self.status.setText(
-                    "再生が終わりました" if not self.repeat else
+                    "再生が終わりました" if not looping else
                     "再生が終わりました（リピートは表示中の"
-                    "タブでのみ頭から再生します）")
+                    "タブでのみ再開します）")
 
     def _on_error(self, _error, message: str) -> None:
         self.status.setText(
             f"再生エラー: {message or '不明'}"
             "（外部ブラウザで開くか保存して確認してください）")
+
+    # --- GIF切り出し --------------------------------------------------
+    # ffmpeg実行ファイルは同梱していない（QtMultimediaの
+    # FFmpegプラグインはデコード専用）ため、別プレイヤーを
+    # ミュートで回してQVideoSinkでフレームを取り、Pillowで
+    # アニメーションGIFへ書く。
+
+    def export_gif(self) -> None:
+        if self.player is None:
+            self._notify(
+                "このタブではGIF切り出しできません"
+                "（YouTube・再生不可の動画）")
+            return
+        if self._gif_export is not None:
+            self._notify("GIF切り出し中です")
+            return
+        duration = self.player.duration()
+        if duration <= 0:
+            self._notify(
+                "動画の長さがまだ分からないため切り出せません"
+                "（読み込み完了後に試してください）")
+            return
+        ab = self.ab_range()
+        start, end = ab if ab else (0, duration)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("GIF切り出し")
+        from .dialogutil import make_dialog_resizable
+        make_dialog_resizable(dialog, minimum=(360, 200))
+        form = QFormLayout(dialog)
+        range_label = QLabel(
+            f"{'A-B区間' if ab else '全体'} "
+            f"{format_time(start)} - {format_time(end)}"
+            f"（{format_time(end - start)}）", dialog)
+        form.addRow("区間", range_label)
+        fps_combo = QComboBox(dialog)
+        for fps in GIF_FPS_CHOICES:
+            fps_combo.addItem(f"{fps} fps", fps)
+        fps_combo.setCurrentIndex(
+            GIF_FPS_CHOICES.index(sanitize_gif_fps(self.gif_fps)))
+        form.addRow("フレームレート", fps_combo)
+        width_combo = QComboBox(dialog)
+        for width in GIF_WIDTH_CHOICES:
+            width_combo.addItem(
+                "原寸（最大800px）" if width == 0
+                else f"幅 {width}px", width)
+        width_combo.setCurrentIndex(GIF_WIDTH_CHOICES.index(
+            sanitize_gif_width(self.gif_width)))
+        form.addRow("幅", width_combo)
+        estimate = QLabel("", dialog)
+        form.addRow("見込み", estimate)
+        path_edit = QLineEdit(
+            gif_filename(self.url, start, end), dialog)
+        browse = QPushButton("参照…", dialog)
+        browse.setAutoDefault(False)
+        path_row = QHBoxLayout()
+        path_row.addWidget(path_edit, 1)
+        path_row.addWidget(browse)
+        form.addRow("保存先", path_row)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel, dialog)
+        buttons.button(
+            QDialogButtonBox.StandardButton.Ok).setText("切り出す")
+        form.addRow(buttons)
+
+        def refresh_estimate():
+            fps = fps_combo.currentData()
+            problem = gif_export_problem(start, end, fps)
+            frames = len(gif_frame_timestamps(start, end, fps))
+            estimate.setText(problem or f"{frames}フレーム")
+            buttons.button(
+                QDialogButtonBox.StandardButton.Ok).setEnabled(
+                    not problem)
+
+        fps_combo.currentIndexChanged.connect(
+            lambda _i: refresh_estimate())
+        refresh_estimate()
+
+        def choose_path():
+            path, _ = QFileDialog.getSaveFileName(
+                dialog, "GIFを保存", path_edit.text(),
+                "GIF画像 (*.gif)")
+            if path:
+                path_edit.setText(path)
+
+        browse.clicked.connect(
+            lambda _checked=False: choose_path())
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        path = path_edit.text().strip()
+        if not path:
+            self._notify("保存先が空のためGIF切り出しを中止しました")
+            return
+        if not path.lower().endswith(".gif"):
+            path += ".gif"
+        fps = sanitize_gif_fps(fps_combo.currentData())
+        width = sanitize_gif_width(width_combo.currentData())
+        self.gif_fps, self.gif_width = fps, width
+        if self._on_gif_settings_changed is not None:
+            self._on_gif_settings_changed(fps, width)
+        problem = gif_export_problem(start, end, fps)
+        if problem:
+            self._notify(problem)
+            return
+        self._start_gif_export(
+            path, gif_frame_timestamps(start, end, fps),
+            fps, width)
+
+    def _start_gif_export(self, path, timestamps, fps, width):
+        try:
+            from PySide6.QtMultimedia import (QAudioOutput,
+                                              QVideoSink)
+        except Exception as e:  # noqa: BLE001
+            self._notify(f"GIF切り出しできません: {e}")
+            return
+        apply_media_proxy(self.proxy)
+        player = QMediaPlayer(self)
+        audio = QAudioOutput(player)
+        audio.setMuted(True)
+        audio.setVolume(0.0)  # 切り出しで音を出さない
+        player.setAudioOutput(audio)
+        sink = QVideoSink(player)
+        player.setVideoSink(sink)
+        progress = QProgressDialog(
+            "GIF切り出し中…", "キャンセル", 0,
+            len(timestamps), self)
+        progress.setWindowTitle("GIF切り出し")
+        progress.setWindowModality(
+            Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        was_playing = self.is_playing()
+        self.pause()
+        state = {
+            "player": player, "sink": sink,
+            "progress": progress, "path": path,
+            "timestamps": timestamps, "fps": fps,
+            "width": width, "index": 0, "frames": [],
+            "waiting": False, "done": False,
+            "was_playing": was_playing, "size": None,
+        }
+        self._gif_export = state
+        self.gif_btn.setEnabled(False)
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(8000)
+        timer.timeout.connect(lambda: self._finish_gif_export(
+            "フレーム取得がタイムアウトしました"))
+        state["timer"] = timer
+        sink.videoFrameChanged.connect(self._on_gif_frame)
+        player.errorOccurred.connect(
+            lambda _e, message: self._finish_gif_export(
+                f"再生エラー: {message or '不明'}"))
+        player.mediaStatusChanged.connect(
+            self._on_gif_media_status)
+        progress.canceled.connect(
+            lambda: self._cancel_gif_export("キャンセルしました"))
+        progress.show()
+        timer.start()
+        player.setSource(QUrl(self.url))
+
+    def _on_gif_media_status(self, status) -> None:
+        state = self._gif_export
+        if state is None or state["done"]:
+            return
+        if status == QMediaPlayer.MediaStatus.LoadedMedia:
+            self._seek_gif_frame()
+        elif status == QMediaPlayer.MediaStatus.InvalidMedia:
+            self._finish_gif_export(
+                "この動画は読み込めませんでした"
+                "（形式未対応か取得失敗）")
+
+    def _seek_gif_frame(self) -> None:
+        state = self._gif_export
+        if state is None or state["done"]:
+            return
+        if state["index"] >= len(state["timestamps"]):
+            self._write_gif()
+            return
+        state["waiting"] = True
+        state["timer"].start()
+        state["progress"].setValue(state["index"])
+        state["progress"].setLabelText(
+            f"GIF切り出し中… {state['index'] + 1} / "
+            f"{len(state['timestamps'])} フレーム")
+        state["player"].setPosition(
+            state["timestamps"][state["index"]])
+        state["player"].play()  # ミュート済み。フレーム取得用
+
+    def _on_gif_frame(self, frame) -> None:
+        state = self._gif_export
+        if state is None or state["done"] or not state["waiting"]:
+            return
+        target = state["timestamps"][state["index"]]
+        # シーク前の古いフレームを掴まないよう、時刻が
+        # 目標付近まで進んだフレームだけ採用する
+        frame_ms = frame.startTime() // 1000 \
+            if frame.startTime() >= 0 else -1
+        position = state["player"].position()
+        if target > 0 and frame_ms < target - 250 \
+                and position < target - 250:
+            return
+        try:
+            image = frame.toImage()
+        except Exception:  # noqa: BLE001
+            return
+        if image.isNull():
+            return
+        state["waiting"] = False
+        state["player"].pause()
+        if state["size"] is None:
+            state["size"] = scaled_gif_size(
+                image.width(), image.height(), state["width"])
+        out_w, out_h = state["size"]
+        if (image.width(), image.height()) != (out_w, out_h):
+            image = image.scaled(
+                out_w, out_h,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+        image = image.convertToFormat(
+            image.Format.Format_RGB888)
+        rgb = bytes(image.constBits())[:out_w * out_h * 3] \
+            if image.bytesPerLine() == out_w * 3 else b"".join(
+                bytes(image.constBits())[
+                    y * image.bytesPerLine():
+                    y * image.bytesPerLine() + out_w * 3]
+                for y in range(out_h))
+        state["frames"].append((out_w, out_h, rgb))
+        state["index"] += 1
+        self._seek_gif_frame()
+
+    def _write_gif(self) -> None:
+        state = self._gif_export
+        if state is None or state["done"]:
+            return
+        state["timer"].stop()
+        # 書き出し自体は止められないのでキャンセルを消す
+        # （中止と言ってファイルが残る食い違いを防ぐ）
+        state["progress"].setCancelButton(None)
+        state["progress"].setLabelText("GIFを書き出し中…")
+        frames, fps, path = (state["frames"], state["fps"],
+                             state["path"])
+        from .videogif import write_gif
+        run_async(
+            self, lambda: write_gif(path, frames, fps),
+            lambda size: self._finish_gif_export(
+                "", saved=(path, size, len(frames))),
+            on_error=lambda message: self._finish_gif_export(
+                message))
+
+    def _cancel_gif_export(self, reason: str) -> None:
+        if self._gif_export is not None:
+            self._finish_gif_export(reason)
+
+    def _finish_gif_export(self, error: str,
+                           saved=None) -> None:
+        state = self._gif_export
+        if state is None or state["done"]:
+            return
+        state["done"] = True
+        self._gif_export = None
+        state["timer"].stop()
+        try:
+            state["player"].stop()
+            state["player"].setSource(QUrl())
+        except RuntimeError:
+            pass
+        state["player"].deleteLater()
+        state["progress"].close()
+        gif_btn = getattr(self, "gif_btn", None)
+        if gif_btn is not None:
+            gif_btn.setEnabled(True)
+        if saved is not None:
+            path, size, count = saved
+            message = (f"GIFを保存しました: {path}"
+                       f"（{count}フレーム、{size:,}バイト）")
+        else:
+            message = f"GIF切り出しを中止しました（{error}）"
+        self.status.setText(message)
+        self._notify(message)
+        if state["was_playing"] and self._is_current_visible():
+            self.play()
 
     # --- 保存 ---------------------------------------------------------
 
@@ -473,7 +991,9 @@ class VideoPlayerWidget(QWidget):
                  cache_dir: Path | None = None, open_external=None,
                  volume: float = 0.8, rate: float = 1.0,
                  repeat: bool = False,
-                 on_settings_changed=None, notify=None):
+                 gif_fps: int = 10, gif_width: int = 480,
+                 on_settings_changed=None,
+                 on_gif_settings_changed=None, notify=None):
         super().__init__(parent)
         self.proxy = proxy
         self.cache_dir = cache_dir
@@ -481,7 +1001,10 @@ class VideoPlayerWidget(QWidget):
         self.volume = sanitize_volume(volume)
         self.rate = sanitize_rate(rate)
         self.repeat = sanitize_repeat(repeat)
+        self.gif_fps = sanitize_gif_fps(gif_fps)
+        self.gif_width = sanitize_gif_width(gif_width)
         self._on_settings_changed = on_settings_changed
+        self._on_gif_settings_changed = on_gif_settings_changed
         self._notify = notify
         self.pages: list[_VideoPage] = []
 
@@ -543,7 +1066,9 @@ class VideoPlayerWidget(QWidget):
             self, url, proxy=self.proxy, cache_dir=self.cache_dir,
             open_external=self._open_external, volume=self.volume,
             rate=self.rate, repeat=self.repeat,
+            gif_fps=self.gif_fps, gif_width=self.gif_width,
             on_settings_changed=self._page_settings_changed,
+            on_gif_settings_changed=self._gif_settings_changed,
             notify=self._notify)
         self.pages.append(page)
         self.stack.addWidget(page)
@@ -591,6 +1116,60 @@ class VideoPlayerWidget(QWidget):
 
     def toggle_repeat(self) -> bool:
         return self.set_repeat(not self.repeat)
+
+    def _gif_settings_changed(self, fps: int, width: int) -> None:
+        self.gif_fps = sanitize_gif_fps(fps)
+        self.gif_width = sanitize_gif_width(width)
+        for page in self.pages:
+            page.gif_fps, page.gif_width = \
+                self.gif_fps, self.gif_width
+        if self._on_gif_settings_changed is not None:
+            self._on_gif_settings_changed(
+                self.gif_fps, self.gif_width)
+
+    def set_gif_settings(self, fps: int, width: int) -> None:
+        """設定画面OK後の反映（保存は設定側で済んでいる）。"""
+        self.gif_fps = sanitize_gif_fps(fps)
+        self.gif_width = sanitize_gif_width(width)
+        for page in self.pages:
+            page.gif_fps, page.gif_width = \
+                self.gif_fps, self.gif_width
+
+    def _ab_page(self):
+        page = self.current_page()
+        if page is None or page.player is None:
+            if self._notify is not None:
+                self._notify(
+                    "動画タブを開いてからA-B区間を"
+                    "操作してください")
+            return None
+        return page
+
+    def set_ab_point(self, which: str) -> None:
+        page = self._ab_page()
+        if page is not None:
+            page.set_ab_point(which)
+
+    def set_ab_point_a(self) -> None:
+        self.set_ab_point("a")
+
+    def set_ab_point_b(self) -> None:
+        self.set_ab_point("b")
+
+    def toggle_ab_repeat(self) -> None:
+        page = self._ab_page()
+        if page is not None:
+            page.toggle_ab_repeat()
+
+    def clear_ab(self) -> None:
+        page = self._ab_page()
+        if page is not None:
+            page.clear_ab()
+
+    def export_gif(self) -> None:
+        page = self._ab_page()
+        if page is not None:
+            page.export_gif()
 
     def _on_tab_changed(self, index: int) -> None:
         # 見ていないタブの音を出さない
@@ -692,6 +1271,14 @@ class VideoPlayerWidget(QWidget):
                         "動画リピート再生をオンにしました" if on
                         else "動画リピート再生をオフにしました")
                 return
+        if event.key() in (Qt.Key.Key_I, Qt.Key.Key_O) \
+                and not event.modifiers():
+            from PySide6.QtWidgets import QApplication
+            if not isinstance(QApplication.focusWidget(),
+                              QComboBox):
+                self.set_ab_point(
+                    "a" if event.key() == Qt.Key.Key_I else "b")
+                return
         if event.key() == Qt.Key.Key_W and event.modifiers() \
                 & Qt.KeyboardModifier.ControlModifier:
             self.close_tab(self.tabs.currentIndex())
@@ -716,6 +1303,27 @@ class VideoPlayerWidget(QWidget):
             repeat_act.setChecked(self.repeat)
             repeat_act.triggered.connect(
                 lambda checked=False: self.set_repeat(checked))
+            if page.kind != "youtube":
+                menu.addSeparator()
+                menu.addAction(
+                    "A点を設定 (I)",
+                    lambda _c=False: page.set_ab_point("a"))
+                menu.addAction(
+                    "B点を設定 (O)",
+                    lambda _c=False: page.set_ab_point("b"))
+                ab_act = menu.addAction("A-B区間リピート")
+                ab_act.setCheckable(True)
+                ab_act.setChecked(page.ab_repeat)
+                ab_act.setEnabled(page.ab_range() is not None)
+                ab_act.triggered.connect(
+                    lambda checked=False:
+                    page._ab_repeat_toggled(checked))
+                menu.addAction(
+                    "A-B区間を解除",
+                    lambda _c=False: page.clear_ab())
+                menu.addAction(
+                    "A-B区間をGIFに切り出し…",
+                    lambda _c=False: page.export_gif())
             menu.addSeparator()
         menu.addAction(
             "ドックに戻す" if self._in_window else "別ウィンドウで開く",
