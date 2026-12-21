@@ -172,6 +172,8 @@ class MenuMixin:
             "post_submit": self.post_submit_action,
             "open_selected_images_spread":
                 self.open_selected_images_spread_action,
+            "select_all_thread":
+                self.select_all_thread_body_action,
             "close_image_viewer": self.close_image_viewer_action,
             "close_video_player": self.close_video_player_action,
             # triggered(bool) の bool を受け取らない
@@ -180,6 +182,7 @@ class MenuMixin:
             "save_session_now": self.save_session_now_action,
         }
         self.actions: dict[str, QAction] = {}
+        used_keys: set[str] = set()
         for name, handler in handlers.items():
             action = QAction(self.keyconf.captions[name], self)
             # triggered(bool) の bool を無引数ハンドラへ渡さない
@@ -190,8 +193,15 @@ class MenuMixin:
             key = self.keyconf.keys.get(name, "")
             # post_submit は書き込み欄・下書きの中だけで効かせる。
             # 全体に張ると検索バーの Shift+Enter（前へ）を奪う
-            if key and name != "post_submit":
+            # 同じキーを複数アクションに張るとどちらも効かなく
+            # なる（ambiguous）。先に登録された方を優先し、
+            # 後発（既定Ctrl+A等が既存割り当てと被った場合）は
+            # ショートカットなしで残す（メニュー／ジェスチャ可）
+            normalized = key.replace(" ", "").lower()
+            if key and name != "post_submit" \
+                    and normalized not in used_keys:
                 action.setShortcut(key)
+                used_keys.add(normalized)
             self.actions[name] = action
             self.addAction(action)  # ウィンドウ全体で効かせる
 
@@ -259,6 +269,8 @@ class MenuMixin:
             is not False)
         thread_menu.addAction(self.proofread_action)
         thread_menu.addAction(a["check_new"])
+        thread_menu.addAction(a["select_all_thread"])
+        thread_menu.addAction(a["open_selected_images_spread"])
         thread_menu.addSeparator()
         thread_menu.addAction(a["next_thread_search"])
         thread_menu.addAction(a["open_next_thread"])
