@@ -182,6 +182,12 @@ class MenuMixin:
             # triggered(bool) の bool を受け取らない
             "toggle_video_repeat":
                 lambda: self.toggle_video_repeat_action(),
+            "video_ab_set_a": self.video_ab_set_a_action,
+            "video_ab_set_b": self.video_ab_set_b_action,
+            "video_ab_repeat_toggle":
+                self.video_ab_repeat_toggle_action,
+            "video_ab_clear": self.video_ab_clear_action,
+            "video_gif_export": self.video_gif_export_action,
             "save_session_now": self.save_session_now_action,
             "config_backup_now": self.config_backup_now_action,
             "config_backup_restore":
