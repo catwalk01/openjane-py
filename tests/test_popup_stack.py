@@ -93,7 +93,7 @@ def test_popupops_stack_wiring():
     assert 'self.on_res_key(f"jump:{number}"' in ops
     assert "self.open_image_viewer(url_text)" in ops
     assert "self.open_video_player(url_text)" in ops
-    assert "self.commands.run_url_exec(url_text)" in ops
+    assert "self.ensure_commands().run_url_exec(url_text)" in ops
     assert "self.open_external(url_text)" in ops
     # NG登録時は全段閉じる
     menus = _src("contextmenus.py")
