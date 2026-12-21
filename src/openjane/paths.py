@@ -92,6 +92,15 @@ CONFIG_DIRS = ("Susie", "Sound")
 # 移行済みの旧配置を記録するファイル（config 直下）
 MIGRATION_MARKER = ".migrated-v1"
 
+# .migrated-v1 導入後に CONFIG_FILES へ追加したファイル。
+# 既存ユーザーのマーカーには旧配置が移行済みと記録されて
+# いるため、そのままでは exe直下・旧Log に置いたこれらが
+# 一度も移行されない。ファイル×旧配置ごとに1回だけ試行し、
+# 試行済みはマーカーの late_files に記録する（config 側で
+# 消した分が旧配置から復活しないように）。今後 CONFIG_FILES
+# へ追加するときはここにも足すこと。
+_LATE_CONFIG_FILES = ("ImageViewURLReplace.dat", "command.dat")
+
 # 旧配置で exe 直下に置かれていたファイル。
 # BEIDList は大文字小文字違いの旧名も拾い、正規名で移行する。
 _APP_DIR_FILES = {
@@ -256,20 +265,31 @@ def has_migration_marker(config_dir: str | Path | None) -> bool:
     return (Path(config_dir) / MIGRATION_MARKER).exists()
 
 
-def _load_migrated_sources(config: Path) -> tuple[set[str], bool]:
-    """(移行済み旧配置の集合, マーカーが壊れているか)。"""
+def _load_migrated_sources(
+        config: Path) -> tuple[set[str], dict[str, set[str]], bool]:
+    """(移行済み旧配置, 後追加ファイルの試行済み旧配置,
+    マーカーが壊れているか)。"""
     marker = config / MIGRATION_MARKER
     if not marker.exists():
-        return set(), False
+        return set(), {}, False
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
         sources = data.get("sources") if isinstance(data, dict) \
             else None
         if not isinstance(sources, list):
-            return set(), True
-        return {s for s in sources if isinstance(s, str)}, False
+            return set(), {}, True
+        late: dict[str, set[str]] = {}
+        raw_late = data.get("late_files")
+        if isinstance(raw_late, dict):
+            for name, tried in raw_late.items():
+                if isinstance(name, str) \
+                        and isinstance(tried, list):
+                    late[name] = {t for t in tried
+                                  if isinstance(t, str)}
+        return {s for s in sources if isinstance(s, str)}, \
+            late, False
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return set(), True
+        return set(), {}, True
 
 
 def migrate_to_config(config_dir: str | Path,
@@ -293,7 +313,8 @@ def migrate_to_config(config_dir: str | Path,
         config.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         return migrated, [f"configフォルダを作れませんでした: {e}"]
-    done_sources, marker_broken = _load_migrated_sources(config)
+    done_sources, late_tried, marker_broken = \
+        _load_migrated_sources(config)
     if marker_broken:
         # 壊れたマーカーでも「移行済み」として扱う。ここで
         # 移行し直すと消したはずの設定が復活してしまう
@@ -305,15 +326,36 @@ def migrate_to_config(config_dir: str | Path,
                   if _source_key(d) not in done_sources]
     app_fresh = app is not None \
         and _source_key(app) not in done_sources
-    if not fresh_logs and not app_fresh:
+    # 後追加ファイルは、移行済みの旧配置からでも
+    # ファイル×旧配置ごとに1回だけ試行する
+    all_sources = list(log_dirs) + ([app] if app else [])
+    late_todo = {
+        name for name in _LATE_CONFIG_FILES
+        if any(_source_key(d) not in late_tried.get(name, set())
+               for d in all_sources)}
+    if not fresh_logs and not app_fresh and not late_todo:
         return migrated, errors
-    log_dirs = fresh_logs
     # 世代バックアップ（.bak/.bak2/.bak3）も一緒に移す
     # （config.json だけ移って復旧用が旧Logに残らないように）
     names = CONFIG_FILES + tuple(
         f"{name}.bak{suffix}" for name in CONFIG_FILES
         for suffix in ("", "2", "3"))
     for name in names:
+        base_name = name.split(".bak")[0]
+        is_late = base_name in late_todo
+        if not is_late and not fresh_logs and not app_fresh:
+            continue
+        # 通常ファイルは未移行の旧配置だけ、後追加ファイルは
+        # そのファイルで未試行の旧配置だけを見る
+        if is_late:
+            tried = late_tried.get(base_name, set())
+            name_logs = [d for d in log_dirs
+                         if _source_key(d) not in tried]
+            name_app = app if app is not None \
+                and _source_key(app) not in tried else None
+        else:
+            name_logs = fresh_logs
+            name_app = app if app_fresh else None
         dest = config / name
         if dest.is_dir():
             errors.append(
@@ -326,16 +368,13 @@ def migrate_to_config(config_dir: str | Path,
         # 旧Log側を先に見る（実際に使われていた設定がそちらにある）。
         # brd/BEIDList は旧Logに無ければ exe直下も見る。
         # 作業フォルダ（cwd）は見ない（ポータブル徹底）。
-        candidates += [d / name for d in log_dirs]
+        candidates += [d / name for d in name_logs]
         if name in _APP_DIR_FILES:
-            bases = []
-            if app is not None and app_fresh:
-                bases.append(app)
-            for base in bases:
-                candidates += [base / alt
+            if name_app is not None:
+                candidates += [name_app / alt
                                for alt in _APP_DIR_FILES[name]]
             # BEIDList の大文字小文字違いが旧Log側にある場合も拾う
-            candidates += [d / alt for d in log_dirs
+            candidates += [d / alt for d in name_logs
                            for alt in _APP_DIR_FILES[name]]
         for src in candidates:
             try:
@@ -346,7 +385,7 @@ def migrate_to_config(config_dir: str | Path,
                 errors.append(f"{name} を移行できませんでした: {e}")
                 break
     for name in CONFIG_DIRS:
-        for old in log_dirs:
+        for old in fresh_logs:
             try:
                 if _copy_tree_missing(old / name, config / name):
                     migrated.append(name + "/")
@@ -357,14 +396,20 @@ def migrate_to_config(config_dir: str | Path,
     if not errors:
         # 全件移行できた旧配置だけ記録する。失敗があれば
         # 次回起動で再試行する（記録すると取りこぼす）
-        sources = done_sources | {_source_key(d) for d in log_dirs}
+        sources = done_sources \
+            | {_source_key(d) for d in fresh_logs}
         if app is not None and app_fresh:
             sources.add(_source_key(app))
+        late_record = {
+            name: sorted(late_tried.get(name, set())
+                         | {_source_key(d) for d in all_sources})
+            for name in _LATE_CONFIG_FILES}
         marker = config / MIGRATION_MARKER
         tmp = marker.with_name(marker.name + ".tmp")
         try:
             tmp.write_text(json.dumps(
-                {"sources": sorted(sources)},
+                {"sources": sorted(sources),
+                 "late_files": late_record},
                 ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, marker)
         except OSError as e:
