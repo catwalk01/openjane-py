@@ -229,6 +229,19 @@ class _VideoPage(QWidget):
         self.play_btn = QPushButton("一時停止", self)
         self.play_btn.clicked.connect(self.toggle_play)
         controls.addWidget(self.play_btn)
+        self.stop_btn = QPushButton("停止", self)
+        self.stop_btn.setToolTip(
+            "再生を止めて先頭に戻す（プレイヤー内で S キー）。"
+            "一時停止と違い位置も戻る。"
+            "A-B区間・リピート設定は保持する")
+        self.stop_btn.clicked.connect(
+            lambda _checked=False: self.stop_playback())
+        self.stop_btn.setAutoDefault(False)
+        self.stop_btn.setDefault(False)
+        # フォーカスを残すとSpace（再生のつもり）で再び
+        # 停止が押される誤爆になる
+        self.stop_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        controls.addWidget(self.stop_btn)
         self.seek = _SeekSlider(self)
         self.seek.setRange(0, 0)
         self.seek.sliderPressed.connect(
@@ -531,6 +544,44 @@ class _VideoPage(QWidget):
     def pause(self) -> None:
         if self.player is not None:
             self.player.pause()
+
+    def stop_playback(self) -> bool:
+        """停止: 再生を止めて先頭へ戻す（一時停止との違い）。
+
+        A-B区間・全体リピートの設定は保持する（次に再生
+        すると先頭から始まり、B点に来ればA-Bリピートが
+        効く）。タブを閉じる stop() とは別で、ソースは
+        解放しないので再生ボタンですぐ頭から再生できる。
+        """
+        if self.player is None:
+            self._notify(
+                "このタブでは停止できません"
+                "（YouTube・再生不可の動画）")
+            return False
+        if self._gif_export is not None:
+            # 切り出し終了時に「元の再生状態へ戻す」で
+            # 勝手に再生が再開しないようにする
+            self._gif_export["was_playing"] = False
+        self.player.pause()
+        self.player.setPosition(0)
+        self._ended = False
+        # positionChanged が来ないバックエンドでも表示を
+        # 先頭へそろえる
+        seek = getattr(self, "seek", None)
+        if seek is not None:
+            seek.blockSignals(True)
+            seek.setValue(0)
+            seek.blockSignals(False)
+        time_label = getattr(self, "time_label", None)
+        if time_label is not None:
+            time_label.setText(
+                f"0:00 / {format_time(self.player.duration())}")
+        play_btn = getattr(self, "play_btn", None)
+        if play_btn is not None:
+            play_btn.setText("再生")
+        self.status.setText("停止しました（先頭に戻りました）")
+        self._notify("動画を停止して先頭に戻しました")
+        return True
 
     def is_playing(self) -> bool:
         return self.player is not None and \
@@ -1205,6 +1256,15 @@ class VideoPlayerWidget(QWidget):
         if page is not None:
             page.export_gif()
 
+    def stop_playback(self) -> None:
+        page = self.current_page()
+        if page is None:
+            if self._notify is not None:
+                self._notify(
+                    "動画タブを開いてから停止してください")
+            return
+        page.stop_playback()
+
     def _on_tab_changed(self, index: int) -> None:
         # 見ていないタブの音を出さない
         for i, page in enumerate(self.pages):
@@ -1305,6 +1365,13 @@ class VideoPlayerWidget(QWidget):
                         "動画リピート再生をオンにしました" if on
                         else "動画リピート再生をオフにしました")
                 return
+        if event.key() == Qt.Key.Key_S and not event.modifiers():
+            # 速度コンボの頭文字選択等を奪わない
+            from PySide6.QtWidgets import QApplication
+            if not isinstance(QApplication.focusWidget(),
+                              QComboBox):
+                self.stop_playback()
+                return
         if event.key() in (Qt.Key.Key_I, Qt.Key.Key_O) \
                 and not event.modifiers():
             from PySide6.QtWidgets import QApplication
@@ -1338,6 +1405,9 @@ class VideoPlayerWidget(QWidget):
             repeat_act.triggered.connect(
                 lambda checked=False: self.set_repeat(checked))
             if page.kind != "youtube":
+                menu.addAction(
+                    "停止（先頭に戻す） (S)",
+                    lambda _c=False: page.stop_playback())
                 menu.addSeparator()
                 menu.addAction(
                     "A点を設定 (I)",
