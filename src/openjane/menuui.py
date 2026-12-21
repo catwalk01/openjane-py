@@ -70,6 +70,9 @@ _ACTION_ICONS: dict[str, str] = {
     "close_image_viewer": "close", "close_video_player": "close",
     "toggle_video_window": "window",
     "toggle_video_repeat": "refresh",
+    "video_ab_set_a": "pin", "video_ab_set_b": "pin",
+    "video_ab_repeat_toggle": "refresh",
+    "video_ab_clear": "close", "video_gif_export": "image",
 }
 
 # ラベルの部分一致 → アイコン種別（右クリック等の ad-hoc 項目用）。
