@@ -728,6 +728,61 @@ class ContextMenuMixin:
         pane = getattr(self, "list_pane", None)
         return pane is not None and pane.isAncestorOf(focus)
 
+    def _action_focus_kind(self) -> str | None:
+        """キー／メニュー実行時のフォーカス先の種類。
+
+        "viewer"（画像／動画ビューアドック内）・"input"
+        （入力欄）なら、スレ表示を対象にするアクション
+        （ログ削除・選択画像見開き・本文全部選択）を
+        そのまま実行すると、見ている場所と違うスレ／
+        古い選択に効いたり、ビューアからフォーカスを
+        奪ったりする。呼び出し側で理由表示に変える。
+        ジェスチャ実行中は描いた場所が正なので対象外
+        （呼び出し側で文脈の有無を見る）。スレビュー
+        自体（ThreadView は QTextEdit 派生）は通常扱い。
+        """
+        focus = QApplication.focusWidget()
+        if focus is None or isinstance(focus, ThreadView):
+            return None
+        dock = getattr(self, "viewer_dock", None)
+        if dock is not None and dock.isVisible() and (
+                focus is dock or dock.isAncestorOf(focus)):
+            return "viewer"
+        from PySide6.QtWidgets import (
+            QAbstractSpinBox, QComboBox, QLineEdit,
+            QPlainTextEdit, QTextEdit)
+        if isinstance(focus, (QLineEdit, QPlainTextEdit, QTextEdit,
+                              QAbstractSpinBox, QComboBox)):
+            return "input"
+        return None
+
+    def _left_focus_source(self) -> str | None:
+        """左ペイン側にフォーカスがあるときの対象面。
+
+        ジェスチャでは板一覧＝対象なし・お気に入り＝
+        選択中スレと決まっているのに、キー実行では
+        どちらも「現在のスレ」に化けて、確認非表示だと
+        別のスレのログが消え得た。キーでも同じ面判定に
+        揃える（検索欄は _action_focus_kind 側で止まる）。
+        """
+        focus = QApplication.focusWidget()
+        if focus is None:
+            return None
+        for attr, source in (("fav_tree", "fav"),
+                             ("board_tree", "board"),
+                             ("board_tabs", "board")):
+            widget = getattr(self, attr, None)
+            if widget is not None and (
+                    focus is widget or widget.isAncestorOf(focus)):
+                return source
+        left_tabs = getattr(self, "left_tabs", None)
+        if left_tabs is not None and (
+                focus is left_tabs
+                or left_tabs.isAncestorOf(focus)):
+            return "fav" if left_tabs.currentIndex() == 1 \
+                else "board"
+        return None
+
     def _delete_logs(self, selected: list) -> None:
         """選択分（1件以上）のログ削除。確認は1回だけ。"""
         # 同一スレの重複（表記ゆれ含む）は1回だけ消す
@@ -785,6 +840,22 @@ class ContextMenuMixin:
 
     def _delete_log_action_inner(self) -> None:
         source = self._action_context().get("source")
+        if source is None:
+            # キー実行（ジェスチャ・右クリック経由でない）。
+            # 入力欄・ビューアで押したら現在のスレを消さず、
+            # 板一覧／お気に入り側ならジェスチャと同じ面判定
+            kind = self._action_focus_kind()
+            if kind is not None:
+                self.statusBar().showMessage(
+                    "ビューアにフォーカスがある間はログを"
+                    "削除しません（対象のスレ一覧・スレ表示を"
+                    "クリックしてから実行してください）"
+                    if kind == "viewer" else
+                    "入力欄にフォーカスがある間はログを"
+                    "削除しません（対象のスレ一覧・スレ表示を"
+                    "クリックしてから実行してください）")
+                return
+            source = self._left_focus_source()
         if source == "board":
             # 板一覧にはスレ選択が無い。素通りすると表示中の
             # 別スレのログを消すので、理由を出して止める
@@ -1133,6 +1204,15 @@ class ContextMenuMixin:
         # ジェスチャ実行中は描いた場所が対象。フォーカスが
         # 一覧等に残っていてもそちらの全選択に化けさせない
         if view is None and not self._action_context():
+            # ビューアドック表示中に Ctrl+A すると、裏の
+            # スレ本文が選択されてフォーカスまで奪われる。
+            # 入力欄と違いビューア側に全選択は無いので理由表示
+            if self._action_focus_kind() == "viewer":
+                self.statusBar().showMessage(
+                    "ビューアにフォーカスがある間は本文を"
+                    "全部選択しません（スレ表示をクリック"
+                    "してから実行してください）")
+                return
             focus = QApplication.focusWidget()
             if focus is not None and not isinstance(focus, ThreadView):
                 from PySide6.QtWidgets import (
@@ -1178,6 +1258,22 @@ class ContextMenuMixin:
 
     def open_selected_images_spread_action(self) -> None:
         """選択範囲の画像URLをまとめて見開きで開く（キー／ジェスチャ）。"""
+        # キー／メニュー実行で入力欄・ビューアにフォーカスが
+        # あるときは、そちらの選択ではなくスレ表示の古い
+        # 選択を開いてしまうので理由表示で止める
+        # （ジェスチャは描いた場所の選択が正）
+        if not self._action_context():
+            kind = self._action_focus_kind()
+            if kind is not None:
+                self.statusBar().showMessage(
+                    "ビューアにフォーカスがある間は選択した"
+                    "画像を開きません（スレ表示で選択してから"
+                    "実行してください）"
+                    if kind == "viewer" else
+                    "入力欄にフォーカスがある間は選択した"
+                    "画像を開きません（スレ表示で選択してから"
+                    "実行してください）")
+                return
         selected = self._selected_thread_text()
         if not selected.strip():
             self.statusBar().showMessage(
