@@ -51,6 +51,17 @@ def test_selected_image_urls_order_dedupe_and_normalize():
     ]
     assert selected_image_urls("") == []
     assert selected_image_urls("画像なし https://example.com/") == []
+    # 空白なしの区切り（|・、・括弧・バッククォート）でも
+    # 1つのURLに融合せず、それぞれ拾う
+    assert selected_image_urls(
+        "https://example.com/a.jpg|https://example.com/b.jpg、"
+        "https://example.com/c.jpg（https://example.com/d.jpg）"
+        "`https://example.com/e.jpg`") == [
+            "https://example.com/a.jpg",
+            "https://example.com/b.jpg",
+            "https://example.com/c.jpg",
+            "https://example.com/d.jpg",
+            "https://example.com/e.jpg"]
     # 段落区切り（QLabel選択）でも拾う
     assert selected_image_urls(
         "https://example.com/a.jpg\u2029"
@@ -99,12 +110,14 @@ def test_menu_and_action_wiring():
     # 選択範囲の外を右クリックしたら離れた選択を開かない
     assert "if ng_selected:" in context
     for label in ("選択した画像を見開きで開く",
-                  "選択した画像を開く（1件・単画面）",
+                  "選択した画像を開く（1件）",
                   "画像URLなし"):
         assert label in popup, label
     # 0件・1件・上限の理由表示
     assert "選択範囲に画像URLがありません" in popup
-    assert "画像URLが1件のため単画面で開きました" in popup
+    assert "画像URLが1件のため見開き設定は変えずに開きました" in popup
+    # 見開き設定が既にオンなら1件でも次のタブと並ぶので単画面と名乗らない
+    assert "1件・単画面" not in popup
     assert "SELECTED_IMAGES_MAX = 100" in popup
     assert "既に開いていた" in popup
     # 見開きで開き、右開き／左開きは既存設定を使う
