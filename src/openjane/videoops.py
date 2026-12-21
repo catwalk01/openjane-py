@@ -167,6 +167,14 @@ class VideoOpsMixin:
     def video_gif_export_action(self) -> None:
         self._video_ab_action("export_gif")
 
+    def video_stop_action(self) -> None:
+        player = getattr(self, "_video_player", None)
+        if player is None or not player.pages:
+            self.statusBar().showMessage(
+                "動画タブを開いてから停止してください")
+            return
+        player.stop_playback()
+
     def apply_video_repeat_setting(self) -> None:
         """設定画面OK後の反映（保存は設定側で済んでいる）。
 
