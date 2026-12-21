@@ -216,6 +216,18 @@ class Settings:
     momentum_highlight_enabled: bool = True
     momentum_highlight_threshold: int = 10000
     momentum_highlight_color: str = "#d32f2f"
+    # 設定バックアップ（config/backups/ へ zip 世代管理。
+    # config.json の平文パスワードも含むのでポータブル範囲内）
+    backup_auto_enabled: bool = True    # 設定変更のたびに自動
+    backup_periodic_enabled: bool = True  # 日次・週次・月次
+    # 自動バックアップの間引き（分）。変更が続いてもこの間隔
+    # より頻繁には取らない（0=間引かない）
+    backup_auto_interval_minutes: int = 1
+    backup_keep_manual: int = 20
+    backup_keep_auto: int = 20
+    backup_keep_daily: int = 7
+    backup_keep_weekly: int = 4
+    backup_keep_monthly: int = 6
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
     external_browser: str = ""          # 外部ブラウザのパス（空=既定）
@@ -459,6 +471,22 @@ class Settings:
                 obj.momentum_highlight_threshold)
         obj.momentum_highlight_color = sanitize_momentum_color(
             obj.momentum_highlight_color)
+        # 設定バックアップは既定オン。明示的に False のとき
+        # だけオフ（手編集の文字列等で勝手に切れない）
+        obj.backup_auto_enabled = obj.backup_auto_enabled is not False
+        obj.backup_periodic_enabled = \
+            obj.backup_periodic_enabled is not False
+        obj.backup_auto_interval_minutes = sanitize_int(
+            obj.backup_auto_interval_minutes, 1, 0, 1440)
+        from .backup import sanitize_keep
+        for field_name, kind in (
+                ("backup_keep_manual", "manual"),
+                ("backup_keep_auto", "auto"),
+                ("backup_keep_daily", "daily"),
+                ("backup_keep_weekly", "weekly"),
+                ("backup_keep_monthly", "monthly")):
+            setattr(obj, field_name, sanitize_keep(
+                getattr(obj, field_name), kind))
         obj.hidden_columns = [
             col for col in obj.hidden_columns
             if isinstance(col, str)] \
