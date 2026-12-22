@@ -719,6 +719,17 @@ class SettingsDialog(QDialog):
             "（中クリック）して閉じたタブを開く", self)
         self.tab_middle_click_restore_check.setChecked(
             tab_middle_click_restore_closed(settings))
+        # 板一覧の左端ホバー自動開閉とピン留め（固定表示）
+        self.board_edge_hover_check = QCheckBox(
+            "閉じている板一覧を左端ホバーで開閉する", self)
+        self.board_edge_hover_check.setChecked(
+            getattr(settings, "board_list_edge_hover", True)
+            is not False)
+        self.board_pin_check = QCheckBox(
+            "板一覧を固定表示する（ピン留め。自動で閉じない）",
+            self)
+        self.board_pin_check.setChecked(
+            getattr(settings, "board_list_pinned", False) is True)
         # スレタブ分割・ドラッグ移動
         self.split_tab_drag_check = QCheckBox(
             "スレタブをドラッグして反対側へ移動・並べ替え", self)
@@ -791,6 +802,21 @@ class SettingsDialog(QDialog):
                 "理由を表示。板タブは対象外で、中クリックで"
                 "閉じる設定とは独立です）。保存で即反映されます",
                 self)),
+            ("", self.board_edge_hover_check),
+            ("", self.board_pin_check),
+            ("", QLabel(
+                "板一覧が閉じているとき、ウィンドウの左端へ"
+                "マウスを寄せると一時的に開き、離れると閉じます"
+                "（ペイン配置自体は変わりません）。縦バーが左に"
+                "あるときは、縦バーのボタンと競合しないよう"
+                "縦バーの右隣へ寄せたときに開きます。板一覧内に"
+                "フォーカスがある間・右クリックメニューを開いて"
+                "いる間は閉じません。板一覧を分離したり左以外へ"
+                "移したりしている間は左端ホバーでは開きません。"
+                "固定表示（ピン留め）にすると"
+                "スレビューのみ配置でも板一覧が出たままになり、"
+                "解除すると元の表示に戻ります。表示メニューでも"
+                "切り替えられます。保存で即反映されます", self)),
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
                 "オフのときは従来通り同じタブで抽出します。"
@@ -2201,6 +2227,10 @@ class SettingsDialog(QDialog):
             self.tab_middle_click_close_check.isChecked()
         settings.tab_middle_click_restore_closed = \
             self.tab_middle_click_restore_check.isChecked()
+        settings.board_list_edge_hover = \
+            self.board_edge_hover_check.isChecked()
+        settings.board_list_pinned = \
+            self.board_pin_check.isChecked()
         settings.find_extract_in_new_tab = \
             self.find_extract_new_tab_check.isChecked()
         settings.split_tab_drag = \

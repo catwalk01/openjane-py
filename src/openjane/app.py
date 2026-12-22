@@ -61,6 +61,7 @@ from .logdeleteconfirm import LogDeleteConfirmMixin
 from .nextthreadops import NextThreadMixin
 from .pastlog import PastLogOpsMixin
 from .verticalbars import VerticalBarsMixin
+from .boardhoverops import BoardHoverMixin
 from .leftpane import LeftPaneMixin
 from .listcolumns import THREAD_COLUMNS
 from .tabcolorops import TabColorOpsMixin
@@ -178,7 +179,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
                  FavPatrolMixin, NextThreadMixin, PastLogOpsMixin,
-                 VerticalBarsMixin,
+                 VerticalBarsMixin, BoardHoverMixin,
                  LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
@@ -667,6 +668,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self._on_pane_dock_visibility)
         self.list_dock.visibilityChanged.connect(
             self._on_pane_dock_visibility)
+        # 板一覧の左端ホバー自動開閉・ピン留め（配置と縦バーの
+        # 適用後に、固定表示だけを上乗せする）
+        self.init_board_hover()
         # 表示メニューにペイン表示トグルを追加
         board_act = self.board_dock.toggleViewAction()
         board_act.setText("板一覧ペイン")
@@ -864,6 +868,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
 
     def closeEvent(self, event) -> None:
+        hover_timer = getattr(self, "_board_hover_timer", None)
+        if hover_timer is not None:
+            hover_timer.stop()
         # バックアップ復元後はメモリ上の旧設定・セッションを
         # 書き戻さない（復元した config を上書きしてしまう）。
         # 再起動で復元内容が効く
@@ -958,6 +965,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             "enabled": self.settings.vertical_bars_enabled,
             "side": self.settings.vertical_bars_side,
         }
+        previous_board_pinned = self.settings.board_list_pinned
         dialog = None
         accepted = False
         for attempt in range(2):
@@ -1059,6 +1067,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self.apply_menu_customization()
             self.apply_vertical_bars(
                 previous=previous_vertical_bars)
+            self.apply_board_hover_settings(
+                previous_pinned=previous_board_pinned)
             self.refresh_tab_colors()
             self.apply_column_visibility()
             # ！マークの時間設定等を現在の一覧へ即反映する

@@ -187,6 +187,10 @@ class WindowOpsMixin:
         """
         # 再適用（分離から戻す等）でもドラッグした幅を失わない
         self._capture_pane_sizes()
+        # 配置を当て直したら左端ホバーの一時表示ではなくなる
+        self._board_hover_auto_opened = False
+        self._board_hover_trigger_since = None
+        self._board_hover_leave_since = None
         layout = sanitize_pane_layout(self.settings.pane_layout)
         visible = pane_visibility(layout, self.settings.pane_right_side)
         board, listing = self.board_dock, self.list_dock
@@ -251,6 +255,13 @@ class WindowOpsMixin:
                 self._render_font_pending(thread, view)
         self._rescue_pane_focus(visible)
         self._applied_pane_layout = layout
+        # ピン留め（固定表示）中は配置で隠れても出し直す。
+        # 起動直後（ホバー初期化前）は初期化側が控えてから当てる
+        if getattr(self, "_board_hover_timer", None) is not None:
+            apply_pin = getattr(
+                self, "apply_board_pin_after_layout", None)
+            if apply_pin is not None:
+                apply_pin()
         # ドックの再配置で幅が既定へ戻るため、保存した幅を当て直す。
         # 起動直後などレイアウト確定前は resizeDocks が効かないことが
         # あるので、イベントループへ回してからも当てる
@@ -302,6 +313,9 @@ class WindowOpsMixin:
         """
         if getattr(self, "_applying_pane_layout", False):
             return
+        if getattr(self, "_board_hover_applying", False):
+            # 左端ホバーの一時表示・ピン留めは配置自体を変えない
+            return
         if not self.isVisible():
             return  # 起動前・最小化等で全部隠れて見える状態は対象外
         board, listing = self.board_dock, self.list_dock
@@ -337,6 +351,10 @@ class WindowOpsMixin:
         配置プリセットの表示へ戻す（勝手に全部出てこない）。
         """
         self._capture_pane_sizes()
+        if dock is getattr(self, "board_dock", None):
+            self._board_hover_auto_opened = False
+            self._board_hover_trigger_since = None
+            self._board_hover_leave_since = None
         self._applying_pane_layout = True
         try:
             dock.setFloating(not dock.isFloating())
@@ -1164,6 +1182,9 @@ class WindowOpsMixin:
                 self, "_sync_vertical_bars_action", None)
             if sync_vertical is not None:
                 sync_vertical()
+        reset_hover = getattr(self, "reset_board_hover", None)
+        if reset_hover is not None:
+            reset_hover()
         # メイン窓: 最前面解除・通常表示・既定サイズで画面中央へ
         set_top = getattr(self, "set_always_on_top", None)
         if set_top is not None:
