@@ -273,8 +273,11 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     # 下線は付けない。インライン指定にすることで、既定
     # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
     # 下線が出ないようにする（色分けはそのまま）
-    # 着色は「ID:」だけ。リンク自体には色を付けず（付けると
-    # ID本体まで染まる）、内側の span で ID: だけを染める
+    # 着色は常に「ID:」だけ。リンク自体は color:inherit で
+    # 日付表示の色を継承させ（Jane 系スキンの a 色でID本体が
+    # 染まらないように）、内側の span で ID: だけを染める。
+    # ID本体（ddColq1C 等）と回数表示は回数によらず常に
+    # 日付／時間表示と同じデフォルト色
     prefix = "ID:"
     if color:
         prefix = (f'<span style="color:{color};font-weight:bold">'
@@ -294,7 +297,7 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     return date_text.replace(
         f"ID:{html.escape(ident)}",
         f'<a href="id:{html.escape(ident)}" '
-        f'style="text-decoration:none">{label}</a>', 1)
+        f'style="color:inherit;text-decoration:none">{label}</a>', 1)
 
 
 def aboon_label(number: int, *, my_post: bool = False,
