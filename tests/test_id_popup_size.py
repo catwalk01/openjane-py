@@ -97,8 +97,8 @@ def test_id_popup_html_defaults_to_seven_and_compact():
     assert "…他 3 件" in out
     # コンパクト専用の余白・行間が入り、ブロック間の
     # <br> 空行は入らない
-    assert ".res.popup{padding:2px 5px 3px 5px;font-size:13px" in out
-    assert ".res-body{font-size:13px;line-height:1.3" in out
+    assert ".res.popup{padding:2px 5px 3px 5px;font-size:15px" in out
+    assert ".res-body{font-size:15px;line-height:1.3" in out
     assert "padding:3px 5px" in out
     assert "</div><br><div" not in out
 
@@ -171,7 +171,7 @@ def test_compact_css_applies_to_jane_skin_dt_dd(tmp_path):
     assert "dt{margin:0" not in skin.popup_wrap("x")
     # スキン無しフォールバックでも見出し・残り件数は小さい
     plain = id_popup_html(res, "abcd1234", RULES, compact=True)
-    assert 'font-size:12px' in plain
+    assert 'font-size:14px' in plain
     assert "…他 3 件" in plain
 
 
@@ -185,7 +185,7 @@ def test_fit_measurement_and_compact_font_wiring():
         encoding="utf-8")
     assert "QTextDocument" in popupsize
     assert "text=text" in popupops
-    # コンパクト表示は本文フォント上限13px
+    # コンパクト表示は本文フォント上限15px
     assert "compact_font_candidates(size)" in popupops
     # 表示中フォント再適用で自動縮小が戻らない
     assert "_popup_compact_font_size" in popupops
@@ -196,34 +196,35 @@ def test_fit_measurement_and_compact_font_wiring():
     assert "(20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1)" in popupops
 
 
-def test_compact_popup_font_size_caps_at_13():
+def test_compact_popup_font_size_caps_at_15():
     from openjane.popupsize import compact_popup_font_size
-    # スレ欄フォントが大きい環境でも13pxまで（7レスを収める）
-    assert compact_popup_font_size(20) == 13
-    assert compact_popup_font_size(15) == 13
-    assert compact_popup_font_size(12) == 12
-    assert compact_popup_font_size(0) == 13
-    assert compact_popup_font_size(None) == 13
-    assert compact_popup_font_size("x") == 13
-    # 小さく設定していても読みにくい下限9px未満にはしない
-    assert compact_popup_font_size(8) == 9
+    # スレ欄フォントが大きい環境でも15pxまで（7レスを収める）
+    assert compact_popup_font_size(20) == 15
+    assert compact_popup_font_size(15) == 15
+    assert compact_popup_font_size(14) == 14
+    assert compact_popup_font_size(0) == 15
+    assert compact_popup_font_size(None) == 15
+    assert compact_popup_font_size("x") == 15
+    # 小さく設定していても読みにくい下限11px未満にはしない
+    assert compact_popup_font_size(10) == 11
+    assert compact_popup_font_size(8) == 11
 
 
 def test_auto_shrink_candidates_and_choice():
-    # 開始サイズから下限9pxまで1px刻みで試す
-    assert compact_font_candidates(15) == [13, 12, 11, 10, 9]
-    assert compact_font_candidates(11) == [11, 10, 9]
-    assert compact_font_candidates(9) == [9]
+    # 開始サイズから下限11pxまで1px刻みで試す
+    assert compact_font_candidates(17) == [15, 14, 13, 12, 11]
+    assert compact_font_candidates(13) == [13, 12, 11]
+    assert compact_font_candidates(11) == [11]
     # 最初に収まった（最も大きい）サイズで止める
     assert choose_compact_font_size(
-        [(13, 700), (12, 600), (11, 500), (10, 450)], 520) == 11
-    assert choose_compact_font_size([(13, 400)], 520) == 13
+        [(15, 700), (14, 600), (13, 500), (12, 450)], 520) == 13
+    assert choose_compact_font_size([(15, 400)], 520) == 15
     # 下限でも収まらなければ最小サイズ（残りはスクロール）
     assert choose_compact_font_size(
-        [(13, 900), (12, 850), (11, 800), (10, 750),
-         (9, 700)], 520) == 9
+        [(15, 900), (14, 850), (13, 800), (12, 750),
+         (11, 700)], 520) == 11
     # 測定できないときは根拠なく縮めない
-    assert choose_compact_font_size([(13, None)], 520) == 13
+    assert choose_compact_font_size([(15, None)], 520) == 15
     assert choose_compact_font_size([], 520) is None
 
 
@@ -231,14 +232,14 @@ def test_compact_css_shrinks_font_and_line_height():
     skin = Skin(ROOT / "skins" / "default")
     res = [_res(i) for i in range(1, 11)]
     out = id_popup_html(res, "abcd1234", RULES, skin=skin,
-                        compact=True, compact_font_size=9)
-    assert ".res-body{font-size:9px;line-height:1.18" in out
-    assert ".res-head{font-size:8px;line-height:1.13" in out
+                        compact=True, compact_font_size=11)
+    assert ".res-body{font-size:11px;line-height:1.18" in out
+    assert ".res-head{font-size:10px;line-height:1.13" in out
     assert "本文7" in out and "本文8" not in out
-    # 下限未満を指定しても9pxで止まる
+    # 下限未満を指定しても11pxで止まる
     out = id_popup_html(res, "abcd1234", RULES, skin=skin,
                         compact=True, compact_font_size=5)
-    assert ".res-body{font-size:9px" in out
+    assert ".res-body{font-size:11px" in out
 
 
 def test_text_popup_is_browser_with_anchor_hover():
