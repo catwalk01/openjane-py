@@ -189,3 +189,46 @@ def test_font_family_installed_unknown_when_no_families():
     assert with_families(["Yu Gothic UI"]) is False
     assert font_family_installed("") is None
     assert font_family_installed(None) is None
+
+
+def test_font_dialog_result_order_is_ok_then_font():
+    # PySide6 の QFontDialog.getFont は (ok, font) の順で返す
+    # （getText/getInt の (value, ok) と逆）。逆に受けると
+    # font が bool になり pixelSize() で AttributeError になって
+    # フォント選択がプレビューにも保存にも反映されなかった
+    # （実機 crash.log で確定）
+    from openjane.colors import font_choice_from_dialog_result
+
+    class FakeFont:
+        def __init__(self, family="MaruGoR-AA", pixel=13,
+                     point=0.0):
+            self._family = family
+            self._pixel = pixel
+            self._point = point
+
+        def family(self):
+            return self._family
+
+        def pixelSize(self):
+            return self._pixel
+
+        def pointSizeF(self):
+            return self._point
+
+    assert font_choice_from_dialog_result(
+        (True, FakeFont())) == {
+            "font_family": "MaruGoR-AA", "font_size": 13}
+    # キャンセルは変更なし
+    assert font_choice_from_dialog_result(
+        (False, FakeFont())) is None
+    # ポイントサイズだけのフォントは px へ換算、範囲へ寄せる
+    assert font_choice_from_dialog_result(
+        (True, FakeFont(pixel=-1, point=12.0)))["font_size"] == 16
+    assert font_choice_from_dialog_result(
+        (True, FakeFont(pixel=999)))["font_size"] == 72
+    # 設定画面が逆順で受けていないこと（全領域のフォント
+    # ボタン共通経路。一括適用も同じ choose_font を通る）
+    dialog = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "font, ok = QFontDialog.getFont" not in dialog
+    assert "font_choice_from_dialog_result" in dialog
