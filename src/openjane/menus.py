@@ -72,12 +72,14 @@ class MenuMixin:
                 self.list_dock),
             "reattach_all": self.reattach_all,
             "reset_window_layout": lambda: self.reset_window_layout_action(),
-            "toggle_menubar": lambda: self.menubar_toolbar.setVisible(
-                not self.menubar_toolbar.isVisible()),
-            "toggle_toolbar": lambda: self.main_toolbar.setVisible(
-                not self.main_toolbar.isVisible()),
-            "toggle_address": lambda: self.address_toolbar.setVisible(
-                not self.address_toolbar.isVisible()),
+            "toggle_menubar": lambda:
+                self.toggle_horizontal_bar("menubar"),
+            "toggle_toolbar": lambda:
+                self.toggle_horizontal_bar("toolbar"),
+            "toggle_address": lambda:
+                self.toggle_horizontal_bar("address"),
+            "toggle_vertical_bars": lambda:
+                self.toggle_vertical_bars_action(),
             # triggered(bool) の bool を query として受け取らない
             "search_dialog": lambda: self.open_search_dialog(),
             "find_next": lambda: self.find_in_thread(True),
@@ -397,6 +399,12 @@ class MenuMixin:
         for name in ("toggle_menubar", "toggle_toolbar",
                      "toggle_address"):
             view_menu.addAction(a[name])
+        self.vertical_bars_action = a["toggle_vertical_bars"]
+        self.vertical_bars_action.setCheckable(True)
+        self.vertical_bars_action.setChecked(
+            getattr(self.settings, "vertical_bars_enabled", False)
+            is True)
+        view_menu.addAction(self.vertical_bars_action)
         res_mode_menu = view_menu.addMenu("レス表示")
         self.res_mode_actions = {}
         for mode, label in (("normal", "通常表示"),
@@ -531,6 +539,11 @@ class MenuMixin:
 
         # MenuConfig.ini（表示／順序）とメニューアイコンを適用。
         # 履歴メニューは中身が動的なので対象外（アイコンも付けない）
+        # 縦メニューのボタン列が開くメニュー（履歴含む全て）
+        self._vertical_menus = [
+            board_menu, list_menu, thread_menu, fav_menu,
+            search_menu, update_menu, view_menu, tool_menu,
+            window_menu, self.history_menu, help_menu]
         self._main_menus = {
             "main.board": board_menu, "main.list": list_menu,
             "main.thread": thread_menu, "main.favorite": fav_menu,
@@ -595,6 +608,10 @@ class MenuMixin:
         toolbar.updateGeometry()
         if toolbar.isFloating():
             toolbar.adjustSize()
+        apply_vertical = getattr(
+            self, "apply_vertical_icon_size", None)
+        if apply_vertical is not None:
+            apply_vertical()
 
     def apply_menu_customization(self) -> None:
         from .menuui import apply_to_menu
@@ -752,6 +769,10 @@ class MenuMixin:
         toolbar.setObjectName("main_toolbar")
         toolbar.setMovable(True)
         toolbar.setFloatable(True)
+        # 横バーは上下だけ。縦は専用の縦バーを使う
+        toolbar.setAllowedAreas(
+            Qt.ToolBarArea.TopToolBarArea
+            | Qt.ToolBarArea.BottomToolBarArea)
         self.main_toolbar = toolbar
         self.addToolBar(toolbar)
         # mtoolbar.txt（1行1アクション名）でツールバー構成を変更できる
@@ -765,6 +786,7 @@ class MenuMixin:
                       if line.strip() in self.actions]
             if listed:
                 names = listed
+        self.toolbar_action_names = list(names)
         for name in names:
             toolbar.addAction(self.actions[name])
         toolbar.addSeparator()
@@ -780,6 +802,9 @@ class MenuMixin:
         address_bar.setObjectName("address_toolbar")
         address_bar.setMovable(True)
         address_bar.setFloatable(True)
+        address_bar.setAllowedAreas(
+            Qt.ToolBarArea.TopToolBarArea
+            | Qt.ToolBarArea.BottomToolBarArea)
         self.address_toolbar = address_bar
         self.addToolBarBreak()
         self.addToolBar(address_bar)
@@ -797,11 +822,6 @@ class MenuMixin:
         go_button.setToolTip("アドレスバーのURLを開く（Enterでも可）")
         go_button.clicked.connect(self.open_board_url)
         address_bar.addWidget(go_button)
-        # 左右へドラッグしたら縦表示へ（検索欄の幅を絞る）。
-        # orientationChanged は QToolBar の実在シグナル
-        toolbar.orientationChanged.connect(
-            lambda orientation: self._on_toolbar_orientation(
-                toolbar, orientation))
         self.apply_toolbar_icon_size()
 
     def show_about(self) -> None:
