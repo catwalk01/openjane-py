@@ -60,6 +60,8 @@ _ACTION_ICONS: dict[str, str] = {
     "theme_light": "sun", "theme_dark": "moon",
     "theme_toggle": "sun",
     "always_on_top_toggle": "pin",
+    "toggle_board_pin": "pin",
+    "toggle_board_edge_hover": "window",
     "toggle_tab_lock": "lock",
     "font_bigger": "plus", "font_smaller": "minus",
     "open_thread_new_tab": "new", "open_selected_threads": "new",
