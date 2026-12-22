@@ -3,8 +3,10 @@
 板タブ・スレタブ（分割・多段含む）と画像／動画ビューアの
 タブで共通に使う。設定は config.json の
 ``tab_wheel_switch`` / ``tab_wheel_reverse`` /
-``tab_middle_click_close`` で、既定は切替オン・下回しで次・
-中クリックで閉じるオン。ホイールスクロール倍率
+``tab_middle_click_close`` /
+``tab_middle_click_restore_closed`` で、既定は切替オン・
+下回しで次・中クリックで閉じるオン・スレタブバーの
+空き領域中クリックで閉じたタブを開くオン。ホイールスクロール倍率
 （scrollspeed）とは独立で、倍率はタブ切替には掛けない
 （1ノッチ＝1タブ）。
 """
@@ -35,6 +37,21 @@ def sanitize_tab_wheel_reverse(value) -> bool:
 def sanitize_tab_middle_click_close(value) -> bool:
     """既定オン。明示的に False のときだけオフ。"""
     return value is not False
+
+
+def sanitize_tab_middle_click_restore_closed(value) -> bool:
+    """既定オン。明示的に False のときだけオフ。"""
+    return value is not False
+
+
+def tab_middle_click_restore_closed(settings) -> bool:
+    """スレタブバー空き領域の中クリックで閉じたタブを開くか。
+
+    中クリックで閉じる設定とは独立（閉じるをオフにしても
+    空き領域から戻す操作だけは残せる）。
+    """
+    return sanitize_tab_middle_click_restore_closed(
+        getattr(settings, "tab_middle_click_restore_closed", True))
 
 
 def tab_wheel_settings(settings) -> tuple[bool, bool, bool]:
