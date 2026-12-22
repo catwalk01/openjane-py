@@ -296,6 +296,11 @@ class RecentList:
             if isinstance(when, bool) \
                     or not isinstance(when, (int, float)):
                 when = 0
+            if isinstance(when, float):
+                # JSON の NaN / 1e999（inf）は int() で落ちて
+                # 起動自体が止まる。壊れた時刻は 0 へ寄せる
+                import math
+                when = int(when) if math.isfinite(when) else 0
             entries.append(RecentEntry(
                 d["board_url"], d["dat_name"],
                 title if isinstance(title, str) else "", int(when)))
