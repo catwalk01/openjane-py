@@ -93,7 +93,7 @@ def test_id_popup_html_defaults_to_seven_and_compact():
     # コンパクト専用の余白・行間が入り、ブロック間の
     # <br> 空行は入らない
     assert ".res.popup{padding:2px 5px 3px 5px}" in out
-    assert ".res-body{line-height:1.35}" in out
+    assert ".res-body{line-height:1.35" in out
     assert "padding:3px 5px" in out
     assert "</div><br><div" not in out
 
@@ -132,3 +132,48 @@ def test_id_popup_wiring_uses_settings_and_compact():
     assert "settings.id_popup_max_res" in dialog
     assert "settings.id_popup_width" in dialog
     assert "settings.id_popup_max_height" in dialog
+
+
+def test_compact_css_applies_to_jane_skin_dt_dd(tmp_path):
+    # Jane系スキン（色トークン無し・dt/dd）でもコンパクト
+    # 余白が入る。入らないと dt/dd の既定余白で1レスが
+    # 高くなり、最大7レスが高さ上限に収まらず減ってしまう
+    folder = tmp_path / "jane"
+    folder.mkdir()
+    (folder / "Res.html").write_text(
+        "<dt><PLAINNUMBER/> <MAILNAME/> <DATE/></dt>"
+        "<dd><MESSAGE/></dd>", encoding="utf-8")
+    (folder / "PopupRes.html").write_text(
+        "<dt><PLAINNUMBER/> <MAILNAME/> <DATE/></dt>"
+        "<dd><MESSAGE/></dd>", encoding="utf-8")
+    skin = Skin(folder)
+    assert "__OJ_" not in (skin.css or "")
+    res = [_res(i) for i in range(1, 11)]
+    out = id_popup_html(res, "abcd1234", RULES, skin=skin,
+                        compact=True)
+    assert "dt{margin:0" in out
+    assert "dd{margin:0 0 3px 14px" in out
+    assert "本文7" in out and "本文8" not in out
+    # 通常ポップアップ（アンカー等）にはコンパクト余白を
+    # 持ち込まない
+    assert "dt{margin:0" not in skin.popup_wrap("x")
+    # スキン無しフォールバックでも見出し・残り件数は小さい
+    plain = id_popup_html(res, "abcd1234", RULES, compact=True)
+    assert 'font-size:12px' in plain
+    assert "…他 3 件" in plain
+
+
+def test_fit_measurement_and_compact_font_wiring():
+    popupops = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    # 高さ測定は表示HTMLを文書で直接組んで測る
+    # （QLabel sizeHint の狭い幅基準で件数を減らさない）
+    assert "measure_popup_text_height" in popupops
+    popupsize = (ROOT / "src/openjane/popupsize.py").read_text(
+        encoding="utf-8")
+    assert "QTextDocument" in popupsize
+    assert "text=text" in popupops
+    # コンパクト表示は本文フォントを少し小さくする
+    assert "font.setPixelSize(max(11, size - 2))" in popupops
+    # 被アンカー元も少しはみ出しただけで半分に減らさない
+    assert "(20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1)" in popupops
