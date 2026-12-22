@@ -1,0 +1,142 @@
+"""過去ログ表示（混在・過去ログタブ）の回帰テスト。"""
+
+import json
+from pathlib import Path
+
+from openjane.config import Settings
+from openjane.keyconf import DEFAULT_ACTIONS, DEFAULT_GESTURES
+from openjane.model import Board
+from openjane.pastlog import (folder_signature, is_past_board,
+                              make_past_board, real_board_url,
+                              scan_past_threads)
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "openjane"
+BOARD_URL = "https://greta.5ch.io/poverty/"
+
+
+def _write_dat(folder: Path, key: str, title: str, count: int,
+               idx: bool = True):
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for i in range(1, count + 1):
+        lines.append(
+            f"名無し<>sage<>2026/12/22(火) 00:00:0{i}.00 "
+            f"ID:abc{i}<> 本文{i} <>{title if i == 1 else ''}")
+    (folder / f"{key}.dat").write_bytes(
+        ("\n".join(lines) + "\n").encode("cp932"))
+    if idx:
+        (folder / f"{key}.idx").write_bytes(
+            "\r\n".join([title, "", str(count), "0", "",
+                         BOARD_URL.rstrip("/"), "0", "0", "", "",
+                         "0", "0", "0"]).encode("cp932"))
+
+
+def test_scan_past_threads_excludes_current_and_sorts_new_first(
+        tmp_path):
+    _write_dat(tmp_path, "1700000000", "古い過去ログ", 3)
+    _write_dat(tmp_path, "1800000000", "現行スレ", 5)
+    _write_dat(tmp_path, "1750000000", "新しい過去ログ", 2,
+               idx=False)
+    _write_dat(tmp_path, "1900000000", "空ではないが現行", 1)
+    (tmp_path / "subject.dat").write_bytes(b"x")
+    (tmp_path / "1650000000.dat").write_bytes(b"")
+
+    threads = scan_past_threads(
+        tmp_path, BOARD_URL,
+        current_keys={"1800000000", "1900000000"})
+    assert [(t.dat_name, t.title, t.res_count) for t in threads] == [
+        ("1750000000", "新しい過去ログ", 2),
+        ("1700000000", "古い過去ログ", 3)]
+    assert all(t.past_log and t.dat_dropped for t in threads)
+    assert all(t.board_url == BOARD_URL for t in threads)
+
+
+def test_scan_past_threads_idx_broken_falls_back_to_dat(tmp_path):
+    _write_dat(tmp_path, "1700000000", "dat側タイトル", 4)
+    (tmp_path / "1700000000.idx").write_bytes(b"\xff\xfe broken")
+    threads = scan_past_threads(tmp_path, BOARD_URL)
+    assert len(threads) == 1
+    assert threads[0].title == "dat側タイトル"
+    assert threads[0].res_count == 4
+    assert scan_past_threads(tmp_path / "missing", BOARD_URL) == []
+
+
+def test_folder_signature_changes_with_dat(tmp_path):
+    _write_dat(tmp_path, "1700000000", "題", 1)
+    before = folder_signature(tmp_path)
+    _write_dat(tmp_path, "1700000001", "題2", 1)
+    assert folder_signature(tmp_path) != before
+
+
+def test_past_board_identity():
+    board = Board(name="ニュー速(嫌儲)", url=BOARD_URL,
+                  category="実況")
+    virtual = make_past_board(board)
+    assert is_past_board(virtual)
+    assert not is_past_board(board)
+    assert virtual.name == "ニュー速(嫌儲)（過去ログ）"
+    assert virtual.url != board.url
+    assert real_board_url(virtual.url) == BOARD_URL
+    assert real_board_url(BOARD_URL) == BOARD_URL
+    # 二重に付けない
+    assert make_past_board(
+        Board(name=virtual.name, url=BOARD_URL)).name == virtual.name
+
+
+def test_setting_default_off_and_roundtrip(tmp_path):
+    assert Settings().show_past_logs_in_list is False
+    path = tmp_path / "config.json"
+    Settings(show_past_logs_in_list=True).save(path)
+    assert Settings.load(path).show_past_logs_in_list is True
+    path.write_text(json.dumps(
+        {"show_past_logs_in_list": "yes"}), encoding="utf-8")
+    assert Settings.load(path).show_past_logs_in_list is False
+
+
+def test_actions_assignable_unassigned():
+    for name in ("past_logs_toggle", "past_log_list_new_tab"):
+        assert DEFAULT_ACTIONS[name][0] == ""
+        assert DEFAULT_ACTIONS[name][1]
+        assert name not in DEFAULT_GESTURES.values()
+    menus = (SRC / "menus.py").read_text(encoding="utf-8")
+    assert '"past_logs_toggle": lambda:' in menus
+    assert '"past_log_list_new_tab": lambda:' in menus
+    assert 'list_menu.addAction(a["past_log_list_new_tab"])' in menus
+    assert "self.past_logs_action.setCheckable(True)" in menus
+
+
+def test_mixed_display_keeps_current_materials_clean():
+    boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
+    show = boardops[boardops.index("def _show_subject"):]
+    show = show[:show.index("def _thread_list_scroll")]
+    # 現行キー判定はNG除去前、board_threads は現行だけ
+    assert show.index("current_keys =") < show.index(
+        "is_ng_thread")
+    assert "self.board_threads = threads" in show
+    assert "display_threads = threads + self._past_threads_for(" \
+        in show
+    # 指紋に切替とローカルdat増減が入る（設定OK・削除で詰め直す）
+    assert "show_past_logs_in_list" in show
+    assert "past_signature" in show
+    # 過去ログは新着上位・太字の材料にしない
+    assert "fetched_unread = not past and" in boardops
+    assert '"［過去］{t.title}"' in boardops
+    assert '"過" if past' in boardops
+
+
+def test_past_tab_and_context_entries():
+    boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
+    assert "if is_past_board(board):" in boardops
+    assert "self._show_past_log_list(board)" in boardops
+    menus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    assert menus.count("過去ログ一覧を新しいタブで開く") >= 2
+    assert "スレ一覧に過去ログも表示する" in menus
+    pastlog = (SRC / "pastlog.py").read_text(encoding="utf-8")
+    assert "過去ログはありません" in pastlog
+    assert "self.board_threads = []" in pastlog
+    # 設定画面にも同じ切替がある
+    settings = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "show_past_logs_check" in settings
+    assert "settings.show_past_logs_in_list" in settings
