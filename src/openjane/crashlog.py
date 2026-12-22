@@ -71,6 +71,32 @@ def append_crash_log(log_dir, exc_type, exc, tb=None) -> bool:
         _local.writing = False
 
 
+def append_step_log(log_dir, message) -> bool:
+    """進行メモ（load_thread 等）を crash.log へ1行追記する。
+
+    従来は呼び出し側が直接 open していたため、Log フォルダが
+    無い・書けないだけでスレを開く／描画する処理自体が
+    例外で止まっていた（open_tab 成功後の記録失敗では
+    「開けませんでした」と誤表示して取得も止まった）。
+    例外記録と同じく、失敗・再入では False で落とさない。
+    """
+    if log_dir is None or getattr(_local, "writing", False):
+        return False
+    _local.writing = True
+    try:
+        folder = Path(log_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        text = str(message)[:_MAX_MESSAGE].replace("\n", " ")
+        with open(folder / "crash.log", "a",
+                  encoding="utf-8") as f:
+            f.write(f"[{datetime.now().isoformat()}] {text}\n")
+        return True
+    except Exception:  # noqa: BLE001 - 記録失敗で落とさない
+        return False
+    finally:
+        _local.writing = False
+
+
 def append_current_exception(log_dir) -> bool:
     """except ブロック内で現在の例外を crash.log へ残す。"""
     exc_type, exc, tb = sys.exc_info()
