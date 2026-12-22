@@ -176,6 +176,8 @@ class Settings:
     # メニューアイコン表示（項目の表示／順序は MenuConfig.ini）
     menu_icons_enabled: bool = True
     toolbar_icon_size: int = 24  # 16/24/32（24=従来の既定）
+    menubar_area: str = "top"   # top/left/right/bottom（左右は縦表示）
+    toolbar_area: str = "top"   # top/left/right/bottom（左右は縦表示）
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -471,6 +473,9 @@ class Settings:
         from .menuui import sanitize_toolbar_icon_size
         obj.toolbar_icon_size = sanitize_toolbar_icon_size(
             obj.toolbar_icon_size)
+        from .windowlayout import sanitize_toolbar_area
+        obj.menubar_area = sanitize_toolbar_area(obj.menubar_area)
+        obj.toolbar_area = sanitize_toolbar_area(obj.toolbar_area)
         # レスURL先読みも既定オン。明示的に False のときだけオフ
         obj.res_url_popup_prefetch = \
             obj.res_url_popup_prefetch is not False
