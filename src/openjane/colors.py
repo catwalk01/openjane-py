@@ -615,6 +615,25 @@ def date_id_font(styles: dict) -> tuple[str, int]:
     return family, (max(6, min(72, size)) if size else 0)
 
 
+def font_choice_from_dialog_result(result) -> dict | None:
+    """QFontDialog.getFont の結果を領域スタイルの変更へ変換する。
+
+    PySide6 の getFont は (ok, font) の順で返す。getText /
+    getInt の (value, ok) と逆なので、(font, ok) と受けると
+    font が bool になり pixelSize() で例外になって、選択が
+    プレビューにも保存にも反映されない（実機報告）。
+    キャンセル（ok が偽）は None（変更なし）。
+    """
+    ok, font = result
+    if not ok:
+        return None
+    size = font.pixelSize()
+    if size <= 0 and font.pointSizeF() > 0:
+        size = round(font.pointSizeF() * 96 / 72)
+    return {"font_family": font.family(),
+            "font_size": max(6, min(72, size)) if size else 0}
+
+
 # 指定フォントが無い環境での代替順。日時・IDは英数字中心
 # なので、本文と同じ日本語フォントへ落として質感を揃える
 DATE_FONT_FALLBACKS = ("Yu Gothic UI", "Meiryo", "MS PGothic",
