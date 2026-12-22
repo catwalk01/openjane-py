@@ -584,12 +584,50 @@ class InputOpsMixin:
         _enabled, _reverse, middle_close = tab_wheel_settings(
             getattr(self, "settings", None))
         if not middle_close or tabs is None \
+                or kind not in ("board", "thread") \
                 or not 0 <= index < tabs.count():
+            # 左ペイン（板一覧／お気に入り）は閉じる対象ではない
+            # （close_tab に渡すとペイン自体が消えてしまう）
             return False
         if kind == "board":
             self.close_board_tab(index)
         else:
             self.close_tab(index, tabs)
+        return True
+
+    def _handle_tab_middle_restore(self, tabs, kind: str) -> bool:
+        """スレタブバー空き領域の中クリックで閉じたタブを開く。
+
+        RecentlyClosed の先頭を消費する restore_closed_tab を
+        そのまま使うので、連続クリックで履歴を1件ずつ古い順に
+        さかのぼれる。履歴が尽きたら restore_closed_tab 側が
+        理由を出す。板タブ／左ペインは履歴がスレ専用のため
+        対象外。設定オフでも理由を出して消費する。
+        """
+        if kind != "thread" or tabs is None:
+            return False
+        from .tabwheel import tab_middle_click_restore_closed
+        if not tab_middle_click_restore_closed(
+                getattr(self, "settings", None)):
+            self.statusBar().showMessage(
+                "空き領域の中クリックで閉じたタブを開く設定が"
+                "オフです（設定→外観→表示）")
+            return True
+        # 押した側のグループへ開く（分割の反対側へ勝手に
+        # 開かない）。空グループでは _activate_group が
+        # 反対側へ寄せてしまうので直接指定する
+        if tabs.count():
+            activate = getattr(self, "_activate_group", None)
+            if activate is not None:
+                activate(tabs)
+            else:
+                self.active_group = tabs
+        else:
+            self.active_group = tabs
+        show = getattr(self, "show_pane_right_side", None)
+        if show is not None:
+            show("review")
+        self.restore_closed_tab()
         return True
 
     def _tab_wheel_mouse_event(self, obj, event) -> bool:
@@ -625,10 +663,22 @@ class InputOpsMixin:
             return False
         if event.button() != Qt.MouseButton.MiddleButton:
             return False
-        index = obj.tabAt(event.position().toPoint())
-        if event.type() == QEvent.Type.MouseButtonPress:
+        pos = event.position().toPoint()
+        index = obj.tabAt(pos)
+        if event.type() in (QEvent.Type.MouseButtonPress,
+                            QEvent.Type.MouseButtonDblClick):
+            # ダブルクリックの2回目押下は Press でなく
+            # DblClick で届く。空き領域で速く連打して履歴を
+            # どんどん戻れるよう、どちらも押下として扱う
             if index < 0:
-                return False
+                if kind != "thread":
+                    return False
+                self._tab_middle_candidate = \
+                    (tabs, kind, None, "restore")
+                return True
+            if event.type() == QEvent.Type.MouseButtonDblClick:
+                # タブ上の2回目押下で二重に閉じない
+                return True
             # 押したタブの実体を控える（離すまでにタブが
             # 閉じる／ずれたら別のタブを閉じない）。設定オフでも
             # 消費して Qt 既定の中クリック閉じを止める
@@ -639,7 +689,8 @@ class InputOpsMixin:
                     if 0 <= index < len(boards) else None
             else:
                 identity = tabs.widget(index)
-            self._tab_middle_candidate = (tabs, kind, identity)
+            self._tab_middle_candidate = \
+                (tabs, kind, identity, "close")
             return True
         if event.type() == QEvent.Type.MouseButtonRelease:
             # 左押下のドラッグ候補が残っていても、中クリックの
@@ -648,13 +699,26 @@ class InputOpsMixin:
             candidate = getattr(
                 self, "_tab_middle_candidate", None)
             self._tab_middle_candidate = None
+            if candidate is not None and candidate[0] is tabs \
+                    and len(candidate) > 3 \
+                    and candidate[3] == "restore":
+                # 空き領域で押してタブ上／バーの外で離したら
+                # 開かない（tabAt は外でも -1 になるため、
+                # バー内かどうかも見る）
+                rect = obj.rect() if hasattr(obj, "rect") else None
+                if index >= 0 or (rect is not None
+                                  and not rect.contains(pos)):
+                    return True
+                return self._handle_tab_middle_restore(tabs, kind)
             if index < 0:
+                # タブ上で押して空き領域で離しても閉じないし、
+                # 閉じたタブも開かない
                 return candidate is not None
             if candidate is None or candidate[0] is not tabs:
                 # 押下がタブ外でも、離しただけで Qt 既定の
                 # 中クリック閉じが働かないよう消費する
                 return True
-            _tabs, _kind, identity = candidate
+            _tabs, _kind, identity = candidate[:3]
             if kind == "board":
                 boards = getattr(self, "open_boards", [])
                 current = boards[index].url \
@@ -666,8 +730,6 @@ class InputOpsMixin:
                 return True
             self._handle_tab_middle_close(tabs, kind, index)
             return True
-        if event.type() == QEvent.Type.MouseButtonDblClick:
-            return index >= 0
         return False
 
     def _gesture_surface_context(self, obj, pos):
