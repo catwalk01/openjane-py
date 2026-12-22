@@ -204,6 +204,13 @@ class SearchDialog(QDialog):
             # URLの無い壊れたお気に入り等を幻の板として
             # 対象に入れない（対象なし理由を出す）
             return None
+        from .pastlog import is_past_board
+        if is_past_board(board):
+            # 過去ログタブは実板のログとして検索対象にする
+            real = getattr(
+                self.window, "_real_board_for_past", None)
+            if callable(real):
+                board = real(board) or board
         resolve = getattr(self.window, "_resolve_board", None)
         if callable(resolve):
             try:
