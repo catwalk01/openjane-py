@@ -66,7 +66,9 @@ def _normalize_body(text: str) -> str:
 
 
 def _normalize_name(text: str) -> str:
-    return _WS_RE.sub(" ", _TAG_RE.sub("", text or "")).strip()
+    # dat 由来の名前は実体参照が再エスケープ済みなので戻す
+    return _WS_RE.sub(
+        " ", html.unescape(_TAG_RE.sub("", text or ""))).strip()
 
 
 def find_my_res_number(res_list: list[Res], message: str, *,
