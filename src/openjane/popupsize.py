@@ -1,9 +1,9 @@
-"""IDポップアップの表示件数・大きさ設定（表示なしロジック）。
+"""IDポップアップの表示件数・自動縮小（表示なしロジック）。
 
-既定は最大7レス・幅560px・最大高520px。従来の幅720px・
-最大20レスを画面高だけで減らす方式より領域を小さくしつつ、
-余白と行間を詰めて7レスを見せやすくする。設定画面と
-config 読み込み、ポップアップ表示で同じ範囲・既定を使う。
+JaneXeno式に、サイズは設定させず、設定した最大レス数
+（既定7レス）が最初から収まるようフォントと行間を自動で
+縮小する。幅・高さの上限は内部の目安だけを持ち、旧設定に
+残る id_popup_width / id_popup_max_height は無視する。
 """
 
 from __future__ import annotations
@@ -13,12 +13,13 @@ import math
 ID_POPUP_DEFAULT_MAX_RES = 7
 ID_POPUP_MIN_MAX_RES = 1
 ID_POPUP_MAX_MAX_RES = 20
-ID_POPUP_DEFAULT_WIDTH = 560
-ID_POPUP_MIN_WIDTH = 320
-ID_POPUP_MAX_WIDTH = 1200
-ID_POPUP_DEFAULT_MAX_HEIGHT = 520
-ID_POPUP_MIN_MAX_HEIGHT = 240
-ID_POPUP_MAX_MAX_HEIGHT = 1200
+# 内部の上限（設定項目ではない）。画面が小さいときは画面寸法が優先
+ID_POPUP_WIDTH = 560
+ID_POPUP_MAX_HEIGHT = 520
+# 自動縮小の下限。これ未満は読みにくいので縮めず、
+# それでも収まらない分だけポップアップ内スクロールに落とす
+ID_POPUP_MIN_FONT_SIZE = 9
+ID_POPUP_MAX_FONT_SIZE = 13
 
 
 def _sanitize(value, default: int, low: int, high: int) -> int:
@@ -36,31 +37,14 @@ def sanitize_id_popup_max_res(value) -> int:
         ID_POPUP_MIN_MAX_RES, ID_POPUP_MAX_MAX_RES)
 
 
-def sanitize_id_popup_width(value) -> int:
-    return _sanitize(
-        value, ID_POPUP_DEFAULT_WIDTH,
-        ID_POPUP_MIN_WIDTH, ID_POPUP_MAX_WIDTH)
+def id_popup_max_res(settings) -> int:
+    """設定オブジェクトから最大表示レス数だけを得る。
 
-
-def sanitize_id_popup_max_height(value) -> int:
-    return _sanitize(
-        value, ID_POPUP_DEFAULT_MAX_HEIGHT,
-        ID_POPUP_MIN_MAX_HEIGHT, ID_POPUP_MAX_MAX_HEIGHT)
-
-
-def id_popup_settings(settings) -> tuple[int, int, int]:
-    """設定オブジェクトから (最大レス数, 幅, 最大高) を得る。
-
-    旧設定・手編集で項目が無い／壊れている場合も既定へ寄せる。
+    旧設定の幅・最大高さは読まない（無害に無視する）。
+    項目が無い／壊れている場合も既定へ寄せる。
     """
-    return (
-        sanitize_id_popup_max_res(
-            getattr(settings, "id_popup_max_res", None)),
-        sanitize_id_popup_width(
-            getattr(settings, "id_popup_width", None)),
-        sanitize_id_popup_max_height(
-            getattr(settings, "id_popup_max_height", None)),
-    )
+    return sanitize_id_popup_max_res(
+        getattr(settings, "id_popup_max_res", None))
 
 
 def id_popup_limit_candidates(max_res) -> list[int]:
@@ -75,8 +59,12 @@ def id_popup_limit_candidates(max_res) -> list[int]:
 
 def effective_popup_max_height(max_height, avail_height) -> int | None:
     """設定最大高と画面高の小さい方（画面不明なら設定値）。"""
-    limit = sanitize_id_popup_max_height(max_height) \
-        if max_height is not None else None
+    try:
+        limit = int(max_height) if max_height is not None else None
+    except (TypeError, ValueError, OverflowError):
+        limit = None
+    if limit is not None and limit <= 0:
+        limit = None
     if avail_height is None:
         return limit
     try:
@@ -103,7 +91,7 @@ def choose_popup_width(cap_width, hint_width, hint_height,
     try:
         cap = int(cap_width)
     except (TypeError, ValueError, OverflowError):
-        cap = ID_POPUP_DEFAULT_WIDTH
+        cap = ID_POPUP_WIDTH
     cap = max(1, cap)
     try:
         hint = int(hint_width)
@@ -126,19 +114,51 @@ def choose_popup_width(cap_width, hint_width, hint_height,
 
 
 def compact_popup_font_size(size) -> int:
-    """IDポップアップ本文のフォントサイズ（px）。
+    """IDポップアップ本文フォントの開始サイズ（px）。
 
-    スレ欄フォントが大きい環境でも最大7レスを小さい領域へ
-    収めるため上限13px。ヒント／スレ欄で小さく設定して
-    いる場合はそちらを尊重し、未指定は13px。
+    スレ欄フォントが大きい環境でも最大7レスを収めるため
+    上限13px。ヒント／スレ欄で小さく設定している場合は
+    そちらを尊重し（下限9px）、未指定は13px。
     """
     try:
         value = int(size)
     except (TypeError, ValueError, OverflowError):
         value = 0
     if value <= 0:
-        return 13
-    return max(11, min(13, value))
+        return ID_POPUP_MAX_FONT_SIZE
+    return max(ID_POPUP_MIN_FONT_SIZE,
+               min(ID_POPUP_MAX_FONT_SIZE, value))
+
+
+def compact_font_candidates(size) -> list[int]:
+    """自動縮小で試すフォントサイズ（開始サイズから下限まで）。
+
+    1px刻みで測り、最初に収まった大きさで止めるので、
+    必要以上に小さくならない。
+    """
+    base = compact_popup_font_size(size)
+    return list(range(base, ID_POPUP_MIN_FONT_SIZE - 1, -1))
+
+
+def choose_compact_font_size(measurements, height_limit):
+    """測定結果 [(フォントサイズ, 高さ), ...] から選ぶ。
+
+    高さ上限に収まる最初の（＝最も大きい）サイズを返し、
+    どれも収まらなければ最小サイズを返す（残りはスクロール）。
+    測定できない（高さ None）候補は、縮める根拠が無いので
+    その候補で止める。候補が無ければ None。
+    """
+    chosen = None
+    for font_size, height in measurements:
+        chosen = font_size
+        if height is None or height_limit is None:
+            return font_size
+        try:
+            if int(height) <= int(height_limit):
+                return font_size
+        except (TypeError, ValueError, OverflowError):
+            return font_size
+    return chosen
 
 
 def measure_popup_text_height(widget, text, width, font=None):
