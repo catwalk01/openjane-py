@@ -148,7 +148,8 @@ class PopupOpsMixin:
             self.close_popups()
 
     @staticmethod
-    def _fit_popup_widget(widget, cap_width, height_limit) -> int:
+    def _fit_popup_widget(widget, cap_width, height_limit,
+                          text=None) -> int:
         """ポップアップの幅・高さを決めて本来の高さを返す。
 
         QLabel の adjustSize（sizeHint）は折り返し幅を自分で
@@ -176,6 +177,20 @@ class PopupOpsMixin:
             measured = height_for_width(cap_width)
             if measured and measured > 0:
                 height_at_cap = measured
+        # 文書で直接測れたらそちらを正にする（QLabel 測定が
+        # 狭い幅基準のまま返る経路で件数を減らさないため）
+        from .popupsize import measure_popup_text_height
+        doc_at_cap = measure_popup_text_height(
+            widget, text, cap_width)
+        if doc_at_cap is not None:
+            height_at_cap = doc_at_cap
+            if hint_width and hint_width < cap_width:
+                doc_at_hint = measure_popup_text_height(
+                    widget, text, hint_width)
+                if doc_at_hint is not None:
+                    hint_height = doc_at_hint
+            else:
+                hint_height = doc_at_cap
         width = choose_popup_width(
             cap_width, hint_width, hint_height,
             height_at_cap, height_limit)
@@ -220,7 +235,8 @@ class PopupOpsMixin:
             limits.append(avail.height())
         height_limit = min(limits) if limits else None
         widget._popup_desired_height = self._fit_popup_widget(
-            widget, max(1, cap), height_limit)
+            widget, max(1, cap), height_limit,
+            text=widget.text() if hasattr(widget, "text") else None)
         if avail is None:
             return
         x = max(avail.x(),
@@ -480,6 +496,10 @@ class PopupOpsMixin:
         # （種類・サイズ）に合わせる。表示のたびに当てるので、
         # 設定変更後も古いフォントが残らない
         font, family, size, hint = self._popup_font(widget)
+        if compact and size:
+            # IDポップアップは最大7レスを小さい領域へ収める
+            # ため、本文フォントを少しだけ小さくする
+            font.setPixelSize(max(11, size - 2))
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
@@ -524,7 +544,7 @@ class PopupOpsMixin:
         height_limit = effective_popup_max_height(
             max_height, avail.height() if avail is not None else None)
         widget._popup_desired_height = self._fit_popup_widget(
-            widget, cap_width, height_limit)
+            widget, cap_width, height_limit, text=text)
         if height_limit is not None:
             widget.setMaximumHeight(height_limit)
         entry = self._set_popup_entry(
@@ -614,7 +634,7 @@ class PopupOpsMixin:
         by_number = {r.number: r for r in thread.res_list}
         skin = self._skin_for_thread(thread)
         avail = self._popup_avail()
-        for limit in (20, 10, 5, 2, 1):
+        for limit in (20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1):
             parts = [f"<b>&gt;&gt;{number} へのアンカー元 "
                      f"({len(source_numbers)}件)</b>"]
             my_posts, replies, marked = \

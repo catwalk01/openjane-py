@@ -621,7 +621,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
         parts.append(
             f'<div style="font-size:12px;line-height:1.25;'
             f'padding:2px 5px">{note}</div>'
-            if compact and skin is not None else note)
+            if compact else note)
     if compact:
         # 見出しを小さくし、スキンのブロック要素の間に
         # <br> の空行を入れない（7レスを小さい領域へ収める）
@@ -1719,14 +1719,30 @@ class Skin:
         if "__OJ_" in (self.css or ""):
             css = resolve_theme_css(
                 self.css, self.theme, background, base)
-            if compact:
-                # IDポップアップ専用に余白と行間を詰める。
-                # 本表示・アンカーポップアップの .res は変えない
-                css += (".res.popup{padding:2px 5px 3px 5px}"
-                        ".res-head{font-size:12px;line-height:1.25;"
-                        "margin-bottom:0}"
-                        ".res-body{line-height:1.35}")
             style = "<style>" + css + "</style>"
+        if compact:
+            # IDポップアップ専用に余白と行間を詰める。本表示・
+            # アンカーポップアップの .res は変えない。既定
+            # スキンだけでなく Jane 系スキン（dt/dd 等）にも
+            # 当てる。当てないと dt/dd の既定余白で1レスが
+            # 高くなり、最大7レスが高さ上限に収まらず件数が
+            # 減ってしまう（2026-12-22 実機報告）。色は触らない
+            compact_css = (
+                ".res.popup{padding:2px 5px 3px 5px}"
+                ".res{margin:0;padding:2px 5px 3px 5px}"
+                ".res-head{font-size:12px;line-height:1.25;"
+                "margin:0}"
+                ".res-body{line-height:1.35;margin:0}"
+                "dt{margin:0;line-height:1.25}"
+                "dd{margin:0 0 3px 14px;line-height:1.35}"
+                "dl{margin:0}"
+                "div{margin:0}"
+                "p{margin:0;line-height:1.35}")
+            if style:
+                style = style.replace(
+                    "</style>", compact_css + "</style>", 1)
+            else:
+                style = "<style>" + compact_css + "</style>"
         if compact:
             rules.append("line-height:1.35")
         if not rules and not style:
