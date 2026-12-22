@@ -153,6 +153,10 @@ class MenuMixin:
             "tab_size_thread": lambda: self.set_tab_size("thread"),
             "unread_first_toggle": lambda:
                 self.set_unread_first(not self.settings.unread_first),
+            "past_logs_toggle": lambda:
+                self.toggle_past_logs_action(),
+            "past_log_list_new_tab": lambda:
+                self.open_past_log_list_new_tab(),
             "theme_light": lambda: self.set_theme_action("light"),
             "theme_dark": lambda: self.set_theme_action("dark"),
             "theme_toggle": self.toggle_theme_action,
@@ -264,6 +268,13 @@ class MenuMixin:
         list_menu.addAction(a["new_thread"])
         list_menu.addAction(a["favorites_board"])
         list_menu.addAction(a["log_list"])
+        list_menu.addAction(a["past_log_list_new_tab"])
+        self.past_logs_action = a["past_logs_toggle"]
+        self.past_logs_action.setCheckable(True)
+        self.past_logs_action.setChecked(
+            getattr(self.settings, "show_past_logs_in_list", False)
+            is True)
+        list_menu.addAction(self.past_logs_action)
         list_menu.addAction(a["open_one_new"])
 
         thread_menu = menu_bar.addMenu("スレ(&T)")
