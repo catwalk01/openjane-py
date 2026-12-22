@@ -585,7 +585,9 @@ class SessionOpsMixin:
                     board = Board(
                         name=item["name"], url=item["url"],
                         category=item.get("category", ""))
-                    if board.category != "外部コマンド":
+                    if board.category not in (
+                            "外部コマンド", "過去ログ"):
+                        # 仮想板を実板として登録しない
                         self.board_registry[board.url] = board
                 if i == session.active_board:
                     active = board
