@@ -205,3 +205,41 @@ def test_wiring_source():
     assert "config_backup_now" in keyconf
     assert "config_backup_restore" in keyconf
     assert '"バックアップ"' in settings
+
+
+def test_adjacent_audit_regressions(tmp_path):
+    # Infinity で起動時クラッシュしない
+    assert sanitize_keep(float("inf"), "auto") == 20
+    config = _make_config(tmp_path)
+    (config / ".migrated-v1").write_text("marker", encoding="utf-8")
+    (config / "config.json.restore-tmp").write_text(
+        "secret", encoding="utf-8")
+    names = [p.as_posix() for p in collect_config_files(config)]
+    assert ".migrated-v1" not in names
+    assert "config.json.restore-tmp" not in names
+    # 同一秒の2世代: 新しい方（-2）が先に並び、保持1で残る
+    t = datetime(2026, 12, 22, 7, 0, 0)
+    first = create_backup(config, "manual", now=t)
+    second = create_backup(config, "manual", now=t)
+    assert list_backups(config)[0].path == second.path
+    prune_backups(config, {"manual": 1})
+    assert second.path.exists() and not first.path.exists()
+    # 復元対象は保持数超過でもローテーションで消えない
+    create_backup(config, "manual", now=t)
+    result = restore_backup(config, second.path,
+                            keep={"manual": 1})
+    assert result.restored.path == second.path
+    assert (config / ".migrated-v1").exists()  # 復元で消えない
+    # 同内容の再保存は mtime を変えない（自動世代の誤発火防止）
+    from openjane.config import save_with_backup
+    target = tmp_path / "x.json"
+    save_with_backup(target, "{}")
+    mtime = target.stat().st_mtime_ns
+    save_with_backup(target, "{}")
+    assert target.stat().st_mtime_ns == mtime
+    # 復元後の設定保存フリーズ
+    settings = Settings()
+    settings._save_frozen = True
+    frozen = tmp_path / "frozen.json"
+    settings.save(frozen)
+    assert not frozen.exists()
