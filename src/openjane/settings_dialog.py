@@ -857,7 +857,8 @@ class SettingsDialog(QDialog):
     def _refresh_theme_previews(self) -> None:
         for name in ("_refresh_area_previews",
                      "_refresh_list_row_preview",
-                     "_refresh_tab_color_preview"):
+                     "_refresh_tab_color_preview",
+                     "_refresh_res_preview"):
             refresh = getattr(self, name, None)
             if refresh is not None:
                 refresh()
@@ -1279,16 +1280,31 @@ class SettingsDialog(QDialog):
             # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
             # 濃いめグレー固定なので、その例と2回以上の基本色
             # の例（[1/2]）を並べて示す
-            from .skin import ID_SINGLE_COLOR
-            single = (f'<span style="color:{ID_SINGLE_COLOR}">'
-                      "ID:</span>abcd1234（1回） ")
+            from .skin import (ID_SINGLE_COLOR,
+                               ID_SINGLE_COLOR_DARK_BG,
+                               THEME_CSS_PALETTES)
+            # ダークテーマの画面では本表示と同じく明るめグレー
+            single_color = (ID_SINGLE_COLOR_DARK_BG
+                            if self._selected_theme() == "dark"
+                            else ID_SINGLE_COLOR)
+            # ID本体・回数表示は本表示と同じく日時の銀色グレー
+            date_color = THEME_CSS_PALETTES[
+                "dark" if self._selected_theme() == "dark"
+                else "light"]["MUTED"]
+            single = (f'<span style="color:{single_color}">'
+                      "ID:</span>"
+                      f'<span style="color:{date_color}">'
+                      "abcd1234（1回） </span>")
             self._id_preview.setText(
                 single + (
                     f'<span style="color:{self._id_base_color}">'
                     "ID:</span>"
-                    "abcd1234 [1/2]" + f" {self._id_base_color}"
+                    f'<span style="color:{date_color}">'
+                    "abcd1234 [1/2]</span>"
+                    f" {self._id_base_color}"
                     if self._id_base_color
-                    else "ID:abcd1234 [1/2]（未指定）"))
+                    else f'<span style="color:{date_color}">'
+                    "ID:abcd1234 [1/2]（未指定）</span>"))
 
         def pick_color(current: str, title: str) -> str | None:
             from PySide6.QtGui import QColor
@@ -1411,6 +1427,8 @@ class SettingsDialog(QDialog):
         res_reset.clicked.connect(reset_res_colors)
         res_layout.addWidget(res_grid_widget)
         res_layout.addWidget(res_reset)
+        # テーマ切替で単発IDグレーの明暗も追随させる
+        self._refresh_res_preview = refresh_res_preview
         refresh_res_preview()
 
         content = QWidget(page)

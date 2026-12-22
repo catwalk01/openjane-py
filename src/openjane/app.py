@@ -1241,10 +1241,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         dialog.query_edit.setFocus()
 
     def on_search_done(self, hits) -> None:
+        from .ng import clean_ng_name
         self.search_results.clear()
         for hit in hits:
+            # 名前欄の生タグ（ワッチョイ区切り等）は落として出す
             label = (f"[{hit.board}] {hit.title} >>{hit.res_number} "
-                     f"{hit.name}: {hit.snippet}")
+                     f"{clean_ng_name(hit.name)}: {hit.snippet}")
             self.search_results.addItem(label)
             self.search_results.item(self.search_results.count() - 1) \
                 .setData(0x0100, hit)

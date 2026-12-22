@@ -160,7 +160,11 @@ def name_to_html(raw_name: str) -> str:
     add((raw_name or "")[pos:])
     parts = []
     for is_bold, text in segments:
-        escaped = html.escape(text)
+        # dat 由来の名前は実体参照をほどいた上で再エスケープ
+        # 済み（dat.decode_name_field）。1回だけ戻してから
+        # escape し直すことで、&lt;/b&gt; と書かれた偽装は
+        # 文字のまま太字で出て、生タグの本物と区別できる
+        escaped = html.escape(html.unescape(text))
         if is_bold:
             parts.append(f"<b>{escaped}</b>")
         else:
@@ -294,10 +298,18 @@ def number_style(color: str, background: str = "") -> str:
     return f"color:{color};font-weight:bold"
 
 
+def single_id_color(background: str = "") -> str:
+    """1回だけのIDの「ID:」グレー。暗い背景では明るめへ寄せる。"""
+    lum = color_luminance(background)
+    return (ID_SINGLE_COLOR_DARK_BG
+            if lum is not None and lum < 0.5 else ID_SINGLE_COLOR)
+
+
 def colorize_date(date_id: str, counts: dict[str, int], rules,
                   ordinal: int | None = None,
                   base_color: str = "",
-                  single_color: str = ID_SINGLE_COLOR) -> str:
+                  single_color: str = ID_SINGLE_COLOR,
+                  date_color: str = "") -> str:
     """DATE表示用にエスケープし、IDをリンク化して色付けする。
 
     2回以上書いているIDは横に [何回目/総数] を表示し（1回だけ
@@ -322,11 +334,11 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     # 下線は付けない。インライン指定にすることで、既定
     # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
     # 下線が出ないようにする（色分けはそのまま）
-    # 着色は常に「ID:」だけ。リンク自体は color:inherit で
-    # 日付表示の色を継承させ（Jane 系スキンの a 色でID本体が
-    # 染まらないように）、内側の span で ID: だけを染める。
-    # ID本体（ddColq1C 等）と回数表示は回数によらず常に
-    # 日付／時間表示と同じデフォルト色
+    # 着色は常に「ID:」だけ。ID本体（ddColq1C 等）と回数表示は
+    # 回数によらず常に投稿日日時の色。color:inherit は
+    # QTextBrowser が解釈せず黒に落ちるため、呼び出し側が
+    # 実効日時色（既定スキンの銀色グレー等）を date_color で
+    # 明示する。未指定の直接呼び出しだけ inherit に残す
     prefix = "ID:"
     if color:
         prefix = (f'<span style="color:{color};font-weight:bold">'
@@ -343,10 +355,13 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     label = prefix + html.escape(ident)
     if count >= 2:
         label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
+    body_color = date_color if date_color \
+        and _COLOR_RE.match(date_color) else "inherit"
     return date_text.replace(
         f"ID:{html.escape(ident)}",
         f'<a href="id:{html.escape(ident)}" '
-        f'style="color:inherit;text-decoration:none">{label}</a>', 1)
+        f'style="color:{body_color};text-decoration:none">'
+        f"{label}</a>", 1)
 
 
 def aboon_label(number: int, *, my_post: bool = False,
@@ -377,7 +392,9 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   id_base_color: str = "",
                   body_html_of=None,
                   my_post_numbers=None, reply_numbers=None,
-                  marked_numbers=None) -> str | None:
+                  marked_numbers=None,
+                  background_override: str = "",
+                  foreground_override: str = "") -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
@@ -418,16 +435,31 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                 link_color=link_color, id_base_color=id_base_color,
                 my_post=res.number in set(my_post_numbers or ()),
                 reply=res.number in set(reply_numbers or ()),
-                marked=res.number in set(marked_numbers or ())))
+                marked=res.number in set(marked_numbers or ()),
+                background_override=background_override,
+                foreground_override=foreground_override))
             continue
         name = name_to_html(res.name)
-        date = colorize_date(res.date_id, counts, rules,
-                             ordinal=ordinals.get(res.number),
-                             base_color=id_base_color)
+        # スキン無しフォールバックは日時自体も銀色グレーで描き、
+        # ID本体・回数表示を完全に同じ色にする（ヒント文字色の
+        # 明示があればそちらが日時色）
+        fallback_date_color = foreground_override \
+            if foreground_override \
+            and _COLOR_RE.match(foreground_override) else (
+                THEME_CSS_PALETTES["dark"]["MUTED"]
+                if (color_luminance(background_override) or 1) < 0.5
+                else THEME_CSS_PALETTES["light"]["MUTED"])
+        date = colorize_date(
+            res.date_id, counts, rules,
+            ordinal=ordinals.get(res.number),
+            base_color=id_base_color,
+            single_color=single_id_color(background_override),
+            date_color=fallback_date_color)
+        date = f'<span style="color:{fallback_date_color}">{date}</span>'
         num_color = anchor_color_for(
             (anchor_counts or {}).get(res.number, 0),
             anchor_color_rules)
-        num_style = number_style(num_color)
+        num_style = number_style(num_color, background_override)
         num_html = (f'<span style="{num_style}">{res.number}</span>'
                     if num_style else str(res.number))
         from .resselect import RES_END_MARKER, RES_START_MARKER
@@ -1008,6 +1040,130 @@ def unify_new_res_message_font(res: str, new_res: str) -> str:
             + new_res[m.end():])
 
 
+
+# --- 日時色の実効値（ID本体を日時と完全に同じ色にするため） ---
+# QTextBrowser は color:inherit を解釈せず、IDリンクが黒に
+# 落ちる。既定スキンの日時（銀色グレー __OJ_MUTED__）や
+# Jane 系スキンの <font color>・class・style.css の指定を
+# 読み取り、IDリンクへ実色で明示する。
+
+def _css_color(declarations: str) -> str:
+    """宣言列から color の値を取り出す（rgb() は #rrggbb 化）。"""
+    color = ""
+    for decl in (declarations or "").split(";"):
+        name, sep, value = decl.partition(":")
+        if not sep or name.strip().lower() != "color":
+            continue
+        value = value.strip().removesuffix("!important").strip()
+        m = re.fullmatch(
+            r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)",
+            value, re.IGNORECASE)
+        if m:
+            color = "#%02x%02x%02x" % tuple(
+                min(255, int(v)) for v in m.groups())
+        elif _COLOR_RE.match(value):
+            color = value
+    return color
+
+
+def _parse_css_rules(css: str) -> list[tuple[str, str]]:
+    """(セレクタ, color) の並び。color の無い規則は落とす。"""
+    css = re.sub(r"/\*.*?\*/", "", css or "", flags=re.DOTALL)
+    rules = []
+    for selectors, decls in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        color = _css_color(decls)
+        if not color:
+            continue
+        for selector in selectors.split(","):
+            selector = selector.strip()
+            # @media 等の入れ子・疑似クラス（:hover 等）は
+            # 日時の通常色ではないので対象外
+            if selector and not selector.startswith("@") \
+                    and ":" not in selector:
+                rules.append((selector, color))
+    return rules
+
+
+def _compound_matches(compound: str, element: dict) -> bool:
+    if compound == "*":
+        return True
+    pos = 0
+    m = re.match(r"[a-zA-Z][\w-]*", compound)
+    if m:
+        if element["tag"] != m.group(0).lower():
+            return False
+        pos = m.end()
+    rest = compound[pos:]
+    if not rest:
+        return pos > 0
+    for kind, name in re.findall(r"([.#])([\w-]+)", rest):
+        if kind == "." and name not in element["classes"]:
+            return False
+        if kind == "#" and element["id"] != name:
+            return False
+    # 属性セレクタ等、解釈できない残りがあるものは当てない
+    return re.sub(r"[.#][\w-]+", "", rest) == ""
+
+
+def _selector_specificity(selector: str) -> tuple[int, int, int]:
+    return (selector.count("#"), selector.count("."),
+            len(re.findall(r"(?:^|[\s>])([a-zA-Z][\w-]*)", selector)))
+
+
+def _selector_matches(selector: str, stack: list[dict]) -> bool:
+    """末尾の複合セレクタが stack[-1] に、祖先指定がその上の
+    要素に（子孫／子として）当たるか。"""
+    parts = [part for part in re.split(r"\s*>\s*|\s+", selector)
+             if part]
+    if not parts or not _compound_matches(parts[-1], stack[-1]):
+        return False
+    ancestors = stack[:-1]
+    for part in reversed(parts[:-1]):
+        while ancestors and not _compound_matches(part, ancestors[-1]):
+            ancestors = ancestors[:-1]
+        if not ancestors:
+            return False
+        ancestors = ancestors[:-1]
+    return True
+
+
+_TAG_SCAN_RE = re.compile(
+    r"<(/?)([a-zA-Z][\w-]*)([^>]*?)(/?)>", re.DOTALL)
+_VOID_TAGS = {"br", "img", "hr", "meta", "link", "input"}
+
+
+def _element_stack_before(template: str) -> list[dict]:
+    """<DATE/> を包む要素の並び（外側→内側）。"""
+    idx = (template or "").find("<DATE/>")
+    before = template[:idx] if idx >= 0 else ""
+    # <NUMBER/> 等のプレースホルダは要素ではないので除く
+    # （閉じタグの無い要素として祖先に残ると誤判定する）
+    before = re.sub(r"<[A-Z][A-Z0-9]*/>", "", before)
+    stack: list[dict] = []
+    for closing, tag, attrs, self_closing in \
+            _TAG_SCAN_RE.findall(before):
+        tag = tag.lower()
+        if closing:
+            for i in range(len(stack) - 1, -1, -1):
+                if stack[i]["tag"] == tag:
+                    del stack[i:]
+                    break
+            continue
+        attr = {name.lower(): value.strip("\"'")
+                for name, value in _FONT_ATTR_RE.findall(attrs)}
+        element = {
+            "tag": tag,
+            "classes": attr.get("class", "").split(),
+            "id": attr.get("id", ""),
+            "style": attr.get("style", ""),
+            "color": attr.get("color", "") or attr.get("text", ""),
+        }
+        if self_closing or tag in _VOID_TAGS:
+            continue
+        stack.append(element)
+    return stack
+
+
 class Skin:
     def __init__(self, folder: str | Path, theme: str = "light"):
         # 既定スキンの色トークンを解決するテーマ。Jane 系
@@ -1129,6 +1285,116 @@ class Skin:
             base = "#ffffff" if (r * 299 + g * 587 + b * 114) \
                 / 1000 < 128 else "#000000"
         return background, base
+
+    def effective_background(self, override: str = "") -> str:
+        """単発IDグレー等の明暗判定に使う実効背景色。
+
+        override（色・フォント設定の背景上書き／ヒント背景）が
+        最優先。次に attrib.ini・テーマトークンの背景、Jane 系
+        スキンの CSS／Header の background 指定、どれも無ければ
+        アプリテーマの背景（色指定の無いスキンはテーマの
+        ビューポート色で描かれるため、ダークでは暗い地になる）。
+        """
+        if override and _COLOR_RE.match(override):
+            return override
+        background, _base = self.base_colors()
+        if background:
+            return background
+        m = re.search(
+            r"background(?:-color)?\s*:\s*(#[0-9a-fA-F]{3,6})\b",
+            (self.css or "") + (self.header or ""))
+        if m:
+            return m.group(1)
+        return THEME_CSS_PALETTES[self.theme]["BG"]
+
+
+    def _date_css_rules(self) -> list[tuple[str, str]]:
+        """日時色判定用の CSS 規則（style.css＋Header の style）。
+
+        既定スキンの色トークンはテーマ実色へ解決してから読む。
+        テーマ・attrib 色が変われば作り直す。
+        """
+        background, base = self.base_colors()
+        key = (self.theme, background, base, self.css, self.header)
+        cached = getattr(self, "_date_css_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        css = resolve_theme_css(self.css or "", self.theme,
+                                background, base)
+        header_styles = "\n".join(re.findall(
+            r"<style[^>]*>(.*?)</style>", self.header or "",
+            flags=re.DOTALL | re.IGNORECASE))
+        rules = _parse_css_rules(css) + _parse_css_rules(header_styles)
+        self._date_css_cache = (key, rules)
+        return rules
+
+    def date_color(self, template: str,
+                   foreground_override: str = "") -> str:
+        """テンプレートで <DATE/> が描かれる実効色。
+
+        ID本体・回数表示を投稿日日時と完全に同じ色にするため、
+        <DATE/> を包む要素のインライン style・<font color>・
+        class 等への CSS 指定を内側から辿る。指定が無ければ
+        ポップアップのヒント文字色（foreground_override）、
+        attrib.ini の基本文字色、Header の body 指定、テーマ
+        文字色の順に、日時が継承するはずの色へ落とす。
+        """
+        cache = getattr(self, "_date_color_cache", None)
+        if cache is None:
+            cache = self._date_color_cache = {}
+        key = (template, foreground_override, self.theme,
+               self.base_colors())
+        if key in cache:
+            return cache[key]
+        rules = self._date_css_rules()
+        stack = _element_stack_before(template)
+        color = ""
+        for i in range(len(stack) - 1, -1, -1):
+            element = stack[i]
+            color = _css_color(element["style"])
+            if not color and element["color"] \
+                    and _COLOR_RE.match(element["color"]):
+                color = element["color"]
+            if not color:
+                matched = [(_selector_specificity(selector), order,
+                            rule_color)
+                           for order, (selector, rule_color)
+                           in enumerate(rules)
+                           if _selector_matches(selector, stack[:i + 1])]
+                if matched:
+                    color = max(matched)[2]
+            if color:
+                break
+        if not color and foreground_override \
+                and _COLOR_RE.match(foreground_override):
+            color = foreground_override
+        if not color:
+            _background, base = self.base_colors()
+            color = base
+        if not color:
+            body = {"tag": "body", "classes": [], "id": "",
+                    "style": "", "color": ""}
+            matched = [(_selector_specificity(selector), order,
+                        rule_color)
+                       for order, (selector, rule_color)
+                       in enumerate(rules)
+                       if _selector_matches(selector, [body])]
+            if matched:
+                color = max(matched)[2]
+        if not color:
+            m = _BODY_OPEN_RE.search(self.header or "")
+            if m:
+                attr = {name.lower(): value.strip("\"'")
+                        for name, value
+                        in _FONT_ATTR_RE.findall(m.group(1))}
+                if _COLOR_RE.match(attr.get("text", "")):
+                    color = attr["text"]
+        if not color:
+            color = THEME_CSS_PALETTES[self.theme]["TEXT"]
+        if len(cache) > 32:
+            cache.clear()
+        cache[key] = color
+        return color
 
     def popup_wrap(self, fragment: str) -> str:
         """ポップアップHTMLへスキンの背景色・基本文字色を付ける。
@@ -1385,11 +1651,15 @@ class Skin:
                          link_color: str = "",
                          id_base_color: str = "",
                          my_post: bool = False, reply: bool = False,
-                         marked: bool = False) -> str:
+                         marked: bool = False,
+                         background_override: str = "",
+                         foreground_override: str = "") -> str:
         """1レスを PopupRes.html テンプレートで描く（包み無し）。
 
         ID色分けと [何回目/総数] は呼び出し側がスレ全体で数えた
-        id_counts / id_ordinals を渡すこと。
+        id_counts / id_ordinals を渡すこと。背景はポップアップ
+        自体のもの（スキン背景／ヒント背景）で判定し、本表示の
+        背景上書き（render_thread が控えた値）は引き継がない。
         """
         return self._render_res(
             self.popup_res, res, body_html,
@@ -1397,7 +1667,9 @@ class Skin:
             id_ordinals=id_ordinals, anchor_counts=anchor_counts,
             anchor_color_rules=anchor_color_rules,
             link_color=link_color, id_base_color=id_base_color,
-            my_post=my_post, reply=reply, marked=marked)
+            my_post=my_post, reply=reply, marked=marked,
+            background_override=background_override,
+            foreground_override=foreground_override)
 
     def render_popup(self, res: Res, body_html: str, *,
                      id_color_rules: list | None = None,
@@ -1408,7 +1680,9 @@ class Skin:
                      link_color: str = "",
                      id_base_color: str = "",
                      my_post: bool = False, reply: bool = False,
-                     marked: bool = False) -> str:
+                     marked: bool = False,
+                     background_override: str = "",
+                     foreground_override: str = "") -> str:
         """アンカー/数字キー用ポップアップHTML。
 
         PopupRes.html で描き、スキンの背景色・基本文字色を付ける。
@@ -1420,7 +1694,9 @@ class Skin:
             anchor_counts=anchor_counts,
             anchor_color_rules=anchor_color_rules,
             link_color=link_color, id_base_color=id_base_color,
-            my_post=my_post, reply=reply, marked=marked))
+            my_post=my_post, reply=reply, marked=marked,
+            background_override=background_override,
+            foreground_override=foreground_override))
 
     def _render_res(self, tmpl: str, res: Res, body_html: str, *,
                     id_color_rules: list | None = None,
@@ -1432,7 +1708,9 @@ class Skin:
                     id_base_color: str | None = None,
                     my_post: bool | None = None,
                     reply: bool | None = None,
-                    marked: bool | None = None) -> str:
+                    marked: bool | None = None,
+                    background_override: str | None = None,
+                    foreground_override: str = "") -> str:
         name = name_to_html(res.name)
         mail = html.escape(res.mail)
         link = link_color if link_color is not None \
@@ -1465,8 +1743,12 @@ class Skin:
             else getattr(self, "_anchor_color_rules", [])
         a_count = a_counts.get(res.number, 0)
         num_color = anchor_color_for(a_count, a_rules)
-        background = getattr(self, "_background_override", "") \
-            or self.base_colors()[0]
+        # background_override=None は本表示（render_thread が
+        # 控えた背景上書き）。ポップアップは "" かヒント背景を
+        # 明示し、本表示の上書きに引きずられない
+        background = self.effective_background(
+            getattr(self, "_background_override", "")
+            if background_override is None else background_override)
         num_style = number_style(num_color, background)
         title_attr = f' title="被アンカー{a_count}件"' if a_count else ""
         if num_style:
@@ -1503,13 +1785,11 @@ class Skin:
             else getattr(self, "_id_ordinals", {})
         base = id_base_color if id_base_color is not None \
             else getattr(self, "_id_base_color", "")
-        bg_lum = color_luminance(background)
         date_text = colorize_date(
             res.date_id, counts, rules,
             ordinal=ordinals.get(res.number), base_color=base or "",
-            single_color=(ID_SINGLE_COLOR_DARK_BG
-                          if bg_lum is not None and bg_lum < 0.5
-                          else ID_SINGLE_COLOR))
+            single_color=single_id_color(background),
+            date_color=self.date_color(tmpl, foreground_override))
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", self.skinpath_uri)
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある。

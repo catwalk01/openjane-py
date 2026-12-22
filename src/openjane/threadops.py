@@ -344,13 +344,31 @@ class ThreadOpsMixin:
         被アンカー数は人気レス抽出と同じ anchor_counts
         （表示絞り込み前の全レス）で数える。
         """
+        from .colors import area_style
         from .tree import anchor_counts
+        # ポップアップの実効背景。スキン背景があるときは
+        # popup_wrap の地がヒント背景を覆うのでそちらを優先し、
+        # 無いときだけヒント（ポップアップ）背景で単発IDの
+        # グレー明暗を判定する。本表示の背景上書きは使わない
+        skin_bg = ""
+        skin_fg = ""
+        if thread is not None:
+            skin_bg, skin_fg = \
+                self._skin_for_thread(thread).base_colors()
+        hint = area_style(
+            getattr(self.settings, "area_styles", {}), "hint")
+        hint_bg = hint["background"]
         return {
             "anchor_counts": anchor_counts(thread.res_list)
             if thread is not None else {},
             "anchor_color_rules": self._anchor_color_rules(),
             "link_color": self.settings.link_color,
             "id_base_color": self.settings.id_base_color,
+            "background_override": skin_bg or hint_bg,
+            # 日時色の継承先。スキン基本文字色があるときは
+            # popup_wrap の色がヒント文字色を覆うので渡さない
+            "foreground_override": "" if skin_fg
+            else hint["font_color"],
         }
 
     def _res_mark_numbers(self, thread: Thread):
