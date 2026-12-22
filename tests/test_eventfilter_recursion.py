@@ -28,6 +28,8 @@ from openjane.crashlog import (  # noqa: E402
     append_crash_log, append_current_exception,
     safe_format_exception)
 from openjane.popupsize import choose_popup_width  # noqa: E402
+from openjane.scrollspeed import (  # noqa: E402
+    is_default_vertical_wheel)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,7 +51,9 @@ def _extract_method(rel_path, class_name, method_name, namespace):
 def test_scrollbar_wheel_does_not_recurse():
     from PySide6.QtCore import QEvent, Qt
 
-    namespace = {"QEvent": QEvent, "Qt": Qt}
+    namespace = {"QEvent": QEvent, "Qt": Qt,
+                 "is_default_vertical_wheel":
+                     is_default_vertical_wheel}
     event_filter = _extract_method(
         "src/openjane/dialogs.py", "ThreadView", "eventFilter",
         namespace)
@@ -62,6 +66,11 @@ def test_scrollbar_wheel_does_not_recurse():
 
     class _View:
         _forwarding_scrollbar_wheel = False
+        # 倍率付きではバー上のホイールを wheelEvent へ回す
+        wheel_scroll_multiplier = 2.0
+
+        def _ensure_scrollable(self):
+            calls["healed"] = calls.get("healed", 0) + 1
 
         def verticalScrollBar(self):  # noqa: N802
             return vbar
@@ -79,13 +88,25 @@ def test_scrollbar_wheel_does_not_recurse():
                 calls["bar_handled"] += 1
 
     view = _View()
+    point = SimpleNamespace(x=lambda: 0, y=lambda: -120)
+    zero = SimpleNamespace(x=lambda: 0, y=lambda: 0)
     event = SimpleNamespace(
         type=lambda: QEvent.Type.Wheel,
-        modifiers=lambda: Qt.KeyboardModifier.NoModifier)
+        modifiers=lambda: Qt.KeyboardModifier.NoModifier,
+        angleDelta=lambda: point, pixelDelta=lambda: zero)
     assert event_filter(view, vbar, event) is True
     # wheelEvent は1回だけ、バー自身の既定処理も1回だけ
     assert calls == {"wheel": 1, "bar_handled": 1}
     assert view._forwarding_scrollbar_wheel is False
+
+    # 倍率1.0の素の縦ホイールは wheelEvent へ回さず、
+    # バー自身の既定処理へ渡す（往復の入口を塞ぐ）。
+    # 範囲の自己修復だけ当てる
+    view.wheel_scroll_multiplier = 1.0
+    assert event_filter(view, vbar, event) is False
+    assert calls == {"wheel": 1, "bar_handled": 1, "healed": 1}
+    assert view._forwarding_scrollbar_wheel is False
+    view.wheel_scroll_multiplier = 2.0
 
     # wheelEvent が例外でも目印は残らない（次回が死なない）
     def boom(_event):
@@ -99,6 +120,57 @@ def test_scrollbar_wheel_does_not_recurse():
     else:
         raise AssertionError("例外が伝播していない")
     assert view._forwarding_scrollbar_wheel is False
+
+
+def test_is_default_vertical_wheel():
+    from PySide6.QtCore import Qt
+
+    def event(modifiers=Qt.KeyboardModifier.NoModifier,
+              angle=(0, -120), pixel=(0, 0)):
+        return SimpleNamespace(
+            modifiers=lambda: modifiers,
+            angleDelta=lambda: SimpleNamespace(
+                x=lambda: angle[0], y=lambda: angle[1]),
+            pixelDelta=lambda: SimpleNamespace(
+                x=lambda: pixel[0], y=lambda: pixel[1]))
+
+    assert is_default_vertical_wheel(event(), 1.0) is True
+    assert is_default_vertical_wheel(
+        event(angle=(0, 0), pixel=(0, -40)), 1.0) is True
+    # 倍率付き・修飾キー付き・横が主・成分なしは回す側
+    assert is_default_vertical_wheel(event(), 2.0) is False
+    assert is_default_vertical_wheel(event(), 0.5) is False
+    for modifier in (Qt.KeyboardModifier.ControlModifier,
+                     Qt.KeyboardModifier.ShiftModifier,
+                     Qt.KeyboardModifier.MetaModifier,
+                     Qt.KeyboardModifier.AltModifier):
+        assert is_default_vertical_wheel(
+            event(modifiers=modifier), 1.0) is False
+    assert is_default_vertical_wheel(
+        event(angle=(-120, 0)), 1.0) is False
+    assert is_default_vertical_wheel(
+        event(angle=(0, 0)), 1.0) is False
+    # 壊れた倍率は1.0へ寄るので既定処理で足りる
+    assert is_default_vertical_wheel(event(), "速い") is True
+
+
+def test_wheel_event_default_processing_is_guarded():
+    # 本文上起点のホイールは wheelEvent から直接既定処理へ
+    # 入り、既定処理がバーへ sendEvent し直す。その往復で
+    # eventFilter が wheelEvent へ回し直さないよう、
+    # super().wheelEvent の前後で目印を立てて戻すこと
+    dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
+        encoding="utf-8")
+    wheel = dialogs[dialogs.index("    def wheelEvent"):]
+    wheel = wheel[:wheel.index("    def contextMenuEvent")]
+    guard_on = wheel.index(
+        "self._forwarding_scrollbar_wheel = True")
+    super_call = wheel.index("super().wheelEvent(event)")
+    guard_off = wheel.index(
+        "self._forwarding_scrollbar_wheel = _forwarding")
+    assert guard_on < super_call < guard_off
+    # バー起点の目印を消さないよう元の値を戻す
+    assert "_forwarding = getattr(" in wheel
 
 
 def test_choose_popup_width_uses_cap_when_hint_too_tall():
@@ -198,3 +270,105 @@ def test_no_unsafe_traceback_writers_remain():
         src = path.read_text(encoding="utf-8")
         assert "format_exc" not in src, path.name
         assert "print_exception" not in src, path.name
+
+
+def test_step_log_never_raises_and_is_unified(tmp_path):
+    # _step_log の直接 open が残っていると、Log が書けない
+    # だけで load_thread／描画が止まる。安全経路へ統一済み
+    from openjane.crashlog import append_step_log
+
+    missing = tmp_path / "Log"
+    assert append_step_log(missing, "load_thread x y") is True
+    log = (missing / "crash.log").read_text(encoding="utf-8")
+    assert "load_thread x y" in log
+    # log_dir がファイル・None でも例外を漏らさない
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    assert append_step_log(blocker, "boom") is False
+    assert append_step_log(None, "boom") is False
+    app = (ROOT / "src/openjane/app.py").read_text(
+        encoding="utf-8")
+    step = app[app.index("def _step_log"):]
+    step = step[:step.index("# --- 右クリック")]
+    assert "append_step_log" in step
+    assert "open(" not in step
+    # crash.log への直接 open は faulthandler 用の1か所だけ
+    assert app.count('open(log_dir / "crash.log"') == 1
+
+
+def test_refit_popup_keeps_generic_height_limit():
+    # 収め直しで ID 用の 240〜1200 クランプを汎用ポップアップ
+    # （被アンカー・BE 等）へ当てない。大きな画面で決めた
+    # 上限 1500 が 1200 へ縮んだり、小さな上限 180 が
+    # 240 へ広がったりしない
+    refit = _extract_method(
+        "src/openjane/popupops.py", "PopupOpsMixin",
+        "_refit_popup_widget", {})
+
+    class _Avail:
+        def __init__(self, width, height):
+            self._width, self._height = width, height
+
+        def width(self):
+            return self._width
+
+        def height(self):
+            return self._height
+
+        def x(self):
+            return 0
+
+        def y(self):
+            return 0
+
+    class _Widget:
+        def __init__(self, max_height):
+            self._max_height = max_height
+            self._popup_desired_height = None
+
+        def isVisible(self):  # noqa: N802
+            return True
+
+        def maximumWidth(self):  # noqa: N802
+            return 720
+
+        def maximumHeight(self):  # noqa: N802
+            return self._max_height
+
+        def width(self):
+            return 720
+
+        def height(self):
+            return 100
+
+        def x(self):
+            return 0
+
+        def y(self):
+            return 0
+
+        def move(self, _x, _y):
+            pass
+
+    class _Host:
+        def __init__(self, avail):
+            self._avail = avail
+            self.seen_limit = None
+
+        def _popup_avail(self):
+            return self._avail
+
+        def _fit_popup_widget(self, _widget, _cap, height_limit):
+            self.seen_limit = height_limit
+            return 100
+
+    host = _Host(_Avail(1920, 1600))
+    refit(host, _Widget(1500))
+    assert host.seen_limit == 1500
+    host = _Host(_Avail(1920, 1080))
+    refit(host, _Widget(180))
+    assert host.seen_limit == 180
+    # 画面が小さくなっていたら画面高が上限
+    host = _Host(_Avail(1920, 400))
+    refit(host, _Widget(1500))
+    assert host.seen_limit == 400
