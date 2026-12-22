@@ -190,6 +190,11 @@ class Settings:
     # ホイールスクロール倍率（スレ欄・スレ一覧・板一覧／
     # お気に入り。1.0=従来通り、0.5〜10倍）
     wheel_scroll_multiplier: float = 1.0
+    # タブバー上のホイール操作（板・スレ・画像／動画タブ共通。
+    # 設定→外観→表示。倍率は掛けず1ノッチ＝1タブ）
+    tab_wheel_switch: bool = True       # ホイールでタブ切り替え
+    tab_wheel_reverse: bool = False     # 方向反転（下回しで前のタブ）
+    tab_middle_click_close: bool = True  # 中クリックでタブを閉じる
     theme: str = "light"  # light / dark
     # 設定ダイアログの大きさと左ツリー幅（リサイズして閉じたら
     # 次回もその大きさで開く。キャンセルでも大きさだけは覚える）
@@ -417,6 +422,16 @@ class Settings:
         obj.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(
                 obj.wheel_scroll_multiplier)
+        from .tabwheel import (sanitize_tab_middle_click_close,
+                               sanitize_tab_wheel_reverse,
+                               sanitize_tab_wheel_switch)
+        obj.tab_wheel_switch = sanitize_tab_wheel_switch(
+            obj.tab_wheel_switch)
+        obj.tab_wheel_reverse = sanitize_tab_wheel_reverse(
+            obj.tab_wheel_reverse)
+        obj.tab_middle_click_close = \
+            sanitize_tab_middle_click_close(
+                obj.tab_middle_click_close)
         from .splitdrag import (sanitize_ratio_percent,
                                 sanitize_split_ratio)
         # 分割まわりは既定オン。明示的に False のときだけオフ
