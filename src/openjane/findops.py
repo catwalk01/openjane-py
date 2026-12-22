@@ -167,6 +167,21 @@ class FindOpsMixin:
                            if v is view), None)
         return thread, view
 
+    def _find_extract_buttons(self) -> list:
+        """抽出ボタン一覧（横バー＋縦バー）。"""
+        buttons = []
+        for key, names in (
+                ("extract", ("find_extract_button",
+                             "vertical_find_extract_button")),
+                ("extract_tree",
+                 ("find_extract_tree_button",
+                  "vertical_find_extract_tree_button"))):
+            for name in names:
+                button = getattr(self, name, None)
+                if button is not None:
+                    buttons.append((key, button))
+        return buttons
+
     def _sync_find_extract_buttons(self) -> None:
         """抽出ボタンのチェックを現在のタブの状態へ合わせる。
 
@@ -175,14 +190,10 @@ class FindOpsMixin:
         """
         _thread, view = self._current_extract_target()
         mode, _query = self._extract_state_for_view(view)
-        for key, button in (("extract", getattr(
-                self, "find_extract_button", None)),
-                ("extract_tree", getattr(
-                    self, "find_extract_tree_button", None))):
-            if button is not None:
-                button.blockSignals(True)
-                button.setChecked(mode == key)
-                button.blockSignals(False)
+        for key, button in self._find_extract_buttons():
+            button.blockSignals(True)
+            button.setChecked(mode == key)
+            button.blockSignals(False)
 
     def _on_thread_tab_closed(self, thread) -> None:
         """タブを閉じたら、そのスレに紐付いた実行済み検索を捨てる。
@@ -365,6 +376,38 @@ class FindOpsMixin:
 
     # --- 検索バー開閉・抽出 ---
     def toggle_find_bar(self) -> None:
+        # 縦バー使用中（横非表示）は横バーを出し直さず、
+        # 縦検索欄のスレ内検索へフォーカスする。縦欄に
+        # フォーカスがある状態でもう一度押したら、横バーを
+        # 閉じるときと同じく抽出・ハイライトを解除して
+        # スレビューへ戻る（検索パネル自体は他の検索も
+        # あるので閉じない）
+        vertical_available = getattr(
+            self, "_vertical_find_available", None)
+        if vertical_available is not None \
+                and vertical_available() \
+                and self.find_bar.isHidden():
+            from PySide6.QtWidgets import QApplication
+            vertical = self.vertical_find_edit
+            focus = QApplication.focusWidget()
+            panel_open = self._vertical_panel_state()[1]
+            if panel_open and focus is not None and (
+                    focus is vertical
+                    or vertical.isAncestorOf(focus)):
+                if getattr(self, "find_extract_mode",
+                           "none") != "none":
+                    self.set_find_extract(
+                        "none", rerender=True, global_only=True)
+                self._clear_active_find()
+                view = self.active_group.currentWidget()
+                if view is not None:
+                    view.setFocus()
+                return
+            self.show_pane_right_side("review")
+            self.ensure_vertical_panel_open("search")
+            vertical.setFocus()
+            vertical.lineEdit().selectAll()
+            return
         if self.find_bar.isVisible():
             self.find_bar.hide()
             # 抽出中まま閉じるとレスが隠れたままになるので解除する。
@@ -541,14 +584,10 @@ class FindOpsMixin:
                 thread=getattr(self, "current_thread", None))
         else:
             self._clear_active_find()
-        for key, button in (("extract", getattr(
-                self, "find_extract_button", None)),
-                ("extract_tree", getattr(
-                    self, "find_extract_tree_button", None))):
-            if button is not None:
-                button.blockSignals(True)
-                button.setChecked(mode == key)
-                button.blockSignals(False)
+        for key, button in self._find_extract_buttons():
+            button.blockSignals(True)
+            button.setChecked(mode == key)
+            button.blockSignals(False)
         if rerender:
             # 抽出状態は全タブ共通。現在のタブだけ描き直すと
             # 他タブが旧表示のまま残り、そちらで▼▶を押した
@@ -577,7 +616,14 @@ class FindOpsMixin:
             self.set_find_extract("none")
             return
         if not self.find_bar.isVisible():
-            self.toggle_find_bar()
+            vertical_available = getattr(
+                self, "_vertical_find_available", None)
+            if vertical_available is not None \
+                    and vertical_available():
+                # 横バーを出し直さず縦検索欄を開く
+                self.ensure_vertical_panel_open("search")
+            else:
+                self.toggle_find_bar()
         self.set_find_extract(mode)
 
     def _on_find_extract_toggled(self, mode: str, checked: bool) -> None:
@@ -712,14 +758,28 @@ class FindOpsMixin:
             self._rerender_for_extract()
         self.statusBar().showMessage(message)
 
-    def find_in_thread(self, forward: bool) -> None:
+    def find_in_thread(self, forward: bool,
+                       query: str | None = None) -> None:
         """F3/Shift+F3・Enter: 検索条件で次/前の一致へ移動する。"""
         # isVisible だと2ペインでスレビューが隠れている間に
         # バーが開いていても閉じている扱いになり、過去ログ
-        # 検索欄の語で検索してしまう。バー自体の開閉で見る
-        query = (self.find_edit.currentText().strip()
-                 if not self.find_bar.isHidden()
-                 else self.search_edit.currentText().strip())
+        # 検索欄の語で検索してしまう。バー自体の開閉で見る。
+        # 縦検索欄が開いている間はそちらのスレ内検索語を
+        # 優先する（横バー非表示でもF3が縦欄の語で動く）。
+        # 欄が閉じているときは従来通り過去ログ検索欄の語
+        if query is None:
+            vertical = getattr(self, "vertical_find_edit", None)
+            panel_state = getattr(
+                self, "_vertical_panel_state", None)
+            if not self.find_bar.isHidden():
+                query = self.find_edit.currentText().strip()
+            elif vertical is not None \
+                    and panel_state is not None \
+                    and panel_state()[1] \
+                    and vertical.currentText().strip():
+                query = vertical.currentText().strip()
+            else:
+                query = self.search_edit.currentText().strip()
         # ジェスチャ元ビューがあればそちらで移動する（分離・
         # 分割の反対側で描いてもメイン側ビュー内をジャンプ
         # しない。実行済み検索の紐付け先も同じスレにする）
