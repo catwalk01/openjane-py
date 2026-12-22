@@ -76,6 +76,15 @@ class InputOpsMixin:
                     self._tab_dblclick_suppress = (
                         event.button() != Qt.MouseButton.LeftButton
                         or on_close or recent_close)
+        # 中クリック候補は押下を消費するためマウスグラブが
+        # 付かず、バー外で離すと解放がバーへ届かない。別の
+        # 面で解放を見たら候補を捨てる（残すと、後で別の場所
+        # で押してバー上で離しただけで閉じる／開いてしまう）
+        if event.type() == QEvent.Type.MouseButtonRelease \
+                and event.button() == Qt.MouseButton.MiddleButton \
+                and obj not in [bar for bar, _tabs, _kind
+                                in self._tab_wheel_surfaces()]:
+            self._tab_middle_candidate = None
         # タブバー上のホイール切替・中クリックで閉じる
         # （設定→外観→表示。多段タブは tabbar 側のコールバック
         # 経由で同じ処理へ入る）
@@ -616,6 +625,7 @@ class InputOpsMixin:
         # 押した側のグループへ開く（分割の反対側へ勝手に
         # 開かない）。空グループでは _activate_group が
         # 反対側へ寄せてしまうので直接指定する
+        previous = getattr(self, "active_group", None)
         if tabs.count():
             activate = getattr(self, "_activate_group", None)
             if activate is not None:
@@ -628,6 +638,15 @@ class InputOpsMixin:
         if show is not None:
             show("review")
         self.restore_closed_tab()
+        if not tabs.count() \
+                and getattr(self, "active_group", None) is tabs \
+                and previous is not None and previous is not tabs \
+                and previous.count():
+            # 履歴なし・開けなかった等で空のままなら、操作
+            # 対象を空グループに残さない（反対側にタブが
+            # 見えているのに current_thread が None になり、
+            # 以後の操作が「タブがありません」になる）
+            self.active_group = previous
         return True
 
     def _tab_wheel_mouse_event(self, obj, event) -> bool:
@@ -639,6 +658,15 @@ class InputOpsMixin:
         if surface is None:
             return False
         tabs, kind = surface
+        if event.type() == QEvent.Type.MouseMove:
+            # 中ボタンを押していない移動が届いたら、バー外で
+            # 解放済みの古い候補を捨てる（解放自体が別の面へ
+            # 行って見えなかった場合の保険）
+            buttons = getattr(event, "buttons", None)
+            if callable(buttons) and not buttons() & \
+                    Qt.MouseButton.MiddleButton:
+                self._tab_middle_candidate = None
+            return False
         if event.type() == QEvent.Type.Wheel:
             if event.modifiers() & (
                     Qt.KeyboardModifier.ControlModifier
