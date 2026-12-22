@@ -484,21 +484,26 @@ def wrap_date_font(date_html: str, family: str = "",
     スキンの <font face=/size=>・.date 規則より優先させる。
     色は指定しないので日時色・ID着色・下線なしはそのまま。
     指定フォントが無い環境では代替フォントで描かれる。
+    前後の空アンカーは日時欄だけへ縦ヒンティングを当てる
+    ための境界マーカー（datehint。表示・コピーには出ない）。
     """
     from .colors import date_font_family_css
     rules = []
     css_family = date_font_family_css(family)
     if css_family:
         rules.append(f"font-family:{css_family}")
+    if isinstance(size, bool):
+        size = 0
     try:
         size = int(size or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         size = 0
     if size:
         rules.append(f"font-size:{max(6, min(72, size))}px")
-    if not rules:
-        return date_html
-    return f'<span style="{";".join(rules)}">{date_html}</span>'
+    from .datehint import DATE_END_MARKER, DATE_START_MARKER
+    if rules:
+        date_html = f'<span style="{";".join(rules)}">{date_html}</span>'
+    return DATE_START_MARKER + date_html + DATE_END_MARKER
 
 
 def aboon_label(number: int, *, my_post: bool = False,

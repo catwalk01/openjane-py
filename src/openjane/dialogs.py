@@ -217,21 +217,33 @@ class ThreadView(QTextBrowser):
             else QFont(self.font())
         if family:
             font.setFamily(family)
+        if isinstance(size, bool):
+            size = 0
         try:
             size = int(size or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             size = 0
         if size:
             font.setPixelSize(max(6, min(72, size)))
-        # 小さい日時表示がギザギザにならないよう、文書の
-        # 既定フォントにも縦ヒンティング＋AA優先を当てる
-        # （スキンCSSで種類・サイズだけ上書きされる文字にも
-        # 描画指定は既定フォント側から継がれる想定）
+        # 文書既定フォントは本文優先で Qt 既定描画に戻す。
+        # 縦ヒンティングを全体へ当てるとスキン本文まで
+        # ギザギザになったため、日時欄だけ setHtml 後に
+        # 文字単位で当てる（datehint）
         from .colors import smooth_text_font
         font = smooth_text_font(font)
         self.setFont(font)
         try:
             self.document().setDefaultFont(font)
+        except Exception:  # noqa: BLE001 - 描画は続ける
+            pass
+
+    def setHtml(self, html: str) -> None:  # noqa: N802 - Qt名
+        super().setHtml(html)
+        # 日時・ID欄だけ縦ヒンティングで滑らかにする。
+        # 本文は文書既定フォントの Qt 既定描画のまま
+        try:
+            from .datehint import apply_date_hinting
+            apply_date_hinting(self.document())
         except Exception:  # noqa: BLE001 - 描画は続ける
             pass
 
