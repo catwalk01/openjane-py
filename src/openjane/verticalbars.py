@@ -97,17 +97,43 @@ class VerticalBarsMixin:
         icon_layout.setContentsMargins(0, 0, 0, 0)
         icon_layout.setSpacing(2)
         self.vertical_icon_buttons = []
-        names = getattr(self, "toolbar_action_names", [])
+        self.vertical_scroll_buttons = {}
+        from .windowlayout import (VERTICAL_SCROLL_ACTIONS,
+                                   vertical_icon_action_names)
+        scroll_info = {name: (glyph, label)
+                       for name, glyph, label
+                       in VERTICAL_SCROLL_ACTIONS}
+        names = vertical_icon_action_names(
+            getattr(self, "toolbar_action_names", []))
         for name in names:
             action = self.actions.get(name)
             if action is None:
                 continue
+            if name in scroll_info and \
+                    not self.vertical_scroll_buttons:
+                # ⇧／⇩ は通常アイコンと区切って末尾にそろえる
+                separator = QFrame(icon_column)
+                separator.setFrameShape(QFrame.Shape.HLine)
+                separator.setFrameShadow(QFrame.Shadow.Sunken)
+                icon_layout.addWidget(separator)
             button = QToolButton(icon_column)
             button.setDefaultAction(action)
             # アイコン非表示（文字表示）でも列が太くならないよう
             # 幅は apply_vertical_icon_size で固定し、全文は
             # ツールチップ（アクション名）で読めるようにする
-            if not button.toolTip():
+            if name in scroll_info:
+                glyph, label = scroll_info[name]
+                button.setObjectName(f"vertical_{name}_button")
+                button.setText(glyph)
+                button.setToolTip(label)
+                self.vertical_scroll_buttons[name] = button
+                # アイコン付け替え等で共有アクションが変わると
+                # ボタン文字がアクション名へ戻るため、⇧／⇩ を
+                # 当て直す（QAction.changed は実在シグナル）
+                action.changed.connect(
+                    lambda _checked=False, n=name:
+                    self._sync_vertical_scroll_button(n))
+            elif not button.toolTip():
                 button.setToolTip(
                     _clean_menu_label(action.text()))
             icon_layout.addWidget(button)
@@ -530,6 +556,23 @@ class VerticalBarsMixin:
             self.vertical_list_search.currentText())
         self._on_list_search_committed()
 
+    def _sync_vertical_scroll_button(self, name: str) -> None:
+        """⇧／⇩ ボタンの文字・有効状態を共有アクションへ合わせる。"""
+        from .windowlayout import VERTICAL_SCROLL_ACTIONS
+        button = getattr(
+            self, "vertical_scroll_buttons", {}).get(name)
+        action = getattr(self, "actions", {}).get(name)
+        if button is None or action is None:
+            return
+        for action_name, glyph, label in VERTICAL_SCROLL_ACTIONS:
+            if action_name == name:
+                button.setText(glyph)
+                button.setToolTip(label)
+                break
+        button.setEnabled(action.isEnabled())
+        button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly)
+
     def apply_vertical_icon_size(self) -> None:
         from PySide6.QtCore import QSize
         from .menuui import sanitize_toolbar_icon_size
@@ -537,15 +580,28 @@ class VerticalBarsMixin:
             getattr(self.settings, "toolbar_icon_size", 24))
         icons = getattr(
             self.settings, "menu_icons_enabled", True) is not False
+        scroll_buttons = set(
+            getattr(self, "vertical_scroll_buttons", {}).values())
         for button in getattr(self, "vertical_icon_buttons", []):
             button.setIconSize(QSize(size, size))
-            button.setToolButtonStyle(
-                Qt.ToolButtonStyle.ToolButtonIconOnly
-                if icons
-                else Qt.ToolButtonStyle.ToolButtonTextOnly)
+            if button in scroll_buttons:
+                # ⇧／⇩ はアイコン表示設定によらず文字で出す。
+                # 大きさはアイコンサイズ設定に追随させる
+                button.setToolButtonStyle(
+                    Qt.ToolButtonStyle.ToolButtonTextOnly)
+                button.setStyleSheet(
+                    f"font-size: {max(14, size)}px; "
+                    "font-weight: bold; padding: 0;")
+            else:
+                button.setToolButtonStyle(
+                    Qt.ToolButtonStyle.ToolButtonIconOnly
+                    if icons
+                    else Qt.ToolButtonStyle.ToolButtonTextOnly)
             # アイコン列の幅はアイコン＋余白だけに固定する。
             # 文字表示でも列が太くならず、全文はツールチップで読める
             button.setFixedSize(size + 10, size + 8)
+        for name in getattr(self, "vertical_scroll_buttons", {}):
+            self._sync_vertical_scroll_button(name)
         if getattr(self, "vertical_bars_content", None) is not None:
             # アイコン大で列が切れないよう最小幅だけ追随させる
             # （手で広げた幅そのものは戻さない）
