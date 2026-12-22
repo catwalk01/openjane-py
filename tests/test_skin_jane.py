@@ -107,8 +107,8 @@ def test_jane_sample_skin_renders(tmp_path):
         < html.index("<body")
     # ID色分けと [何回目/総数] が効く
     assert "color:#2e7d32" in html
-    assert "ID:Mcgrgsqp0 [1/2]" in html
-    assert "ID:Mcgrgsqp0 [2/2]" in html
+    assert "ID:</span>Mcgrgsqp0 [1/2]" in html
+    assert "ID:</span>Mcgrgsqp0 [2/2]" in html
 
 
 def test_markers_shown_when_flagged():
