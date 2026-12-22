@@ -14,8 +14,8 @@ from openjane.skin import (Skin, clamp_popup_pos, colorize_date,
                            id_popup_html)
 
 ROOT = Path(__file__).resolve().parent.parent
-# 既定のID色分け（2回目はJaneXenoの薄赤 #ff7d7d）
-RULES = [(2, "#ff7d7d"), (3, "#1565c0"), (10, "#e65100"), (20, "#c62828")]
+# 既定のID色分け（2〜4回目はJaneXenoの薄赤 #ff7d7d）
+RULES = [(2, "#ff7d7d"), (5, "#1565c0"), (10, "#e65100"), (20, "#c62828")]
 
 
 def _res(number, date_id):
@@ -105,11 +105,11 @@ def test_id_link_has_no_underline_in_any_color_state(tmp_path):
 def test_settings_sanitizes_broken_id_colors(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({
-        "id_color_thresholds": ["2", 3, -1, True],
+        "id_color_thresholds": ["2", "3", -1, True],
         "id_colors": ["#111111", 'x"><script>', 5],
     }), encoding="utf-8")
     s = Settings.load(path)
-    assert s.id_color_thresholds == [2, 3, 10, 20]
+    assert s.id_color_thresholds == [2, 5, 10, 20]
     assert s.id_colors[0] == "#111111"
     assert s.id_colors[1] == "#1565c0"
     assert len(s.id_colors) == 4
@@ -375,7 +375,8 @@ def test_janexeno_id_colors_and_old_default_migration(tmp_path):
     # 暗い背景でも明るめへ寄せない
     assert single_id_color("#002020") == "#454545"
     assert single_id_color("#ffffff") == "#454545"
-    # 既定の2回目色は薄赤
+    # 既定は2〜4回目が薄赤（閾値2/5/10/20）
+    assert Settings().id_color_thresholds == [2, 5, 10, 20]
     assert Settings().id_colors[0] == "#ff7d7d"
     out = colorize_date("2026 ID:abcd", {"abcd": 2}, RULES, ordinal=2)
     assert ('<span style="color:#ff7d7d;font-weight:bold;'
@@ -392,6 +393,7 @@ def test_janexeno_id_colors_and_old_default_migration(tmp_path):
     }), encoding="utf-8")
     s = Settings.load(path)
     assert s.id_colors == ["#ff7d7d", "#1565c0", "#e65100", "#c62828"]
+    assert s.id_color_thresholds == [2, 5, 10, 20]
     # 移行後に意図的に旧色へ戻して保存しても再移行しない
     s.id_colors[0] = "#2e7d32"
     s.save(path)
@@ -401,7 +403,50 @@ def test_janexeno_id_colors_and_old_default_migration(tmp_path):
         "id_color_thresholds": [2, 3, 10, 20],
         "id_colors": ["#2e7d32", "#0000ff", "#e65100", "#c62828"],
     }), encoding="utf-8")
-    assert Settings.load(path).id_colors[0] == "#2e7d32"
+    loaded = Settings.load(path)
+    assert loaded.id_colors[0] == "#2e7d32"
+    assert loaded.id_color_thresholds == [2, 3, 10, 20]
+
+
+def test_id_color_2_to_4_same_and_threshold_migration(tmp_path):
+    # 2〜4レスは同じ薄赤、5レスから青（以降は従来の段階）
+    for count, color in ((2, "#ff7d7d"), (3, "#ff7d7d"),
+                         (4, "#ff7d7d"), (5, "#1565c0"),
+                         (9, "#1565c0"), (10, "#e65100"),
+                         (19, "#e65100"), (20, "#c62828")):
+        out = colorize_date("2026 ID:abcd", {"abcd": count}, RULES,
+                            ordinal=count, date_color="#626b78")
+        assert (f'<span style="color:{color};font-weight:bold;'
+                'text-decoration:none">ID:</span>abcd') in out
+        # ID本体は日時色のまま
+        assert 'style="color:#626b78;text-decoration:none"' in out
+    # 1回目は #454545 のまま
+    out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES)
+    assert '<span style="color:#454545;' in out
+
+    path = tmp_path / "config.json"
+    # 前回既定（薄赤・閾値2/3/10/20、移行目印あり）も移行する
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#ff7d7d", "#1565c0", "#e65100", "#c62828"],
+        "extra": {"id_second_color_janexeno": True},
+    }), encoding="utf-8")
+    s = Settings.load(path)
+    assert s.id_color_thresholds == [2, 5, 10, 20]
+    # 移行後に意図的に旧閾値へ戻して保存しても再移行しない
+    s.id_color_thresholds = [2, 3, 10, 20]
+    s.save(path)
+    assert Settings.load(path).id_color_thresholds == [2, 3, 10, 20]
+    # カスタムした閾値は色が既定でも触らない
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 4, 10, 20],
+        "id_colors": ["#ff7d7d", "#1565c0", "#e65100", "#c62828"],
+    }), encoding="utf-8")
+    assert Settings.load(path).id_color_thresholds == [2, 4, 10, 20]
+    # BEリンクは2回目に当たる段階の色に追随する
+    from openjane.skin import be_link_color
+    assert be_link_color(RULES) == "#ff7d7d"
+    assert be_link_color([(2, "#00aa00"), (5, "#1565c0")]) == "#00aa00"
 
 
 def test_date_color_adjacent_skin_paths(tmp_path):
