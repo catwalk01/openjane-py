@@ -117,8 +117,9 @@ class Settings:
     id_base_color: str = ""       # 通常IDの基本色（空=スキン/既定）
     id_color_thresholds: list = field(
         default_factory=lambda: [2, 3, 10, 20])  # ID色分けの閾値
+    # 段階ごとの色（1段階目=2回目はJaneXenoの薄赤 #ff7d7d）
     id_colors: list = field(default_factory=lambda: [
-        "#2e7d32", "#1565c0", "#e65100", "#c62828"])  # 段階ごとの色
+        "#ff7d7d", "#1565c0", "#e65100", "#c62828"])
     multi_row_tabs: bool = False        # 多段タブ
     multi_row_board_tabs: bool = False  # スレ一覧（板）タブの多段
     multi_row_thread_tabs: bool = False  # スレ欄タブの多段
@@ -585,7 +586,7 @@ class Settings:
         閾値が文字列等のままだと描画時の比較で落ちるため。"""
         import re as _re
         defaults_t = [2, 3, 10, 20]
-        defaults_c = ["#2e7d32", "#1565c0", "#e65100", "#c62828"]
+        defaults_c = ["#ff7d7d", "#1565c0", "#e65100", "#c62828"]
         thresholds = self.id_color_thresholds \
             if isinstance(self.id_color_thresholds, list) else []
         colors = self.id_colors if isinstance(self.id_colors, list) else []
@@ -599,3 +600,15 @@ class Settings:
             colors[i] if i < len(colors) and isinstance(colors[i], str)
             and _re.match(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$", colors[i])
             else defaults_c[i] for i in range(4)]
+        # 旧既定（2回目=緑）のまま保存されていた設定だけ、
+        # JaneXenoの薄赤 #ff7d7d へ移行する。カスタムした色は
+        # 触らない。移行済みの目印を extra に残し、後から
+        # 意図的に旧色へ戻しても再移行しない
+        if not isinstance(self.extra, dict):
+            self.extra = {}
+        if not self.extra.get("id_second_color_janexeno"):
+            self.extra["id_second_color_janexeno"] = True
+            old_defaults = ["#2e7d32", "#1565c0", "#e65100", "#c62828"]
+            if self.id_color_thresholds == defaults_t and [
+                    c.lower() for c in self.id_colors] == old_defaults:
+                self.id_colors[0] = defaults_c[0]
