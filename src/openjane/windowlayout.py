@@ -23,6 +23,13 @@ TOOLBAR_AREAS: dict[str, str] = {
 DEFAULT_WINDOW_SIZE = (1400, 900)
 DEFAULT_PANE_SIZES = [260, 420]
 
+# 縦バーはメニュー列とアイコン列を横並びにし、アドレス／
+# 検索欄は開閉式にする。閉じている間はこの幅まで細くし、
+# どちらかを開いたときだけ入力欄の分だけ広げる
+VERTICAL_BARS_COLLAPSED_WIDTH = 128
+VERTICAL_BARS_EXPANDED_WIDTH = 236
+VERTICAL_PANELS = ("address", "search")
+
 
 def sanitize_toolbar_area(value: object) -> str:
     """旧配置名を寄せる。横バーは上下だけなので左右は上へ。"""
@@ -69,6 +76,38 @@ def vertical_visibility_plan(enabled, hide_horizontal):
     return (False, True)
 
 
+def vertical_panel_state(address_open, search_open,
+                         panel=None, open_=None):
+    """アドレス／検索欄の開閉状態を (address, search) で返す。
+
+    panel と open_ を渡すとその欄だけ切り替えた状態を返す。
+    壊れた値は閉じているものとして扱い、未知の欄名では
+    現在の状態をそのまま返す（勝手に開かない）。
+    """
+    state = (address_open is True, search_open is True)
+    if panel not in VERTICAL_PANELS or open_ is None:
+        return state
+    values = list(state)
+    values[VERTICAL_PANELS.index(panel)] = open_ is True
+    return tuple(values)
+
+
+def vertical_bars_width(address_open, search_open,
+                        icon_size=24) -> int:
+    """開閉状態に応じた縦バーの標準幅。
+
+    アイコン大（32px）ではアイコン列の分だけ広げ、列が
+    切れないようにする。小さいアイコンでは細いまま。
+    """
+    try:
+        extra = max(0, int(icon_size) - 24)
+    except (TypeError, ValueError, OverflowError):
+        extra = 0
+    if vertical_panel_state(address_open, search_open) != (False, False):
+        return VERTICAL_BARS_EXPANDED_WIDTH + extra
+    return VERTICAL_BARS_COLLAPSED_WIDTH + extra
+
+
 def reset_layout_settings(settings) -> None:
     """配置に関わる設定値だけを既定へ戻す（他の設定は触らない）。"""
     settings.pane_layout = "normal"
@@ -81,6 +120,8 @@ def reset_layout_settings(settings) -> None:
     settings.vertical_bars_enabled = False
     settings.vertical_bars_side = "left"
     settings.vertical_hide_horizontal = True
+    settings.vertical_address_open = False
+    settings.vertical_search_open = False
     settings.memo_panel_height = 260
     settings.memo_panel_list_width = 260
     settings.image_viewer_geometry = []
