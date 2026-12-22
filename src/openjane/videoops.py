@@ -150,6 +150,13 @@ class VideoOpsMixin:
             self.statusBar().showMessage(
                 "動画タブを開いてからA-B区間を操作してください")
             return
+        if not player.isVisible():
+            # 隠れたプレイヤーへキー/ジェスチャで区間を設定
+            # すると、覚えのない区間リピートが後で効く
+            self.statusBar().showMessage(
+                "動画プレイヤーを表示してからA-B区間を"
+                "操作してください")
+            return
         getattr(player, method)()
 
     def video_ab_set_a_action(self) -> None:
@@ -172,6 +179,10 @@ class VideoOpsMixin:
         if player is None or not player.pages:
             self.statusBar().showMessage(
                 "動画タブを開いてから停止してください")
+            return
+        if not player.isVisible():
+            self.statusBar().showMessage(
+                "動画プレイヤーを表示してから停止してください")
             return
         player.stop_playback()
 
