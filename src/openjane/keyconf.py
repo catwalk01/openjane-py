@@ -65,6 +65,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "toggle_toolbar": ("", "ツールバーの表示・非表示"),
     "toggle_address": ("Alt+A", "アドレスバーの表示・非表示"),
     "toggle_vertical_bars": ("", "縦バーの表示・非表示"),
+    "toggle_board_edge_hover": ("", "板一覧を左端ホバーで開閉"),
+    "toggle_board_pin": ("", "板一覧を固定表示（ピン留め）"),
     "search_dialog": ("Ctrl+Shift+F", "ログ検索"),
     "find_next": ("F3", "スレッド内検索（次）"),
     "find_prev": ("Shift+F3", "スレッド内検索（前）"),
