@@ -79,7 +79,7 @@ def test_render_popup_uses_popupres_and_colors(tmp_path):
     assert "background:#002020" in skin.popup_stylesheet()
     # ID色分けと [何回目/総数]、名前のタグ除去＋エスケープ
     assert "color:#2e7d32" in out
-    assert "ID:abcd1234 [2/2]" in out
+    assert "ID:</span>abcd1234 [2/2]" in out
     assert "名無しさん" in out and "</b>さん" not in out
     # <SKINPATH/> は file URI
     assert 'src="file://' in out and "pop.png" in out
