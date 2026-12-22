@@ -683,6 +683,11 @@ class ImageViewerWidget(QWidget):
                     # 全画面の Esc で窓ごと閉じない
                     window.toggle_fullscreen(False)
                     return True
+        if obj is self.tabs \
+                and event.type() == QEvent.Type.MouseMove \
+                and not event.buttons() & Qt.MouseButton.MiddleButton:
+            # バー外で解放済みの古い中クリック候補を捨てる
+            self._tab_middle_candidate = None
         # タブの中クリックで閉じる（設定オフでも消費して
         # Qt既定の中クリック閉じを止める）
         if obj is self.tabs and event.type() in (
