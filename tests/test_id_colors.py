@@ -402,3 +402,103 @@ def test_janexeno_id_colors_and_old_default_migration(tmp_path):
         "id_colors": ["#2e7d32", "#0000ff", "#e65100", "#c62828"],
     }), encoding="utf-8")
     assert Settings.load(path).id_colors[0] == "#2e7d32"
+
+
+def test_date_color_adjacent_skin_paths(tmp_path):
+    # マーカーで出し分けるラッパーは、出ていないレスの
+    # ID本体色に使わない（本表示・ポップアップ共通）
+    (tmp_path / "Header.html").write_text(
+        "<html><body>", encoding="utf-8")
+    (tmp_path / "Res.html").write_text(
+        '<!--MYPOSTBEGIN/><font color="#ff0000"><MYPOSTEND/-->'
+        "<DATE/> <MESSAGE/>", encoding="utf-8")
+    (tmp_path / "PopupRes.html").write_text(
+        '<!--MYPOSTBEGIN/><font color="#ff0000"><MYPOSTEND/-->'
+        "<DATE/> <MESSAGE/>", encoding="utf-8")
+    skin = Skin(tmp_path)
+    thread = Thread(board_url="https://example.5ch.io/board/",
+                    dat_name="1700000000", title="t", res_count=1,
+                    res_list=[_res(1, "2026 ID:abcd")])
+    for rendered in (
+            skin.render_thread(thread, {1: "x"},
+                               id_color_rules=RULES,
+                               id_counts={"abcd": 2},
+                               id_ordinals={1: 1}),
+            skin.render_popup(thread.res_list[0], "x",
+                              id_color_rules=RULES,
+                              id_counts={"abcd": 2},
+                              id_ordinals={1: 1})):
+        assert "#ff0000" not in rendered
+        assert 'style="color:#20242b;text-decoration:none">' \
+            in rendered
+    rendered = skin.render_thread(
+        thread, {1: "x"}, id_color_rules=RULES,
+        id_counts={"abcd": 2}, id_ordinals={1: 1},
+        my_post_numbers={1})
+    assert 'style="color:#ff0000;text-decoration:none">' in rendered
+
+    # @media 等の中の規則は無条件に拾わない（Qt が解釈せず
+    # 日時には付かないため）。@規則の後ろの通常規則は拾う
+    (tmp_path / "Res.html").write_text(
+        '<span class="date"><DATE/></span>', encoding="utf-8")
+    (tmp_path / "style.css").write_text(
+        "@media (prefers-color-scheme: dark)"
+        "{.date{color:#778899}}", encoding="utf-8")
+    assert Skin(tmp_path).date_color(
+        '<span class="date"><DATE/></span>') == "#20242b"
+    (tmp_path / "style.css").write_text(
+        "@media x{.date{color:#778899}}"
+        ".date{color:#445566}", encoding="utf-8")
+    assert Skin(tmp_path).date_color(
+        '<span class="date"><DATE/></span>') == "#445566"
+
+    # Header の <style> と style.css の同順位規則は、後ろに
+    # 差し込まれる style.css が勝つ（描画順と一致）
+    (tmp_path / "Header.html").write_text(
+        "<html><head><style>.date{color:#111111}</style>"
+        "</head><body>", encoding="utf-8")
+    (tmp_path / "style.css").write_text(
+        ".date{color:#778899}", encoding="utf-8")
+    assert Skin(tmp_path).date_color(
+        '<span class="date"><DATE/></span>') == "#778899"
+
+    # 子セレクタ > は直下だけ（子孫として扱わない）
+    (tmp_path / "Header.html").write_text(
+        "<html><body>", encoding="utf-8")
+    (tmp_path / "style.css").write_text(
+        ".head > .date{color:#778899}", encoding="utf-8")
+    skin = Skin(tmp_path)
+    assert skin.date_color(
+        '<div class="head"><span class="date"><DATE/></span>'
+        "</div>") == "#778899"
+    assert skin.date_color(
+        '<div class="head"><span><span class="date"><DATE/>'
+        "</span></span></div>") == "#20242b"
+
+    # Header の body class を祖先として数える
+    (tmp_path / "Header.html").write_text(
+        '<html><body class="dark">', encoding="utf-8")
+    (tmp_path / "style.css").write_text(
+        ".dark .date{color:#778899}", encoding="utf-8")
+    assert Skin(tmp_path).date_color(
+        '<span class="date"><DATE/></span>') == "#778899"
+
+    # style.css の body 規則は attrib 基本色より優先
+    # （基本色の body 指定より後ろに差し込まれるため）
+    (tmp_path / "Header.html").write_text(
+        "<html><body>", encoding="utf-8")
+    (tmp_path / "style.css").write_text(
+        "body{color:#778899}", encoding="utf-8")
+    (tmp_path / "attrib.ini").write_text(
+        "TextAttrib0=332211,0\nTextViewColor=ffffff\n",
+        encoding="utf-8")
+    assert Skin(tmp_path).date_color("<DATE/>") == "#778899"
+
+    # 設定プレビューは基本色の例に色分け未満の場合と明記し、
+    # ID色分けダイアログは1回目グレー固定を明記する
+    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "色分け未満の場合" in settings
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    assert "1回だけのIDはグレー固定" in viewops
