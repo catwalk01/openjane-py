@@ -41,6 +41,11 @@ def popup_key_identity(key):
     レス数を含めたままだと、ポップアップ表示中にスレが更新
     されただけで同じ ID・同じレスを子段に重ね直せてしまう。
     """
+    if isinstance(key, tuple) and key and key[0] == "resurl":
+        # レスURLは板・スレ・レス範囲までが対象同一性。
+        # 先頭2要素に潰すと同板の別スレへの子ポップアップが
+        # 循環扱いで無言で開かなかった
+        return key
     if isinstance(key, tuple) and len(key) >= 2:
         target = str(key[1])
         if target.startswith("reskey:"):
