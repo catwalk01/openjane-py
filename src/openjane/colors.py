@@ -131,6 +131,21 @@ def sanitize_area_styles(raw) -> dict:
     return out
 
 
+def _font_size_int(value, default: int = 0) -> int:
+    """壊れたサイズ値（bool・NaN・inf・文字列等）を既定へ寄せる。
+
+    sanitize_area_styles を通った値では起きないが、解決関数へ
+    未サニタイズの dict が渡っても int(inf) の OverflowError や
+    int(True)=1→6px化で描画が落ちたり極小になったりしない。
+    """
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def area_style(styles: dict, key: str) -> dict:
     """領域のスタイル（未指定は空スタイル）。"""
     style = (styles or {}).get(key)
@@ -184,36 +199,37 @@ def widget_qss(selector: str, style: dict,
 
 
 def smooth_text_font(font):
-    """小さい文字がギザギザ（ガビる）にならない描画指定を足す。
+    """本文等の既定描画へ戻す（日時欄だけ別途滑らかにする）。
 
-    Qt の既定（Windows + DirectWrite ではフルヒンティング）は
-    グリフをピクセル格子へ強く寄せるため、投稿日時（13px前後
-    の英数字・灰色）のような小さい文字で縦棒の太さが揃わず
-    ギザギザに見える。ブラウザ等と同じ縦方向だけの
-    ヒンティング（PreferVerticalHinting。Windows では
-    DirectWrite の自然な描画になる）とアンチエイリアス優先に
-    して、輪郭通りの滑らかな描画にする。種類・サイズ・太字
-    等は変えない。
+    縦方向だけのヒンティング（PreferVerticalHinting）＋
+    アンチエイリアス優先を全体へ当てたら、小さい英数字
+    （投稿日時・ID）は滑らかになった一方、スキンの本文
+    （日本語・AA用フォント・暗い背景）が細くギザギザに
+    見えた（実機報告）。設定競合の本体はこの全体適用で、
+    文書既定フォント経由でスキンCSSの本文にも継がれていた。
+    本文・一覧・ポップアップ本文は Qt 既定の描画
+    （PreferDefaultHinting、サブピクセルAA含む）に戻し、
+    日時欄だけ datehint.apply_date_hinting が文字単位で
+    縦ヒンティングを当てる。種類・サイズ・太字等は変えない。
     """
     from PySide6.QtGui import QFont
     result = QFont(font)
     try:
         result.setHintingPreference(
-            QFont.HintingPreference.PreferVerticalHinting)
+            QFont.HintingPreference.PreferDefaultHinting)
     except Exception:  # noqa: BLE001 - 古い Qt では既定のまま
         pass
     try:
         strategy = result.styleStrategy()
-        strategy |= QFont.StyleStrategy.PreferAntialias
-        if QFont.StyleStrategy.NoAntialias in strategy:
-            strategy ^= QFont.StyleStrategy.NoAntialias
+        # 前回までの全体適用（PreferAntialias）や明示的な
+        # NoAntialias を残さず、既定のAA判定へ戻す
+        for flag in (QFont.StyleStrategy.PreferAntialias,
+                     QFont.StyleStrategy.NoAntialias):
+            if flag in strategy:
+                strategy ^= flag
         result.setStyleStrategy(strategy)
     except Exception:  # noqa: BLE001 - 指定できなくても描画は続ける
-        try:
-            result.setStyleStrategy(
-                QFont.StyleStrategy.PreferAntialias)
-        except Exception:  # noqa: BLE001
-            pass
+        pass
     return result
 
 
@@ -248,8 +264,9 @@ def _font_after_qss(widget, style: dict, captured):
     font = QFont(captured)
     if style.get("font_family"):
         font.setFamily(style["font_family"])
-    if style.get("font_size"):
-        font.setPixelSize(max(6, min(72, int(style["font_size"]))))
+    size = _font_size_int(style.get("font_size"))
+    if size:
+        font.setPixelSize(max(6, min(72, size)))
     return font
 
 
@@ -324,10 +341,7 @@ def set_widget_font(widget, family: str = "", size: int = 0) -> None:
     if family:
         font.setFamily(family)
     font = smooth_text_font(font)
-    try:
-        size = int(size or 0)
-    except (TypeError, ValueError):
-        size = 0
+    size = _font_size_int(size)
     if size:
         font.setPixelSize(max(6, min(72, size)))
     widget.setFont(font)
@@ -575,11 +589,8 @@ def thread_view_font(styles: dict, base_size: int) -> tuple[str, int]:
     （settings.font_size）を使う。種類未指定は空（スキン/既定）。
     """
     style = area_style(styles, "thread_view")
-    size = style["font_size"] or base_size or 15
-    try:
-        size = int(size)
-    except (TypeError, ValueError):
-        size = 15
+    size = _font_size_int(style["font_size"]) \
+        or _font_size_int(base_size) or 15
     family = style["font_family"]
     if not isinstance(family, str):
         family = ""
@@ -600,10 +611,7 @@ def date_id_font(styles: dict) -> tuple[str, int]:
         family = ""
     family = re.sub(r'["\';{}<>\\\x00-\x1f\x7f]', "",
                     family).strip()
-    try:
-        size = int(style["font_size"] or 0)
-    except (TypeError, ValueError):
-        size = 0
+    size = _font_size_int(style["font_size"])
     return family, (max(6, min(72, size)) if size else 0)
 
 
@@ -637,15 +645,20 @@ def font_family_installed(family: str) -> bool | None:
     出すために使う。描画自体は代替フォント付き指定で
     フォールバックするので、ここが None でも表示は続く。
     """
-    family = (family or "").strip()
+    family = family.strip() if isinstance(family, str) else ""
     if not family:
         return None
     try:
         from PySide6.QtGui import QFontDatabase
-        installed = {name.casefold()
-                     for name in QFontDatabase.families()}
+        families = QFontDatabase.families()
     except Exception:  # noqa: BLE001 - 判定不可でも表示は続ける
         return None
+    if not families:
+        # 一覧自体が取れていない（フォントDB未初期化等）のに
+        # 「未インストール」と断定しない
+        return None
+    installed = {name.casefold() for name in families
+                 if isinstance(name, str)}
     return family.casefold() in installed
 
 
@@ -661,10 +674,7 @@ def board_tab_container_height(tab_height, spin_size,
     高さを上書きしていた）。
     """
     def _int(value) -> int:
-        try:
-            return int(value or 0)
-        except (TypeError, ValueError):
-            return 0
+        return _font_size_int(value)
     explicit = _int(tab_height)
     if explicit > 0:
         return explicit + 8
@@ -682,11 +692,7 @@ def thread_font_style_block(family: str, size: int) -> str:
     font-family/font-size 指定より設定を優先させる。名前行等の
     小さい文字は既定スキンの比率（13/15 等）で追随させる。
     """
-    try:
-        size = int(size or 15)
-    except (TypeError, ValueError):
-        size = 15
-    size = max(6, min(72, size))
+    size = max(6, min(72, _font_size_int(size, 15) or 15))
     family = re.sub(r'["\';{}<>\\\x00-\x1f\x7f]', "",
                     family if isinstance(family, str) else "").strip()
     rules = [f"font-size:{size}px"]
