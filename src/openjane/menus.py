@@ -71,6 +71,7 @@ class MenuMixin:
             "detach_list_pane": lambda: self.toggle_detach_pane(
                 self.list_dock),
             "reattach_all": self.reattach_all,
+            "reset_window_layout": lambda: self.reset_window_layout_action(),
             "toggle_menubar": lambda: self.menubar_toolbar.setVisible(
                 not self.menubar_toolbar.isVisible()),
             "toggle_toolbar": lambda: self.main_toolbar.setVisible(
@@ -385,6 +386,8 @@ class MenuMixin:
         pane_menu.addSeparator()
         pane_menu.addAction(a["pane_toggle_2_3"])
         pane_menu.addAction(a["pane_right_switch"])
+        pane_menu.addSeparator()
+        pane_menu.addAction(a["reset_window_layout"])
         view_menu.addSeparator()
         for name in ("split_h", "split_v", "unsplit", "move_tab_other",
                      "detach_board_pane", "detach_list_pane",
@@ -517,6 +520,8 @@ class MenuMixin:
         for name in ("next_tab", "prev_tab", "cascade", "tile_h",
                      "tile_v", "restore_windows", "maximize_windows"):
             window_menu.addAction(a[name])
+        window_menu.addSeparator()
+        window_menu.addAction(a["reset_window_layout"])
 
         self.history_menu = menu_bar.addMenu("履歴")
         self._refresh_history_menu()
@@ -792,6 +797,11 @@ class MenuMixin:
         go_button.setToolTip("アドレスバーのURLを開く（Enterでも可）")
         go_button.clicked.connect(self.open_board_url)
         address_bar.addWidget(go_button)
+        # 左右へドラッグしたら縦表示へ（検索欄の幅を絞る）。
+        # orientationChanged は QToolBar の実在シグナル
+        toolbar.orientationChanged.connect(
+            lambda orientation: self._on_toolbar_orientation(
+                toolbar, orientation))
         self.apply_toolbar_icon_size()
 
     def show_about(self) -> None:
