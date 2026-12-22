@@ -76,6 +76,11 @@ class InputOpsMixin:
                     self._tab_dblclick_suppress = (
                         event.button() != Qt.MouseButton.LeftButton
                         or on_close or recent_close)
+        # タブバー上のホイール切替・中クリックで閉じる
+        # （設定→外観→表示。多段タブは tabbar 側のコールバック
+        # 経由で同じ処理へ入る）
+        if self._tab_wheel_mouse_event(obj, event):
+            return True
         # スレタブのドラッグ&ドロップ（反対側へ移動・並べ替え・
         # 未分割時に端へドロップして分割）。板タブは対象外
         if event.type() in (QEvent.Type.DragEnter,
@@ -504,6 +509,159 @@ class InputOpsMixin:
         event.acceptProposedAction()
         self.handle_tab_drop(group, index, edge_orientation=edge)
         return True
+
+    # --- タブバー上のホイール操作 -------------------------------
+    def tab_wheel_provider(self) -> tuple[bool, bool, bool]:
+        """画像／動画ビューアへ渡すタブホイール設定（即反映）。"""
+        from .tabwheel import tab_wheel_settings
+        return tab_wheel_settings(getattr(self, "settings", None))
+
+    def _tab_wheel_surfaces(self):
+        """通常タブバーの (バー, タブ群, 種別) 一覧。"""
+        surfaces = []
+        board_tabs = getattr(self, "board_tabs", None)
+        if board_tabs is not None:
+            surfaces.append((board_tabs.tabBar(), board_tabs, "board"))
+        for group in (getattr(self, "thread_tabs", None),
+                      getattr(self, "thread_tabs_b", None)):
+            if group is not None:
+                surfaces.append((group.tabBar(), group, "thread"))
+        left_tabs = getattr(self, "left_tabs", None)
+        if left_tabs is not None:
+            surfaces.append((left_tabs.tabBar(), left_tabs, "left"))
+        return surfaces
+
+    def _handle_tab_wheel(self, tabs, kind: str,
+                          angle_y: float, pixel_y: float) -> bool:
+        """タブバー上のホイールでタブを切り替える。
+
+        処理したら True（端数だけのイベントも親へ流さない）。
+        設定オフ・タブ群なしでは False で既定処理へ任せる。
+        多段タブバー・画像／動画ビューアからも同じ入口を使う。
+        """
+        from .tabwheel import tab_wheel_settings, wheel_tab_steps
+        enabled, reverse, _middle = tab_wheel_settings(
+            getattr(self, "settings", None))
+        if not enabled or tabs is None:
+            return False
+        # 端数はタブ群自身に持たせる（分割グループが消えて
+        # id が再利用されても古い端数が混ざらない）
+        steps, remainder = wheel_tab_steps(
+            angle_y, pixel_y,
+            getattr(tabs, "_tab_wheel_remainder", 0.0),
+            reverse=reverse)
+        tabs._tab_wheel_remainder = remainder
+        if not steps:
+            return True
+        count = tabs.count()
+        if count <= 1:
+            label = {"board": "板タブ", "left": "左ペインタブ"}.get(
+                kind, "スレッドタブ")
+            self.statusBar().showMessage(
+                f"{label}は{count}つだけです" if count
+                else f"開いている{label}はありません")
+            return True
+        from .tabwheel import cycled_tab_index
+        index = cycled_tab_index(tabs.currentIndex(), count, steps)
+        if kind == "thread":
+            # 2ペインで一覧側表示中でも、切り替えたスレが見える
+            # ようレビュー側へ寄せる（cycle_tab と同じ）
+            show = getattr(self, "show_pane_right_side", None)
+            if show is not None:
+                show("review")
+        tabs.setCurrentIndex(index)
+        return True
+
+    def _handle_tab_middle_close(self, tabs, kind: str,
+                                 index: int) -> bool:
+        """中クリックでタブを閉じる。設定オンなら試行して True。
+
+        ロック中は close_tab / close_board_tab 側が理由を出して
+        閉じない。設定オフでは False（呼び出し側が Qt 既定の
+        中クリック閉じを抑えるかどうか決める）。
+        """
+        from .tabwheel import tab_wheel_settings
+        _enabled, _reverse, middle_close = tab_wheel_settings(
+            getattr(self, "settings", None))
+        if not middle_close or tabs is None \
+                or not 0 <= index < tabs.count():
+            return False
+        if kind == "board":
+            self.close_board_tab(index)
+        else:
+            self.close_tab(index, tabs)
+        return True
+
+    def _tab_wheel_mouse_event(self, obj, event) -> bool:
+        """通常タブバー上のホイール／中クリックを処理する。"""
+        from PySide6.QtCore import QEvent
+        surface = next(
+            ((tabs, kind) for bar, tabs, kind
+             in self._tab_wheel_surfaces() if obj is bar), None)
+        if surface is None:
+            return False
+        tabs, kind = surface
+        if event.type() == QEvent.Type.Wheel:
+            if event.modifiers() & (
+                    Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.ShiftModifier
+                    | Qt.KeyboardModifier.MetaModifier
+                    | Qt.KeyboardModifier.AltModifier):
+                return False
+            angle = event.angleDelta()
+            pixel = event.pixelDelta()
+            if abs(angle.x()) > abs(angle.y()) \
+                    or abs(pixel.x()) > abs(pixel.y()):
+                # 横ホイールはタブバーの横スクロールに任せる
+                return False
+            return self._handle_tab_wheel(
+                tabs, kind, angle.y(), pixel.y())
+        if event.button() != Qt.MouseButton.MiddleButton:
+            return False
+        index = obj.tabAt(event.position().toPoint())
+        if event.type() == QEvent.Type.MouseButtonPress:
+            if index < 0:
+                return False
+            # 押したタブの実体を控える（離すまでにタブが
+            # 閉じる／ずれたら別のタブを閉じない）。設定オフでも
+            # 消費して Qt 既定の中クリック閉じを止める
+            identity = None
+            if kind == "board":
+                boards = getattr(self, "open_boards", [])
+                identity = boards[index].url \
+                    if 0 <= index < len(boards) else None
+            else:
+                identity = tabs.widget(index)
+            self._tab_middle_candidate = (tabs, kind, identity)
+            return True
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            # 左押下のドラッグ候補が残っていても、中クリックの
+            # 解放でドラッグ開始判定へ進ませない
+            self._tab_drag_candidate = None
+            candidate = getattr(
+                self, "_tab_middle_candidate", None)
+            self._tab_middle_candidate = None
+            if index < 0:
+                return candidate is not None
+            if candidate is None or candidate[0] is not tabs:
+                # 押下がタブ外でも、離しただけで Qt 既定の
+                # 中クリック閉じが働かないよう消費する
+                return True
+            _tabs, _kind, identity = candidate
+            if kind == "board":
+                boards = getattr(self, "open_boards", [])
+                current = boards[index].url \
+                    if 0 <= index < len(boards) else None
+            else:
+                current = tabs.widget(index)
+            if identity is not None and current is not identity \
+                    and current != identity:
+                return True
+            self._handle_tab_middle_close(tabs, kind, index)
+            return True
+        if event.type() == QEvent.Type.MouseButtonDblClick:
+            return index >= 0
+        return False
 
     def _gesture_surface_context(self, obj, pos):
         """ジェスチャを受け付ける面なら on_gesture 用文脈を返す。
