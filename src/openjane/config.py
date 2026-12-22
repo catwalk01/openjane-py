@@ -211,6 +211,7 @@ class Settings:
     pane_columns3_widths: list = field(default_factory=lambda: [260, 420])
     pane_normal_sizes: list = field(default_factory=lambda: [260, 420])
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
+    show_past_logs_in_list: bool = False  # dat落ち過去ログもスレ一覧へ
     # スレタブ分割・ドラッグ移動
     split_tab_drag: bool = True       # タブをドラッグして反対側へ移動
     split_drop_to_split: bool = True  # 未分割時に端へドロップで分割
@@ -306,6 +307,8 @@ class Settings:
         obj.pane_normal_sizes = sanitize_pane_sizes(obj.pane_normal_sizes)
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
+        obj.show_past_logs_in_list = \
+            obj.show_past_logs_in_list is True
         # 既定はオン。明示的に False のときだけオフにする
         obj.follow_latest_on_update = \
             obj.follow_latest_on_update is not False
