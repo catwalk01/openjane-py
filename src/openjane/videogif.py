@@ -41,14 +41,18 @@ def write_gif(path, frames, fps: int) -> int:
             "P", palette=Image.Palette.ADAPTIVE, colors=256))
     duration = max(20, round(1000 / max(1, int(fps))))
     target = Path(path)
+    # 一時ファイルへ書いてから置き換える（失敗時に既存の
+    # 保存先ファイルを消さない・壊れた部分ファイルを残さない）
+    tmp = target.with_name(target.name + ".tmp")
     try:
         images[0].save(
-            target, format="GIF", save_all=True,
+            tmp, format="GIF", save_all=True,
             append_images=images[1:], duration=duration,
             loop=0, optimize=False)
+        tmp.replace(target)
     except Exception as e:  # noqa: BLE001
         try:
-            target.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
         except OSError:
             pass
         raise RuntimeError(f"GIFを書き出せませんでした: {e}") from e
