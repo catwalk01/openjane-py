@@ -741,7 +741,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                       getattr(self, "find_edit", None),
                       getattr(self, "search_edit", None),
                       getattr(self, "vertical_search_edit", None),
-                      getattr(self, "vertical_list_search", None)):
+                      getattr(self, "vertical_list_search", None),
+                      getattr(self, "vertical_find_edit", None)):
             if combo is None:
                 continue
             current = combo.currentText()

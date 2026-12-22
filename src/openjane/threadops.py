@@ -80,6 +80,14 @@ class ThreadOpsMixin:
                     edit.blockSignals(True)
                     edit.setEditText(state[1])
                     edit.blockSignals(False)
+                    # 縦欄も同じ語へ（信号を止めた写しなので
+                    # 鏡写し接続では追随しない）
+                    mirror = getattr(
+                        self, "_mirror_vertical_text", None)
+                    vertical = getattr(
+                        self, "vertical_find_edit", None)
+                    if mirror is not None and vertical is not None:
+                        mirror(vertical, state[1])
             if view is not None and hasattr(view, "_filter_note"):
                 note = view._filter_note
                 if note or getattr(self, "_filter_note_shown", False):

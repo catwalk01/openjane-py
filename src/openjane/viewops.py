@@ -690,6 +690,15 @@ class ViewOpsMixin:
                 edit.setFocus()
                 edit.selectAll()
                 return
+        vertical_find = getattr(
+            self, "vertical_find_edit", None)
+        if vertical_find is not None and focus is not None and (
+                focus is vertical_find
+                or vertical_find.isAncestorOf(focus)):
+            # 縦スレ内検索にいる間のCtrl+Fは横バー閉じと
+            # 同じ解除・フォーカス戻し（toggle_find_bar側）
+            self.toggle_find_bar()
+            return
         vertical_list = getattr(
             self, "vertical_list_search", None)
         if focus is vertical_list or (
@@ -1193,6 +1202,7 @@ class ViewOpsMixin:
             "search_results", "popup", "image_popup", "url_edit",
             "find_edit", "search_edit", "vertical_url_edit",
             "vertical_search_edit", "vertical_list_search",
+            "vertical_find_edit",
             "board_multi_bar", "thread_multi_bar",
             "thread_multi_bar_b", "status_info")]
         for tabs_name in ("board_tabs", "thread_tabs", "thread_tabs_b",
@@ -1322,6 +1332,8 @@ class ViewOpsMixin:
               "other", "QComboBox")
         apply(getattr(self, "vertical_list_search", None),
               "extract", "QComboBox")
+        apply(getattr(self, "vertical_find_edit", None),
+              "other", "QComboBox")
         # 板一覧／お気に入りの検索窓も「その他」扱い
         apply(getattr(self, "board_search_edit", None), "other",
               "QLineEdit")
