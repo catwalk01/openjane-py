@@ -206,6 +206,26 @@ class PopupOpsMixin:
             # 窓だけ大きくなり中身の下に空きが残った
             import math as _math
             doc = document()
+            # 測定は表示ウィジェットにぶら下がった文書ではなく、
+            # 新しい文書で組んで測る。段ウィジェット再利用時は
+            # 前回表示の狭いビューポート幅が文書レイアウトに
+            # 残り、最大幅で測っても狭い幅基準の高さが返って
+            # 目標が緩み、極小幅の細長い窓になる経路があった
+            # （2026-12-23 実機スクショ、アンカー子段が約60px
+            # 幅で画面いっぱいの高さ。原因は推定）
+            measure_doc = doc
+            if text:
+                try:
+                    from PySide6.QtGui import QTextDocument
+                    fresh = QTextDocument()
+                    font_of = getattr(widget, "font", None)
+                    if callable(font_of):
+                        fresh.setDefaultFont(font_of())
+                    fresh.setDocumentMargin(doc.documentMargin())
+                    fresh.setHtml(text)
+                    measure_doc = fresh
+                except Exception:  # noqa: BLE001 - 従来測定へ
+                    measure_doc = doc
             margin = doc.documentMargin()
             frame = 2 * widget.frameWidth()
             # スタイルシートの border 左右1px も引く
@@ -216,12 +236,14 @@ class PopupOpsMixin:
             cap = max(1, int(cap_width))
 
             def measure_at(width, extra=0):
-                doc.setTextWidth(max(1, width - pad - extra))
-                return int(_math.ceil(doc.size().height())) \
+                measure_doc.setTextWidth(
+                    max(1, width - pad - extra))
+                return int(_math.ceil(
+                    measure_doc.size().height())) \
                     + int(_math.ceil(pad))
 
             height_at_cap = measure_at(cap)
-            ideal = int(_math.ceil(doc.idealWidth())) \
+            ideal = int(_math.ceil(measure_doc.idealWidth())) \
                 + int(_math.ceil(pad))
             # idealWidth は最長行基準。短い行が多いレスでは
             # 狭くなりすぎ、その幅で再折り返しして縦長になる
@@ -249,6 +271,22 @@ class PopupOpsMixin:
                         break
                 width, desired = choose_measured_popup_width(
                     measurements, height_at_cap, height_limit)
+            from .popupsize import text_popup_min_width
+            min_width = text_popup_min_width(cap)
+            if width < min_width:
+                # 測定結果がどうであれ最小幅を下回らない
+                width = min_width
+                desired = measure_at(width)
+            if width < cap and (
+                    (height_limit is not None
+                     and desired > height_limit)
+                    or desired > width * 3):
+                # スクロールする／極端に縦長なのに狭い幅のまま
+                # 出さない。最大幅で低くなるなら最大幅にする
+                # （候補測定を途中で打ち切った場合の最終ガード）
+                cap_height = measure_at(cap)
+                if cap_height < desired:
+                    width, desired = cap, cap_height
             if height_limit is not None \
                     and desired > height_limit:
                 # スクロールバーが出る分だけ本文幅が狭くなり
@@ -257,13 +295,14 @@ class PopupOpsMixin:
                 bar = widget.verticalScrollBar()
                 bar_w = bar.sizeHint().width() if bar else 16
                 desired = measure_at(width, bar_w)
-            else:
-                # 最後に選んだ幅で文書幅を合わせ直す（候補測定の
-                # 最後が最大幅等、表示幅とずれたままにしない）
-                doc.setTextWidth(max(1, width - pad))
+            # 表示文書の幅を選んだ幅へ合わせ直す（測定用文書と
+            # 別なので、前回表示の狭い幅が残らないようにする）
+            doc.setTextWidth(max(1, width - pad))
             shown = desired if height_limit is None \
                 else min(desired, height_limit)
-            widget.setMinimumSize(0, 0)
+            # 最小幅を窓自体にも当て、表示後の polish や
+            # adjustSize で極小幅へ縮まないようにする
+            widget.setMinimumSize(min_width, 0)
             widget.resize(width, max(1, shown))
             return desired
         hint = widget.sizeHint()
@@ -305,11 +344,19 @@ class PopupOpsMixin:
             measured = height_for_width(width)
             if measured and measured > 0:
                 desired = measured
+        if width < cap_width and height_at_cap < desired and (
+                (height_limit is not None
+                 and desired > height_limit)
+                or desired > width * 3):
+            # ラベル段も、スクロール／極端な縦長になる狭い幅
+            # より最大幅を優先する（文書段と同じ最終ガード）
+            width, desired = cap_width, height_at_cap
         shown = desired if height_limit is None \
             else min(desired, height_limit)
+        from .popupsize import text_popup_min_width
         set_minimum = getattr(widget, "setMinimumSize", None)
         if callable(set_minimum):
-            set_minimum(0, 0)
+            set_minimum(text_popup_min_width(cap_width), 0)
         widget.resize(max(1, min(int(width), int(cap_width))),
                       max(1, shown))
         return desired
@@ -373,7 +420,12 @@ class PopupOpsMixin:
                 limits.append(avail.height())
             height_limit = min(limits) if limits else None
         # resize が前回のクランプ値で頭打ちにならないよう、
-        # 今回の上限へ当て直す
+        # 今回の上限へ当て直す。前回の最小幅（文字段の下限）が
+        # 今回の上限より大きいと競合するので先に外す
+        # （_fit_popup_widget が今回の下限を当て直す）
+        set_minimum = getattr(widget, "setMinimumSize", None)
+        if callable(set_minimum):
+            set_minimum(0, 0)
         set_max_w = getattr(widget, "setMaximumWidth", None)
         if callable(set_max_w):
             set_max_w(max(1, int(cap)))
@@ -723,6 +775,9 @@ class PopupOpsMixin:
         # 狭い画面では固定最大幅（720等）のまま右が切れる
         cap_width = max(1, min(max_width, avail.width())) \
             if avail is not None else max(1, max_width)
+        # 前回表示の最小幅（文字段の下限）と競合しないよう
+        # 上限を当てる前に外す（_fit が当て直す）
+        widget.setMinimumSize(0, 0)
         widget.setMaximumWidth(cap_width)
         # 先に最大高を外して本来の高さを測る。最大高を当てた
         # ままだと測定が画面高で頭打ちになり、ID等の件数削減
@@ -1450,6 +1505,9 @@ class PopupOpsMixin:
         avail = self._popup_avail()
         cap_width = min(560, avail.width()) \
             if avail is not None else 560
+        # 前回表示の最小幅（文字段の下限）と競合しないよう
+        # 上限を当てる前に外す（_fit が当て直す）
+        widget.setMinimumSize(0, 0)
         widget.setMaximumWidth(cap_width)
         widget.setMaximumHeight(
             avail.height() if avail is not None else 16777215)
