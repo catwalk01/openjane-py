@@ -616,6 +616,13 @@ class InputOpsMixin:
                 return False
             return self._handle_tab_wheel(
                 tabs, kind, angle.y(), pixel.y())
+        # eventFilter には Resize/Paint 等あらゆる型が届く。
+        # button() はマウスボタン系イベントにしか無いので、
+        # 型で絞る前に呼ぶと起動直後の Resize で落ちる
+        if event.type() not in (QEvent.Type.MouseButtonPress,
+                                QEvent.Type.MouseButtonRelease,
+                                QEvent.Type.MouseButtonDblClick):
+            return False
         if event.button() != Qt.MouseButton.MiddleButton:
             return False
         index = obj.tabAt(event.position().toPoint())
