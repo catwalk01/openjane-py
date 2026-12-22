@@ -8,6 +8,7 @@ from openjane.windowlayout import (
     VERTICAL_BARS_SIDES, migrate_vertical_bars,
     reset_layout_settings, sanitize_toolbar_area,
     sanitize_vertical_side, vertical_bars_width,
+    vertical_close_is_user_close,
     vertical_icon_action_names, vertical_panel_state,
     vertical_visibility_plan)
 
@@ -136,6 +137,26 @@ def test_config_roundtrip_and_legacy(tmp_path):
     assert loaded.vertical_search_open is False
 
 
+def test_close_at_shutdown_is_not_user_close():
+    # 通常の×閉じ（表示オン・適用済み・終了中でない）だけ
+    # ユーザー操作として設定オフへ倒す
+    assert vertical_close_is_user_close(
+        True, False, True, False) is True
+    # ソフト終了時のドック closeEvent では倒さない
+    # （倒すと次回起動で縦バーが消える）
+    assert vertical_close_is_user_close(
+        True, False, True, True) is False
+    # 適用中・起動適用前・既にオフでも倒さない
+    assert vertical_close_is_user_close(
+        True, True, True, False) is False
+    assert vertical_close_is_user_close(
+        True, False, False, False) is False
+    assert vertical_close_is_user_close(
+        False, False, True, False) is False
+    assert vertical_close_is_user_close(
+        None, False, True, False) is False
+
+
 def test_reset_layout_turns_vertical_off():
     settings = Settings()
     settings.vertical_bars_enabled = True
@@ -211,6 +232,23 @@ def test_wiring():
     assert "apply_vertical_bars(startup=True)" in app
     assert "capture_vertical_bars()" in app
     assert "orientationChanged.connect" not in app
+    # 終了フラグはバックアップ復元直後の早期returnより前に
+    # 立て、縦バーの×判定がそれを見る（終了で消えない）
+    assert app.index("self._app_closing = True") < \
+        app.index("_backup_restored_pending")
+    assert "vertical_close_is_user_close" in vertical
+    assert "_app_closing" in vertical
+    # ドラッグで移した左右はその場で保存し、起動復元中の
+    # 移動では config の左右を上書きしない
+    assert "if self.capture_vertical_bars():" in vertical
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    # 「すべて戻す」で左へ戻す移動が右配置を上書きしない
+    reattach = windowops[windowops.index("def reattach_all"):]
+    reattach = reattach[:reattach.index("def detach_tab")]
+    assert reattach.index("_applying_vertical_bars = True") < \
+        reattach.index("LeftDockWidgetArea,") < \
+        reattach.index("_applying_vertical_bars = False")
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
     assert "vertical_bars_check" in settings
