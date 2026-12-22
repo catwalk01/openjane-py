@@ -38,6 +38,7 @@ class Thread:
     notice: str = ""  # レスが無い理由（DAT落ち・取得失敗等）。再描画でも消えないよう保持
     dat_dropped: bool = False  # DAT落ち・過去ログ（書き込み不可。タブ色用）
     log_broken: bool = False  # 取得失敗・空dat（ログ破損。タブ色用）
+    past_log: bool = False  # 一覧表示用の過去ログ行（dat落ち・ローカルdat）
 
     @property
     def dat_url(self) -> str:
