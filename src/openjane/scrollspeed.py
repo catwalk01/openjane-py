@@ -100,6 +100,35 @@ def wheel_scroll_delta(*, angle_delta_y: float = 0,
     return step, new_remainder
 
 
+def is_default_vertical_wheel(event, multiplier) -> bool:
+    """バー自身の既定処理で足りる素の縦ホイールか。
+
+    倍率1.0・修飾キーなし・縦成分が主のホイールは、
+    スクロールバーへそのまま渡せば Qt が処理する。
+    ThreadView.eventFilter がこれを wheelEvent へ回すと、
+    既定処理（super）がバーへ sendEvent し直して
+    eventFilter と互いを呼び続ける経路になるため、
+    回さずにバーへ渡す判定に使う。Ctrl（文字サイズ）・
+    Shift/Meta（横移動への振り分け）・横成分が主の
+    ホイール・倍率付きは wheelEvent 側の仕事なので False。
+    """
+    if sanitize_wheel_scroll_multiplier(multiplier) != \
+            DEFAULT_WHEEL_SCROLL_MULTIPLIER:
+        return False
+    from PySide6.QtCore import Qt
+    if event.modifiers() & (Qt.KeyboardModifier.ControlModifier
+                            | Qt.KeyboardModifier.ShiftModifier
+                            | Qt.KeyboardModifier.MetaModifier
+                            | Qt.KeyboardModifier.AltModifier):
+        return False
+    angle = event.angleDelta()
+    pixel = event.pixelDelta()
+    if abs(angle.x()) > abs(angle.y()) \
+            or abs(pixel.x()) > abs(pixel.y()):
+        return False
+    return bool(angle.y() or pixel.y())
+
+
 def apply_wheel_scroll(widget, event, multiplier,
                        remainder: float = 0.0) -> tuple[bool, float]:
     """倍率付きホイールを widget の縦スクロールへ適用する。
