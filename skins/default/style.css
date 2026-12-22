@@ -10,7 +10,9 @@
 body {
   background-color: __OJ_BG__;
   color: __OJ_TEXT__;
-  font-family: "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
+  /* 日本語フォント先頭。英数字だけ別フォントになると
+     日時表示の小さい文字がギザギザに見えるため揃える */
+  font-family: "Yu Gothic UI", "Segoe UI", "Hiragino Sans", sans-serif;
   font-size: 15px;
   line-height: 1.58;
   margin: 0;
