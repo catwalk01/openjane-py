@@ -2,19 +2,21 @@
 
 既存の横バーを左右へ移して回す方式は QMenuBar 等が縦に
 ならないため使わない。左右専用のドックを新しく作り、同じ
-QMenu / QAction を共有する縦専用ボタンと、横側と同期する
-アドレス／検索欄を縦に並べる。縦を使う間は横バーを隠せる。
+QMenu / QAction を共有する縦専用ボタンを、メニュー列と
+アイコン列の2列で横並びにする。アドレス／検索欄は開閉式
+で、閉じている間は縦バー自体を細くし、開いたときだけ
+入力欄の分だけ広げる。縦を使う間は横バーを隠せる。
 """
 
 from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDockWidget, QGridLayout,
-                               QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
+                               QFrame, QHBoxLayout, QLineEdit,
+                               QPushButton, QScrollArea, QToolButton,
+                               QVBoxLayout, QWidget)
 
 
 def _clean_menu_label(text: str) -> str:
@@ -52,64 +54,119 @@ class VerticalBarsMixin:
         self.vertical_bars_dock = dock
 
         content = QWidget(dock)
+        self.vertical_bars_content = content
+        # ボタンの横padding（テーマ既定16px）が太さに効くため、
+        # 縦バー内だけ詰める。色・フォントはテーマ／設定のまま
+        content.setStyleSheet(
+            "QPushButton { padding: 4px 6px; }"
+            "QToolButton { padding: 3px; }"
+            "QPushButton:checked { font-weight: bold; }")
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
 
-        def section(title: str) -> None:
-            label = QLabel(title, content)
-            label.setStyleSheet("font-weight: bold;")
-            layout.addWidget(label)
-
-        # 縦メニュー: 横メニューバーと同じ QMenu を開くボタン列。
-        # メニューの中身・チェック状態・MenuConfig は共有される
-        section("メニュー")
+        # メニュー列とアイコン列を分離して横並びにする。
+        # 縦積み（メニューの下にアイコン格子）より細くなる
+        columns = QHBoxLayout()
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(4)
+        menu_column = QWidget(content)
+        self.vertical_menu_column = menu_column
+        menu_layout = QVBoxLayout(menu_column)
+        menu_layout.setContentsMargins(0, 0, 0, 0)
+        menu_layout.setSpacing(2)
         self.vertical_menu_buttons = []
         for menu in getattr(self, "_vertical_menus", []):
             button = QPushButton(
-                _clean_menu_label(menu.title()), content)
+                _clean_menu_label(menu.title()), menu_column)
             button.setToolTip(
                 f"{_clean_menu_label(menu.title())}メニューを開く")
             button.clicked.connect(
                 lambda _checked=False, m=menu, b=button:
                 self._open_vertical_menu(m, b))
-            layout.addWidget(button)
+            menu_layout.addWidget(button)
             self.vertical_menu_buttons.append(button)
+        menu_layout.addStretch(1)
+        # 列幅は中身に合わせる。欄を開いてドックが広がっても
+        # メニューボタンまで横に伸びないようにする
+        columns.addWidget(menu_column, 0)
 
-        # 縦アイコン: 横ツールバーと同じ QAction のボタン列。
-        # mtoolbar.txt の構成もそのまま共有する
-        section("アイコン")
-        icon_grid = QGridLayout()
-        icon_grid.setContentsMargins(0, 0, 0, 0)
-        icon_grid.setSpacing(2)
+        icon_column = QWidget(content)
+        self.vertical_icon_column = icon_column
+        icon_layout = QVBoxLayout(icon_column)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
+        icon_layout.setSpacing(2)
         self.vertical_icon_buttons = []
         names = getattr(self, "toolbar_action_names", [])
-        for index, name in enumerate(names):
+        for name in names:
             action = self.actions.get(name)
             if action is None:
                 continue
-            button = QToolButton(content)
+            button = QToolButton(icon_column)
             button.setDefaultAction(action)
-            icon_grid.addWidget(button, index // 4, index % 4)
+            # アイコン非表示（文字表示）でも列が太くならないよう
+            # 幅は apply_vertical_icon_size で固定し、全文は
+            # ツールチップ（アクション名）で読めるようにする
+            if not button.toolTip():
+                button.setToolTip(
+                    _clean_menu_label(action.text()))
+            icon_layout.addWidget(button)
             self.vertical_icon_buttons.append(button)
-        layout.addLayout(icon_grid)
+        icon_layout.addStretch(1)
+        columns.addWidget(icon_column, 0)
+        columns.addStretch(1)
+        layout.addLayout(columns)
+
+        separator = QFrame(content)
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(separator)
+
+        # アドレス／検索は開閉式。普段はボタンだけにして
+        # 縦バーを細く保ち、開いたときだけ欄と幅を広げる
+        toggle_row = QHBoxLayout()
+        toggle_row.setContentsMargins(0, 0, 0, 0)
+        toggle_row.setSpacing(4)
+        self.vertical_address_toggle = QPushButton(
+            "▸ アドレス", content)
+        self.vertical_address_toggle.setCheckable(True)
+        self.vertical_address_toggle.setToolTip(
+            "縦アドレスバーを開く／閉じる")
+        self.vertical_search_toggle = QPushButton(
+            "▸ 検索", content)
+        self.vertical_search_toggle.setCheckable(True)
+        self.vertical_search_toggle.setToolTip(
+            "縦検索バー（過去ログ検索・スレ一覧絞り込み）を"
+            "開く／閉じる")
+        toggle_row.addWidget(self.vertical_address_toggle, 1)
+        toggle_row.addWidget(self.vertical_search_toggle, 1)
+        layout.addLayout(toggle_row)
 
         # 縦アドレスバー: 横側 url_edit と同期する専用欄
-        section("アドレス")
-        self.vertical_url_edit = QLineEdit(content)
+        self.vertical_address_panel = QWidget(content)
+        address_layout = QVBoxLayout(self.vertical_address_panel)
+        address_layout.setContentsMargins(0, 0, 0, 0)
+        address_layout.setSpacing(3)
+        self.vertical_url_edit = QLineEdit(
+            self.vertical_address_panel)
         self.vertical_url_edit.setPlaceholderText(
             "板／スレURL（Enterで開く）")
         self.vertical_url_edit.returnPressed.connect(
             self._open_vertical_address)
-        layout.addWidget(self.vertical_url_edit)
-        go = QPushButton("開く", content)
+        address_layout.addWidget(self.vertical_url_edit)
+        go = QPushButton("開く", self.vertical_address_panel)
         go.setToolTip("縦アドレスバーのURLを開く（Enterでも可）")
         go.clicked.connect(self._open_vertical_address)
-        layout.addWidget(go)
+        address_layout.addWidget(go)
+        layout.addWidget(self.vertical_address_panel)
 
         # 縦検索バー: 過去ログ検索とスレ一覧絞り込み
-        section("検索")
-        self.vertical_search_edit = QComboBox(content)
+        self.vertical_search_panel = QWidget(content)
+        search_layout = QVBoxLayout(self.vertical_search_panel)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        search_layout.setSpacing(3)
+        self.vertical_search_edit = QComboBox(
+            self.vertical_search_panel)
         self.vertical_search_edit.setEditable(True)
         self.vertical_search_edit.addItems(self.search_history.items)
         self.vertical_search_edit.setCurrentText("")
@@ -117,8 +174,9 @@ class VerticalBarsMixin:
             "過去ログ検索（Enter）")
         self.vertical_search_edit.lineEdit().returnPressed.connect(
             self._do_vertical_search)
-        layout.addWidget(self.vertical_search_edit)
-        self.vertical_list_search = QComboBox(content)
+        search_layout.addWidget(self.vertical_search_edit)
+        self.vertical_list_search = QComboBox(
+            self.vertical_search_panel)
         self.vertical_list_search.setEditable(True)
         self.vertical_list_search.addItems(self.search_history.items)
         self.vertical_list_search.setCurrentText("")
@@ -128,8 +186,23 @@ class VerticalBarsMixin:
             self._on_vertical_list_search_changed)
         self.vertical_list_search.lineEdit().returnPressed.connect(
             self._on_vertical_list_search_committed)
-        layout.addWidget(self.vertical_list_search)
+        search_layout.addWidget(self.vertical_list_search)
+        layout.addWidget(self.vertical_search_panel)
         layout.addStretch(1)
+
+        # 初期の開閉は設定どおり。接続前にチェックを当てるので
+        # 起動時に保存が走ることはない
+        address_open, search_open = self._vertical_panel_state()
+        self.vertical_address_toggle.setChecked(address_open)
+        self.vertical_search_toggle.setChecked(search_open)
+        self.vertical_address_panel.setVisible(address_open)
+        self.vertical_search_panel.setVisible(search_open)
+        self.vertical_address_toggle.toggled.connect(
+            lambda checked: self.set_vertical_panel_open(
+                "address", checked))
+        self.vertical_search_toggle.toggled.connect(
+            lambda checked: self.set_vertical_panel_open(
+                "search", checked))
 
         scroll = QScrollArea(dock)
         scroll.setWidget(content)
@@ -137,9 +210,8 @@ class VerticalBarsMixin:
         scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         dock.setWidget(scroll)
-        content.setMinimumWidth(168)
-        dock.setMinimumWidth(180)
-        dock.setMaximumWidth(320)
+        self._vertical_width_applied = False
+        self._sync_vertical_bars_width(resize=False)
 
         side = self._vertical_bars_side()
         self.addDockWidget(
@@ -150,6 +222,8 @@ class VerticalBarsMixin:
         # QDockWidget の実在シグナル
         dock.dockLocationChanged.connect(
             self._on_vertical_bars_moved)
+        dock.visibilityChanged.connect(
+            self._on_vertical_bars_visibility)
         dock.on_user_close = self._on_vertical_bars_closed
         self._sync_vertical_fields_from_horizontal()
         self._connect_vertical_field_sync()
@@ -168,6 +242,177 @@ class VerticalBarsMixin:
         return getattr(
             self.settings, "vertical_hide_horizontal", True) \
             is not False
+
+    # --- アドレス／検索欄の開閉と幅 ---
+    def _vertical_panel_state(self):
+        from .windowlayout import vertical_panel_state
+        return vertical_panel_state(
+            getattr(self.settings, "vertical_address_open", False),
+            getattr(self.settings, "vertical_search_open", False))
+
+    def _vertical_panel_widgets(self, panel: str):
+        if panel == "address":
+            return (getattr(self, "vertical_address_toggle", None),
+                    getattr(self, "vertical_address_panel", None),
+                    "vertical_address_open", "アドレス")
+        return (getattr(self, "vertical_search_toggle", None),
+                getattr(self, "vertical_search_panel", None),
+                "vertical_search_open", "検索")
+
+    def _sync_vertical_toggle_labels(self) -> None:
+        # 閉じていても入力が残っている欄は ● で分かるようにする
+        # （絞り込みが効いたまま理由が見えなくなるのを防ぐ）
+        address_text = ""
+        url = getattr(self, "vertical_url_edit", None)
+        if url is not None:
+            address_text = url.text().strip()
+        search_text = ""
+        for name in ("vertical_search_edit",
+                     "vertical_list_search"):
+            combo = getattr(self, name, None)
+            if combo is not None and combo.currentText().strip():
+                search_text = combo.currentText().strip()
+                break
+        for panel, text in (("address", address_text),
+                            ("search", search_text)):
+            toggle, _panel_widget, _attr, label = \
+                self._vertical_panel_widgets(panel)
+            if toggle is None:
+                continue
+            opened = toggle.isChecked()
+            toggle.setText(
+                f"{'▾' if opened else '▸'} {label}"
+                + (" ●" if text and not opened else ""))
+
+    def _sync_vertical_bars_width(self, resize: bool = True) -> None:
+        """開閉状態に応じた最小幅を当て、必要なら幅も寄せる。
+
+        resize=False は最小／最大幅の更新だけ（手で広げた幅を
+        無関係な設定保存で戻さないため）。開閉・起動・初期化
+        のときだけ標準幅へ寄せる。
+        """
+        from .menuui import sanitize_toolbar_icon_size
+        from .windowlayout import vertical_bars_width
+        dock = getattr(self, "vertical_bars_dock", None)
+        if dock is None:
+            return
+        icon_size = sanitize_toolbar_icon_size(
+            getattr(self.settings, "toolbar_icon_size", 24))
+        width = vertical_bars_width(
+            *self._vertical_panel_state(), icon_size)
+        content = getattr(self, "vertical_bars_content", None)
+        if content is not None:
+            # ドック枠と縦スクロールバー分を引いても切れない幅
+            content.setMinimumWidth(max(0, width - 16))
+        dock.setMinimumWidth(width)
+        dock.setMaximumWidth(max(320, width))
+        self._sync_vertical_toggle_labels()
+        if not resize or dock.isHidden():
+            # 隠れている間は幅を当てたことにしない。次に
+            # 出すとき apply_vertical_bars が標準幅へ寄せる
+            return
+        self._vertical_width_applied = True
+
+        def _apply_width() -> None:
+            # 遅延実行の間に開閉が変わっていたら古い幅を当てない
+            if vertical_bars_width(
+                    *self._vertical_panel_state(),
+                    icon_size) != width:
+                return
+            if dock.isHidden():
+                return
+            if dock.isFloating():
+                dock.resize(width, dock.height())
+            else:
+                self.resizeDocks(
+                    [dock], [width], Qt.Orientation.Horizontal)
+
+        _apply_width()
+        # 起動直後などレイアウト確定前は resizeDocks が
+        # 効かないことがあるため、イベントループへ回して再適用
+        QTimer.singleShot(0, _apply_width)
+
+    def set_vertical_panel_open(self, panel: str, open_: bool,
+                                save: bool = True,
+                                resize: bool = True) -> None:
+        """アドレス／検索欄を開閉し、設定と幅へ反映する。"""
+        from .windowlayout import VERTICAL_PANELS, vertical_panel_state
+        if panel not in VERTICAL_PANELS:
+            return
+        toggle, panel_widget, attr, _label = \
+            self._vertical_panel_widgets(panel)
+        state = vertical_panel_state(
+            *self._vertical_panel_state(), panel, open_)
+        setattr(self.settings, "vertical_address_open", state[0])
+        setattr(self.settings, "vertical_search_open", state[1])
+        opened = getattr(self.settings, attr) is True
+        if toggle is not None and toggle.isChecked() != opened:
+            toggle.blockSignals(True)
+            try:
+                toggle.setChecked(opened)
+            finally:
+                toggle.blockSignals(False)
+        if panel_widget is not None:
+            if not opened:
+                # 隠れる欄にフォーカスが残るとキー操作の
+                # 行き先が無くなるため、開閉ボタンへ移す
+                focus = QApplication.focusWidget()
+                if focus is not None and (
+                        focus is panel_widget
+                        or panel_widget.isAncestorOf(focus)) \
+                        and toggle is not None:
+                    toggle.setFocus()
+            panel_widget.setVisible(opened)
+        self._sync_vertical_bars_width(resize=resize)
+        if save:
+            self._save_vertical_bars_settings()
+
+    def _sync_vertical_panels_from_settings(
+            self, resize: bool = False) -> bool:
+        """設定の開閉状態を表示へ当て直す。変わったら True。"""
+        changed = False
+        for panel, opened in zip(
+                ("address", "search"),
+                self._vertical_panel_state()):
+            _toggle, panel_widget, _attr, _label = \
+                self._vertical_panel_widgets(panel)
+            # isVisible はドック自体が隠れていると常に False に
+            # なるため、欄自体の表示フラグ（isHidden）で比べる
+            if panel_widget is not None and \
+                    (not panel_widget.isHidden()) != opened:
+                changed = True
+            self.set_vertical_panel_open(
+                panel, opened, save=False, resize=False)
+        if resize or changed:
+            self._sync_vertical_bars_width(resize=True)
+        return changed
+
+    def ensure_vertical_panel_open(self, panel: str) -> None:
+        """検索フォーカス等から、閉じた欄を開いて使えるようにする。"""
+        address_open, search_open = self._vertical_panel_state()
+        opened = address_open if panel == "address" else search_open
+        if not opened:
+            self.set_vertical_panel_open(panel, True)
+
+    def reset_vertical_bars(self) -> None:
+        """配置初期化用。縦バーを隠し、開閉・幅も既定へ戻す。"""
+        self.settings.vertical_address_open = False
+        self.settings.vertical_search_open = False
+        self._sync_vertical_panels_from_settings(resize=False)
+        self._vertical_width_applied = False
+        dock = getattr(self, "vertical_bars_dock", None)
+        if dock is not None:
+            dock.setFloating(False)
+            self._applying_vertical_bars = True
+            try:
+                dock.hide()
+            finally:
+                self._applying_vertical_bars = False
+            self.addDockWidget(
+                Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+            dock.hide()
+            self._sync_vertical_bars_width(resize=False)
+        self._sync_vertical_bars_action()
 
     # --- 同期 ---
     def _connect_vertical_field_sync(self) -> None:
@@ -211,6 +456,7 @@ class VerticalBarsMixin:
                 combo_or_edit.setText(text)
         finally:
             self._vertical_syncing = False
+        self._sync_vertical_toggle_labels()
 
     def _sync_vertical_fields_from_horizontal(self) -> None:
         url = getattr(self, "url_edit", None)
@@ -277,6 +523,7 @@ class VerticalBarsMixin:
             list_search.setCurrentText(text)
         finally:
             self._vertical_syncing = False
+        self._sync_vertical_toggle_labels()
 
     def _on_vertical_list_search_committed(self) -> None:
         self._on_vertical_list_search_changed(
@@ -296,6 +543,13 @@ class VerticalBarsMixin:
                 Qt.ToolButtonStyle.ToolButtonIconOnly
                 if icons
                 else Qt.ToolButtonStyle.ToolButtonTextOnly)
+            # アイコン列の幅はアイコン＋余白だけに固定する。
+            # 文字表示でも列が太くならず、全文はツールチップで読める
+            button.setFixedSize(size + 10, size + 8)
+        if getattr(self, "vertical_bars_content", None) is not None:
+            # アイコン大で列が切れないよう最小幅だけ追随させる
+            # （手で広げた幅そのものは戻さない）
+            self._sync_vertical_bars_width(resize=False)
 
     # --- 表示・配置 ---
     def _horizontal_bars(self) -> list:
@@ -346,7 +600,17 @@ class VerticalBarsMixin:
                     for bar in self._horizontal_bars():
                         bar.show()
                 self._sync_vertical_fields_from_horizontal()
+                # 開閉状態を設定へ寄せる。起動時（旧い太い幅の
+                # 復元を含む）と、まだ標準幅を当てていないとき
+                # だけ幅も寄せ、手で広げた幅は無関係な設定保存で
+                # 戻さない
+                self._sync_vertical_panels_from_settings(
+                    resize=startup or not getattr(
+                        self, "_vertical_width_applied", False))
             else:
+                if self._sync_vertical_panels_from_settings(
+                        resize=False):
+                    self._vertical_width_applied = False
                 dock.hide()
                 if not startup:
                     # 起動時は前回隠していた横バーを勝手に出さない
@@ -399,6 +663,22 @@ class VerticalBarsMixin:
         bar = bars.get(name)
         if bar is None:
             return
+        # Alt+A は縦使用中（横非表示）なら横バーを全部出し直さず、
+        # 開閉式の縦アドレス欄を開閉する
+        dock = getattr(self, "vertical_bars_dock", None)
+        if name == "address" and self._vertical_bars_enabled() \
+                and self._hide_horizontal_bars() \
+                and not bar.isVisible() \
+                and dock is not None and dock.isVisible():
+            opened = not self._vertical_panel_state()[0]
+            self.set_vertical_panel_open("address", opened)
+            if opened:
+                self.vertical_url_edit.setFocus()
+                self.vertical_url_edit.selectAll()
+            self.statusBar().showMessage(
+                "縦アドレスバーを"
+                + ("開きました" if opened else "閉じました"))
+            return
         if self._vertical_bars_enabled() \
                 and self._hide_horizontal_bars() \
                 and not bar.isVisible():
@@ -427,6 +707,16 @@ class VerticalBarsMixin:
         if getattr(self, "_applying_vertical_bars", False):
             return
         self.capture_vertical_bars()
+
+    def _on_vertical_bars_visibility(self, visible: bool) -> None:
+        # タブ化して裏へ回っていた縦バーが表に出たとき、
+        # まだ標準幅を当てていなければここで寄せる。
+        # 既に当てた後のタブ切替では手で広げた幅を戻さない
+        if not visible or not self._vertical_bars_enabled():
+            return
+        if getattr(self, "_vertical_width_applied", False):
+            return
+        self._sync_vertical_bars_width(resize=True)
 
     def _on_vertical_bars_closed(self) -> None:
         # ドックの×で閉じたら縦バー自体をオフとして扱う。
