@@ -125,7 +125,23 @@ def choose_popup_width(cap_width, hint_width, hint_height,
     return hint
 
 
-def measure_popup_text_height(widget, text, width):
+def compact_popup_font_size(size) -> int:
+    """IDポップアップ本文のフォントサイズ（px）。
+
+    スレ欄フォントが大きい環境でも最大7レスを小さい領域へ
+    収めるため上限13px。ヒント／スレ欄で小さく設定して
+    いる場合はそちらを尊重し、未指定は13px。
+    """
+    try:
+        value = int(size)
+    except (TypeError, ValueError, OverflowError):
+        value = 0
+    if value <= 0:
+        return 13
+    return max(11, min(13, value))
+
+
+def measure_popup_text_height(widget, text, width, font=None):
     """表示HTMLを幅 width で組んだときの高さ（測れなければ None）。
 
     QLabel の sizeHint / heightForWidth は、表示中ウィジェット
@@ -140,17 +156,18 @@ def measure_popup_text_height(widget, text, width):
     try:
         from PySide6.QtGui import QTextDocument
         doc = QTextDocument()
-        font = widget.font()
+        if font is None and widget is not None:
+            font = widget.font()
         if font is not None:
             doc.setDefaultFont(font)
-        doc.setDocumentMargin(0)
+        doc.setDocumentMargin(3)
         doc.setHtml(text)
-        # ラベルの border 1px + padding（左右各5〜6px）分を引く
-        doc.setTextWidth(max(1, int(width) - 14))
+        # 枠・文書余白（左右各3px＋border）分を引く。
+        # 表示側ブラウザの文書余白3pxと揃える
+        doc.setTextWidth(max(1, int(width) - 8))
         height = doc.size().height()
         if not height or height <= 0:
             return None
-        # 上下 padding・border 分
-        return int(math.ceil(height)) + 10
+        return int(math.ceil(height)) + 8
     except Exception:  # noqa: BLE001 - 測定失敗は従来測定へ
         return None
