@@ -115,9 +115,10 @@ class Settings:
     link_color: str = ""          # URLリンク色（空=スキン/既定。既定スキンは薄赤 #ff7d7d）
     anchor_link_color: str = ""   # >>N リンク色（空=link_color/既定）
     id_base_color: str = ""       # 通常IDの基本色（空=スキン/既定）
+    # ID色分けの閾値（既定は2〜4レスが同じ色で、5レスから次段階）
     id_color_thresholds: list = field(
-        default_factory=lambda: [2, 3, 10, 20])  # ID色分けの閾値
-    # 段階ごとの色（1段階目=2回目はJaneXenoの薄赤 #ff7d7d）
+        default_factory=lambda: [2, 5, 10, 20])
+    # 段階ごとの色（1段階目=2〜4回目はJaneXenoの薄赤 #ff7d7d）
     id_colors: list = field(default_factory=lambda: [
         "#ff7d7d", "#1565c0", "#e65100", "#c62828"])
     multi_row_tabs: bool = False        # 多段タブ
@@ -585,7 +586,7 @@ class Settings:
         """手編集等で壊れたID色分け設定を既定値へ寄せる。
         閾値が文字列等のままだと描画時の比較で落ちるため。"""
         import re as _re
-        defaults_t = [2, 3, 10, 20]
+        defaults_t = [2, 5, 10, 20]
         defaults_c = ["#ff7d7d", "#1565c0", "#e65100", "#c62828"]
         thresholds = self.id_color_thresholds \
             if isinstance(self.id_color_thresholds, list) else []
@@ -600,15 +601,22 @@ class Settings:
             colors[i] if i < len(colors) and isinstance(colors[i], str)
             and _re.match(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$", colors[i])
             else defaults_c[i] for i in range(4)]
-        # 旧既定（2回目=緑）のまま保存されていた設定だけ、
-        # JaneXenoの薄赤 #ff7d7d へ移行する。カスタムした色は
-        # 触らない。移行済みの目印を extra に残し、後から
-        # 意図的に旧色へ戻しても再移行しない
+        # 旧既定のまま保存されていた設定だけ移行する:
+        # 2回目=緑はJaneXenoの薄赤 #ff7d7d へ、閾値2/3/10/20は
+        # 2〜4レスが同じ色になる2/5/10/20へ。カスタムした
+        # 閾値・色は触らない。移行済みの目印を extra に残し、
+        # 後から意図的に旧設定へ戻しても再移行しない
         if not isinstance(self.extra, dict):
             self.extra = {}
+        old_thresholds = [2, 3, 10, 20]
+        old_defaults = ["#2e7d32", "#1565c0", "#e65100", "#c62828"]
         if not self.extra.get("id_second_color_janexeno"):
             self.extra["id_second_color_janexeno"] = True
-            old_defaults = ["#2e7d32", "#1565c0", "#e65100", "#c62828"]
-            if self.id_color_thresholds == defaults_t and [
+            if self.id_color_thresholds == old_thresholds and [
                     c.lower() for c in self.id_colors] == old_defaults:
                 self.id_colors[0] = defaults_c[0]
+        if not self.extra.get("id_color_2_to_4_same"):
+            self.extra["id_color_2_to_4_same"] = True
+            if self.id_color_thresholds == old_thresholds and [
+                    c.lower() for c in self.id_colors] == defaults_c:
+                self.id_color_thresholds = list(defaults_t)
