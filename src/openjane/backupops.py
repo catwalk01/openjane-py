@@ -213,7 +213,13 @@ class BackupOpsMixin:
             and 0 <= raw_interval <= 1440 else 1
         last = max(self._backup_last_auto_at,
                    self._backup_last_attempt_at)
-        if last and now - last < interval * 60:
+        # 失敗時の再試行は間引き0分でも最低60秒空ける
+        # （3秒ごとに全config読み＋zip書きを繰り返さない）
+        wait = interval * 60
+        if self._backup_last_attempt_at > \
+                self._backup_last_auto_at:
+            wait = max(wait, 60)
+        if last and now - last < wait:
             return
         self._run_auto_backup(current)
 
@@ -316,6 +322,10 @@ class BackupOpsMixin:
             return
         # メモリ上の旧設定を終了時に書き戻さない
         self._backup_restored_pending = True
+        # 設定保存の全経路（設定画面・ビューア位置・列幅等の
+        # デバウンス）を止める。終了時・セッションだけの
+        # ガードでは「後で再起動」後の操作で復元が上書きされた
+        self.settings._save_frozen = True
         self._backup_baseline = trigger_fingerprint(self.config_dir)
         self._backup_seen = self._backup_baseline
         done = QMessageBox(self)
