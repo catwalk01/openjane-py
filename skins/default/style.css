@@ -63,7 +63,7 @@ body {
 .res-head .name { color: __OJ_NAME__; font-weight: bold; }
 .res-head .name a { color: __OJ_NAME__; text-decoration: none; }
 .res-head .date { color: __OJ_MUTED__; }
-.res-head .date a { text-decoration: none; }
+.res-head .date a { color: __OJ_MUTED__; text-decoration: none; }
 .res-head .mail { color: __OJ_FAINT__; }
 .badge {
   font-size: 10px;
