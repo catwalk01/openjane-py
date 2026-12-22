@@ -438,3 +438,180 @@ def test_empty_thread_tab_bar_middle_click_restores_repeatedly():
     # （ペイン自体が消える隣接漏れの回帰）
     assert host._handle_tab_middle_close(tabs, "left", 0) is False
     assert len(host.closed) == 1
+
+
+def test_stale_middle_candidate_cleared_by_move():
+    # バー外で解放されると解放がバーへ届かず候補が残る。
+    # 中ボタンを押していない移動が届いた時点で捨て、後で
+    # 別の場所で押してバー上で離しても開かない／閉じない
+    from PySide6.QtCore import QEvent, Qt
+
+    ns = _inputops_methods("_tab_wheel_mouse_event")
+    handler = ns["_tab_wheel_mouse_event"]
+
+    class _Bar:
+        def tabAt(self, _pos):  # noqa: N802
+            return -1
+
+        def rect(self):
+            return SimpleNamespace(contains=lambda _pos: True)
+
+    class _Tabs:
+        def count(self):
+            return 1
+
+        def widget(self, _index):
+            return object()
+
+    bar, tabs = _Bar(), _Tabs()
+
+    class _Host:
+        settings = Settings()
+        open_boards = []
+        _tab_middle_candidate = (tabs, "thread", None, "restore")
+        _tab_drag_candidate = None
+
+        def _tab_wheel_surfaces(self):
+            return [(bar, tabs, "thread")]
+
+        def _handle_tab_middle_restore(self, _tabs, _kind):
+            raise AssertionError("古い候補で復元している")
+
+    host = _Host()
+    move = SimpleNamespace(
+        type=lambda: QEvent.Type.MouseMove,
+        buttons=lambda: Qt.MouseButton.NoButton)
+    assert handler(host, bar, move) is False
+    assert host._tab_middle_candidate is None
+    release = SimpleNamespace(
+        type=lambda: QEvent.Type.MouseButtonRelease,
+        button=lambda: Qt.MouseButton.MiddleButton,
+        position=lambda: SimpleNamespace(toPoint=lambda: None))
+    # 候補なしの解放は閉じも開きもしない
+    assert handler(host, bar, release) is False
+
+
+def test_empty_group_restore_failure_keeps_active_group():
+    # 空の分割側で中クリックして履歴が無い等で開けなかった
+    # とき、操作対象を空グループに残さない（反対側にタブが
+    # 見えているのに current_thread が None になる）
+    ns = _inputops_methods("_handle_tab_middle_restore")
+
+    class _Tabs:
+        def __init__(self, count):
+            self._count = count
+
+        def count(self):
+            return self._count
+
+    empty, other = _Tabs(0), _Tabs(2)
+
+    class _Host:
+        settings = Settings()
+        active_group = other
+
+        def restore_closed_tab(self):
+            pass  # 履歴なしで何も開かない
+
+        def show_pane_right_side(self, _side):
+            pass
+
+    _Host._handle_tab_middle_restore = \
+        ns["_handle_tab_middle_restore"]
+    host = _Host()
+    assert host._handle_tab_middle_restore(empty, "thread") is True
+    assert host.active_group is other
+
+    # 開けたら押した側が操作対象のまま
+    class _OpeningHost(_Host):
+        def restore_closed_tab(self):
+            empty._count = 1
+
+    host = _OpeningHost()
+    host.active_group = other
+    assert host._handle_tab_middle_restore(empty, "thread") is True
+    assert host.active_group is empty
+
+
+def test_multi_row_middle_candidates_do_not_leak():
+    # 多段バー: 空き領域の復元候補とボタン上の閉じる候補が
+    # 互いに残らない（解放が反対側へ行くと古い候補で
+    # 次の解放が誤爆する）
+    import ast
+    import textwrap
+
+    from PySide6.QtCore import QEvent, Qt
+
+    src = (ROOT / "src/openjane/tabbar.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    namespace = {"Qt": Qt, "QEvent": QEvent}
+    for name in ("mousePressEvent", "mouseReleaseEvent",
+                 "eventFilter"):
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == name)
+        exec(textwrap.dedent(ast.get_source_segment(src, method)),
+             namespace)  # noqa: S102 - 自リポジトリの実メソッド
+
+    class _Event:
+        def __init__(self, event_type):
+            self._type = event_type
+
+        def type(self):
+            return self._type
+
+        def button(self):
+            return Qt.MouseButton.MiddleButton
+
+        def buttons(self):
+            return Qt.MouseButton.NoButton
+
+        def position(self):
+            return SimpleNamespace(
+                toPoint=lambda: SimpleNamespace(
+                    x=lambda: 0, y=lambda: 0))
+
+        def accept(self):
+            pass
+
+    button = SimpleNamespace(
+        geometry=lambda: SimpleNamespace(
+            contains=lambda _pos: True))
+    view = object()
+    restored = []
+
+    class _Bar:
+        buttons = [button]
+        on_middle_click_restore = staticmethod(
+            lambda: restored.append(True))
+        on_middle_click_close = staticmethod(lambda _i: None)
+        on_tab_wheel = None
+        on_gesture = None
+        on_tab_drag = None
+        on_double_click = None
+        _middle_candidate = view
+        _middle_restore_candidate = False
+        tabs = SimpleNamespace(widget=lambda _i: view)
+
+        def rect(self):
+            return SimpleNamespace(contains=lambda _pos: True)
+
+    bar = _Bar()
+    # 空き領域で押すと閉じる候補は捨てられる
+    namespace["mousePressEvent"](
+        bar, _Event(QEvent.Type.MouseButtonPress))
+    assert bar._middle_restore_candidate is True
+    assert bar._middle_candidate is None
+    # ボタン上で押すと復元候補は捨てられる
+    assert namespace["eventFilter"](
+        bar, button, _Event(QEvent.Type.MouseButtonPress)) is True
+    assert bar._middle_restore_candidate is False
+    assert bar._middle_candidate is view
+    # ボタン上で離すと閉じる候補も捨てられ、復元はしない
+    bar._middle_restore_candidate = True
+    namespace["mouseReleaseEvent"](
+        bar, _Event(QEvent.Type.MouseButtonRelease))
+    assert bar._middle_candidate is None
+    assert restored == []
