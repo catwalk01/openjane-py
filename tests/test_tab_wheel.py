@@ -140,3 +140,87 @@ def test_wiring_all_surfaces():
         src = (ROOT / f"src/openjane/{name}").read_text(
             encoding="utf-8")
         assert "tab_wheel_provider=self.tab_wheel_provider" in src, name
+
+
+def test_non_mouse_events_do_not_crash_tab_wheel():
+    """起動時クラッシュ回帰: Resize/Paint 等は button() を持たない。
+
+    eventFilter にはあらゆる型が届くので、マウスボタン系以外で
+    button() を呼ぶと起動直後の Resize で落ちる（実機 traceback）。
+    このVMは libEGL が無く QtWidgets を import できないため、
+    実メソッドのソースを切り出して実 QEvent で叩く。
+    """
+    import ast
+    import textwrap
+
+    from PySide6.QtCore import QEvent, Qt
+
+    src = (ROOT / "src/openjane/inputops.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    method = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_tab_wheel_mouse_event")
+    namespace = {"Qt": Qt}
+    exec(textwrap.dedent(ast.get_source_segment(src, method)),
+         namespace)  # noqa: S102 - 自リポジトリの実メソッド
+    handler = namespace["_tab_wheel_mouse_event"]
+
+    class _Bar:
+        def tabAt(self, _pos):  # noqa: N802
+            return 0
+
+    class _Tabs:
+        def count(self):
+            return 2
+
+        def widget(self, _index):
+            return object()
+
+    bar, tabs = _Bar(), _Tabs()
+
+    class _Host:
+        settings = Settings()
+        _tab_middle_candidate = None
+        _tab_drag_candidate = None
+
+        def _tab_wheel_surfaces(self):
+            return [(bar, tabs, "thread")]
+
+    host = _Host()
+    for event_type in (QEvent.Type.Resize, QEvent.Type.Paint,
+                       QEvent.Type.Show, QEvent.Type.MouseMove,
+                       QEvent.Type.KeyPress, QEvent.Type.Enter,
+                       QEvent.Type.Leave, QEvent.Type.FocusIn):
+        event = QEvent(event_type)
+        assert not hasattr(event, "button")
+        assert handler(host, bar, event) is False
+
+    # 中クリック押下は従来通り消費して候補を控える
+    class _Pos:
+        def toPoint(self):  # noqa: N802
+            return None
+
+    class _Press:
+        def type(self):
+            return QEvent.Type.MouseButtonPress
+
+        def button(self):
+            return Qt.MouseButton.MiddleButton
+
+        def position(self):
+            return _Pos()
+
+    assert handler(host, bar, _Press()) is True
+    assert host._tab_middle_candidate[0] is tabs
+
+    # 同型漏れ: 多段タブ・画像／動画ビューアも型判定が
+    # button() より先にあること
+    for name in ("tabbar.py", "image_viewer.py", "video_player.py"):
+        other = (ROOT / f"src/openjane/{name}").read_text(
+            encoding="utf-8")
+        gate = other.index("QEvent.Type.MouseButtonDblClick) and")
+        button = other.index("event.button() =="
+                             " Qt.MouseButton.MiddleButton", gate)
+        assert gate < button, name
