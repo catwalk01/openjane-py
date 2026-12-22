@@ -1,4 +1,4 @@
-"""IDポップアップのコンパクト化・件数・サイズ設定の回帰テスト。"""
+"""IDポップアップのコンパクト化・件数・自動縮小の回帰テスト。"""
 
 import json
 import sys
@@ -10,9 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.config import Settings  # noqa: E402
 from openjane.model import Res  # noqa: E402
 from openjane.popupsize import (  # noqa: E402
+    choose_compact_font_size, compact_font_candidates,
     effective_popup_max_height, id_popup_limit_candidates,
-    id_popup_settings, sanitize_id_popup_max_height,
-    sanitize_id_popup_max_res, sanitize_id_popup_width)
+    id_popup_max_res, sanitize_id_popup_max_res)
 from openjane.skin import Skin, id_popup_html  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,27 +25,28 @@ def _res(number):
                title="")
 
 
-def test_defaults_are_seven_res_560_by_520():
+def test_defaults_are_seven_res_without_size_settings():
     settings = Settings()
-    assert (settings.id_popup_max_res, settings.id_popup_width,
-            settings.id_popup_max_height) == (7, 560, 520)
-    assert id_popup_settings(settings) == (7, 560, 520)
-    # 旧設定（項目なし）でも既定へ寄せる
-    assert id_popup_settings(SimpleNamespace()) == (7, 560, 520)
-    assert id_popup_settings(None) == (7, 560, 520)
+    assert settings.id_popup_max_res == 7
+    # サイズ設定は持たない（自動縮小で収める）
+    assert not hasattr(settings, "id_popup_width")
+    assert not hasattr(settings, "id_popup_max_height")
+    assert id_popup_max_res(settings) == 7
+    # 旧設定（項目なし・旧サイズ項目あり）でも既定へ寄せ、
+    # サイズ値は無害に無視する
+    assert id_popup_max_res(SimpleNamespace()) == 7
+    assert id_popup_max_res(None) == 7
+    assert id_popup_max_res(SimpleNamespace(
+        id_popup_max_res=9, id_popup_width=320,
+        id_popup_max_height=240)) == 9
 
 
-def test_sanitize_ranges_and_broken_values():
+def test_sanitize_max_res_ranges_and_broken_values():
     assert sanitize_id_popup_max_res(0) == 1
     assert sanitize_id_popup_max_res(99) == 20
     assert sanitize_id_popup_max_res("7") == 7
     assert sanitize_id_popup_max_res(True) == 7
     assert sanitize_id_popup_max_res(float("nan")) == 7
-    assert sanitize_id_popup_width(100) == 320
-    assert sanitize_id_popup_width(9999) == 1200
-    assert sanitize_id_popup_width(None) == 560
-    assert sanitize_id_popup_max_height(100) == 240
-    assert sanitize_id_popup_max_height(float("inf")) == 520
 
 
 def test_limit_candidates_reduce_one_by_one():
@@ -63,23 +64,27 @@ def test_effective_height_uses_smaller_of_setting_and_screen():
     assert effective_popup_max_height(None, None) is None
 
 
-def test_config_roundtrip_and_broken_values(tmp_path):
+def test_config_roundtrip_and_old_size_values_ignored(tmp_path):
     path = tmp_path / "config.json"
-    settings = Settings(id_popup_max_res=9, id_popup_width=640,
-                        id_popup_max_height=600)
+    settings = Settings(id_popup_max_res=9)
     settings.save(path)
     loaded = Settings.load(path)
-    assert (loaded.id_popup_max_res, loaded.id_popup_width,
-            loaded.id_popup_max_height) == (9, 640, 600)
+    assert loaded.id_popup_max_res == 9
+    # 保存し直すと旧サイズ項目は書き出されない
+    assert "id_popup_width" not in path.read_text(encoding="utf-8")
+    assert "id_popup_max_height" not in path.read_text(
+        encoding="utf-8")
 
+    # 旧configにサイズが残っていても読み込みで落ちず無視される
     path.write_text(json.dumps({
         "id_popup_max_res": "たくさん",
         "id_popup_width": 99999,
         "id_popup_max_height": None,
     }), encoding="utf-8")
     loaded = Settings.load(path)
-    assert (loaded.id_popup_max_res, loaded.id_popup_width,
-            loaded.id_popup_max_height) == (7, 1200, 520)
+    assert loaded.id_popup_max_res == 7
+    assert not hasattr(loaded, "id_popup_width")
+    assert not hasattr(loaded, "id_popup_max_height")
 
 
 def test_id_popup_html_defaults_to_seven_and_compact():
@@ -110,15 +115,17 @@ def test_id_popup_wiring_uses_settings_and_compact():
         encoding="utf-8")
     show_id = popupops[popupops.index("def show_id_popup"):]
     show_id = show_id[:show_id.index("def show_refs_popup")]
-    assert "id_popup_settings" in show_id
-    # 件数は測定で減らさず設定最大を必ず入れる（高さ超過分は
-    # スクロール）。途中経過の表示もしない（1回だけ）
+    assert "id_popup_max_res" in show_id
+    # 件数は測定で減らさず設定最大を必ず入れ、収まるよう
+    # フォントを自動縮小する。途中経過の表示もしない（1回だけ）
     assert "limit=max_res" in show_id
     assert "id_popup_limit_candidates" not in show_id
+    assert "compact_font_candidates" in show_id
+    assert "choose_compact_font_size" in show_id
+    assert "measure_popup_text_height" in show_id
+    assert "compact_font_size=chosen_size" in show_id
     assert show_id.count("self._show_popup(") == 1
     assert "compact=True" in show_id
-    assert "max_height=max_height" in show_id
-    assert "text, width," in show_id
     assert "720" not in show_id
     # 他ポップアップへ最大高・コンパクト余白が残らないよう
     # _show_popup は表示のたびに両方を設定し直す
@@ -130,12 +137,13 @@ def test_id_popup_wiring_uses_settings_and_compact():
 
     dialog = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
-    for name in ("id_popup_max_res_spin", "id_popup_width_spin",
-                 "id_popup_max_height_spin"):
-        assert dialog.count(name) >= 3
+    assert dialog.count("id_popup_max_res_spin") >= 3
     assert "settings.id_popup_max_res" in dialog
-    assert "settings.id_popup_width" in dialog
-    assert "settings.id_popup_max_height" in dialog
+    # サイズ設定は設定画面から外した
+    assert "id_popup_width_spin" not in dialog
+    assert "id_popup_max_height_spin" not in dialog
+    assert "settings.id_popup_width" not in dialog
+    assert "settings.id_popup_max_height" not in dialog
 
 
 def test_compact_css_applies_to_jane_skin_dt_dd(tmp_path):
@@ -178,7 +186,12 @@ def test_fit_measurement_and_compact_font_wiring():
     assert "QTextDocument" in popupsize
     assert "text=text" in popupops
     # コンパクト表示は本文フォント上限13px
-    assert "compact_popup_font_size(size)" in popupops
+    assert "compact_font_candidates(size)" in popupops
+    # 表示中フォント再適用で自動縮小が戻らない
+    assert "_popup_compact_font_size" in popupops
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    assert "_popup_compact_font_size" in viewops
     # 被アンカー元も少しはみ出しただけで半分に減らさない
     assert "(20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1)" in popupops
 
@@ -192,6 +205,40 @@ def test_compact_popup_font_size_caps_at_13():
     assert compact_popup_font_size(0) == 13
     assert compact_popup_font_size(None) == 13
     assert compact_popup_font_size("x") == 13
+    # 小さく設定していても読みにくい下限9px未満にはしない
+    assert compact_popup_font_size(8) == 9
+
+
+def test_auto_shrink_candidates_and_choice():
+    # 開始サイズから下限9pxまで1px刻みで試す
+    assert compact_font_candidates(15) == [13, 12, 11, 10, 9]
+    assert compact_font_candidates(11) == [11, 10, 9]
+    assert compact_font_candidates(9) == [9]
+    # 最初に収まった（最も大きい）サイズで止める
+    assert choose_compact_font_size(
+        [(13, 700), (12, 600), (11, 500), (10, 450)], 520) == 11
+    assert choose_compact_font_size([(13, 400)], 520) == 13
+    # 下限でも収まらなければ最小サイズ（残りはスクロール）
+    assert choose_compact_font_size(
+        [(13, 900), (12, 850), (11, 800), (10, 750),
+         (9, 700)], 520) == 9
+    # 測定できないときは根拠なく縮めない
+    assert choose_compact_font_size([(13, None)], 520) == 13
+    assert choose_compact_font_size([], 520) is None
+
+
+def test_compact_css_shrinks_font_and_line_height():
+    skin = Skin(ROOT / "skins" / "default")
+    res = [_res(i) for i in range(1, 11)]
+    out = id_popup_html(res, "abcd1234", RULES, skin=skin,
+                        compact=True, compact_font_size=9)
+    assert ".res-body{font-size:9px;line-height:1.18" in out
+    assert ".res-head{font-size:8px;line-height:1.13" in out
+    assert "本文7" in out and "本文8" not in out
+    # 下限未満を指定しても9pxで止まる
+    out = id_popup_html(res, "abcd1234", RULES, skin=skin,
+                        compact=True, compact_font_size=5)
+    assert ".res-body{font-size:9px" in out
 
 
 def test_text_popup_is_browser_with_anchor_hover():
