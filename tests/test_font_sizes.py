@@ -258,9 +258,10 @@ def test_font_qss_order_adjacent_surfaces():
                            "_show_popup")
     assert popup.rindex("widget.setStyleSheet(") < \
         popup.index("widget.setFont(font)")
-    # フォント確定後に大きさを測る（adjustSize が先だと切れる）
+    # フォント確定後に大きさを測る（測定が先だと切れる。
+    # 測定は最大幅基準の _fit_popup_widget）
     assert popup.index("widget.setFont(font)") < \
-        popup.index("widget.adjustSize()")
+        popup.index("self._fit_popup_widget(")
     # ログ検索の結果項目ラベル（検索のたびに生成される）
     search = _method_source("search_dialog.py", "SearchDialog",
                             "_run_search")
