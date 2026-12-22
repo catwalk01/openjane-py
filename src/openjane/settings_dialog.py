@@ -1276,11 +1276,19 @@ class SettingsDialog(QDialog):
                           if self._anchor_link_color
                           else "（URLリンク色/未指定）"))
             self._id_preview.setStyleSheet("")
-            # 本表示と同じく着色は「ID:」だけ
+            # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
+            # 濃いめグレー固定なので、その例と2回以上の基本色
+            # の例（[1/2]）を並べて示す
+            from .skin import ID_SINGLE_COLOR
+            single = (f'<span style="color:{ID_SINGLE_COLOR}">'
+                      "ID:</span>abcd1234（1回） ")
             self._id_preview.setText(
-                (f'<span style="color:{self._id_base_color}">ID:</span>'
-                 "abcd1234" + f" {self._id_base_color}")
-                if self._id_base_color else "ID:abcd1234（未指定）")
+                single + (
+                    f'<span style="color:{self._id_base_color}">'
+                    "ID:</span>"
+                    "abcd1234 [1/2]" + f" {self._id_base_color}"
+                    if self._id_base_color
+                    else "ID:abcd1234 [1/2]（未指定）"))
 
         def pick_color(current: str, title: str) -> str | None:
             from PySide6.QtGui import QColor
@@ -1350,7 +1358,7 @@ class SettingsDialog(QDialog):
             ("URLリンク色", "_link_color", "_link_preview"),
             (">>N アンカーリンク色", "_anchor_link_color",
              "_anchor_link_preview"),
-            ("ID基本色（色分け未満）", "_id_base_color",
+            ("ID基本色（2回以上・色分け未満）", "_id_base_color",
              "_id_preview"),
         ]
         for offset, (label_text, attr, preview_attr) in \

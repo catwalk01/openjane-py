@@ -38,6 +38,10 @@ from urllib.parse import unquote, urlparse
 from .model import Res, Thread
 
 _ID_RE = re.compile(r"ID:(\S+)")
+# 1回だけのIDの着色（Jane風の濃いめグレー）。暗い背景では
+# 読めなくなるので、描画側が背景に合わせて明るめへ寄せる
+ID_SINGLE_COLOR = "#555555"
+ID_SINGLE_COLOR_DARK_BG = "#a7aeb9"
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
 
 # 既定スキン（skins/default）の style.css は色を __OJ_色名__ の
@@ -243,13 +247,17 @@ def number_style(color: str, background: str = "") -> str:
 
 def colorize_date(date_id: str, counts: dict[str, int], rules,
                   ordinal: int | None = None,
-                  base_color: str = "") -> str:
+                  base_color: str = "",
+                  single_color: str = ID_SINGLE_COLOR) -> str:
     """DATE表示用にエスケープし、IDをリンク化して色付けする。
 
     2回以上書いているIDは横に [何回目/総数] を表示し（1回だけ
     なら出さない）、ホバーでそのIDのレス一覧をポップアップ
     できるよう id: リンクにする。着色は「ID:」の部分だけで、
-    ID本体と回数表示は通常色。
+    ID本体と回数表示は通常色。1回だけのIDはJane風に濃いめの
+    グレーで「ID:」だけを着色する（書き込み数色分けの閾値を1に
+    していても、ID基本色を設定していても同じ。2回以上から
+    色分け・基本色が効く）。
     """
     date_text = html.escape(date_id)
     ident = extract_id(date_id)
@@ -257,9 +265,10 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
         return date_text
     count = counts.get(ident, 0)
     color = ""
-    for threshold, rule_color in _valid_rules(rules):
-        if count >= threshold:
-            color = rule_color
+    if count >= 2:
+        for threshold, rule_color in _valid_rules(rules):
+            if count >= threshold:
+                color = rule_color
     # IDリンクはホバー／クリック用で、通常リンクと違って
     # 下線は付けない。インライン指定にすることで、既定
     # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
@@ -270,9 +279,15 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     if color:
         prefix = (f'<span style="color:{color};font-weight:bold">'
                   "ID:</span>")
-    elif base_color and _COLOR_RE.match(base_color):
+    elif count >= 2 and base_color and _COLOR_RE.match(base_color):
         # 書き込み数色分けに当たらない通常IDの基本色
         prefix = f'<span style="color:{base_color}">ID:</span>'
+    elif count < 2:
+        # 1回だけのIDは濃いめグレー（Jane風）。色分け閾値1や
+        # ID基本色よりこちらを優先する
+        gray = single_color if single_color \
+            and _COLOR_RE.match(single_color) else ID_SINGLE_COLOR
+        prefix = f'<span style="color:{gray}">ID:</span>'
     label = prefix + html.escape(ident)
     if count >= 2:
         label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
@@ -1436,9 +1451,13 @@ class Skin:
             else getattr(self, "_id_ordinals", {})
         base = id_base_color if id_base_color is not None \
             else getattr(self, "_id_base_color", "")
+        bg_lum = color_luminance(background)
         date_text = colorize_date(
             res.date_id, counts, rules,
-            ordinal=ordinals.get(res.number), base_color=base or "")
+            ordinal=ordinals.get(res.number), base_color=base or "",
+            single_color=(ID_SINGLE_COLOR_DARK_BG
+                          if bg_lum is not None and bg_lum < 0.5
+                          else ID_SINGLE_COLOR))
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", self.skinpath_uri)
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある。
