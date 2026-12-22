@@ -72,12 +72,9 @@ def run_async(parent: QObject, fn, callback, on_error=None) -> None:
         try:
             callback(result)
         except Exception as e:  # noqa: BLE001 — GUIスレッドで落とさない
-            import traceback
-            log_dir = getattr(parent, "log_dir", None)
-            if log_dir is not None:
-                with open(log_dir / "crash.log", "a",
-                          encoding="utf-8") as f:
-                    f.write(traceback.format_exc() + "\n")
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(parent, "log_dir", None))
             status_bar = getattr(parent, "statusBar", None)
             if callable(status_bar):
                 status_bar().showMessage(
