@@ -38,14 +38,28 @@ def valid_be_number(text: str) -> str:
     return number if number.isdigit() and len(number) <= 20 else ""
 
 
+def _is_external_profile_link(href: str) -> bool:
+    """自己紹介中の外部リンクか（5ch内ナビは対象外）。"""
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(href or "")
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme.lower() in ("http", "https") and bool(host) \
+        and not host.endswith((".5ch.io", ".5ch.net")) \
+        and host not in ("5ch.io", "5ch.net")
+
+
 class _ProfileTextParser(HTMLParser):
     """プロフィールHTMLから表示テキストだけを抜く。
 
-    script/style は捨て、ブロック要素の区切りで改行する。
-    リンク先URLも本文として残す（自己紹介中のURL等）。
+    script/style/head は捨て、ブロック要素の区切りで改行する。
+    自己紹介中の外部リンクはリンク先URLも残す（表示文字だけ
+    だと辿れないため。5ch内ナビゲーションのURLは付けない）。
     """
 
-    _SKIP = {"script", "style", "noscript", "svg"}
+    _SKIP = {"script", "style", "noscript", "svg", "head", "title"}
     _BREAK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3",
               "h4", "section", "article", "header", "footer"}
 
@@ -53,17 +67,29 @@ class _ProfileTextParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._skip_depth = 0
+        self._anchor_hrefs: list[str] = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in self._SKIP:
+        if tag == "body":
+            # head が閉じていない壊れたHTMLでも本文を捨てない
+            self._skip_depth = 0
+        elif tag in self._SKIP:
             self._skip_depth += 1
-        elif tag in self._BREAK:
+        elif tag == "a" and not self._skip_depth:
+            href = dict(attrs).get("href") or ""
+            self._anchor_hrefs.append(href)
+        elif tag in self._BREAK and not self._skip_depth:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in self._SKIP and self._skip_depth:
             self._skip_depth -= 1
-        elif tag in self._BREAK:
+        elif tag == "a" and self._anchor_hrefs:
+            href = self._anchor_hrefs.pop()
+            if _is_external_profile_link(href) and not \
+                    "".join(self.parts).rstrip().endswith(href):
+                self.parts.append(f" ({href})")
+        elif tag in self._BREAK and not self._skip_depth:
             self.parts.append("\n")
 
     def handle_data(self, data):
@@ -113,14 +139,24 @@ def parse_be_profile(body: bytes) -> str:
     return joined
 
 
-def be_profile_html(number: str, text: str) -> str:
-    """ポップアップ用HTML。プロフィールURLへのリンクも付ける。"""
+_SAFE_COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
+
+
+def be_profile_html(number: str, text: str,
+                    link_color: str = "") -> str:
+    """ポップアップ用HTML。プロフィールURLへのリンクも付ける。
+
+    URLは本文のURLリンクと同じ色にする（設定色があればそれ、
+    無ければ既定スキンの薄赤。呼び出し側が決める）。
+    """
     url = be_profile_url(number)
     parts = [f"<b>BE:{html.escape(number)}</b>"]
     if text:
         parts.append(html.escape(text).replace("\n", "<br>"))
+    style = f' style="color:{link_color};text-decoration:none"' \
+        if link_color and _SAFE_COLOR_RE.match(link_color) else ""
     parts.append(
-        f'<a href="{html.escape(url, quote=True)}">'
+        f'<a href="{html.escape(url, quote=True)}"{style}>'
         f"{html.escape(url)}</a>")
     return "<br>".join(parts)
 
@@ -142,6 +178,14 @@ class BeProfileOpsMixin:
                 time.monotonic() - hit[1] < _CACHE_TTL:
             self._show_be_text(thread, number, hit[0], level, key)
             return True
+        # 失敗を覚えている間は「取得中…」を挟まず理由を即出す
+        # （取りに行かないのに取得中と見せない）
+        fails = getattr(self, "_be_profile_fails", None) or {}
+        failed = fails.get(number)
+        if failed is not None and \
+                time.monotonic() - failed[1] < _FAIL_TTL:
+            self._show_be_text(thread, number, failed[0], level, key)
+            return True
         # まず取得中を出し、ホバーが続いたときだけ取りに行く
         # （通過ホバー・表示だけではサーバーへ行かない）
         self._show_be_text(thread, number, "取得中…", level, key)
@@ -150,12 +194,40 @@ class BeProfileOpsMixin:
             lambda: self._start_be_fetch(thread, number, level, key))
         return True
 
-    def _show_be_text(self, thread, number, text, level, key):
+    def _show_be_text(self, thread, number, text, level, key,
+                      update: bool = False):
         skin = self._skin_for_thread(thread) \
             if thread is not None else self.skin
-        self._show_popup(
-            skin.popup_wrap(be_profile_html(number, text)),
-            560, skin=skin, level=level, thread=thread, key=key)
+        # URLリンク色は設定優先、未指定は既定スキン（OJトークン
+        # スキン）の薄赤。Jane系スキンでは指定しない
+        link_color = getattr(self.settings, "link_color", "") \
+            if getattr(self, "settings", None) is not None else ""
+        if not link_color and "__OJ_" in (skin.css or ""):
+            from .skin import THEME_CSS_PALETTES, sanitize_theme
+            link_color = THEME_CSS_PALETTES[
+                sanitize_theme(skin.theme)]["LINK"]
+        avail = self._popup_avail() \
+            if hasattr(self, "_popup_avail") else None
+        shown = text
+        while True:
+            widget = self._show_popup(
+                skin.popup_wrap(be_profile_html(
+                    number, shown, link_color=link_color)),
+                560, skin=skin, level=level, thread=thread, key=key,
+                keep_position=update)
+            # 長い自己紹介でポップアップが画面高を超えると末尾の
+            # プロフィールURLが切れて押せない。収まるまで本文を
+            # 削る（URLは be_profile_html が末尾に付けるので残る）
+            if avail is None or widget is None or len(shown) <= 80:
+                return
+            desired = getattr(widget, "_popup_desired_height", 0)
+            if not desired or desired <= avail.height():
+                return
+            cut = shown[:max(80, int(len(shown) * 0.7))].rstrip() \
+                + "…"
+            if len(cut) >= len(shown):
+                return
+            shown = cut
 
     def _be_popup_still_wanted(self, level, key) -> bool:
         stack = self._popup_stack_list()
@@ -171,14 +243,21 @@ class BeProfileOpsMixin:
         failed = fails.get(number)
         if failed is not None and \
                 time.monotonic() - failed[1] < _FAIL_TTL:
-            self._show_be_text(thread, number, failed[0], level, key)
+            self._show_be_text(thread, number, failed[0], level, key,
+                               update=True)
             return
         inflight = getattr(self, "_be_profile_inflight", None)
         if inflight is None:
             inflight = self._be_profile_inflight = {}
         waiters = inflight.get(number)
         if waiters is not None:
-            waiters.append((thread, level, key))
+            # 閉じて同じBEを開き直すと遅延タイマーが重なり、
+            # 同じ段・キーのwaiterが二重に積まれる。完了時に
+            # 二度描き直して選択や位置を壊さないよう重ねない
+            if not any(w_thread is thread and w_level == level
+                       and w_key == key
+                       for w_thread, w_level, w_key in waiters):
+                waiters.append((thread, level, key))
             return
         inflight[number] = [(thread, level, key)]
         proxy = getattr(self.settings, "proxy_url", "")
@@ -216,8 +295,18 @@ class BeProfileOpsMixin:
             fails = getattr(self, "_be_profile_fails", None)
             if fails is None:
                 fails = self._be_profile_fails = {}
+            if len(fails) > 64:
+                fails.clear()
             fails[number] = (reason, time.monotonic())
             text = reason
+        seen = set()
         for thread, level, key in waiters:
+            marker = (id(thread), level, key)
+            if marker in seen:
+                continue
+            seen.add(marker)
             if self._be_popup_still_wanted(level, key):
-                self._show_be_text(thread, number, text, level, key)
+                # 取得中にポップアップへ入って読んでいても、
+                # 完了でカーソル位置へ飛ばさない
+                self._show_be_text(thread, number, text, level, key,
+                                   update=True)
