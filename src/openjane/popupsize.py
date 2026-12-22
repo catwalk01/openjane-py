@@ -84,9 +84,11 @@ def choose_popup_width(cap_width, hint_width, hint_height,
     最大幅よりずっと狭い幅基準の高さになることがある。
     その高さで件数を減らすと、最大幅なら収まるのに
     1レスまで減ってしまう（2026-12-22 実機報告）。
-    sizeHint の高さが高さ上限を超え、最大幅なら低くなる
-    ときは最大幅で表示し、それ以外は sizeHint 幅を保つ
-    （短いポップアップが無駄に広がらないように）。
+    sizeHint の高さが、最大幅時の高さ＋許容差（高さ上限に
+    収まる場合は上限）を超え、最大幅なら低くなるときは
+    最大幅で表示し、それ以外は sizeHint 幅を保つ（短い
+    ポップアップが無駄に広がらず、画面高に収まる範囲でも
+    縦長にならないように）。
     """
     try:
         cap = int(cap_width)
@@ -100,17 +102,95 @@ def choose_popup_width(cap_width, hint_width, hint_height,
     if hint <= 0:
         hint = cap
     hint = min(hint, cap)
-    if height_limit is None:
-        return hint
     try:
-        limit = int(height_limit)
         hint_h = int(hint_height)
         cap_h = int(height_at_cap)
     except (TypeError, ValueError, OverflowError):
         return hint
-    if hint_h > limit and 0 < cap_h < hint_h:
+    target = popup_height_target(cap_h, height_limit)
+    if target is not None and hint_h > target \
+            and 0 < cap_h < hint_h:
         return cap
     return hint
+
+
+def popup_width_candidates(cap_width, ideal_width) -> list[int]:
+    """文書ポップアップで測る幅候補（狭い順、最後は最大幅）。
+
+    QTextDocument.idealWidth() は最長行基準のため、短い行が
+    多いレス（行区切りの本文・AA等）では最大幅よりずっと
+    狭くなる。その幅で表示するとヘッダー・本文が再折り返し
+    して縦長になる（2026-12-23 実機報告、多重アンカーで
+    たまに縦長）。理想幅から最大幅まで段階的に測り直し、
+    高さが大きく増えない幅を選ぶための候補を返す。
+    """
+    try:
+        cap = int(cap_width)
+    except (TypeError, ValueError, OverflowError):
+        cap = ID_POPUP_WIDTH
+    cap = max(1, cap)
+    try:
+        ideal = int(ideal_width)
+    except (TypeError, ValueError, OverflowError):
+        ideal = cap
+    if ideal <= 0:
+        ideal = cap
+    ideal = min(ideal, cap)
+    candidates = [ideal]
+    for ratio in (0.6, 0.75, 0.9):
+        width = int(cap * ratio)
+        if ideal < width < cap:
+            candidates.append(width)
+    if candidates[-1] != cap:
+        candidates.append(cap)
+    return candidates
+
+
+def popup_height_target(height_at_cap, height_limit) -> int | None:
+    """狭い幅を許す高さの上限（最大幅時の高さ＋許容差）。
+
+    最大幅なら高さ上限に収まるのに、狭い幅では上限を超えて
+    スクロールになる幅は選ばない（ID自動縮小・被アンカー
+    件数選択が最大幅基準の測定とずれるため）。最大幅でも
+    上限を超える場合は、最大幅時の高さから大きく増える
+    縦長だけを避ける。
+    """
+    try:
+        cap_height = int(height_at_cap)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if cap_height <= 0:
+        return None
+    target = cap_height + max(28, (cap_height + 4) // 5)
+    try:
+        limit = int(height_limit) \
+            if height_limit is not None else None
+    except (TypeError, ValueError, OverflowError):
+        limit = None
+    if limit is not None and cap_height <= limit:
+        target = min(target, limit)
+    return target
+
+
+def choose_measured_popup_width(measurements, height_at_cap,
+                                height_limit):
+    """測定結果 [(幅, 高さ), ...]（狭い順）から表示幅・高さを選ぶ。
+
+    高さ目標に収まる最初の（＝最も狭い）幅を返し、どれも
+    収まらなければ最後（最大幅）を返す。測定が無ければ None。
+    """
+    chosen = None
+    target = popup_height_target(height_at_cap, height_limit)
+    for width, height in measurements:
+        chosen = (width, height)
+        if target is None:
+            return chosen
+        try:
+            if int(height) <= target:
+                return chosen
+        except (TypeError, ValueError, OverflowError):
+            return chosen
+    return chosen
 
 
 def compact_popup_font_size(size) -> int:
