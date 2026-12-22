@@ -619,7 +619,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             + RES_END_MARKER.format(number=res.number))
     if len(posts) > limit:
         note = f"…他 {len(posts) - limit} 件"
-        small = max(11, min(13, int(compact_font_size or 13)) - 1)
+        small = max(8, min(13, int(compact_font_size or 13)) - 1)
         parts.append(
             f'<div style="font-size:{small}px;line-height:1.25;'
             f'padding:2px 5px">{note}</div>'
@@ -627,7 +627,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
     if compact:
         # 見出しを小さくし、スキンのブロック要素の間に
         # <br> の空行を入れない（7レスを小さい領域へ収める）
-        small = max(11, min(13, int(compact_font_size or 13)) - 1)
+        small = max(8, min(13, int(compact_font_size or 13)) - 1)
         header = (f'<div style="font-size:{small}px;'
                   f'line-height:1.25;margin-bottom:2px">'
                   f"{parts[0]}</div>")
@@ -1734,29 +1734,34 @@ class Skin:
             # 当てる。当てないと dt/dd の既定余白で1レスが
             # 高くなり、最大7レスが高さ上限に収まらず件数が
             # 減ってしまう（2026-12-22 実機報告）。色は触らない
-            csize = max(11, min(13, int(compact_font_size or 13)))
+            # 自動縮小の下限は9px（popupsize と揃える）。
+            # 縮めるほど行間も詰め、7レスが最初から収まる
+            # ようにする（JaneXeno式。スクロール頼みにしない）
+            csize = max(9, min(13, int(compact_font_size or 13)))
+            line = 1.3 - (13 - csize) * 0.03
+            head_line = 1.25 - (13 - csize) * 0.03
             # 本文サイズはクラス・要素の両方へ明示する。
             # 既定スキンの .res-body サイズや Jane 系の
             # dt/dd 既定に引きずられると、スレ欄フォントが
             # 大きい環境で7レスが領域に収まらない
             compact_css = (
                 f".res.popup{{padding:2px 5px 3px 5px;"
-                f"font-size:{csize}px;line-height:1.3}}"
+                f"font-size:{csize}px;line-height:{line:g}}}"
                 f".res{{margin:0;padding:2px 5px 3px 5px;"
-                f"font-size:{csize}px;line-height:1.3}}"
+                f"font-size:{csize}px;line-height:{line:g}}}"
                 f".res-head{{font-size:{csize - 1}px;"
-                "line-height:1.25;margin:0}"
+                f"line-height:{head_line:g};margin:0}}"
                 f".res-body{{font-size:{csize}px;"
-                "line-height:1.3;margin:0}"
+                f"line-height:{line:g};margin:0}}"
                 f"dt{{margin:0;font-size:{csize - 1}px;"
-                "line-height:1.25}"
+                f"line-height:{head_line:g}}}"
                 f"dd{{margin:0 0 3px 14px;font-size:{csize}px;"
-                "line-height:1.3}"
+                f"line-height:{line:g}}}"
                 "dl{margin:0}"
                 f"div{{margin:0;font-size:{csize}px;"
-                "line-height:1.3}"
+                f"line-height:{line:g}}}"
                 f"p{{margin:0;font-size:{csize}px;"
-                "line-height:1.3}")
+                f"line-height:{line:g}}}")
             if style:
                 style = style.replace(
                     "</style>", compact_css + "</style>", 1)

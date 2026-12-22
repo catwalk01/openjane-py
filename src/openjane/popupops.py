@@ -533,11 +533,13 @@ class PopupOpsMixin:
                     thread=None, key=None,
                     keep_position: bool = False,
                     max_height: int | None = None,
-                    compact: bool = False):
+                    compact: bool = False,
+                    compact_font_size: int | None = None):
         """ポップアップを画面内に収めて表示する。
 
         最大幅・最大高は表示のたびに設定し直す（IDポップ
-        アップの設定値がアンカーポップアップに残らないように）。
+        アップの上限がアンカーポップアップに残らないように）。
+        compact_font_size は自動縮小で決めた本文サイズ。
         compact はIDポップアップ用の余白を詰めた表示。スキンに背景色・
         基本文字色（attrib.ini）があればラベル自体にも付け、
         暗い背景スキンで白地に白文字等にならないようにする
@@ -557,11 +559,19 @@ class PopupOpsMixin:
         # 設定変更後も古いフォントが残らない
         font, family, size, hint = self._popup_font(widget)
         if compact:
-            # IDポップアップは最大7レスを小さい領域へ収める
-            # ため、本文フォントは上限13px（スレ欄が大きい
-            # 環境で size-2 だとまだ大きく、件数が減った）
+            # IDポップアップは自動縮小で決めたサイズ（未指定
+            # なら上限13px）で描く。HTML側の compact CSS と
+            # ウィジェットフォントを揃えないと測定とずれる
             from .popupsize import compact_popup_font_size
-            font.setPixelSize(compact_popup_font_size(size))
+            font.setPixelSize(
+                compact_font_size
+                if compact_font_size is not None
+                else compact_popup_font_size(size))
+        # 表示中のフォント再適用（設定保存・テーマ切替）で
+        # 自動縮小したサイズが通常サイズへ戻ってスクロールに
+        # ならないよう、段ごとに控える（次回ホバーで再計算）
+        widget._popup_compact_font_size = \
+            font.pixelSize() if compact else None
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
@@ -591,7 +601,9 @@ class PopupOpsMixin:
         # （color 等は残す）
         text = strip_skin_font_attrs(
             text, strip_family=bool(family),
-            strip_size=bool(size))
+            # compact は自動縮小サイズを優先するので、スキンの
+            # <font size=> が残ると縮小が効かなくなる
+            strip_size=bool(size) or compact)
         widget.clear()
         widget.setWordWrap(True)
         avail = self._popup_avail()
@@ -640,39 +652,91 @@ class PopupOpsMixin:
         """IDホバーでそのIDのレス一覧をポップアップする。
 
         各レスはそのスレのスキン（板別含む）の PopupRes.html で
-        描く。NGは伏せる。件数は設定最大（既定7レス）を必ず
-        入れ、高さ上限を超えた分はポップアップ内スクロールで
-        見せる。測定高さで件数を減らす方式は、測定と実表示の
-        ずれで1レスまで減ってしまった（2026-12-22 実機）。
-        表示は1回だけ（途中経過を表示するとホバー・猶予
-        クローズと干渉して子段が開かなくなる）。
+        描く。NGは伏せる。サイズは設定させず（JaneXeno式）、
+        件数は設定最大（既定7レス）を必ず入れ、最初から収まる
+        ようフォントと行間を下限9pxまで自動縮小する。下限でも
+        収まらない分だけポップアップ内スクロールに落とす。
+        測定は表示前に候補サイズごとに行い、表示は1回だけ
+        （途中経過を表示するとホバー・猶予クローズと干渉して
+        子段が開かなくなる）。子段でも同じ経路で縮小する。
         """
         skin = self._skin_for_thread(thread)
-        from .popupsize import (compact_popup_font_size,
-                                id_popup_settings)
-        max_res, width, max_height = id_popup_settings(
-            getattr(self, "settings", None))
+        from .colors import strip_skin_font_attrs
+        from .popupsize import (ID_POPUP_MAX_HEIGHT, ID_POPUP_WIDTH,
+                                choose_compact_font_size,
+                                compact_font_candidates,
+                                effective_popup_max_height,
+                                id_popup_max_res,
+                                measure_popup_text_height)
+        max_res = id_popup_max_res(getattr(self, "settings", None))
         widget = self._popup_widget(level, "text")
-        _font, _family, size, _hint = self._popup_font(widget)
+        font, family, size, _hint = self._popup_font(widget)
         my_posts, replies, marked = self._res_mark_numbers(thread)
-        text = id_popup_html(
-            thread.res_list, ident,
-            self._id_color_rules(),
-            is_ng=lambda r: self._is_ng_res(thread, r),
-            my_post_numbers=my_posts, reply_numbers=replies,
-            marked_numbers=marked,
-            limit=max_res, skin=skin, compact=True,
-            compact_font_size=compact_popup_font_size(size),
-            anchor_link_color=self.settings.anchor_link_color,
-            body_html_of=self._popup_body_html,
-            **self._res_color_kwargs(thread))
-        if text is None:
+        kwargs = self._res_color_kwargs(thread)
+        # 本文HTMLは候補ごとに作り直さない（ReplaceStr 等の
+        # 判定も候補で変わらない）
+        body_cache: dict[str, str] = {}
+
+        def body_html(body: str) -> str:
+            if body not in body_cache:
+                body_cache[body] = self._popup_body_html(body)
+            return body_cache[body]
+
+        def make_text(font_size: int):
+            candidate_kwargs = dict(kwargs)
+            date_size = candidate_kwargs.get("date_font_size") or 0
+            if date_size > font_size:
+                # 日時・ID欄だけ大きいままだと縮小しても
+                # 収まらないので、このポップアップ内では
+                # 本文サイズを上限にする
+                candidate_kwargs["date_font_size"] = font_size
+            return id_popup_html(
+                thread.res_list, ident,
+                self._id_color_rules(),
+                is_ng=lambda r: self._is_ng_res(thread, r),
+                my_post_numbers=my_posts, reply_numbers=replies,
+                marked_numbers=marked,
+                limit=max_res, skin=skin, compact=True,
+                compact_font_size=font_size,
+                anchor_link_color=self.settings.anchor_link_color,
+                body_html_of=body_html,
+                **candidate_kwargs)
+
+        avail = self._popup_avail()
+        cap_width = max(1, min(ID_POPUP_WIDTH, avail.width())) \
+            if avail is not None else ID_POPUP_WIDTH
+        height_limit = effective_popup_max_height(
+            ID_POPUP_MAX_HEIGHT,
+            avail.height() if avail is not None else None)
+        texts: dict[int, str] = {}
+
+        def measurements():
+            for font_size in compact_font_candidates(size):
+                text = make_text(font_size)
+                if text is None:
+                    return
+                texts[font_size] = text
+                from PySide6.QtGui import QFont
+                measure_font = QFont(font)
+                measure_font.setPixelSize(font_size)
+                measured = measure_popup_text_height(
+                    widget,
+                    strip_skin_font_attrs(
+                        text, strip_family=bool(family),
+                        strip_size=True),
+                    cap_width, font=measure_font)
+                yield font_size, measured
+
+        chosen_size = choose_compact_font_size(
+            measurements(), height_limit)
+        if chosen_size is None or chosen_size not in texts:
             self._close_popups_from(level)
             return False
         self._show_popup(
-            text, width, skin=skin, level=level,
-            thread=thread, key=key,
-            max_height=max_height, compact=True)
+            texts[chosen_size], ID_POPUP_WIDTH, skin=skin,
+            level=level, thread=thread, key=key,
+            max_height=ID_POPUP_MAX_HEIGHT, compact=True,
+            compact_font_size=chosen_size)
         return True
 
     def show_refs_popup(self, thread: Thread, number: int,

@@ -1272,8 +1272,12 @@ class ViewOpsMixin:
         # 収め直す（setFont だけだと大きくした分が切れる）
         refit = getattr(self, "_refit_popup_widget", None)
         for entry in getattr(self, "_popup_stack", None) or []:
-            set_widget_font(entry["widget"],
-                            popup_family, popup_size)
+            # IDポップアップは自動縮小で決めたサイズを保つ
+            # （通常サイズへ戻すと7レスが収まらなくなる）
+            compact_size = getattr(
+                entry["widget"], "_popup_compact_font_size", None)
+            set_widget_font(entry["widget"], popup_family,
+                            compact_size or popup_size)
             if refit is not None:
                 refit(entry["widget"])
         image_popup = getattr(self, "image_popup", None)
