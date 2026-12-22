@@ -277,7 +277,9 @@ def test_anchor_popup_width_avoids_tall_narrow():
     # 短い行が多いレスは idealWidth が狭くなり、その幅だと
     # 再折り返しで縦長になる（2026-12-23 実機報告）。
     # 理想幅から最大幅まで段階候補を測る
-    assert popup_width_candidates(560, 200) == [200, 336, 420, 504, 560]
+    # 理想幅の1.4倍・2倍も候補（336まで飛んで無駄に広げない）
+    assert popup_width_candidates(560, 200) == [
+        200, 280, 336, 400, 420, 504, 560]
     assert popup_width_candidates(560, 560) == [560]
     assert popup_width_candidates(560, 999) == [560]
     assert popup_width_candidates(560, 0) == [560]
@@ -286,7 +288,9 @@ def test_anchor_popup_width_avoids_tall_narrow():
     # 上限を超える狭い幅は選ばない（スクロール化を防ぐ）
     assert popup_height_target(480, 900) == 576
     assert popup_height_target(500, 520) == 520
-    assert popup_height_target(700, 520) == 840
+    # 最大幅でもスクロールする場合は許容を1割に絞る
+    # （表示高が同じなのに見える量だけ減る細長窓を避ける）
+    assert popup_height_target(700, 520) == 770
     assert popup_height_target(0, 520) is None
     # 縦長になる理想幅は避け、目標に収まる最も狭い幅を選ぶ
     assert choose_measured_popup_width(
@@ -307,7 +311,8 @@ def test_anchor_popup_width_avoids_tall_narrow():
 
 def test_fit_document_popup_widens_instead_of_tall_narrow():
     # _fit_popup_widget の文書段を実メソッドで実行する。
-    # 理想幅200では高さ900、最大幅560では480の文書を模す
+    # 枠・余白込みの理想幅202では高さ902、282では542、
+    # 最大幅560では482の文書を模す（pad=枠2+余白6+border2）
     import ast
     source = (ROOT / "src/openjane/popupops.py").read_text(
         encoding="utf-8")
@@ -332,7 +337,7 @@ def test_fit_document_popup_widens_instead_of_tall_narrow():
             self.width = width
 
         def size(self):
-            heights = {552: 472, 192: 892, 328: 612, 412: 532}
+            heights = {550: 472, 192: 892, 272: 532}
             height = heights.get(self.width, 472)
             return SimpleNamespace(height=lambda: height)
 
@@ -364,13 +369,188 @@ def test_fit_document_popup_widens_instead_of_tall_narrow():
         def resize(self, width, height):
             self.resized = (width, height)
 
-    # アンカー段: 理想幅200の縦長を避け、420幅・540高で出す
+    # アンカー段: 理想幅202の縦長を避け、目標に収まる
+    # 最も狭い282幅・542高で出す（420まで広げない）
     widget = _Widget()
-    assert fit(widget, 560, 900) == 540
-    assert widget.resized == (420, 540)
+    assert fit(widget, 560, 900) == 542
+    assert widget.resized == (282, 542)
     assert widget.minimum == (0, 0)
     # ID段（prefer_cap_width）: 自動縮小の測定基準である
     # 最大幅のまま狭めない
     widget = _Widget()
-    assert fit(widget, 560, 520, prefer_cap_width=True) == 480
-    assert widget.resized == (560, 480)
+    assert fit(widget, 560, 520, prefer_cap_width=True) == 482
+    assert widget.resized == (560, 482)
+
+
+def _extract_popup_method(name, namespace=None):
+    import ast
+    source = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == name)
+    namespace = namespace if namespace is not None else {
+        "__package__": "openjane"}
+    exec(compile(ast.Module(body=[method], type_ignores=[]),
+                 "popupops.py", "exec"), namespace)
+    return namespace[name]
+
+
+def test_fit_image_popup_shrinks_to_small_screen_and_restores():
+    # 画像ラベル段: 小さい画面では元画像から上限内へ縮め、
+    # 大きい画面の収め直しでは元サイズへ戻す（切れない・
+    # はみ出さない・縮んだまま固定されない）
+    fake_qt = SimpleNamespace(
+        AspectRatioMode=SimpleNamespace(KeepAspectRatio=1),
+        TransformationMode=SimpleNamespace(SmoothTransformation=1))
+    fit = _extract_popup_method(
+        "_fit_popup_widget",
+        {"__package__": "openjane", "Qt": fake_qt})
+
+    class _Pixmap:
+        def __init__(self, width, height):
+            self._width, self._height = width, height
+
+        def isNull(self):  # noqa: N802
+            return False
+
+        def width(self):
+            return self._width
+
+        def height(self):
+            return self._height
+
+        def scaled(self, width, height, *_args):
+            ratio = min(width / self._width,
+                        height / self._height)
+            return _Pixmap(int(self._width * ratio),
+                           int(self._height * ratio))
+
+    class _Widget:
+        def __init__(self):
+            self.base = _Pixmap(480, 360)
+            self._popup_pixmap_base = self.base
+            self.current = self.base
+            self.resized = None
+
+        def pixmap(self):
+            return self.current
+
+        def setPixmap(self, pixmap):  # noqa: N802
+            self.current = pixmap
+
+        def setMinimumSize(self, _w, _h):  # noqa: N802
+            pass
+
+        def resize(self, width, height):
+            self.resized = (width, height)
+
+    widget = _Widget()
+    # 画面320x240: padding+border14を引いた内側へ縮める
+    assert fit(widget, 320, 240) == 240
+    assert widget.resized == (315, 240)
+    # 大きい画面では元の480x360へ戻る
+    assert fit(widget, 560, 1080) == 374
+    assert widget.resized == (494, 374)
+
+
+def test_refit_uses_intended_cap_and_widget_screen():
+    # 収め直し: 小さい画面表示時の maximumWidth/Height
+    # クランプ値が残っても、意図した上限とポップアップ自身の
+    # 画面で測り直す（別モニタへ飛ばない・狭いまま固定しない）
+    refit = _extract_popup_method("_refit_popup_widget")
+
+    class _Avail:
+        def width(self):
+            return 1920
+
+        def height(self):
+            return 1080
+
+        def x(self):
+            return 1920
+
+        def y(self):
+            return 0
+
+    class _Widget:
+        _popup_cap_width = 720
+        _popup_cap_height = None
+        _popup_prefer_cap_width = False
+
+        def __init__(self):
+            self.max_w = None
+            self.max_h = None
+            self.moved = None
+
+        def isVisible(self):  # noqa: N802
+            return True
+
+        def maximumWidth(self):  # noqa: N802
+            return 320
+
+        def maximumHeight(self):  # noqa: N802
+            return 240
+
+        def setMaximumWidth(self, width):  # noqa: N802
+            self.max_w = width
+
+        def setMaximumHeight(self, height):  # noqa: N802
+            self.max_h = height
+
+        def width(self):
+            return 320
+
+        def height(self):
+            return 240
+
+        def x(self):
+            return 2000
+
+        def y(self):
+            return 100
+
+        def text(self):
+            return "x"
+
+        def move(self, x, y):
+            self.moved = (x, y)
+
+    class _Host:
+        def __init__(self):
+            self.seen = None
+
+        def _popup_avail_for(self, _widget):
+            return _Avail()
+
+        def _popup_avail(self):
+            raise AssertionError("カーソル画面基準に戻っている")
+
+        def _fit_popup_widget(self, _widget, cap, height_limit,
+                              text=None, prefer_cap_width=False):
+            self.seen = (cap, height_limit)
+            return 100
+
+    host = _Host()
+    widget = _Widget()
+    refit(host, widget)
+    assert host.seen == (720, 1080)
+    assert widget.max_w == 720 and widget.max_h == 1080
+    assert widget.moved == (2000, 100)
+
+
+def test_popup_cap_and_inset_wiring():
+    ops = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    # 表示のたびに意図した上限・prefer・元画像を戻す
+    assert "widget._popup_cap_width = max(1, int(max_width))" in ops
+    assert "widget._popup_cap_height = max_height" in ops
+    assert "widget._popup_cap_width = 560" in ops
+    assert ops.count("widget._popup_pixmap_base = None") >= 3
+    assert "widget._popup_pixmap_base = scaled" in ops
+    # ラベル測定は padding+border の inset=14、文書は border込み
+    assert "inset=14" in ops
+    assert "pad = frame + 2 * margin + 2" in ops
+    # 読み込み中も adjustSize 任せにしない
+    assert 'text="読み込み中…")' in ops
