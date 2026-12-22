@@ -90,8 +90,11 @@ def test_separate_tab_settings_have_no_stale_state():
     # 多段ボタンにもタブ文字サイズを効かせる
     assert "board_multi_bar" in viewops[viewops.index(
         "def apply_font_sizes"):]
-    # タブ0件の多段バーは帯だけ残さず、広すぎるボタンは幅で頭打ち
-    assert "self.tabs.count() == 0" in tabbar
+    # タブ0件の多段バーは帯だけ残さず（空き領域中クリックで
+    # 閉じたタブを開けるスレ用バーだけ帯を残す）、
+    # 広すぎるボタンは幅で頭打ち
+    assert "restore_strip = count == 0" in tabbar
+    assert "on_middle_click_restore is not None" in tabbar
     assert "min(self._button_width, available)" in tabbar
 
 
