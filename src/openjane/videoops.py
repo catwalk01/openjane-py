@@ -73,7 +73,8 @@ class VideoOpsMixin:
                 gif_width=self.settings.video_gif_width,
                 on_settings_changed=self._save_video_settings,
                 on_gif_settings_changed=self._save_gif_settings,
-                notify=lambda msg: self.statusBar().showMessage(msg))
+                notify=lambda msg: self.statusBar().showMessage(msg),
+                tab_wheel_provider=self.tab_wheel_provider)
         return player
 
     def _save_video_config(self, what: str) -> bool:
