@@ -79,3 +79,37 @@ def test_thread_and_popup_rendering():
     id_popup = id_popup_html(res_list, "abcd1234", [])
     assert f"{NORMAL}(ﾜﾁｮ CrFW-JcVy)</span>" in id_popup
     assert "<b>名無しさん (ﾜﾁｮ CrFW-JcVy)</b>" in id_popup
+
+
+def test_entity_escaped_fake_watchoi_stays_bold():
+    # 名前欄に </b>(ﾜﾁｮ …)<b> と書いた偽装は dat 上で
+    # &lt;/b&gt;…&lt;b&gt; にエスケープされて入る（推定）。
+    # 実体参照をほどいて生タグに化けさせると本物と区別
+    # できなくなるので、文字のまま太字で出す
+    from openjane.dat import parse_dat_line
+    from openjane.ng import clean_ng_name
+    fake = parse_dat_line(
+        "名無し &lt;/b&gt;(ﾜﾁｮ CrFW-JcVy)&lt;b&gt;<><>"
+        "2026 ID:abcd<> 本文 <>", 1)
+    out = name_to_html(fake.name)
+    assert out == "<b>名無し &lt;/b&gt;(ﾜﾁｮ CrFW-JcVy)&lt;b&gt;</b>"
+    assert "font-weight:normal" not in out
+    # 本物（生タグ）は通常文字のまま
+    real = parse_dat_line(
+        "名無し </b>(ﾜﾁｮ CrFW-JcVy)<b><><>2026 ID:abcd<> 本文 <>", 1)
+    assert f"{NORMAL}(ﾜﾁｮ CrFW-JcVy)</span>" in name_to_html(real.name)
+    # プレーン表示（ログ検索結果・NG名）ではタグを落とし、
+    # エスケープ済み偽装は文字として残す
+    assert clean_ng_name(real.name) == "名無し (ﾜﾁｮ CrFW-JcVy)"
+    assert clean_ng_name(fake.name) == \
+        "名無し </b>(ﾜﾁｮ CrFW-JcVy)<b>"
+    # &amp;lt;（文字として書かれた &lt;）は二重にほどかない
+    literal = parse_dat_line(
+        "a &amp;lt; b<><>2026 ID:abcd<> 本文 <>", 1)
+    assert name_to_html(literal.name) == "<b>a &amp;lt; b</b>"
+    assert clean_ng_name(literal.name) == "a &lt; b"
+    # キャップ等の生 font タグは従来通り除去して表示
+    cap = parse_dat_line(
+        '<font color="red"><b>キャップ ★</b></font><><>'
+        "2026 ID:abcd<> 本文 <>", 1)
+    assert name_to_html(cap.name) == "<b>キャップ ★</b>"
