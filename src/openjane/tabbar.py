@@ -29,6 +29,11 @@ class MultiRowTabBar(QWidget):
         self.on_double_click = None  # (index) -> None。ダブルクリック更新用
         self.on_tab_drag = None  # (index) -> None。タブドラッグ開始用
         self.on_gesture = None  # (seq, index) -> None。右ドラッグ用
+        # (angle_y, pixel_y) -> bool。ボタン／バー上のホイール切替用
+        self.on_tab_wheel = None
+        # (index) -> bool。中クリックでタブを閉じる用
+        self.on_middle_click_close = None
+        self._middle_candidate = None
         self._gesture_points: list = []
         self._gesture_index = -1
         self._gesture_done = False
@@ -222,7 +227,57 @@ class MultiRowTabBar(QWidget):
         if self.on_context_menu:
             self.on_context_menu(index, button.mapToGlobal(pos))
 
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        # ボタンの無い空き領域でもホイール切替を効かせる
+        if self.on_tab_wheel is not None and not event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.ShiftModifier
+                | Qt.KeyboardModifier.MetaModifier
+                | Qt.KeyboardModifier.AltModifier):
+            angle = event.angleDelta()
+            pixel = event.pixelDelta()
+            if abs(angle.x()) <= abs(angle.y()) and \
+                    abs(pixel.x()) <= abs(pixel.y()) and \
+                    self.on_tab_wheel(angle.y(), pixel.y()):
+                event.accept()
+                return
+        super().wheelEvent(event)
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        # 多段ボタン上のホイール切替・中クリックで閉じる
+        # （通常タブバーと揃える。ここが無いと多段表示中だけ
+        # 無反応になる）
+        if obj in self.buttons:
+            if event.type() == QEvent.Type.Wheel:
+                if self.on_tab_wheel is None or event.modifiers() & (
+                        Qt.KeyboardModifier.ControlModifier
+                        | Qt.KeyboardModifier.ShiftModifier
+                        | Qt.KeyboardModifier.MetaModifier
+                        | Qt.KeyboardModifier.AltModifier):
+                    return False
+                angle = event.angleDelta()
+                pixel = event.pixelDelta()
+                if abs(angle.x()) > abs(angle.y()) or \
+                        abs(pixel.x()) > abs(pixel.y()):
+                    return False
+                return bool(self.on_tab_wheel(angle.y(), pixel.y()))
+            if event.button() == Qt.MouseButton.MiddleButton:
+                if event.type() == QEvent.Type.MouseButtonPress:
+                    # ボタンは位置で再利用されるのでタブ実体を控える
+                    self._middle_candidate = self.tabs.widget(
+                        self.buttons.index(obj))
+                    return True
+                if event.type() == QEvent.Type.MouseButtonRelease:
+                    candidate = self._middle_candidate
+                    self._middle_candidate = None
+                    index = self.buttons.index(obj)
+                    if candidate is not None and \
+                            self.tabs.widget(index) is candidate and \
+                            self.on_middle_click_close is not None:
+                        self.on_middle_click_close(index)
+                    return True
+                if event.type() == QEvent.Type.MouseButtonDblClick:
+                    return True
         # 多段ボタン上の右ボタンドラッグもジェスチャにする
         # （通常タブバー・スレ表示と揃える。ここが無いと
         # 多段表示中だけジェスチャが無反応になる）
