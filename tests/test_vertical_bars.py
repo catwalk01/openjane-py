@@ -8,7 +8,8 @@ from openjane.windowlayout import (
     VERTICAL_BARS_SIDES, migrate_vertical_bars,
     reset_layout_settings, sanitize_toolbar_area,
     sanitize_vertical_side, vertical_bars_width,
-    vertical_panel_state, vertical_visibility_plan)
+    vertical_icon_action_names, vertical_panel_state,
+    vertical_visibility_plan)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,6 +76,23 @@ def test_panel_state_and_width():
     # 未知の欄名では勝手に開かない
     assert vertical_panel_state(False, False, "memo", True) == \
         (False, False)
+
+
+def test_vertical_scroll_icons_always_at_end():
+    # 横ツールバー構成に無くても ⇧／⇩ は末尾に必ず出る
+    assert vertical_icon_action_names(
+        ["check_new", "write"]) == [
+            "check_new", "write", "scroll_top", "scroll_bottom"]
+    # mtoolbar.txt で途中に指定しても重複せず末尾へそろう
+    assert vertical_icon_action_names(
+        ["scroll_bottom", "check_new", "scroll_top",
+         "check_new"]) == [
+            "check_new", "scroll_top", "scroll_bottom"]
+    # 構成が空・壊れていても ⇧／⇩ だけは出る
+    assert vertical_icon_action_names(None) == [
+        "scroll_top", "scroll_bottom"]
+    assert vertical_icon_action_names([None, 1, ""]) == [
+        "scroll_top", "scroll_bottom"]
 
 
 def test_config_roundtrip_and_legacy(tmp_path):
@@ -162,6 +180,11 @@ def test_wiring():
     assert "set_vertical_panel_open" in vertical
     assert "ensure_vertical_panel_open" in vertical
     assert "reset_vertical_bars" in vertical
+    # ⇧／⇩ は既存の先頭／末尾移動アクションを共有する
+    assert "vertical_icon_action_names" in vertical
+    assert "vertical_scroll_buttons" in vertical
+    assert "action.changed.connect" in vertical
+    assert "_sync_vertical_scroll_button" in vertical
     # Alt+A は横バーを出し直さず縦アドレス欄を開閉する
     assert 'set_vertical_panel_open("address", opened)' in vertical
     # 旧い太い最小幅は残っていない
