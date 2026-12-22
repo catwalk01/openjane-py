@@ -160,3 +160,25 @@ def test_ab_loop_current_page_ancestor_walk():
     assert "self._ab_timer.timeout.connect(self._ab_timer_tick)" \
         in player
     assert "self._ab_timer.setInterval(100)" in player
+
+
+def test_adjacent_audit_regressions(tmp_path):
+    from openjane.video import scaled_gif_size
+    from openjane.videogif import write_gif
+    # 縦長でも高さ上限800
+    w, h = scaled_gif_size(720, 1280, 480)
+    assert h <= 800 and w <= 480
+    # 書き出し失敗で既存ファイルを消さない
+    target = tmp_path / "keep.gif"
+    target.write_bytes(b"old")
+    try:
+        write_gif(target, [(2, 2, b"\x00" * 3)], 10)
+    except RuntimeError:
+        pass
+    assert target.read_bytes() == b"old"
+    player = (SRC / "video_player.py").read_text(encoding="utf-8")
+    assert "self.repeat_btn.setFocusPolicy" in player
+    assert 'state["writing"] = True' in player
+    assert "A-B区間が短すぎます" in player
+    ops = (SRC / "videoops.py").read_text(encoding="utf-8")
+    assert "動画プレイヤーを表示してから" in ops
