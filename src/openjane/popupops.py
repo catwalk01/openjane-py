@@ -157,7 +157,8 @@ class PopupOpsMixin:
 
     @staticmethod
     def _fit_popup_widget(widget, cap_width, height_limit,
-                          text=None) -> int:
+                          text=None,
+                          prefer_cap_width: bool = False) -> int:
         """ポップアップの幅・高さを決めて本来の高さを返す。
 
         QLabel の adjustSize（sizeHint）は折り返し幅を自分で
@@ -185,27 +186,53 @@ class PopupOpsMixin:
             frame = 2 * widget.frameWidth()
             pad = frame + 2 * margin
             cap = max(1, int(cap_width))
-            doc.setTextWidth(max(1, cap - pad))
-            height_at_cap = int(_math.ceil(doc.size().height())) \
-                + int(_math.ceil(pad))
+
+            def measure_at(width, extra=0):
+                doc.setTextWidth(max(1, width - pad - extra))
+                return int(_math.ceil(doc.size().height())) \
+                    + int(_math.ceil(pad))
+
+            height_at_cap = measure_at(cap)
             ideal = int(_math.ceil(doc.idealWidth())) \
                 + int(_math.ceil(pad))
-            width = max(1, min(cap, ideal)) if ideal > 0 else cap
+            # idealWidth は最長行基準。短い行が多いレスでは
+            # 狭くなりすぎ、その幅で再折り返しして縦長になる
+            # （2026-12-23 実機報告、多重アンカーでたまに）。
+            # 理想幅から最大幅まで段階的に測り、高さが大きく
+            # 増えない最も狭い幅を選ぶ。IDポップアップ
+            # （prefer_cap_width）は自動縮小の測定が最大幅
+            # 基準なので、狭めてスクロール化させない
+            from .popupsize import (choose_measured_popup_width,
+                                    popup_height_target,
+                                    popup_width_candidates)
+            if prefer_cap_width or ideal <= 0 or ideal >= cap:
+                width, desired = cap, height_at_cap
+            else:
+                target = popup_height_target(
+                    height_at_cap, height_limit)
+                measurements = []
+                for candidate in popup_width_candidates(
+                        cap, ideal):
+                    height = height_at_cap if candidate == cap \
+                        else measure_at(candidate)
+                    measurements.append((candidate, height))
+                    if target is None or height <= target:
+                        # 目標に収まったらそれ以上広げない
+                        break
+                width, desired = choose_measured_popup_width(
+                    measurements, height_at_cap, height_limit)
             if height_limit is not None \
-                    and height_at_cap > height_limit:
+                    and desired > height_limit:
                 # スクロールバーが出る分だけ本文幅が狭くなり
                 # 折り返しが増えるので、先に差し引いて測り直す
+                # （窓幅自体は狭めない）
                 bar = widget.verticalScrollBar()
                 bar_w = bar.sizeHint().width() if bar else 16
-                doc.setTextWidth(max(1, width - pad - bar_w))
-                desired = int(_math.ceil(doc.size().height())) \
-                    + int(_math.ceil(pad))
-            elif width != cap:
-                doc.setTextWidth(max(1, width - pad))
-                desired = int(_math.ceil(doc.size().height())) \
-                    + int(_math.ceil(pad))
+                desired = measure_at(width, bar_w)
             else:
-                desired = height_at_cap
+                # 最後に選んだ幅で文書幅を合わせ直す（候補測定の
+                # 最後が最大幅等、表示幅とずれたままにしない）
+                doc.setTextWidth(max(1, width - pad))
             shown = desired if height_limit is None \
                 else min(desired, height_limit)
             widget.setMinimumSize(0, 0)
@@ -281,7 +308,9 @@ class PopupOpsMixin:
         height_limit = min(limits) if limits else None
         widget._popup_desired_height = self._fit_popup_widget(
             widget, max(1, cap), height_limit,
-            text=widget.text() if hasattr(widget, "text") else None)
+            text=widget.text() if hasattr(widget, "text") else None,
+            prefer_cap_width=bool(getattr(
+                widget, "_popup_prefer_cap_width", False)))
         if avail is None:
             return
         x = max(avail.x(),
@@ -573,6 +602,9 @@ class PopupOpsMixin:
         # ならないよう、段ごとに控える（次回ホバーで再計算）
         widget._popup_compact_font_size = \
             font.pixelSize() if compact else None
+        # IDポップアップは最大幅基準で自動縮小を測っているので、
+        # 表示・収め直しのどちらでも幅を狭めない
+        widget._popup_prefer_cap_width = bool(compact)
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
@@ -624,7 +656,8 @@ class PopupOpsMixin:
         height_limit = effective_popup_max_height(
             max_height, avail.height() if avail is not None else None)
         widget._popup_desired_height = self._fit_popup_widget(
-            widget, cap_width, height_limit, text=text)
+            widget, cap_width, height_limit, text=text,
+            prefer_cap_width=bool(compact))
         if height_limit is not None:
             widget.setMaximumHeight(height_limit)
         entry = self._set_popup_entry(
