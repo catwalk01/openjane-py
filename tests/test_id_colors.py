@@ -56,8 +56,8 @@ def test_colorize_date_tolerates_broken_rules():
                         [("3", "#1565c0"), (2, 'red"><b>x'),
                          None, (3, "#1565c0")])
     assert "#1565c0" in out and "<b>x" not in out
-    # 閾値未満・ID非表示は色付けしない
-    assert "span" not in colorize_date("2026 ID:abcd", {"abcd": 1}, RULES)
+    # 1回だけは濃いめグレー、ID非表示は色付けしない
+    assert "#555555" in colorize_date("2026 ID:abcd", {"abcd": 1}, RULES)
     assert "span" not in colorize_date("2026 ID:???", {"???": 99}, RULES)
 
 
@@ -150,7 +150,7 @@ def test_clamp_popup_pos_stays_on_screen():
     assert (x, y) == (0, 0)
 
 
-def test_single_post_has_no_ordinal_and_only_prefix_colored(tmp_path):
+def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
     # 1回だけの書き込みでは [1/1] を出さない
     out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES, ordinal=1)
     assert "[1/1]" not in out and "[" not in out
@@ -166,10 +166,21 @@ def test_single_post_has_no_ordinal_and_only_prefix_colored(tmp_path):
         in colored
     assert 'style="text-decoration:none">' in colored
     assert "color:#c62828" not in colored.split("<span")[0]
-    base = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
-                         base_color="#123456")
-    assert '<span style="color:#123456">ID:</span>abcd' in base
-    # ポップアップ内も同じ（1回だけなら回数表示なし）
+    # 1回だけのIDはJane風に濃いめグレーで「ID:」だけ着色
+    # （基本色や閾値1の色分けルールより優先）。ID本体は通常色
+    for out in (
+            colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
+                          base_color="#123456"),
+            colorize_date("2026 ID:abcd", {"abcd": 1},
+                          [(1, "#123456")], base_color="#654321")):
+        assert '<span style="color:#555555">ID:</span>abcd</a>' in out
+        assert "#123456" not in out and "#654321" not in out
+        assert "font-weight:bold" not in out
+    # 2回以上で色分け未満なら基本色が「ID:」だけに付く
+    base = colorize_date("2026 ID:abcd", {"abcd": 2},
+                         [(3, "#1565c0")], base_color="#123456")
+    assert '<span style="color:#123456">ID:</span>abcd [2]' in base
+    # ポップアップ内も同じ（1回だけなら回数表示なし・グレー）
     (tmp_path / "PopupRes.html").write_text(
         "<div><DATE/> <MESSAGE/></div>", encoding="utf-8")
     skin = Skin(tmp_path)
@@ -178,4 +189,30 @@ def test_single_post_has_no_ordinal_and_only_prefix_colored(tmp_path):
         id_counts={"abcd": 1}, id_ordinals={1: 1},
         id_base_color="#123456")
     assert "[1/1]" not in rendered
-    assert '<span style="color:#123456">ID:</span>abcd' in rendered
+    assert "#123456" not in rendered
+    assert '<span style="color:#555555">ID:</span>abcd</a>' in rendered
+    # ポップアップでも2回以上なら従来通り「ID:」だけ着色
+    rendered = skin.render_popup(
+        _res(1, "2026 ID:abcd"), "x", id_color_rules=RULES,
+        id_counts={"abcd": 2}, id_ordinals={1: 1},
+        id_base_color="#123456")
+    assert '<span style="color:#2e7d32;font-weight:bold">ID:</span>' \
+        "abcd [1/2]" in rendered
+    # 暗い背景では明るめグレーに寄せて読めるようにする
+    thread = Thread(board_url="https://example.5ch.io/board/",
+                    dat_name="1700000000", title="t", res_count=1,
+                    res_list=[_res(1, "2026 ID:abcd")])
+    rendered = skin.render_thread(
+        thread, {1: "x"}, id_color_rules=RULES,
+        id_counts={"abcd": 1}, background_override="#111111")
+    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in rendered
+    # 壊れた single_color は既定グレーへ寄せる
+    out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
+                        single_color='red"><b>x')
+    assert "#555555" in out and "<b>x" not in out
+    # 設定プレビューは1回のグレーと2回以上の基本色を並べる
+    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "ID基本色（2回以上・色分け未満）" in settings
+    assert "ID_SINGLE_COLOR" in settings
+    assert '"abcd1234 [1/2]"' in settings
