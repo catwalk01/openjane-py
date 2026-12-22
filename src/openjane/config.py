@@ -186,6 +186,11 @@ class Settings:
     # アドレス／検索欄は開閉式。閉じている間は縦バーが細くなる
     vertical_address_open: bool = False
     vertical_search_open: bool = False
+    # 板一覧（左ペイン）の左端ホバー自動開閉。閉じているとき
+    # 左端（縦バーが左ならその右隣）へ寄せると一時的に開き、
+    # 離れると閉じる。ピン留め中は自動で閉じない
+    board_list_edge_hover: bool = True
+    board_list_pinned: bool = False
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -495,6 +500,12 @@ class Settings:
             obj.vertical_address_open is True
         obj.vertical_search_open = \
             obj.vertical_search_open is True
+        from .boardhover import (sanitize_board_pinned,
+                                 sanitize_edge_hover)
+        obj.board_list_edge_hover = sanitize_edge_hover(
+            obj.board_list_edge_hover)
+        obj.board_list_pinned = sanitize_board_pinned(
+            obj.board_list_pinned)
         # レスURL先読みも既定オン。明示的に False のときだけオフ
         obj.res_url_popup_prefetch = \
             obj.res_url_popup_prefetch is not False
