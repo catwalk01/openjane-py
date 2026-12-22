@@ -570,6 +570,15 @@ class MenuMixin:
         size = sanitize_toolbar_icon_size(
             getattr(self.settings, "toolbar_icon_size", 24))
         toolbar.setIconSize(QSize(size, size))
+        # メニューアイコン非表示では共有QActionのアイコンも
+        # 消えるため、ツールバーは文字表示へ切り替える
+        # （空白ボタンにならないように）
+        from PySide6.QtCore import Qt as _Qt
+        toolbar.setToolButtonStyle(
+            _Qt.ToolButtonStyle.ToolButtonIconOnly
+            if getattr(self.settings, "menu_icons_enabled", True)
+            is not False
+            else _Qt.ToolButtonStyle.ToolButtonTextOnly)
         toolbar.setStyleSheet(toolbar_stylesheet(size))
         toolbar.updateGeometry()
         if toolbar.isFloating():
