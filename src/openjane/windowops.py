@@ -872,6 +872,19 @@ class WindowOpsMixin:
             for dock in (self.board_dock, self.list_dock,
                          self.viewer_dock):
                 dock.setFloating(False)
+            vertical = getattr(self, "vertical_bars_dock", None)
+            if vertical is not None:
+                vertical.setFloating(False)
+                # ×閉じ扱い（設定オフ＋横バー表示）を通さず、
+                # 初期化として直接隠す。横バーは後段で出す
+                self._applying_vertical_bars = True
+                try:
+                    vertical.hide()
+                finally:
+                    self._applying_vertical_bars = False
+                self.addDockWidget(
+                    Qt.DockWidgetArea.LeftDockWidgetArea, vertical)
+                vertical.hide()
                 if dock is self.viewer_dock:
                     # 動画が別窓にある等で中身が無いまま
                     # 空白のドックを表示しない
@@ -989,11 +1002,9 @@ class WindowOpsMixin:
                 "解除は表示メニューの「分割を解除」から）")
 
 
-    # --- ツールバー配置（左右=縦表示）と配置の初期化 ---
+    # --- 配置の初期化（縦バーは verticalbars.py） ---
     _TOOLBAR_AREA_BY_NAME = {
         "top": Qt.ToolBarArea.TopToolBarArea,
-        "left": Qt.ToolBarArea.LeftToolBarArea,
-        "right": Qt.ToolBarArea.RightToolBarArea,
         "bottom": Qt.ToolBarArea.BottomToolBarArea,
     }
 
@@ -1006,120 +1017,6 @@ class WindowOpsMixin:
             if area == value:
                 return name
         return None
-
-    def capture_toolbar_areas(self) -> None:
-        """ドラッグで移した配置を設定へ取り込む（分離中は据置）。"""
-        for attr, toolbar in (
-                ("menubar_area", getattr(self, "menubar_toolbar", None)),
-                ("toolbar_area", getattr(self, "main_toolbar", None))):
-            name = self._toolbar_area_name(toolbar)
-            if name is not None:
-                setattr(self.settings, attr, name)
-
-    def _on_toolbar_orientation(self, toolbar, orientation) -> None:
-        """左右配置（縦）／上下配置（横）で中身の幅を合わせる。"""
-        vertical = orientation == Qt.Orientation.Vertical
-        if toolbar is getattr(self, "menubar_toolbar", None):
-            menu_bar = getattr(self, "menu_bar", None)
-            if menu_bar is not None:
-                if vertical:
-                    # QMenuBar に向き指定は無い。幅を最長項目に
-                    # 絞ると項目が折り返して1列（縦表示）になる
-                    import re
-                    metrics = menu_bar.fontMetrics()
-                    widths = [
-                        metrics.horizontalAdvance(
-                            re.sub(r"\(&.\)|&", "", action.text()))
-                        for action in menu_bar.actions()
-                        if not action.isSeparator()]
-                    from .windowlayout import menubar_vertical_width
-                    menu_bar.setFixedWidth(
-                        menubar_vertical_width(widths))
-                else:
-                    menu_bar.setMinimumWidth(0)
-                    menu_bar.setMaximumWidth(16777215)
-                    menu_bar.updateGeometry()
-        elif toolbar is getattr(self, "main_toolbar", None):
-            search = getattr(self, "search_edit", None)
-            if search is not None:
-                if vertical:
-                    # 検索欄が横に広がって縦バーを太らせない
-                    search.setMinimumWidth(90)
-                    search.setMaximumWidth(170)
-                else:
-                    search.setMinimumWidth(0)
-                    search.setMaximumWidth(16777215)
-        toolbar.updateGeometry()
-        if toolbar.isFloating():
-            toolbar.adjustSize()
-        else:
-            self.capture_toolbar_areas()
-
-    def _sync_toolbar_orientation(self) -> None:
-        for toolbar in (getattr(self, "menubar_toolbar", None),
-                        getattr(self, "main_toolbar", None)):
-            if toolbar is not None:
-                self._on_toolbar_orientation(
-                    toolbar, toolbar.orientation())
-
-    def apply_toolbar_areas(self, previous: dict | None = None,
-                            startup: bool = False) -> None:
-        """設定の配置へメニューバー／ツールバーを移す。
-
-        設定画面の保存時（previous=開く前の配置）と起動時に
-        呼ぶ。設定で変更されたものは分離中でも結合して指定
-        領域へ置く（選んだ場所に出ないと効かないように
-        見える）。変更されていないものは、浮かせたままでも
-        無関係な設定保存で結合し直さない。起動時は分離中を
-        そのままにし、結合中のものだけ config の配置へ寄せる
-        （window_state.txt が無い・設定保存直後の異常終了で
-        古い場合でも、config に保存済みの配置が勝つ）。
-        アドレスバーは上のまま。ただし上へ戻すときは順序
-        （メニュー→ツール→アドレス）を保つため付け直す。
-        """
-        from .windowlayout import sanitize_toolbar_area, toolbar_moves
-        toolbars = {
-            "menubar_area": getattr(self, "menubar_toolbar", None),
-            "toolbar_area": getattr(self, "main_toolbar", None),
-        }
-        if any(toolbar is None for toolbar in toolbars.values()):
-            return
-        targets = {
-            name: sanitize_toolbar_area(
-                getattr(self.settings, name, "top"))
-            for name in toolbars}
-        current = {name: self._toolbar_area_name(toolbar)
-                   for name, toolbar in toolbars.items()}
-        moving = [(toolbars[name], targets[name])
-                  for name in toolbar_moves(
-                      targets, current, previous=previous,
-                      skip_floating=startup)]
-        if not moving:
-            self._sync_toolbar_orientation()
-            return
-        # 起動時は隠していたツールバーを勝手に出さない
-        was_visible = {id(toolbar): toolbar.isVisible()
-                       for toolbar, _area in moving}
-        for toolbar, _area in moving:
-            toolbar.setFloating(False)
-            self.removeToolBar(toolbar)
-        for toolbar, area in moving:
-            self.addToolBar(self._TOOLBAR_AREA_BY_NAME[area], toolbar)
-            if startup:
-                toolbar.setVisible(was_visible[id(toolbar)])
-            else:
-                toolbar.show()
-        if any(area == "top" for _toolbar, area in moving):
-            address = getattr(self, "address_toolbar", None)
-            if address is not None and not address.isFloating() \
-                    and self._toolbar_area_name(address) == "top":
-                # アドレスバーを最下段へ付け直す
-                was_visible = address.isVisible()
-                self.removeToolBar(address)
-                self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
-                self.addToolBar(Qt.ToolBarArea.TopToolBarArea, address)
-                address.setVisible(was_visible)
-        self._sync_toolbar_orientation()
 
     def reset_window_layout_action(self) -> None:
         """ウィンドウ・ペイン配置を初期設定に戻す（確認付き）。
@@ -1246,7 +1143,10 @@ class WindowOpsMixin:
             list_pane.addToolBar(
                 Qt.ToolBarArea.TopToolBarArea, list_bar)
             list_bar.show()
-        self._sync_toolbar_orientation()
+        sync_vertical = getattr(
+            self, "_sync_vertical_bars_action", None)
+        if sync_vertical is not None:
+            sync_vertical()
         # メイン窓: 最前面解除・通常表示・既定サイズで画面中央へ
         set_top = getattr(self, "set_always_on_top", None)
         if set_top is not None:
