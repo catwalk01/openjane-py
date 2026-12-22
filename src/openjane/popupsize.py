@@ -123,3 +123,34 @@ def choose_popup_width(cap_width, hint_width, hint_height,
     if hint_h > limit and 0 < cap_h < hint_h:
         return cap
     return hint
+
+
+def measure_popup_text_height(widget, text, width):
+    """表示HTMLを幅 width で組んだときの高さ（測れなければ None）。
+
+    QLabel の sizeHint / heightForWidth は、表示中ウィジェット
+    の現在幅やスタイルシート余白に引きずられて、最大幅でも
+    狭い幅基準の高さを返すことがある。その値で件数を減らすと
+    最大7レスが収まるはずなのに減ってしまう。QTextDocument で
+    直接組んで測る（ラベルの枠・余白分を上乗せする）。
+    Qt が使えない環境では None（呼び出し側の従来測定へ）。
+    """
+    if not text:
+        return None
+    try:
+        from PySide6.QtGui import QTextDocument
+        doc = QTextDocument()
+        font = widget.font()
+        if font is not None:
+            doc.setDefaultFont(font)
+        doc.setDocumentMargin(0)
+        doc.setHtml(text)
+        # ラベルの border 1px + padding（左右各5〜6px）分を引く
+        doc.setTextWidth(max(1, int(width) - 14))
+        height = doc.size().height()
+        if not height or height <= 0:
+            return None
+        # 上下 padding・border 分
+        return int(math.ceil(height)) + 10
+    except Exception:  # noqa: BLE001 - 測定失敗は従来測定へ
+        return None
