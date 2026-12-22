@@ -29,6 +29,7 @@ AREAS = [
     ("list", "スレ一覧", "スレ覧"),
     ("extract", "抽出（絞込み）", "抽出"),
     ("thread_view", "スレビュー", "スレビュー"),
+    ("date_id", "投稿日時・ID", "2026/12/22 ID:abcd1234"),
     ("thread_title", "スレタイトル", "スレタイトル"),
     ("write", "書き込み欄", "書き込み"),
     ("memo", "メモ欄・下書き", "メモ欄"),
@@ -40,6 +41,11 @@ AREA_KEYS = [key for key, _label, _preview in AREAS]
 # スレビューは文字色だけスキン優先（フォント種類・サイズと
 # 背景色は設定で上書きできる）
 SKIN_COLOR_AREAS = {"thread_view"}
+
+# 投稿日時・IDはフォント（種類・サイズ）だけの設定領域。
+# 文字色は日時色・ID着色（1回目グレー／2回目以降の色分け／
+# BEリンク色）をそのまま使い、背景色も付けない
+FONT_ONLY_AREAS = {"date_id"}
 
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # スレ一覧だけの追加項目（行の偶奇色分けとグリッド線色）
@@ -112,6 +118,10 @@ def sanitize_area_styles(raw) -> dict:
         if key in SKIN_COLOR_AREAS:
             # 文字色はスキン優先。フォント種類・サイズは通す
             style["font_color"] = ""
+        if key in FONT_ONLY_AREAS:
+            # 日時色・ID着色を潰さないよう色は持たせない
+            style["font_color"] = ""
+            style["background"] = ""
         if key != "list":
             # 行色・グリッド線色はスレ一覧だけの項目
             for field in LIST_EXTRA_FIELDS:
@@ -574,6 +584,69 @@ def thread_view_font(styles: dict, base_size: int) -> tuple[str, int]:
     if not isinstance(family, str):
         family = ""
     return family, max(6, min(72, size or 15))
+
+
+def date_id_font(styles: dict) -> tuple[str, int]:
+    """投稿日時・ID欄のフォント指定（種類, サイズpx）。
+
+    未指定は ("", 0) で従来通り（スレビュー／ヒントの
+    フォントとスキンの日時サイズ）。種類だけ・サイズだけの
+    指定もできる。MaruGoR-AA 等のAA用フォントも、入って
+    いればそのまま使える。
+    """
+    style = area_style(styles, "date_id")
+    family = style["font_family"]
+    if not isinstance(family, str):
+        family = ""
+    family = re.sub(r'["\';{}<>\\\x00-\x1f\x7f]', "",
+                    family).strip()
+    try:
+        size = int(style["font_size"] or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return family, (max(6, min(72, size)) if size else 0)
+
+
+# 指定フォントが無い環境での代替順。日時・IDは英数字中心
+# なので、本文と同じ日本語フォントへ落として質感を揃える
+DATE_FONT_FALLBACKS = ("Yu Gothic UI", "Meiryo", "MS PGothic",
+                       "Hiragino Sans", "sans-serif")
+
+
+def date_font_family_css(family: str) -> str:
+    """日時・ID欄の font-family 値（代替フォント付き）。
+
+    指定フォント（MaruGoR-AA 等）が入っていない環境では
+    代替フォントで描かれる。未指定なら空（従来通り）。
+    """
+    family = re.sub(r'["\';{}<>\\\x00-\x1f\x7f]', "",
+                    family if isinstance(family, str) else "").strip()
+    if not family:
+        return ""
+    names = [family] + [name for name in DATE_FONT_FALLBACKS
+                        if name.lower() != family.lower()]
+    return ",".join(
+        name if name == "sans-serif" else f'"{name}"'
+        for name in names)
+
+
+def font_family_installed(family: str) -> bool | None:
+    """フォントが入っているか。判定できなければ None。
+
+    設定画面で「未インストールのため代替表示」と理由を
+    出すために使う。描画自体は代替フォント付き指定で
+    フォールバックするので、ここが None でも表示は続く。
+    """
+    family = (family or "").strip()
+    if not family:
+        return None
+    try:
+        from PySide6.QtGui import QFontDatabase
+        installed = {name.casefold()
+                     for name in QFontDatabase.families()}
+    except Exception:  # noqa: BLE001 - 判定不可でも表示は続ける
+        return None
+    return family.casefold() in installed
 
 
 def board_tab_container_height(tab_height, spin_size,
