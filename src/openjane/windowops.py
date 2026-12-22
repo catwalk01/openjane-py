@@ -895,6 +895,16 @@ class WindowOpsMixin:
         # 戻した板一覧・スレ一覧は現在のペイン配置の並び・表示へ寄せる
         # （スレビューのみ等の配置で勝手に全部出てこないように）
         self._apply_pane_layout()
+        # 縦バーは設定オンなら戻した側へ出し直す（隠したまま
+        # 設定・チェックだけオンで横バーも無い状態にしない）。
+        # 幅は開閉状態に応じた標準幅へ寄せ直す
+        if getattr(self.settings, "vertical_bars_enabled", False) \
+                is True:
+            self._vertical_width_applied = False
+            apply_vertical = getattr(
+                self, "apply_vertical_bars", None)
+            if apply_vertical is not None:
+                apply_vertical()
         for window in list(self.detached_windows):
             window.close()  # closeEvent でタブに戻る
 
@@ -1143,10 +1153,17 @@ class WindowOpsMixin:
             list_pane.addToolBar(
                 Qt.ToolBarArea.TopToolBarArea, list_bar)
             list_bar.show()
-        sync_vertical = getattr(
-            self, "_sync_vertical_bars_action", None)
-        if sync_vertical is not None:
-            sync_vertical()
+        # 縦バー自体も隠し、アドレス／検索欄の開閉と幅を
+        # 既定へ戻す（設定だけ戻して表示が残らないように）
+        reset_vertical = getattr(
+            self, "reset_vertical_bars", None)
+        if reset_vertical is not None:
+            reset_vertical()
+        else:
+            sync_vertical = getattr(
+                self, "_sync_vertical_bars_action", None)
+            if sync_vertical is not None:
+                sync_vertical()
         # メイン窓: 最前面解除・通常表示・既定サイズで画面中央へ
         set_top = getattr(self, "set_always_on_top", None)
         if set_top is not None:
