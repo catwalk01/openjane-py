@@ -1195,10 +1195,12 @@ class ContextMenuMixin:
         """
         select_res = getattr(view, "select_res", None)
         if select_res is not None:
-            # フォーカスを先に移す（選択後に移すとカーソル
-            # 可視化でスクロールが跳ぶ経路を避ける。スレ全体
-            # 選択と同じ順序）
-            view.setFocus()
+            if not getattr(view, "_is_popup_widget", False):
+                # フォーカスを先に移す（選択後に移すとカーソル
+                # 可視化でスクロールが跳ぶ経路を避ける。スレ全体
+                # 選択と同じ順序）。ポップアップはフォーカスを
+                # 奪わない設計なので移さない
+                view.setFocus()
             if not select_res(number):
                 self.statusBar().showMessage(
                     f">>{number} は表示されていないため"

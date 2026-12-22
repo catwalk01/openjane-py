@@ -25,7 +25,7 @@ from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
                           levels_to_close, popup_ancestor_allows,
                           popup_copy_text, popup_plain_text,
                           popup_res_segments)
-from .popup_widget import HoverPopupLabel
+from .popup_widget import HoverPopupBrowser, HoverPopupLabel
 from .render import (be_icon_urls, body_to_html, image_urls,
                      is_be_icon_https_url, selected_image_urls)
 from .video import (classify_video_url, is_video_url,
@@ -75,12 +75,17 @@ class PopupOpsMixin:
             other = self.popup if kind == "image" else self.image_popup
             other.hide()
         else:
+            # 文字段（ブラウザ）と画像段（ラベル）は別々に
+            # 再利用する（同じ段で文字→画像へ切り替わっても
+            # 前の表示・選択・ホバー状態を引きずらない）
             pool = getattr(self, "_popup_pool", None)
             if pool is None:
                 pool = self._popup_pool = {}
-            widget = pool.get(level)
+            widget = pool.get((level, kind))
             if widget is None:
-                widget = pool[level] = HoverPopupLabel(self)
+                widget = pool[(level, kind)] = (
+                    HoverPopupLabel(self) if kind == "image"
+                    else HoverPopupBrowser(self))
                 widget.hide()
         self._wire_popup_widget(widget, level)
         return widget
@@ -88,6 +93,9 @@ class PopupOpsMixin:
     def _set_popup_entry(self, level: int, widget, thread, key,
                          kind: str, url: str = "") -> None:
         stack = self._popup_stack_list()
+        timer = getattr(self, "_popup_close_timer", None)
+        if timer is not None:
+            timer.stop()
         self._close_popups_from(level + 1)
         # 非同期画像取得の世代照合用。閉じて同じURLを開き直した
         # ときに古い取得結果が新しい表示へ当たらないようにする
@@ -166,6 +174,43 @@ class PopupOpsMixin:
                 and not pixmap().isNull():
             widget.adjustSize()
             return widget.height()
+        document = getattr(widget, "document", None)
+        if callable(document):
+            # 文字ポップアップ（QTextBrowser）は文書の実寸で
+            # 決める。QLabel の sizeHint 基準だと狭い幅の高さで
+            # 窓だけ大きくなり中身の下に空きが残った
+            import math as _math
+            doc = document()
+            margin = doc.documentMargin()
+            frame = 2 * widget.frameWidth()
+            pad = frame + 2 * margin
+            cap = max(1, int(cap_width))
+            doc.setTextWidth(max(1, cap - pad))
+            height_at_cap = int(_math.ceil(doc.size().height())) \
+                + int(_math.ceil(pad))
+            ideal = int(_math.ceil(doc.idealWidth())) \
+                + int(_math.ceil(pad))
+            width = max(1, min(cap, ideal)) if ideal > 0 else cap
+            if height_limit is not None \
+                    and height_at_cap > height_limit:
+                # スクロールバーが出る分だけ本文幅が狭くなり
+                # 折り返しが増えるので、先に差し引いて測り直す
+                bar = widget.verticalScrollBar()
+                bar_w = bar.sizeHint().width() if bar else 16
+                doc.setTextWidth(max(1, width - pad - bar_w))
+                desired = int(_math.ceil(doc.size().height())) \
+                    + int(_math.ceil(pad))
+            elif width != cap:
+                doc.setTextWidth(max(1, width - pad))
+                desired = int(_math.ceil(doc.size().height())) \
+                    + int(_math.ceil(pad))
+            else:
+                desired = height_at_cap
+            shown = desired if height_limit is None \
+                else min(desired, height_limit)
+            widget.setMinimumSize(0, 0)
+            widget.resize(width, max(1, shown))
+            return desired
         hint = widget.sizeHint()
         hint_width = hint.width()
         hint_height = hint.height()
@@ -304,8 +349,23 @@ class PopupOpsMixin:
             else:
                 geometries.append(None)
         pos = QCursor.pos()
-        self._close_popups_from(
-            levels_to_close(geometries, (pos.x(), pos.y())))
+        close_from = levels_to_close(
+            geometries, (pos.x(), pos.y()))
+        if 0 < close_from < len(stack):
+            # 親の中に居て子段が開いている。子へ移る途中
+            # （子段の近傍）なら閉じずに判定を延ばす。子段が
+            # 親リンクを覆って linkHovered("") が来た直後に
+            # 子段が消える経路を防ぐ。遠くへ離れたら閉じる
+            geo = geometries[close_from]
+            if geo is not None and \
+                    geo[0] - 96 <= pos.x() < geo[0] + geo[2] + 96 \
+                    and geo[1] - 96 <= pos.y() \
+                    < geo[1] + geo[3] + 96:
+                timer = getattr(self, "_popup_close_timer", None)
+                if timer is not None:
+                    timer.start(POPUP_CLOSE_GRACE_MS)
+                    return
+        self._close_popups_from(close_from)
 
     def _popup_entered(self, level: int) -> None:
         timer = getattr(self, "_popup_close_timer", None)
@@ -496,10 +556,12 @@ class PopupOpsMixin:
         # （種類・サイズ）に合わせる。表示のたびに当てるので、
         # 設定変更後も古いフォントが残らない
         font, family, size, hint = self._popup_font(widget)
-        if compact and size:
+        if compact:
             # IDポップアップは最大7レスを小さい領域へ収める
-            # ため、本文フォントを少しだけ小さくする
-            font.setPixelSize(max(11, size - 2))
+            # ため、本文フォントは上限13px（スレ欄が大きい
+            # 環境で size-2 だとまだ大きく、件数が減った）
+            from .popupsize import compact_popup_font_size
+            font.setPixelSize(compact_popup_font_size(size))
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
@@ -515,6 +577,11 @@ class PopupOpsMixin:
                 (skin.popup_stylesheet(compact=compact)
                  if skin else "")
                 or f"border:1px solid #888888;padding:{padding};")
+        if hasattr(widget, "document"):
+            import re as _re
+            widget.setStyleSheet(_re.sub(
+                r"padding\s*:[^;]+;?", "",
+                widget.styleSheet()))
         # QSS 適用の polish で setFont 済みのサイズが既定へ
         # 戻る経路に備え、フォントは QSS の後で当てる
         # （タブバー・領域 QSS と同じ順序。adjustSize より前）
@@ -573,45 +640,39 @@ class PopupOpsMixin:
         """IDホバーでそのIDのレス一覧をポップアップする。
 
         各レスはそのスレのスキン（板別含む）の PopupRes.html で
-        描く。NGは伏せ、件数は画面に収まるまで減らす。
+        描く。NGは伏せる。件数は設定最大（既定7レス）を必ず
+        入れ、高さ上限を超えた分はポップアップ内スクロールで
+        見せる。測定高さで件数を減らす方式は、測定と実表示の
+        ずれで1レスまで減ってしまった（2026-12-22 実機）。
+        表示は1回だけ（途中経過を表示するとホバー・猶予
+        クローズと干渉して子段が開かなくなる）。
         """
         skin = self._skin_for_thread(thread)
-        avail = self._popup_avail()
-        from .popupsize import (effective_popup_max_height,
-                                id_popup_limit_candidates,
+        from .popupsize import (compact_popup_font_size,
                                 id_popup_settings)
         max_res, width, max_height = id_popup_settings(
             getattr(self, "settings", None))
-        height_limit = effective_popup_max_height(
-            max_height, avail.height() if avail is not None else None)
-        # 設定最大高（画面高が小さければそちら）に収まる件数
-        # まで1件ずつ減らす。収まらないと末尾の「…他 n 件」
-        # ごと切れてしまう。既定は最大7レス・幅560px・
-        # 最大高520pxのコンパクト表示
+        widget = self._popup_widget(level, "text")
+        _font, _family, size, _hint = self._popup_font(widget)
         my_posts, replies, marked = self._res_mark_numbers(thread)
-        for limit in id_popup_limit_candidates(max_res):
-            text = id_popup_html(
-                thread.res_list, ident,
-                self._id_color_rules(),
-                is_ng=lambda r: self._is_ng_res(thread, r),
-                my_post_numbers=my_posts, reply_numbers=replies,
-                marked_numbers=marked,
-                limit=limit, skin=skin, compact=True,
-                anchor_link_color=self.settings.anchor_link_color,
-                body_html_of=self._popup_body_html,
-                **self._res_color_kwargs(thread))
-            if text is None:
-                self._close_popups_from(level)
-                return False
-            widget = self._show_popup(
-                text, width, skin=skin, level=level,
-                thread=thread, key=key,
-                max_height=max_height, compact=True)
-            if height_limit is None or getattr(
-                    widget, "_popup_desired_height",
-                    widget.height()) <= height_limit \
-                    or limit == 1:
-                break
+        text = id_popup_html(
+            thread.res_list, ident,
+            self._id_color_rules(),
+            is_ng=lambda r: self._is_ng_res(thread, r),
+            my_post_numbers=my_posts, reply_numbers=replies,
+            marked_numbers=marked,
+            limit=max_res, skin=skin, compact=True,
+            compact_font_size=compact_popup_font_size(size),
+            anchor_link_color=self.settings.anchor_link_color,
+            body_html_of=self._popup_body_html,
+            **self._res_color_kwargs(thread))
+        if text is None:
+            self._close_popups_from(level)
+            return False
+        self._show_popup(
+            text, width, skin=skin, level=level,
+            thread=thread, key=key,
+            max_height=max_height, compact=True)
         return True
 
     def show_refs_popup(self, thread: Thread, number: int,
@@ -619,9 +680,11 @@ class PopupOpsMixin:
                         level: int = 0, key=None) -> bool:
         """被アンカーされたレス番号のアンカー元をポップアップする。
 
-        ホバーと左クリック共通。NGは伏せ、件数は画面に収まる
-        まで減らす。アンカー元が無ければポップアップは出さず、
-        左クリック時（announce）だけ理由をステータスバーに出す。
+        ホバーと左クリック共通。NGは伏せる。件数は表示前に
+        文書で測って画面に収まる分を選び、表示は1回だけ
+        （途中経過を表示するとホバー・猶予クローズと干渉する）。
+        アンカー元が無ければポップアップは出さず、左クリック時
+        （announce）だけ理由をステータスバーに出す。
         """
         from .tree import anchor_sources
         source_numbers = anchor_sources(thread.res_list).get(number, [])
@@ -634,11 +697,15 @@ class PopupOpsMixin:
         by_number = {r.number: r for r in thread.res_list}
         skin = self._skin_for_thread(thread)
         avail = self._popup_avail()
+        widget = self._popup_widget(level, "text")
+        font, family, size, _hint = self._popup_font(widget)
+        from .colors import strip_skin_font_attrs
+        from .popupsize import measure_popup_text_height
+        my_posts, replies, marked = self._res_mark_numbers(thread)
+        chosen = None
         for limit in (20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1):
             parts = [f"<b>&gt;&gt;{number} へのアンカー元 "
                      f"({len(source_numbers)}件)</b>"]
-            my_posts, replies, marked = \
-                self._res_mark_numbers(thread)
             for src_number in source_numbers[:limit]:
                 res = by_number[src_number]
                 if self._is_ng_res(thread, res):
@@ -661,14 +728,20 @@ class PopupOpsMixin:
             if len(source_numbers) > limit:
                 parts.append(
                     f"…他 {len(source_numbers) - limit} 件")
-            widget = self._show_popup(
-                skin.popup_wrap("<br>".join(parts)),
-                720, skin=skin, level=level, thread=thread, key=key)
-            if avail is None or getattr(
-                    widget, "_popup_desired_height",
-                    widget.height()) <= avail.height() \
-                    or limit == 1:
+            chosen = skin.popup_wrap("<br>".join(parts))
+            if avail is None or limit == 1:
                 break
+            measured = measure_popup_text_height(
+                widget,
+                strip_skin_font_attrs(
+                    chosen, strip_family=bool(family),
+                    strip_size=bool(size)),
+                min(720, avail.width()), font=font)
+            if measured is None or measured <= avail.height():
+                break
+        self._show_popup(
+            chosen, 720, skin=skin, level=level,
+            thread=thread, key=key)
         return True
 
     # --- ホバー（スレ表示から1段目、ポップアップ内から子段） --------

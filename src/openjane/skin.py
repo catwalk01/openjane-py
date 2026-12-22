@@ -538,7 +538,8 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   background_override: str = "",
                   foreground_override: str = "",
                   date_font_family: str = "",
-                  date_font_size: int = 0) -> str | None:
+                  date_font_size: int = 0,
+                  compact_font_size: int = 13) -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
@@ -618,21 +619,26 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             + RES_END_MARKER.format(number=res.number))
     if len(posts) > limit:
         note = f"…他 {len(posts) - limit} 件"
+        small = max(11, min(13, int(compact_font_size or 13)) - 1)
         parts.append(
-            f'<div style="font-size:12px;line-height:1.25;'
+            f'<div style="font-size:{small}px;line-height:1.25;'
             f'padding:2px 5px">{note}</div>'
             if compact else note)
     if compact:
         # 見出しを小さくし、スキンのブロック要素の間に
         # <br> の空行を入れない（7レスを小さい領域へ収める）
-        header = (f'<div style="font-size:12px;line-height:1.25;'
-                  f'margin-bottom:2px">{parts[0]}</div>')
+        small = max(11, min(13, int(compact_font_size or 13)) - 1)
+        header = (f'<div style="font-size:{small}px;'
+                  f'line-height:1.25;margin-bottom:2px">'
+                  f"{parts[0]}</div>")
         body = "".join(parts[1:]) if skin is not None \
             else "<br>".join(parts[1:])
         text = header + body
     else:
         text = "<br>".join(parts)
-    return skin.popup_wrap(text, compact=compact) \
+    return skin.popup_wrap(
+        text, compact=compact,
+        compact_font_size=compact_font_size) \
         if skin is not None else text
 
 
@@ -1699,7 +1705,8 @@ class Skin:
         return color
 
     def popup_wrap(self, fragment: str,
-                   compact: bool = False) -> str:
+                   compact: bool = False,
+                   compact_font_size: int = 13) -> str:
         """ポップアップHTMLへスキンの背景色・基本文字色を付ける。
 
         色トークンを使うスキン（既定スキン）では style.css も
@@ -1727,17 +1734,29 @@ class Skin:
             # 当てる。当てないと dt/dd の既定余白で1レスが
             # 高くなり、最大7レスが高さ上限に収まらず件数が
             # 減ってしまう（2026-12-22 実機報告）。色は触らない
+            csize = max(11, min(13, int(compact_font_size or 13)))
+            # 本文サイズはクラス・要素の両方へ明示する。
+            # 既定スキンの .res-body サイズや Jane 系の
+            # dt/dd 既定に引きずられると、スレ欄フォントが
+            # 大きい環境で7レスが領域に収まらない
             compact_css = (
-                ".res.popup{padding:2px 5px 3px 5px}"
-                ".res{margin:0;padding:2px 5px 3px 5px}"
-                ".res-head{font-size:12px;line-height:1.25;"
-                "margin:0}"
-                ".res-body{line-height:1.35;margin:0}"
-                "dt{margin:0;line-height:1.25}"
-                "dd{margin:0 0 3px 14px;line-height:1.35}"
+                f".res.popup{{padding:2px 5px 3px 5px;"
+                f"font-size:{csize}px;line-height:1.3}}"
+                f".res{{margin:0;padding:2px 5px 3px 5px;"
+                f"font-size:{csize}px;line-height:1.3}}"
+                f".res-head{{font-size:{csize - 1}px;"
+                "line-height:1.25;margin:0}"
+                f".res-body{{font-size:{csize}px;"
+                "line-height:1.3;margin:0}"
+                f"dt{{margin:0;font-size:{csize - 1}px;"
+                "line-height:1.25}"
+                f"dd{{margin:0 0 3px 14px;font-size:{csize}px;"
+                "line-height:1.3}"
                 "dl{margin:0}"
-                "div{margin:0}"
-                "p{margin:0;line-height:1.35}")
+                f"div{{margin:0;font-size:{csize}px;"
+                "line-height:1.3}"
+                f"p{{margin:0;font-size:{csize}px;"
+                "line-height:1.3}")
             if style:
                 style = style.replace(
                     "</style>", compact_css + "</style>", 1)

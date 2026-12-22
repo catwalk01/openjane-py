@@ -51,7 +51,7 @@ from .image_replace_ops import ImageReplaceOpsMixin
 from .beprofile import BeProfileOpsMixin
 from .popupops import PopupOpsMixin
 from .resurlops import ResUrlOpsMixin
-from .popup_widget import HoverPopupLabel
+from .popup_widget import HoverPopupBrowser, HoverPopupLabel
 from .threadops import ThreadOpsMixin
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
@@ -409,7 +409,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # アンカーポップアップ
         # 中のリンクもホバーできるカスタムポップアップ
         # （Jane のように子ポップアップを重ねるため）
-        self.popup = HoverPopupLabel(self)
+        self.popup = HoverPopupBrowser(self)
         self.image_popup = HoverPopupLabel(self)
         self.image_popup.setStyleSheet(
             "background:#ffffff;border:1px solid #d8dce3;"
