@@ -114,9 +114,14 @@ def test_id_base_color_loses_to_count_rules():
     out = colorize_date("2026 ID:abcd", {"abcd": 20},
                         [(20, "#c62828")], base_color="#654321")
     assert "#c62828" in out and "#654321" not in out
-    out = colorize_date("2026 ID:abcd", {"abcd": 1},
+    out = colorize_date("2026 ID:abcd", {"abcd": 2},
                         [(20, "#c62828")], base_color="#654321")
     assert "#654321" in out
+    # 1回だけのIDは基本色でなく濃いめグレー
+    out = colorize_date("2026 ID:abcd", {"abcd": 1},
+                        [(20, "#c62828")], base_color="#654321")
+    assert "#654321" not in out
+    assert '<span style="color:#555555">ID:</span>abcd' in out
 
 
 def test_link_colors_in_body():
