@@ -117,7 +117,8 @@ DEFAULT_TOOLBAR_ICON_SIZE = 24
 
 def sanitize_toolbar_icon_size(value) -> int:
     """壊れた手編集値は既定へ、近い値は選択肢へ寄せる。"""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or value != value or abs(value) == float("inf"):
         return DEFAULT_TOOLBAR_ICON_SIZE
     return min(TOOLBAR_ICON_SIZES,
                key=lambda size: abs(size - value))
