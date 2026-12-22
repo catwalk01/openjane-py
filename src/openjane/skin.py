@@ -38,10 +38,14 @@ from urllib.parse import unquote, urlparse
 from .model import Res, Thread
 
 _ID_RE = re.compile(r"ID:(\S+)")
-# 1回だけのIDの着色（Janeの濃いめグレー R69 G69 B69）。暗い背景では
-# 読めなくなるので、描画側が背景に合わせて明るめへ寄せる
+# 1回だけのIDの着色（JaneXenoの濃いめグレー R69 G69 B69）。
+# 暗い背景（JaneXenoのスクリーンショット地色 #002020）でも
+# 明るめへ寄せず、この色のままにする
 ID_SINGLE_COLOR = "#454545"
-ID_SINGLE_COLOR_DARK_BG = "#a7aeb9"
+ID_SINGLE_COLOR_DARK_BG = ID_SINGLE_COLOR
+# 2回目のIDの既定色（JaneXenoのスクリーンショットから抽出）。
+# config.py の id_colors 既定1段階目と揃える
+ID_SECOND_COLOR = "#ff7d7d"
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
 
 # 既定スキン（skins/default）の style.css は色を __OJ_色名__ の
@@ -299,10 +303,13 @@ def number_style(color: str, background: str = "") -> str:
 
 
 def single_id_color(background: str = "") -> str:
-    """1回だけのIDの「ID:」グレー。暗い背景では明るめへ寄せる。"""
-    lum = color_luminance(background)
-    return (ID_SINGLE_COLOR_DARK_BG
-            if lum is not None and lum < 0.5 else ID_SINGLE_COLOR)
+    """1回だけのIDの「ID:」グレー。
+
+    JaneXenoでは暗い背景でも #454545 のままなので、背景に
+    よらず明るめへ寄せない（background は呼び出し側の
+    互換のため受けるだけ）。
+    """
+    return ID_SINGLE_COLOR
 
 
 def colorize_date(date_id: str, counts: dict[str, int], rules,
@@ -339,22 +346,29 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     # QTextBrowser が解釈せず黒に落ちるため、呼び出し側が
     # 実効日時色（既定スキンの銀色グレー等）を date_color で
     # 明示する。未指定の直接呼び出しだけ inherit に残す
+    # 下線なしは <a> だけでなく内側の span にも明示する。
+    # Jane系スキンの a 規則や <u> 包み、Qt のリンク既定装飾の
+    # どれが勝っても、ID表示全体に下線が出ないようにする
+    # （JaneXeno側は下線ありだが、こちらは下線なしが仕様）
     prefix = "ID:"
     if color:
-        prefix = (f'<span style="color:{color};font-weight:bold">'
-                  "ID:</span>")
+        prefix = (f'<span style="color:{color};font-weight:bold;'
+                  'text-decoration:none">ID:</span>')
     elif count >= 2 and base_color and _COLOR_RE.match(base_color):
         # 書き込み数色分けに当たらない通常IDの基本色
-        prefix = f'<span style="color:{base_color}">ID:</span>'
+        prefix = (f'<span style="color:{base_color};'
+                  'text-decoration:none">ID:</span>')
     elif count < 2:
-        # 1回だけのIDは濃いめグレー（Jane風）。色分け閾値1や
-        # ID基本色よりこちらを優先する
+        # 1回だけのIDは濃いめグレー（JaneXeno風 #454545）。
+        # 色分け閾値1やID基本色よりこちらを優先する
         gray = single_color if single_color \
             and _COLOR_RE.match(single_color) else ID_SINGLE_COLOR
-        prefix = f'<span style="color:{gray}">ID:</span>'
+        prefix = (f'<span style="color:{gray};'
+                  'text-decoration:none">ID:</span>')
     label = prefix + html.escape(ident)
     if count >= 2:
         label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
+    label = f'<span style="text-decoration:none">{label}</span>'
     body_color = date_color if date_color \
         and _COLOR_RE.match(date_color) else "inherit"
     return date_text.replace(

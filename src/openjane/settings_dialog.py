@@ -1280,13 +1280,10 @@ class SettingsDialog(QDialog):
             # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
             # 濃いめグレー固定なので、その例と2回以上の基本色
             # の例（[1/2]）を並べて示す
-            from .skin import (ID_SINGLE_COLOR,
-                               ID_SINGLE_COLOR_DARK_BG,
-                               THEME_CSS_PALETTES)
-            # ダークテーマの画面では本表示と同じく明るめグレー
-            single_color = (ID_SINGLE_COLOR_DARK_BG
-                            if self._selected_theme() == "dark"
-                            else ID_SINGLE_COLOR)
+            from .skin import ID_SINGLE_COLOR, THEME_CSS_PALETTES
+            # 1回だけのIDはテーマによらず #454545（JaneXeno風。
+            # 暗い背景でも明るめへ寄せない）
+            single_color = ID_SINGLE_COLOR
             # ID本体・回数表示は本表示と同じく日時の銀色グレー
             date_color = THEME_CSS_PALETTES[
                 "dark" if self._selected_theme() == "dark"
@@ -1427,7 +1424,7 @@ class SettingsDialog(QDialog):
         res_reset.clicked.connect(reset_res_colors)
         res_layout.addWidget(res_grid_widget)
         res_layout.addWidget(res_reset)
-        # テーマ切替で単発IDグレーの明暗も追随させる
+        # テーマ切替でプレビューの日時色等を追随させる
         self._refresh_res_preview = refresh_res_preview
         refresh_res_preview()
 
