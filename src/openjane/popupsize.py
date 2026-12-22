@@ -86,3 +86,40 @@ def effective_popup_max_height(max_height, avail_height) -> int | None:
     if avail <= 0:
         return limit
     return avail if limit is None else min(limit, avail)
+
+
+def choose_popup_width(cap_width, hint_width, hint_height,
+                       height_at_cap, height_limit) -> int:
+    """ポップアップの表示幅を選ぶ（純粋ロジック）。
+
+    QLabel の sizeHint は折り返し幅を自分で決めるため、
+    最大幅よりずっと狭い幅基準の高さになることがある。
+    その高さで件数を減らすと、最大幅なら収まるのに
+    1レスまで減ってしまう（2026-12-22 実機報告）。
+    sizeHint の高さが高さ上限を超え、最大幅なら低くなる
+    ときは最大幅で表示し、それ以外は sizeHint 幅を保つ
+    （短いポップアップが無駄に広がらないように）。
+    """
+    try:
+        cap = int(cap_width)
+    except (TypeError, ValueError, OverflowError):
+        cap = ID_POPUP_DEFAULT_WIDTH
+    cap = max(1, cap)
+    try:
+        hint = int(hint_width)
+    except (TypeError, ValueError, OverflowError):
+        hint = cap
+    if hint <= 0:
+        hint = cap
+    hint = min(hint, cap)
+    if height_limit is None:
+        return hint
+    try:
+        limit = int(height_limit)
+        hint_h = int(hint_height)
+        cap_h = int(height_at_cap)
+    except (TypeError, ValueError, OverflowError):
+        return hint
+    if hint_h > limit and 0 < cap_h < hint_h:
+        return cap
+    return hint
