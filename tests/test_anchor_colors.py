@@ -106,7 +106,7 @@ def test_render_number_colors_and_plainnumber_attr(tmp_path):
     # id属性内の PLAINNUMBER は素の数字のまま
     assert 'id="res1"' in html and 'id="res<span' not in html
     # ID基本色（書き込み数色分けルール無し）
-    assert ('style="text-decoration:none">'
+    assert ('style="color:inherit;text-decoration:none">'
             '<span style="color:#654321">ID:</span>abcd1234' in html)
 
 
