@@ -77,6 +77,11 @@ TRIGGER_FILES = frozenset({
 TRIGGER_DIRS = ("skin",)
 
 _EXCLUDE_DIRS = {BACKUP_DIR_NAME, "Susie", "__pycache__"}
+_EXCLUDE_DIRS_FOLDED = {d.casefold() for d in _EXCLUDE_DIRS}
+# 移行マーカーはこの環境固有（旧配置の絶対パス入り）。
+# バックアップへ入れず、復元でも消さない（消すと旧配置
+# からの移行が再実行され、消した設定が復活する）
+_PRESERVE_FILES = {".migrated-v1"}
 _NAME_RE = re.compile(
     r"^openjane-config-(manual|auto|daily|weekly|monthly|"
     r"pre-restore)-(\d{8})-(\d{6})(?:-(\d+))?\.zip$")
@@ -115,8 +120,9 @@ def sanitize_keep(value, kind: str) -> int:
     default = DEFAULT_KEEP.get(kind, 10)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
-    if isinstance(value, float) and value != value:  # NaN
-        return default
+    if isinstance(value, float) and not (
+            value == value and abs(value) != float("inf")):
+        return default  # NaN / Infinity
     return max(1, min(100, int(value)))
 
 
@@ -128,7 +134,8 @@ def sanitize_keep_map(values: dict | None) -> dict:
 
 def _is_excluded_file(name: str) -> bool:
     lower = name.casefold()
-    return lower.endswith(".tmp") or ".bak" in lower
+    return lower.endswith((".tmp", ".restore-tmp")) \
+        or ".bak" in lower
 
 
 def collect_config_files(config_dir: str | Path) -> list[Path]:
@@ -143,11 +150,14 @@ def collect_config_files(config_dir: str | Path) -> list[Path]:
         # リンクのフォルダは辿らない（外のファイルを拾わない）
         dirnames[:] = [
             d for d in dirnames
-            if not (rel_dir == Path(".") and d in _EXCLUDE_DIRS)
-            and d != "__pycache__"
+            if not (rel_dir == Path(".")
+                    and d.casefold() in _EXCLUDE_DIRS_FOLDED)
+            and d.casefold() != "__pycache__"
             and not (Path(dirpath) / d).is_symlink()]
         for name in filenames:
-            if _is_excluded_file(name):
+            if _is_excluded_file(name) or (
+                    rel_dir == Path(".")
+                    and name in _PRESERVE_FILES):
                 continue
             path = Path(dirpath) / name
             if path.is_symlink():
@@ -323,29 +333,43 @@ def list_backups(config_dir: str | Path) -> list[BackupInfo]:
             stamp = manifest.get("created_at")
             if isinstance(stamp, str):
                 try:
-                    info.created_at = datetime.fromisoformat(stamp)
+                    parsed_stamp = datetime.fromisoformat(stamp)
+                    if parsed_stamp.tzinfo is not None:
+                        parsed_stamp = parsed_stamp.astimezone(
+                        ).replace(tzinfo=None)
+                    info.created_at = parsed_stamp
                 except ValueError:
                     pass
         infos.append(info)
+    def _suffix(info):
+        match = _NAME_RE.match(info.path.name)
+        return int(match.group(4)) if match and match.group(4) else 1
     infos.sort(key=lambda i: (i.created_at or datetime.min,
-                              i.path.name), reverse=True)
+                              _suffix(i), i.path.name),
+               reverse=True)
     return infos
 
 
 def prune_backups(config_dir: str | Path,
-                  keep: dict | None = None) -> list[Path]:
+                  keep: dict | None = None,
+                  protect=()) -> list[Path]:
     """種類ごとに保持世代数を超えた古い分を消す。"""
     keep_map = sanitize_keep_map(keep)
     removed: list[Path] = []
     by_kind: dict[str, list[BackupInfo]] = {}
     for info in list_backups(config_dir):
         by_kind.setdefault(info.kind, []).append(info)
+    protected = {Path(p).resolve() for p in protect}
     for kind, infos in by_kind.items():
-        # 壊れた世代は保持数に数えず、古いものから消す対象に
-        # 含める（壊れたまま溜まらないように。ただし最新1件が
-        # 壊れている場合は理由を見られるよう残す）
+        # 壊れた世代は保持数に数えない（最新が壊れていると
+        # 正常な旧世代まで消えてしまう）。壊れた世代は
+        # 理由を見られるよう最新1件だけ残して消す
         limit = keep_map.get(kind, 10)
-        for info in infos[limit:]:
+        valid = [i for i in infos if not i.broken_reason]
+        broken = [i for i in infos if i.broken_reason]
+        for info in valid[limit:] + broken[1:]:
+            if info.path.resolve() in protected:
+                continue
             try:
                 info.path.unlink()
             except OSError:
@@ -395,10 +419,12 @@ def _validate_entry_name(name: str) -> str:
     if pure.is_absolute() or ".." in pure.parts \
             or "." in pure.parts:
         raise BackupError(f"不正なパスが含まれています: {name!r}")
-    if pure.parts and pure.parts[0] in _EXCLUDE_DIRS:
+    if pure.parts and pure.parts[0].casefold() \
+            in _EXCLUDE_DIRS_FOLDED:
         raise BackupError(
             f"復元対象外のパスが含まれています: {name!r}")
-    if _is_excluded_file(pure.name):
+    if pure.as_posix() in _PRESERVE_FILES \
+            or _is_excluded_file(pure.name):
         raise BackupError(
             f"復元対象外のファイルが含まれています: {name!r}")
     return pure.as_posix()
@@ -466,7 +492,8 @@ def _apply_payloads(root: Path,
     # backups/Susie は触らない
     for dirpath, dirnames, _filenames in os.walk(root, topdown=False):
         rel = Path(dirpath).relative_to(root)
-        if rel == Path(".") or rel.parts[0] in _EXCLUDE_DIRS:
+        if rel == Path(".") or rel.parts[0].casefold() \
+                in _EXCLUDE_DIRS_FOLDED:
             continue
         try:
             Path(dirpath).rmdir()
@@ -488,7 +515,10 @@ def restore_backup(config_dir: str | Path, backup_path: str | Path,
     manifest, payloads = _load_validated(path)
     now = now or datetime.now()
     pre = create_backup(root, "pre-restore", now=now)
-    prune_backups(root, keep)
+    # 復元対象自体をローテーションで消さない（保持数を
+    # 下げた直後に古い世代を選ぶと対象が消え、適用後に
+    # 例外で復元後ガードへ到達しなかった）
+    prune_backups(root, keep, protect=(path, pre.path))
     try:
         removed = _apply_payloads(root, payloads)
     except OSError as e:
@@ -512,10 +542,16 @@ def restore_backup(config_dir: str | Path, backup_path: str | Path,
     if isinstance(stamp, str):
         try:
             created = datetime.fromisoformat(stamp)
+            if created.tzinfo is not None:
+                created = created.astimezone().replace(tzinfo=None)
         except ValueError:
             created = None
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
     info = BackupInfo(path=path, kind=kind, created_at=created,
-                      size=path.stat().st_size,
+                      size=size,
                       file_count=len(payloads))
     return RestoreResult(restored=info, pre_restore=pre,
                          removed=removed)
