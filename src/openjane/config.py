@@ -112,7 +112,7 @@ class Settings:
         default_factory=lambda: [1, 3, 10])
     anchor_colors: list = field(default_factory=lambda: [
         "#e91e63", "#c62828", "#ffffff"])  # ピンク/赤/白
-    link_color: str = ""          # URLリンク色（空=スキン/既定）
+    link_color: str = ""          # URLリンク色（空=スキン/既定。既定スキンは薄赤 #ff7d7d）
     anchor_link_color: str = ""   # >>N リンク色（空=link_color/既定）
     id_base_color: str = ""       # 通常IDの基本色（空=スキン/既定）
     id_color_thresholds: list = field(
