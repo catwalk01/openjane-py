@@ -136,14 +136,15 @@ def popup_width_candidates(cap_width, ideal_width) -> list[int]:
     if ideal <= 0:
         ideal = cap
     ideal = min(ideal, cap)
-    candidates = [ideal]
+    # 理想幅の倍数も候補に入れる。最大幅の割合だけだと
+    # 理想幅200→最大幅560で次が336まで飛び、260程度で
+    # 収まる内容まで無駄に広がる
+    widths = {ideal, cap}
     for ratio in (0.6, 0.75, 0.9):
-        width = int(cap * ratio)
-        if ideal < width < cap:
-            candidates.append(width)
-    if candidates[-1] != cap:
-        candidates.append(cap)
-    return candidates
+        widths.add(int(cap * ratio))
+    for factor in (1.4, 2.0):
+        widths.add(int(ideal * factor))
+    return sorted(w for w in widths if ideal <= w <= cap)
 
 
 def popup_height_target(height_at_cap, height_limit) -> int | None:
@@ -169,6 +170,12 @@ def popup_height_target(height_at_cap, height_limit) -> int | None:
         limit = None
     if limit is not None and cap_height <= limit:
         target = min(target, limit)
+    elif limit is not None and cap_height > limit:
+        # 最大幅でもスクロールする内容で狭い幅を許しすぎると、
+        # 表示高は上限で同じなのに見える量だけ減る細長窓に
+        # なる。AA等で高さがほぼ増えない狭さは許し、増える
+        # 分は1割までに絞る
+        target = cap_height + max(28, (cap_height + 9) // 10)
     return target
 
 
@@ -241,7 +248,8 @@ def choose_compact_font_size(measurements, height_limit):
     return chosen
 
 
-def measure_popup_text_height(widget, text, width, font=None):
+def measure_popup_text_height(widget, text, width, font=None,
+                              inset: int = 8):
     """表示HTMLを幅 width で組んだときの高さ（測れなければ None）。
 
     QLabel の sizeHint / heightForWidth は、表示中ウィジェット
@@ -262,12 +270,15 @@ def measure_popup_text_height(widget, text, width, font=None):
             doc.setDefaultFont(font)
         doc.setDocumentMargin(3)
         doc.setHtml(text)
-        # 枠・文書余白（左右各3px＋border）分を引く。
-        # 表示側ブラウザの文書余白3pxと揃える
-        doc.setTextWidth(max(1, int(width) - 8))
+        # 枠・余白分を引く。文字ブラウザは文書余白左右各3px
+        # ＋border左右1pxで8、画像ラベルはpadding左右各6px
+        # ＋borderで14（呼び出し側が inset で渡す）。揃えないと
+        # 測定より実表示が狭く、折り返し増で末尾が切れる
+        inset = max(0, int(inset))
+        doc.setTextWidth(max(1, int(width) - inset))
         height = doc.size().height()
         if not height or height <= 0:
             return None
-        return int(math.ceil(height)) + 8
+        return int(math.ceil(height)) + inset
     except Exception:  # noqa: BLE001 - 測定失敗は従来測定へ
         return None
