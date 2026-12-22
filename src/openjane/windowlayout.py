@@ -1,19 +1,23 @@
-"""ウィンドウ配置の初期化とツールバー配置（純粋ロジック）。
+"""ウィンドウ配置の初期化と縦バーの設定（純粋ロジック）。
 
-メニューバー／ツールバーは QMainWindow のツールバー領域へ
-ドラッグ配置できる。左・右領域では縦表示になる。配置は
-window_state.txt（saveState）に加え、設定画面で選べるよう
-config の menubar_area / toolbar_area にも持つ。
+縦表示は既存の横バーを左右へ移す方式ではなく、左右専用の
+縦バー（verticalbars.py）を新しく作る。横バーは上下だけに
+置き、縦バー使用中は隠せる。旧 menubar_area / toolbar_area
+（左右＝縦表示）は読み込み時に縦バー設定へ移行する。
 """
 
 from __future__ import annotations
 
-# 配置名 → 設定画面のラベル（並び順もこの順）
+VERTICAL_BARS_SIDES: dict[str, str] = {
+    "left": "左",
+    "right": "右",
+}
+
 TOOLBAR_AREAS: dict[str, str] = {
-    "top": "上（横表示）",
-    "left": "左（縦表示）",
-    "right": "右（縦表示）",
-    "bottom": "下（横表示）",
+    "top": "上",
+    "left": "左",
+    "right": "右",
+    "bottom": "下",
 }
 
 DEFAULT_WINDOW_SIZE = (1400, 900)
@@ -21,66 +25,52 @@ DEFAULT_PANE_SIZES = [260, 420]
 
 
 def sanitize_toolbar_area(value: object) -> str:
-    """手編集等で壊れた配置名を上（既定）へ寄せる。"""
-    return value if isinstance(value, str) and value in TOOLBAR_AREAS \
-        else "top"
+    """旧配置名を寄せる。横バーは上下だけなので左右は上へ。"""
+    return value if value in ("top", "bottom") else "top"
 
 
-def is_vertical_area(area: object) -> bool:
-    return sanitize_toolbar_area(area) in ("left", "right")
+def sanitize_vertical_side(value: object) -> str:
+    return value if isinstance(value, str) \
+        and value in VERTICAL_BARS_SIDES else "left"
 
 
-def toolbar_moves(targets: dict, current: dict,
-                  previous: dict | None = None,
-                  skip_floating: bool = False) -> list:
-    """設定の配置へ移すべきツールバー名の一覧（純粋ロジック）。
+def migrate_vertical_bars(enabled, side, hide_horizontal,
+                          menubar_area, toolbar_area):
+    """旧「左右へ移すと縦表示」設定を縦バー設定へ移行する。
 
-    targets/current/previous は {名前: 領域名}。current が None
-    のものは分離中（浮動）か未配置。
-    - previous（設定画面を開く前の値）がある場合、設定で
-      変更されたものだけ移す。配置を変えていない無関係な
-      設定保存で、ドラッグで浮かせたツールバーを勝手に
-      結合し直さないため。
-    - skip_floating（起動時）は分離中のものをそのままにし、
-      結合中のものだけ config の配置へ寄せる（window_state.txt
-      が無い・古い場合でも config の配置が勝つ）。
+    戻り値は (enabled, side, hide_horizontal)。旧設定で
+    どちらかが左右なら縦バーをオンにし、その側へ置いて
+    横バーを隠す。新設定が明示されていればそちら優先。
+    enabled が None（旧configに無い）のときだけ移行する。
     """
-    moves = []
-    for name, area in targets.items():
-        area = sanitize_toolbar_area(area)
-        if previous is not None and \
-                sanitize_toolbar_area(previous.get(name)) == area:
-            continue
-        here = current.get(name)
-        if here == area:
-            continue
-        if here is None and skip_floating:
-            continue
-        moves.append(name)
-    return moves
+    legacy_side = None
+    for area in (menubar_area, toolbar_area):
+        if area in VERTICAL_BARS_SIDES:
+            legacy_side = area
+            break
+    if enabled is True:
+        return (True, sanitize_vertical_side(side),
+                hide_horizontal is not False)
+    if enabled is not None:
+        # 明示された壊れた値（"yes"等）もオフとして扱い、
+        # 旧左右配置で勝手にオンへ戻さない
+        return (False, sanitize_vertical_side(side),
+                hide_horizontal is not False)
+    if legacy_side is not None:
+        return (True, legacy_side, True)
+    return (False, sanitize_vertical_side(side),
+            hide_horizontal is not False)
 
 
-def menubar_vertical_width(label_widths) -> int:
-    """縦表示メニューバーの幅。最長ラベルが1行に収まる幅。
-
-    QMenuBar には向き指定が無く、幅を絞ると項目が折り返して
-    1列に並ぶ。狭すぎるとラベルが切れ、広すぎると2列になる
-    ため、最長項目＋余白に合わせる。
-    """
-    widths = [int(w) for w in label_widths
-              if isinstance(w, (int, float))
-              and not isinstance(w, bool) and w > 0]
-    if not widths:
-        return 110
-    return max(72, min(220, max(widths) + 28))
+def vertical_visibility_plan(enabled, hide_horizontal):
+    """(縦バーを出すか, 横バーを出すか) の純粋判定。"""
+    if enabled is True:
+        return (True, hide_horizontal is False)
+    return (False, True)
 
 
 def reset_layout_settings(settings) -> None:
-    """配置に関わる設定値だけを既定へ戻す（他の設定は触らない）。
-
-    終了時の取り込み（ペイン幅・分割比率・メモ欄・ビューア
-    位置）で旧配置が書き戻らないよう、保存値もここで戻す。
-    """
+    """配置に関わる設定値だけを既定へ戻す（他の設定は触らない）。"""
     settings.pane_layout = "normal"
     settings.pane_right_side = "list"
     settings.pane_normal_sizes = list(DEFAULT_PANE_SIZES)
@@ -88,12 +78,13 @@ def reset_layout_settings(settings) -> None:
     settings.split_ratio = 0.5
     settings.menubar_area = "top"
     settings.toolbar_area = "top"
+    settings.vertical_bars_enabled = False
+    settings.vertical_bars_side = "left"
+    settings.vertical_hide_horizontal = True
     settings.memo_panel_height = 260
     settings.memo_panel_list_width = 260
     settings.image_viewer_geometry = []
     settings.video_viewer_geometry = []
     settings.video_viewer_in_window = False
-    # ビューア窓の最前面も配置の一部。残すと次回開いたときに
-    # 最前面のまま復活する（窓側のフラグは呼び出し側で外す）
     settings.image_viewer_always_on_top = False
     settings.video_viewer_always_on_top = False
