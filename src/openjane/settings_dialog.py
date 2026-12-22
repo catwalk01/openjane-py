@@ -1876,6 +1876,21 @@ class SettingsDialog(QDialog):
             getattr(settings, "vertical_hide_horizontal", True)
             is not False)
         layout.addWidget(self.vertical_hide_horizontal_check)
+        # アドレス／検索欄は開閉式。閉じると縦バーが細くなる
+        self.vertical_address_open_check = QCheckBox(
+            "縦アドレスバーを開いておく"
+            "（閉じると縦バーが細くなります）", self)
+        self.vertical_address_open_check.setChecked(
+            getattr(settings, "vertical_address_open", False)
+            is True)
+        layout.addWidget(self.vertical_address_open_check)
+        self.vertical_search_open_check = QCheckBox(
+            "縦検索バーを開いておく"
+            "（閉じると縦バーが細くなります）", self)
+        self.vertical_search_open_check.setChecked(
+            getattr(settings, "vertical_search_open", False)
+            is True)
+        layout.addWidget(self.vertical_search_open_check)
         layout.addWidget(QLabel(
             "メニューを選んで、チェックで表示／非表示、"
             "上下ボタンで順序を変えられます。項目を"
@@ -2101,6 +2116,10 @@ class SettingsDialog(QDialog):
             self.vertical_side_combo.currentData())
         settings.vertical_hide_horizontal = \
             self.vertical_hide_horizontal_check.isChecked()
+        settings.vertical_address_open = \
+            self.vertical_address_open_check.isChecked()
+        settings.vertical_search_open = \
+            self.vertical_search_open_check.isChecked()
         # 横バーは上下だけ。ドラッグで下へ移した配置は
         # 無関係な設定保存で上へ戻さない
         from .windowlayout import sanitize_toolbar_area

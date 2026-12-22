@@ -704,6 +704,8 @@ class ViewOpsMixin:
                     and getattr(self, "vertical_bars_dock", None) \
                     is not None \
                     and self.vertical_bars_dock.isVisible():
+                # 閉じた開閉式の欄は開いてからフォーカスする
+                self.ensure_vertical_panel_open("search")
                 vertical_list.setFocus()
                 vertical_list.lineEdit().selectAll()
                 return
@@ -723,6 +725,7 @@ class ViewOpsMixin:
         if vertical is not None and dock is not None \
                 and dock.isVisible() \
                 and not self.main_toolbar.isVisible():
+            self.ensure_vertical_panel_open("search")
             vertical.setFocus()
             vertical.lineEdit().selectAll()
             return

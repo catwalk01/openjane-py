@@ -173,8 +173,32 @@ class PopupOpsMixin:
         pixmap = getattr(widget, "pixmap", None)
         if callable(pixmap) and pixmap() is not None \
                 and not pixmap().isNull():
-            widget.adjustSize()
-            return widget.height()
+            # 画像ラベルは padding6px＋border1px（左右・上下
+            # とも14）。小さい画面では adjustSize 任せだと
+            # maximumWidth で切れるか画面外へはみ出すので、
+            # 元画像（_popup_pixmap_base）から上限内へ縮める。
+            # 大きい画面へ移った収め直しで戻せるよう元を残す
+            base = getattr(widget, "_popup_pixmap_base", None) \
+                or pixmap()
+            inset = 14
+            max_w = max(1, int(cap_width) - inset)
+            max_h = None if height_limit is None else max(
+                1, int(height_limit) - inset)
+            if base.width() > max_w or (
+                    max_h is not None and base.height() > max_h):
+                scaled = base.scaled(
+                    max_w, max_h if max_h is not None
+                    else base.height(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation)
+            else:
+                scaled = base
+            if scaled is not pixmap():
+                widget.setPixmap(scaled)
+            widget.setMinimumSize(0, 0)
+            widget.resize(scaled.width() + inset,
+                          scaled.height() + inset)
+            return scaled.height() + inset
         document = getattr(widget, "document", None)
         if callable(document):
             # 文字ポップアップ（QTextBrowser）は文書の実寸で
@@ -184,7 +208,11 @@ class PopupOpsMixin:
             doc = document()
             margin = doc.documentMargin()
             frame = 2 * widget.frameWidth()
-            pad = frame + 2 * margin
+            # スタイルシートの border 左右1px も引く
+            # （frameWidth は NoFrame だと0で、枠分だけ実表示が
+            # 測定より狭くなり最長行が折り返して末尾が切れた）。
+            # measure_popup_text_height の inset=8 と揃える
+            pad = frame + 2 * margin + 2
             cap = max(1, int(cap_width))
 
             def measure_at(width, extra=0):
@@ -252,13 +280,15 @@ class PopupOpsMixin:
         # 文書で直接測れたらそちらを正にする（QLabel 測定が
         # 狭い幅基準のまま返る経路で件数を減らさないため）
         from .popupsize import measure_popup_text_height
+        # ラベル段は padding6px＋border1px で inset=14
+        # （文字ブラウザの8で測ると実表示が狭く末尾が切れる）
         doc_at_cap = measure_popup_text_height(
-            widget, text, cap_width)
+            widget, text, cap_width, inset=14)
         if doc_at_cap is not None:
             height_at_cap = doc_at_cap
             if hint_width and hint_width < cap_width:
                 doc_at_hint = measure_popup_text_height(
-                    widget, text, hint_width)
+                    widget, text, hint_width, inset=14)
                 if doc_at_hint is not None:
                     hint_height = doc_at_hint
             else:
@@ -277,8 +307,27 @@ class PopupOpsMixin:
                 desired = measured
         shown = desired if height_limit is None \
             else min(desired, height_limit)
-        widget.resize(width, max(1, shown))
+        set_minimum = getattr(widget, "setMinimumSize", None)
+        if callable(set_minimum):
+            set_minimum(0, 0)
+        widget.resize(max(1, min(int(width), int(cap_width))),
+                      max(1, shown))
         return desired
+
+    def _popup_avail_for(self, widget):
+        """そのポップアップがある画面の表示可能領域。
+
+        収め直しはカーソル画面基準だと、設定画面等でカーソルが
+        別モニタにあるときポップアップがそちらへ飛ぶ。
+        """
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QGuiApplication
+        center = QPoint(widget.x() + widget.width() // 2,
+                        widget.y() + widget.height() // 2)
+        screen = QGuiApplication.screenAt(center) \
+            or QGuiApplication.screenAt(QCursor.pos()) \
+            or QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen else None
 
     def _refit_popup_widget(self, widget) -> None:
         """フォント再適用後に表示中ポップアップを収め直す。
@@ -289,23 +338,49 @@ class PopupOpsMixin:
         """
         if widget is None or not widget.isVisible():
             return
-        avail = self._popup_avail()
-        cap = widget.maximumWidth()
+        # 画面はポップアップ自身の位置で決める（カーソル画面
+        # 基準だと別モニタへ飛ぶ）。旧経路・テスト用に
+        # _popup_avail しか無いホストではそちらへ落とす
+        avail_for = getattr(self, "_popup_avail_for", None)
+        avail = avail_for(widget) if callable(avail_for) \
+            else self._popup_avail()
+        # 最大幅・最大高は表示時に意図した上限
+        # （_popup_cap_width / _popup_cap_height）を正にする。
+        # maximumWidth/Height は小さい画面で表示したときの
+        # クランプ値が残り、大きい画面へ移っても狭いままになる
+        cap = getattr(widget, "_popup_cap_width", None)
+        if not cap or cap >= 16777215:
+            cap = widget.maximumWidth()
         if avail is not None:
             cap = min(cap, avail.width())
         if cap >= 16777215:
             cap = widget.width()
-        # 高さ上限は表示時に決めた maximumHeight と画面高の
-        # 小さい方。IDポップアップ用の effective_popup_max_height
-        # は設定範囲 240〜1200 へ寄せるため、被アンカー・BE 等の
-        # 汎用ポップアップに使うと、大きな画面で 1200px へ
-        # 縮んだり、小さな画面で決めた上限を超えたりする
-        limits = []
-        if widget.maximumHeight() < 16777215:
-            limits.append(widget.maximumHeight())
-        if avail is not None and avail.height() > 0:
-            limits.append(avail.height())
-        height_limit = min(limits) if limits else None
+        # 高さ上限は表示時に決めた上限と画面高の小さい方。
+        # 意図した上限が無い（None=画面高まで）場合は画面高。
+        # 控えが無い旧経路では maximumHeight を使う
+        if hasattr(widget, "_popup_cap_height"):
+            limits = []
+            if widget._popup_cap_height:
+                limits.append(widget._popup_cap_height)
+            if avail is not None and avail.height() > 0:
+                limits.append(avail.height())
+            height_limit = min(limits) if limits else None
+        else:
+            limits = []
+            if widget.maximumHeight() < 16777215:
+                limits.append(widget.maximumHeight())
+            if avail is not None and avail.height() > 0:
+                limits.append(avail.height())
+            height_limit = min(limits) if limits else None
+        # resize が前回のクランプ値で頭打ちにならないよう、
+        # 今回の上限へ当て直す
+        set_max_w = getattr(widget, "setMaximumWidth", None)
+        if callable(set_max_w):
+            set_max_w(max(1, int(cap)))
+        set_max_h = getattr(widget, "setMaximumHeight", None)
+        if callable(set_max_h):
+            set_max_h(height_limit if height_limit is not None
+                      else 16777215)
         widget._popup_desired_height = self._fit_popup_widget(
             widget, max(1, cap), height_limit,
             text=widget.text() if hasattr(widget, "text") else None,
@@ -605,6 +680,11 @@ class PopupOpsMixin:
         # IDポップアップは最大幅基準で自動縮小を測っているので、
         # 表示・収め直しのどちらでも幅を狭めない
         widget._popup_prefer_cap_width = bool(compact)
+        # 収め直し用に意図した上限を控える（maximumWidth/Height
+        # は小さい画面のクランプ値が残るため正にしない）
+        widget._popup_cap_width = max(1, int(max_width))
+        widget._popup_cap_height = max_height
+        widget._popup_pixmap_base = None
         if hint["background"] or hint["font_color"]:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
@@ -1354,6 +1434,12 @@ class PopupOpsMixin:
         widget._popup_hover_url = ""
         widget._popup_plain_text = ""
         widget._popup_res_segments = {}
+        # 文字段の上限・prefer・元画像が残らないよう毎回戻す
+        widget._popup_prefer_cap_width = False
+        widget._popup_compact_font_size = None
+        widget._popup_cap_width = 560
+        widget._popup_cap_height = None
+        widget._popup_pixmap_base = None
         widget.clear()
         widget.setStyleSheet(_IMAGE_POPUP_STYLE)
         # 文字段の再利用でも失敗文・読み込み中が旧フォント・
@@ -1362,12 +1448,18 @@ class PopupOpsMixin:
         widget.setFont(font)
         widget.setWordWrap(True)
         avail = self._popup_avail()
-        widget.setMaximumWidth(
-            min(560, avail.width()) if avail is not None else 560)
+        cap_width = min(560, avail.width()) \
+            if avail is not None else 560
+        widget.setMaximumWidth(cap_width)
         widget.setMaximumHeight(
             avail.height() if avail is not None else 16777215)
         widget.setText("読み込み中…")
-        widget.adjustSize()
+        # 大きいフォント・小さい画面で adjustSize のまま
+        # 切れないよう、失敗文と同じ測定で収める
+        self._fit_popup_widget(
+            widget, cap_width,
+            avail.height() if avail is not None else None,
+            text="読み込み中…")
         entry = self._set_popup_entry(level, widget, thread, key,
                                       "image", url)
         entry["target"] = target
@@ -1400,6 +1492,7 @@ class PopupOpsMixin:
                 or stack[level]["url"] != url \
                 or stack[level].get("generation") != generation:
             return
+        widget._popup_pixmap_base = None
         widget.setText(f"取得に失敗（{message}）")
         self._refit_popup_widget(widget)
 
@@ -1448,6 +1541,7 @@ class PopupOpsMixin:
                 return
             reason = _fail_reason(result) \
                 if result.status != 200 else "画像として読めません"
+            widget._popup_pixmap_base = None
             widget.setText(f"取得に失敗（{reason}）")
         else:
             if not from_cache and cache_dir is not None \
@@ -1475,6 +1569,9 @@ class PopupOpsMixin:
             if is_youtube_thumbnail_url(url):
                 from .videoops import draw_play_badge
                 scaled = draw_play_badge(scaled)
+            # 小さい画面で縮めても、大きい画面の収め直しで
+            # 戻せるよう縮小前の元を控える
+            widget._popup_pixmap_base = scaled
             widget.setPixmap(scaled)
         # 読み込み中の小さい箱にカーソルが入っていても、拡大後に
         # 画面外へはみ出さないよう現在位置基準で寄せ直す

@@ -1190,6 +1190,7 @@ class ContextMenuMixin:
                 is not False:
             # 横を隠す設定では横バーを出し直さず縦検索欄へ
             self.show_pane_right_side("list")
+            self.ensure_vertical_panel_open("search")
             vertical = self.vertical_list_search
             vertical.setFocus()
             vertical.lineEdit().selectAll()
