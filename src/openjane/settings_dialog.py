@@ -711,6 +711,12 @@ class SettingsDialog(QDialog):
         self.tab_middle_click_close_check = QCheckBox(
             "タブをホイールクリック（中クリック）で閉じる", self)
         self.tab_middle_click_close_check.setChecked(_middle_close)
+        from .tabwheel import tab_middle_click_restore_closed
+        self.tab_middle_click_restore_check = QCheckBox(
+            "スレッドタブバーの何もないところをホイールクリック"
+            "（中クリック）して閉じたタブを開く", self)
+        self.tab_middle_click_restore_check.setChecked(
+            tab_middle_click_restore_closed(settings))
         # スレタブ分割・ドラッグ移動
         self.split_tab_drag_check = QCheckBox(
             "スレタブをドラッグして反対側へ移動・並べ替え", self)
@@ -770,13 +776,19 @@ class SettingsDialog(QDialog):
             ("タブ切り替えの方向",
              self.tab_wheel_direction_combo),
             ("", self.tab_middle_click_close_check),
+            ("", self.tab_middle_click_restore_check),
             ("", QLabel(
                 "板タブ・スレタブ（分割・多段タブ含む）と画像／"
                 "動画ビューアのタブに効きます。1ノッチで1タブ"
                 "進み、端では反対側へ回ります（画像ビューアの"
                 "見開きは2枚ずつ）。ホイールスクロール倍率は"
                 "掛かりません。ロック中のタブは中クリックでも"
-                "閉じません。保存で即反映されます", self)),
+                "閉じません。スレッドタブバーの空き領域を"
+                "中クリックすると閉じたタブを1件開き、繰り返すと"
+                "履歴を古い順にさかのぼります（履歴が尽きたら"
+                "理由を表示。板タブは対象外で、中クリックで"
+                "閉じる設定とは独立です）。保存で即反映されます",
+                self)),
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
                 "オフのときは従来通り同じタブで抽出します。"
@@ -2123,6 +2135,8 @@ class SettingsDialog(QDialog):
             self.tab_wheel_direction_combo.currentData() is True
         settings.tab_middle_click_close = \
             self.tab_middle_click_close_check.isChecked()
+        settings.tab_middle_click_restore_closed = \
+            self.tab_middle_click_restore_check.isChecked()
         settings.find_extract_in_new_tab = \
             self.find_extract_new_tab_check.isChecked()
         settings.split_tab_drag = \

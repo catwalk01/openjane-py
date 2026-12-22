@@ -295,15 +295,34 @@ class ThreadOpsMixin:
         """
         entries = self.recent_closed.entries
         # 板URL/キーのない壊れた履歴は開けないので捨てて次を探す
+        discarded = False
         while entries and not (entries[0].board_url
                                and entries[0].dat_name):
             entries.pop(0)
+            discarded = True
         if not entries:
+            if discarded:
+                # 壊れた履歴だけ残って毎回同じ理由にならないよう
+                # 掃除結果も保存する（失敗しても理由表示は出す）
+                try:
+                    self.recent_closed.save(
+                        self.config_dir / "RecentlyClosed.dat")
+                except OSError:
+                    pass
+                self._refresh_history_menu()
             self.statusBar().showMessage(
                 "最近閉じたスレの履歴がありません")
             return
         entry = entries.pop(0)
-        self.recent_closed.save(self.config_dir / "RecentlyClosed.dat")
+        save_error = None
+        try:
+            self.recent_closed.save(
+                self.config_dir / "RecentlyClosed.dat")
+        except OSError as e:
+            # 履歴を保存できないだけで開けないのは本末転倒。
+            # メモリ上では消費したまま開き、理由を添える
+            # （次回起動時に同じ履歴が残る可能性は明示する）
+            save_error = e
         self._refresh_history_menu()
         thread = Thread(board_url=entry.board_url,
                         dat_name=entry.dat_name, title=entry.title)
@@ -315,12 +334,19 @@ class ThreadOpsMixin:
                          if tab_thread is existing)
             self._open_thread_from_list(thread)
             note = "（ロック中のタブです）" if locked else ""
+            if save_error is not None:
+                note += (f"（履歴の保存に失敗: {save_error}。"
+                         "次回起動時に同じ履歴が残る場合があります）")
             self.statusBar().showMessage(
                 f"既に開いているためそのタブへ移動しました{note}: {label}")
             return
         self._open_thread_from_list(thread)
+        note = ""
+        if save_error is not None:
+            note = (f"（履歴の保存に失敗: {save_error}。"
+                    "次回起動時に同じ履歴が残る場合があります）")
         self.statusBar().showMessage(
-            f"直前に閉じたスレを戻しました: {label}")
+            f"直前に閉じたスレを戻しました{note}: {label}")
 
     def _skin_for_thread(self, thread: Thread) -> Skin:
         """そのスレの描画に使ったスキン（板別スキン含む）。

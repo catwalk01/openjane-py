@@ -545,6 +545,8 @@ class ViewOpsMixin:
         self.board_multi_bar.on_middle_click_close = \
             lambda index: self._handle_tab_middle_close(
                 self.board_tabs, "board", index)
+        # 閉じた履歴はスレ専用なので板タブ空き領域では開かない
+        self.board_multi_bar.on_middle_click_restore = None
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)
@@ -568,6 +570,9 @@ class ViewOpsMixin:
         self.thread_multi_bar.on_middle_click_close = \
             lambda index: self._handle_tab_middle_close(
                 self.thread_tabs, "thread", index)
+        self.thread_multi_bar.on_middle_click_restore = \
+            lambda: self._handle_tab_middle_restore(
+                self.thread_tabs, "thread")
         # 旧設定（両方共通）からの移行
         if self.settings.multi_row_tabs and not (
                 self.settings.multi_row_board_tabs
@@ -607,6 +612,9 @@ class ViewOpsMixin:
             bar_b.on_middle_click_close = \
                 lambda index: self._handle_tab_middle_close(
                     group_b, "thread", index)
+            bar_b.on_middle_click_restore = \
+                lambda: self._handle_tab_middle_restore(
+                    group_b, "thread")
             bar_b.setVisible(on)
             group_b.tabBar().setVisible(not on)
         if on_board:
