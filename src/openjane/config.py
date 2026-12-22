@@ -176,8 +176,13 @@ class Settings:
     # メニューアイコン表示（項目の表示／順序は MenuConfig.ini）
     menu_icons_enabled: bool = True
     toolbar_icon_size: int = 24  # 16/24/32（24=従来の既定）
-    menubar_area: str = "top"   # top/left/right/bottom（左右は縦表示）
-    toolbar_area: str = "top"   # top/left/right/bottom（左右は縦表示）
+    menubar_area: str = "top"   # 旧設定（top/bottomのみ。左右は縦バーへ移行）
+    toolbar_area: str = "top"   # 旧設定（同上）
+    # 縦バー（縦メニュー・縦アイコン・縦アドレス／検索）。
+    # enabled=None は旧config（未指定）で、旧左右配置から移行する
+    vertical_bars_enabled: bool | None = None
+    vertical_bars_side: str = "left"  # left/right
+    vertical_hide_horizontal: bool = True  # 縦使用中に横バーを隠す
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -473,7 +478,13 @@ class Settings:
         from .menuui import sanitize_toolbar_icon_size
         obj.toolbar_icon_size = sanitize_toolbar_icon_size(
             obj.toolbar_icon_size)
-        from .windowlayout import sanitize_toolbar_area
+        from .windowlayout import (migrate_vertical_bars,
+                                   sanitize_toolbar_area)
+        (obj.vertical_bars_enabled, obj.vertical_bars_side,
+         obj.vertical_hide_horizontal) = migrate_vertical_bars(
+            obj.vertical_bars_enabled, obj.vertical_bars_side,
+            obj.vertical_hide_horizontal,
+            obj.menubar_area, obj.toolbar_area)
         obj.menubar_area = sanitize_toolbar_area(obj.menubar_area)
         obj.toolbar_area = sanitize_toolbar_area(obj.toolbar_area)
         # レスURL先読みも既定オン。明示的に False のときだけオフ
