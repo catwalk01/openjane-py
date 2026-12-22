@@ -125,20 +125,55 @@ def extract_id(date_id: str) -> str | None:
     return ident
 
 
-_BE_RE = re.compile(r"BE:(\d+)(?:-([A-Za-z0-9]+\(\d+\)))?")
+# BE基礎番号は beprofile.valid_be_number と同じ上限（20桁）。
+# 途中までだけ一致させると BE:123abc の 123 等、別人の
+# プロフィールへリンクしてしまうため、壊れた表記は丸ごと
+# リンクにしない。ID値の中の BE:123（ID:BE:123 等）や
+# XBE:123 のような接頭辞付きも日付欄のBEではない
+_BE_RE = re.compile(
+    r"(?<![A-Za-z0-9_:])BE:(\d{1,20})"
+    r"(?:-[A-Za-z0-9]+\(\d[\d,]*\)"
+    r"|-[A-Za-z0-9]+(?![A-Za-z0-9(])"
+    r"|(?![A-Za-z0-9-]))"
+    r"(?![A-Za-z0-9])")
 
 
 def extract_be(date_id: str) -> tuple[str, str] | None:
     """date_id から BE基礎番号と表示文字列を取り出す。
 
     dat の日付欄は ``BE:662593167-2BP(2000)`` の形（-BRZ(11000)
-    等のランク表記もある）。番号だけの ``BE:123456789`` も拾う。
+    等のランク表記もある）。番号だけの ``BE:123456789`` や
+    ポイント無しの ``BE:123-2BP`` も拾う。番号の直後に英字が
+    続く壊れた表記・21桁以上・ID値の中の BE: は拾わない
+    （別人のプロフィールや押せないリンクにしないため）。
     戻り値は (基礎番号, 表示文字列全体)。
     """
-    m = _BE_RE.search(date_id or "")
+    m = _be_match(date_id or "")
     if not m:
         return None
     return m.group(1), m.group(0)
+
+
+def _be_match(text: str):
+    """ID区間と重ならない最初のBE一致（無ければ None）。
+
+    ID値の中の BE:（ID:abc/BE:123 等）は日付欄のBEではない
+    ので飛ばし、その後ろの実BEを拾う。
+    """
+    ident = extract_id(text)
+    id_span = None
+    if ident:
+        id_match = _ID_RE.search(text)
+        id_span = (id_match.start(), id_match.start(1) + len(ident))
+    pos = 0
+    while True:
+        m = _BE_RE.search(text, pos)
+        if not m:
+            return None
+        if id_span is None or not (
+                id_span[0] < m.end() and m.start() < id_span[1]):
+            return m
+        pos = m.end()
 
 
 def be_link_color(rules) -> str:
@@ -360,75 +395,84 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     していても、ID基本色を設定していても同じ。2回以上から
     色分け・基本色が効く）。
     """
-    date_text = html.escape(date_id)
+    # ID・BEの出現位置で区切って組み立てる。文字列置換だと
+    # ID値の中に同じ BE:123 等がある場合に href 属性の中を
+    # 置換してHTMLが壊れる（ID:xBE:123 BE:123 等）
+    segments: list[tuple[int, int, str]] = []
     ident = extract_id(date_id)
-    if not ident:
-        return _linkify_be(date_text, date_id, rules)
-    count = counts.get(ident, 0)
-    color = ""
-    if count >= 2:
-        for threshold, rule_color in _valid_rules(rules):
-            if count >= threshold:
-                color = rule_color
-    # IDリンクはホバー／クリック用で、通常リンクと違って
-    # 下線は付けない。インライン指定にすることで、既定
-    # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
-    # 下線が出ないようにする（色分けはそのまま）
-    # 着色は常に「ID:」だけ。ID本体（ddColq1C 等）と回数表示は
-    # 回数によらず常に投稿日日時の色。color:inherit は
-    # QTextBrowser が解釈せず黒に落ちるため、呼び出し側が
-    # 実効日時色（既定スキンの銀色グレー等）を date_color で
-    # 明示する。未指定の直接呼び出しだけ inherit に残す
-    # 下線なしは <a> だけでなく内側の span にも明示する。
-    # Jane系スキンの a 規則や <u> 包み、Qt のリンク既定装飾の
-    # どれが勝っても、ID表示全体に下線が出ないようにする
-    # （JaneXeno側は下線ありだが、こちらは下線なしが仕様）
-    prefix = "ID:"
-    if color:
-        prefix = (f'<span style="color:{color};font-weight:bold;'
-                  'text-decoration:none">ID:</span>')
-    elif count >= 2 and base_color and _COLOR_RE.match(base_color):
-        # 書き込み数色分けに当たらない通常IDの基本色
-        prefix = (f'<span style="color:{base_color};'
-                  'text-decoration:none">ID:</span>')
-    elif count < 2:
-        # 1回だけのIDは濃いめグレー（JaneXeno風 #454545）。
-        # 色分け閾値1やID基本色よりこちらを優先する
-        gray = single_color if single_color \
-            and _COLOR_RE.match(single_color) else ID_SINGLE_COLOR
-        prefix = (f'<span style="color:{gray};'
-                  'text-decoration:none">ID:</span>')
-    label = prefix + html.escape(ident)
-    if count >= 2:
-        label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
-    label = f'<span style="text-decoration:none">{label}</span>'
-    body_color = date_color if date_color \
-        and _COLOR_RE.match(date_color) else "inherit"
-    linked = date_text.replace(
-        f"ID:{html.escape(ident)}",
-        f'<a href="id:{html.escape(ident)}" '
-        f'style="color:{body_color};text-decoration:none">'
-        f"{label}</a>", 1)
-    return _linkify_be(linked, date_id, rules)
-
-
-def _linkify_be(date_text: str, date_id: str, rules) -> str:
-    """日付欄の BE:番号-2BP(2000) をBEプロフィールへのリンクにする。
-
-    色はID2〜4回目と同じ薄赤（ID色分け設定に追随）。ホバーで
-    BEの中身をポップアップし、クリックでプロフィールを開く
-    （href は be:基礎番号）。下線はID表示と揃えて付けない。
-    """
-    found = extract_be(date_id)
-    if not found:
-        return date_text
-    number, label = found
-    color = be_link_color(rules)
-    return date_text.replace(
-        html.escape(label),
-        f'<a href="be:{number}" '
-        f'style="color:{color};text-decoration:none">'
-        f"{html.escape(label)}</a>", 1)
+    if ident:
+        m = _ID_RE.search(date_id)
+        id_start, id_end = m.start(), m.start(1) + len(ident)
+        count = counts.get(ident, 0)
+        color = ""
+        if count >= 2:
+            for threshold, rule_color in _valid_rules(rules):
+                if count >= threshold:
+                    color = rule_color
+        # IDリンクはホバー／クリック用で、通常リンクと違って
+        # 下線は付けない。インライン指定にすることで、既定
+        # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
+        # 下線が出ないようにする（色分けはそのまま）
+        # 着色は常に「ID:」だけ。ID本体（ddColq1C 等）と回数表示は
+        # 回数によらず常に投稿日日時の色。color:inherit は
+        # QTextBrowser が解釈せず黒に落ちるため、呼び出し側が
+        # 実効日時色（既定スキンの銀色グレー等）を date_color で
+        # 明示する。未指定の直接呼び出しだけ inherit に残す
+        # 下線なしは <a> だけでなく内側の span にも明示する。
+        # Jane系スキンの a 規則や <u> 包み、Qt のリンク既定装飾の
+        # どれが勝っても、ID表示全体に下線が出ないようにする
+        # （JaneXeno側は下線ありだが、こちらは下線なしが仕様）
+        prefix = "ID:"
+        if color:
+            prefix = (f'<span style="color:{color};font-weight:bold;'
+                      'text-decoration:none">ID:</span>')
+        elif count >= 2 and base_color and _COLOR_RE.match(base_color):
+            # 書き込み数色分けに当たらない通常IDの基本色
+            prefix = (f'<span style="color:{base_color};'
+                      'text-decoration:none">ID:</span>')
+        elif count < 2:
+            # 1回だけのIDは濃いめグレー（JaneXeno風 #454545）。
+            # 色分け閾値1やID基本色よりこちらを優先する
+            gray = single_color if single_color \
+                and _COLOR_RE.match(single_color) else ID_SINGLE_COLOR
+            prefix = (f'<span style="color:{gray};'
+                      'text-decoration:none">ID:</span>')
+        label = prefix + html.escape(ident)
+        if count >= 2:
+            label += f" [{ordinal}/{count}]" if ordinal \
+                else f" [{count}]"
+        label = f'<span style="text-decoration:none">{label}</span>'
+        body_color = date_color if date_color \
+            and _COLOR_RE.match(date_color) else "inherit"
+        segments.append((
+            id_start, id_end,
+            f'<a href="id:{html.escape(ident)}" '
+            f'style="color:{body_color};text-decoration:none">'
+            f"{label}</a>"))
+    be_match = _be_match(date_id or "")
+    if be_match:
+        # 日付欄の BE:番号-2BP(2000) をBEプロフィールへの
+        # リンクにする。色はID2〜4回目と同じ薄赤（ID色分け
+        # 設定に追随）。ホバーでBEの中身をポップアップし、
+        # クリックでプロフィールを開く（href は be:基礎番号）。
+        # 下線はID表示と揃えて付けない。ID区間と重なるBE
+        # （ID値の中の文字列）はリンクにしない
+        segments.append((
+            be_match.start(), be_match.end(),
+            f'<a href="be:{be_match.group(1)}" '
+            f'style="color:{be_link_color(rules)};'
+            'text-decoration:none">'
+            f"{html.escape(be_match.group(0))}</a>"))
+    if not segments:
+        return html.escape(date_id)
+    parts = []
+    pos = 0
+    for start, end, segment_html in sorted(segments):
+        parts.append(html.escape(date_id[pos:start]))
+        parts.append(segment_html)
+        pos = end
+    parts.append(html.escape(date_id[pos:]))
+    return "".join(parts)
 
 
 def aboon_label(number: int, *, my_post: bool = False,

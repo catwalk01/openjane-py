@@ -389,7 +389,8 @@ class PopupOpsMixin:
 
     def _show_popup(self, text: str, max_width: int,
                     skin: Skin | None = None, level: int = 0,
-                    thread=None, key=None):
+                    thread=None, key=None,
+                    keep_position: bool = False):
         """ポップアップを画面内に収めて表示する。
 
         最大幅は表示のたびに設定し直す（IDポップアップの720が
@@ -399,9 +400,13 @@ class PopupOpsMixin:
         （本文側の popup_wrap と二重に効いても問題ない）。
         色が無いスキンではスタイルシートを外して既定に戻す。
         level 段目に表示し、それより深い段は閉じる。
+        keep_position は表示中ポップアップの中身差し替え用
+        （BEプロフィール取得完了等）。カーソル位置へ飛ばさず、
+        現在位置基準で画面内へ寄せ直すだけにする。
         """
         from .colors import qss_rules, strip_skin_font_attrs
         widget = self._popup_widget(level, "text")
+        was_visible = widget.isVisible()
         widget._popup_hover_url = ""
         # フォントはヒント指定が無ければスレビューの実効フォント
         # （種類・サイズ）に合わせる。表示のたびに当てるので、
@@ -460,7 +465,10 @@ class PopupOpsMixin:
         entry["res_segments"] = popup_res_segments(
             text, entry["plain_text"])
         widget._popup_res_segments = entry["res_segments"]
-        self._move_popup_on_screen(widget)
+        if keep_position and was_visible:
+            self._refit_popup_widget(widget)
+        else:
+            self._move_popup_on_screen(widget)
         widget.show()
         widget.raise_()
         return widget

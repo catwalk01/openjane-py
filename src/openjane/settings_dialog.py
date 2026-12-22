@@ -1270,14 +1270,23 @@ class SettingsDialog(QDialog):
             self._link_preview.setText(
                 "URLリンク" + (f" {self._link_color}"
                                 if self._link_color
-                                else "（未指定・既定は薄赤）"))
-            anchor_color = self._anchor_link_color or self._link_color
+                                else "（未指定・既定スキンは薄赤）"))
+            # >>N 未指定時はURLリンク色、それも未指定なら既定
+            # スキンのアンカー色（ピンク系）。無色で示すと実表示
+            # と食い違うのでテーマのアンカー色で示す
+            from .skin import THEME_CSS_PALETTES as _PALETTES
+            anchor_color = self._anchor_link_color \
+                or self._link_color or _PALETTES[
+                    "dark" if self._selected_theme() == "dark"
+                    else "light"]["ANCHOR"]
             self._anchor_link_preview.setStyleSheet(
-                f"color:{anchor_color}" if anchor_color else "")
+                f"color:{anchor_color};font-weight:bold")
             self._anchor_link_preview.setText(
                 ">>12" + (f" {self._anchor_link_color}"
                           if self._anchor_link_color
-                          else "（URLリンク色/未指定）"))
+                          else "（URLリンク色）"
+                          if self._link_color
+                          else "（未指定・既定スキンはピンク系）"))
             self._id_preview.setStyleSheet("")
             # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
             # 濃いめグレー固定なので、その例と2回以上の基本色

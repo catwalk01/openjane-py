@@ -2108,6 +2108,22 @@ class ContextMenuMixin:
                             lambda: self._copy_text(thread.title))
         copy_menu.addAction("URLをコピー", lambda:
                             self._copy_thread_url(thread))
+        if anchor.startswith("be:"):
+            # BEリンク上ではポップアップ内右クリックと同じく
+            # プロフィールURLのコピー／外部ブラウザを開ける
+            # （コピー(&L) の「URLをコピー」はスレURLなので別項目）
+            from .beprofile import be_profile_url, valid_be_number
+            be_number = valid_be_number(anchor[3:])
+            if be_number:
+                be_url = be_profile_url(be_number)
+                menu.addAction(
+                    "BEプロフィールURLをコピー",
+                    lambda _checked=False, u=be_url:
+                    self._copy_text(u))
+                menu.addAction(
+                    "BEプロフィールを開く",
+                    lambda _checked=False, u=be_url:
+                    self.open_external(u))
         menu.addSeparator()
         self._add_next_thread_menu(menu, thread)
         menu.addSeparator()
