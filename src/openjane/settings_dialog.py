@@ -910,7 +910,8 @@ class SettingsDialog(QDialog):
 
         from PySide6.QtWidgets import QGridLayout, QScrollArea
 
-        from .colors import (AREAS, SKIN_COLOR_AREAS, area_style,
+        from .colors import (AREAS, FONT_ONLY_AREAS,
+                             SKIN_COLOR_AREAS, area_style,
                              qss_rules,
                              sanitize_area_styles)
 
@@ -930,6 +931,7 @@ class SettingsDialog(QDialog):
         self._anchor_link_color = settings.anchor_link_color
         self._id_base_color = settings.id_base_color
         self._area_previews: dict[str, QLabel] = {}
+        self._area_labels: dict[str, QLabel] = {}
 
         page = QWidget(self)
         outer = QVBoxLayout(page)
@@ -943,6 +945,12 @@ class SettingsDialog(QDialog):
             label = self._area_previews[key]
             style = area_style(self._area_styles, key)
             rules = qss_rules(style)
+            if key == "date_id":
+                # 種類は代替順付き setFont 側で当てる。QSS の
+                # 単一指定が残ると未インストール時に代替順が
+                # 効かずプレビューだけ見え方が変わる
+                rules = [rule for rule in rules
+                         if not rule.startswith("font-family:")]
             # 未指定部分は選択中テーマの既定で見せる（テーマを
             # 変えたのに旧テーマの地色のままにならないように）
             from .colors import table_theme_defaults
@@ -961,12 +969,47 @@ class SettingsDialog(QDialog):
                 # ダイアログのフォント（サイズだけ指定等で残る）
                 font = QFont(self.font())
                 if style["font_family"]:
-                    font.setFamily(style["font_family"])
+                    if key == "date_id":
+                        # 本表示と同じ代替順でプレビューする
+                        # （MaruGoR-AA 等が無い環境でも代替表示）
+                        from .colors import DATE_FONT_FALLBACKS
+                        try:
+                            font.setFamilies(
+                                [style["font_family"],
+                                 *DATE_FONT_FALLBACKS])
+                        except Exception:  # noqa: BLE001
+                            font.setFamily(style["font_family"])
+                    else:
+                        font.setFamily(style["font_family"])
                 if style["font_size"]:
                     font.setPixelSize(style["font_size"])
-                label.setFont(font)
+                from .colors import smooth_text_font
+                label.setFont(smooth_text_font(font))
             else:
                 label.setFont(self.font())
+            if key == "date_id":
+                # 指定フォントが入っていない環境では、理由が
+                # 分かるようラベルとツールチップに出す
+                from .colors import font_family_installed
+                family = style["font_family"]
+                installed = font_family_installed(family)
+                area_label = self._area_labels.get(key)
+                if family and installed is False:
+                    note = (f"「{family}」は未インストールのため"
+                            "代替フォントで表示します")
+                    label.setToolTip(note)
+                    if area_label is not None:
+                        area_label.setText(
+                            "投稿日時・ID（代替表示中）")
+                        area_label.setToolTip(note)
+                else:
+                    label.setToolTip(
+                        f"投稿日時・IDのフォント: {family}"
+                        if family else
+                        "投稿日時・IDのフォント: 未指定（従来通り）")
+                    if area_label is not None:
+                        area_label.setText("投稿日時・ID")
+                        area_label.setToolTip(label.toolTip())
             if key == "list":
                 refresh_rows = getattr(
                     self, "_refresh_list_row_preview", None)
@@ -1054,8 +1097,11 @@ class SettingsDialog(QDialog):
                 self._area_previews[key] = preview
             # スレビューは文字色だけスキン優先（フォントは設定可）
             skin_color = key in SKIN_COLOR_AREAS
+            # 投稿日時・IDはフォントだけ（日時色・ID着色を保つ）
+            font_only = key in FONT_ONLY_AREAS
 
-            def apply_choice(choose, skip_skin_color: bool) -> None:
+            def apply_choice(choose, skip_skin_color: bool,
+                             skip_font_only: bool = False) -> None:
                 # 一括でもダイアログは1回だけ開いて全領域へ当てる
                 changes = choose(key if not bulk else AREAS[0][0])
                 if changes is None:
@@ -1065,6 +1111,9 @@ class SettingsDialog(QDialog):
                     if skip_skin_color \
                             and area_key in SKIN_COLOR_AREAS:
                         continue
+                    if skip_font_only \
+                            and area_key in FONT_ONLY_AREAS:
+                        continue
                     set_style(area_key, **changes)
 
             font_button = QPushButton("フォント…", grid_widget)
@@ -1072,15 +1121,22 @@ class SettingsDialog(QDialog):
                 lambda: apply_choice(choose_font, False))
             grid.addWidget(font_button, row, 1)
             color_button = QPushButton("文字色…", grid_widget)
-            color_button.setEnabled(not skin_color)
+            color_button.setEnabled(not skin_color and not font_only)
+            if font_only:
+                color_button.setToolTip(
+                    "投稿日時・IDの文字色は日時色・ID着色のままです")
             color_button.clicked.connect(lambda: apply_choice(
                 lambda k: choose_color(k, "font_color",
-                                       "文字色を選択"), True))
+                                       "文字色を選択"), True, True))
             grid.addWidget(color_button, row, 2)
             bg_button = QPushButton("背景色…", grid_widget)
+            bg_button.setEnabled(not font_only)
+            if font_only:
+                bg_button.setToolTip(
+                    "投稿日時・IDには背景色を付けません")
             bg_button.clicked.connect(lambda: apply_choice(
                 lambda k: choose_color(k, "background",
-                                       "背景色を選択"), False))
+                                       "背景色を選択"), False, True))
             grid.addWidget(bg_button, row, 3)
             reset_button = QPushButton("既定に戻す", grid_widget)
 
@@ -1092,7 +1148,10 @@ class SettingsDialog(QDialog):
 
             reset_button.clicked.connect(reset)
             grid.addWidget(reset_button, row, 4)
-            grid.addWidget(QLabel(label_text, grid_widget), row, 5)
+            area_label = QLabel(label_text, grid_widget)
+            grid.addWidget(area_label, row, 5)
+            if not bulk:
+                self._area_labels[key] = area_label
 
         row = 1
         for key, label_text, preview_text in AREAS:

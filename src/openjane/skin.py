@@ -475,6 +475,32 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     return "".join(parts)
 
 
+def wrap_date_font(date_html: str, family: str = "",
+                   size: int = 0) -> str:
+    """日時・ID欄へ設定フォント（種類・サイズ）を当てる。
+
+    未指定ならそのまま（従来通り）。指定時はインライン指定に
+    することで、既定スキンの .res-head サイズや Jane 系
+    スキンの <font face=/size=>・.date 規則より優先させる。
+    色は指定しないので日時色・ID着色・下線なしはそのまま。
+    指定フォントが無い環境では代替フォントで描かれる。
+    """
+    from .colors import date_font_family_css
+    rules = []
+    css_family = date_font_family_css(family)
+    if css_family:
+        rules.append(f"font-family:{css_family}")
+    try:
+        size = int(size or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size:
+        rules.append(f"font-size:{max(6, min(72, size))}px")
+    if not rules:
+        return date_html
+    return f'<span style="{";".join(rules)}">{date_html}</span>'
+
+
 def aboon_label(number: int, *, my_post: bool = False,
                 reply: bool = False, marked: bool = False) -> str:
     """NGあぼーん表示のラベル。
@@ -505,7 +531,9 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   my_post_numbers=None, reply_numbers=None,
                   marked_numbers=None,
                   background_override: str = "",
-                  foreground_override: str = "") -> str | None:
+                  foreground_override: str = "",
+                  date_font_family: str = "",
+                  date_font_size: int = 0) -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
@@ -548,7 +576,9 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                 reply=res.number in set(reply_numbers or ()),
                 marked=res.number in set(marked_numbers or ()),
                 background_override=background_override,
-                foreground_override=foreground_override))
+                foreground_override=foreground_override,
+                date_font_family=date_font_family,
+                date_font_size=date_font_size))
             continue
         name = name_to_html(res.name)
         # スキン無しフォールバックは日時自体も銀色グレーで描き、
@@ -566,7 +596,9 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             base_color=id_base_color,
             single_color=single_id_color(background_override),
             date_color=fallback_date_color)
-        date = f'<span style="color:{fallback_date_color}">{date}</span>'
+        date = wrap_date_font(
+            f'<span style="color:{fallback_date_color}">{date}</span>',
+            date_font_family, date_font_size)
         num_color = anchor_color_for(
             (anchor_counts or {}).get(res.number, 0),
             anchor_color_rules)
@@ -1757,7 +1789,9 @@ class Skin:
                       link_color: str = "",
                       id_base_color: str = "",
                       background_override: str = "",
-                      collapsed_numbers=None) -> str:
+                      collapsed_numbers=None,
+                      date_font_family: str = "",
+                      date_font_size: int = 0) -> str:
         """スレッド全体を1枚のHTMLにする。
 
         body_html: レス番号 → 整形済み本文HTML（render.py が作る）
@@ -1787,6 +1821,9 @@ class Skin:
         self._link_color = link_color or ""
         self._id_base_color = id_base_color or ""
         self._background_override = background_override or ""
+        # 投稿日時・ID欄の設定フォント（未指定は従来通り）
+        self._date_font_family = date_font_family or ""
+        self._date_font_size = date_font_size or 0
         # MYPOST/REPLY/MARK マーカー判定用（自分/返信/重要レス）。
         # 未指定なら通常レス扱いで NOMARK の中身だけ出す
         self._my_posts = set(my_post_numbers or ())
@@ -1930,7 +1967,9 @@ class Skin:
                          my_post: bool = False, reply: bool = False,
                          marked: bool = False,
                          background_override: str = "",
-                         foreground_override: str = "") -> str:
+                         foreground_override: str = "",
+                         date_font_family: str = "",
+                         date_font_size: int = 0) -> str:
         """1レスを PopupRes.html テンプレートで描く（包み無し）。
 
         ID色分けと [何回目/総数] は呼び出し側がスレ全体で数えた
@@ -1946,7 +1985,9 @@ class Skin:
             link_color=link_color, id_base_color=id_base_color,
             my_post=my_post, reply=reply, marked=marked,
             background_override=background_override,
-            foreground_override=foreground_override)
+            foreground_override=foreground_override,
+            date_font_family=date_font_family,
+            date_font_size=date_font_size)
 
     def render_popup(self, res: Res, body_html: str, *,
                      id_color_rules: list | None = None,
@@ -1959,7 +2000,9 @@ class Skin:
                      my_post: bool = False, reply: bool = False,
                      marked: bool = False,
                      background_override: str = "",
-                     foreground_override: str = "") -> str:
+                     foreground_override: str = "",
+                     date_font_family: str = "",
+                     date_font_size: int = 0) -> str:
         """アンカー/数字キー用ポップアップHTML。
 
         PopupRes.html で描き、スキンの背景色・基本文字色を付ける。
@@ -1973,7 +2016,9 @@ class Skin:
             link_color=link_color, id_base_color=id_base_color,
             my_post=my_post, reply=reply, marked=marked,
             background_override=background_override,
-            foreground_override=foreground_override))
+            foreground_override=foreground_override,
+            date_font_family=date_font_family,
+            date_font_size=date_font_size))
 
     def _render_res(self, tmpl: str, res: Res, body_html: str, *,
                     id_color_rules: list | None = None,
@@ -1987,7 +2032,9 @@ class Skin:
                     reply: bool | None = None,
                     marked: bool | None = None,
                     background_override: str | None = None,
-                    foreground_override: str = "") -> str:
+                    foreground_override: str = "",
+                    date_font_family: str | None = None,
+                    date_font_size: int | None = None) -> str:
         name = name_to_html(res.name)
         mail = html.escape(res.mail)
         link = link_color if link_color is not None \
@@ -2071,7 +2118,14 @@ class Skin:
             ordinal=ordinals.get(res.number), base_color=base or "",
             single_color=single_id_color(background),
             date_color=self.date_color(marked_tmpl, foreground_override))
-        out = out.replace("<DATE/>", date_text)
+        # 日時・ID欄の設定フォント。ポップアップは引数、本表示は
+        # render_thread が控えた値（未指定は従来通り）
+        out = out.replace("<DATE/>", wrap_date_font(
+            date_text,
+            getattr(self, "_date_font_family", "")
+            if date_font_family is None else date_font_family,
+            getattr(self, "_date_font_size", 0)
+            if date_font_size is None else date_font_size))
         out = out.replace("<SKINPATH/>", self.skinpath_uri)
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある。
         # プレースホルダが無い通常スキンでは本文全体への

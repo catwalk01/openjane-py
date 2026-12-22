@@ -344,7 +344,7 @@ class ThreadOpsMixin:
         被アンカー数は人気レス抽出と同じ anchor_counts
         （表示絞り込み前の全レス）で数える。
         """
-        from .colors import area_style
+        from .colors import area_style, date_id_font
         from .tree import anchor_counts
         # ポップアップの実効背景。スキン背景があるときは
         # popup_wrap の地がヒント背景を覆うのでそちらを優先し、
@@ -358,7 +358,12 @@ class ThreadOpsMixin:
         hint = area_style(
             getattr(self.settings, "area_styles", {}), "hint")
         hint_bg = hint["background"]
+        date_family, date_size = date_id_font(
+            getattr(self.settings, "area_styles", {}))
         return {
+            # 投稿日時・ID欄の設定フォント（ポップアップ共通）
+            "date_font_family": date_family,
+            "date_font_size": date_size,
             "anchor_counts": anchor_counts(thread.res_list)
             if thread is not None else {},
             "anchor_color_rules": self._anchor_color_rules(),
@@ -1723,6 +1728,9 @@ class ThreadOpsMixin:
         manual_bookmark = _bookmark_of(
             thread.board_url, thread.dat_name) \
             if _bookmark_of is not None else None
+        from .colors import date_id_font as _date_id_font
+        _date_family, _date_size = _date_id_font(
+            self.settings.area_styles)
         html = skin.render_thread(
             view_thread, body_html, new_from=new_from,
             bookmark_at=effective_bookmark(
@@ -1739,7 +1747,9 @@ class ThreadOpsMixin:
             link_color=self.settings.link_color,
             id_base_color=self.settings.id_base_color,
             background_override=view_bg or "",
-            collapsed_numbers=collapsed_numbers)
+            collapsed_numbers=collapsed_numbers,
+            date_font_family=_date_family,
+            date_font_size=_date_size)
         if extract_note and not visible:
             html = html.replace(
                 "</body></html>",
