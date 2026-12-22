@@ -8,7 +8,7 @@ from openjane.skin import (THEME_CSS_PALETTES, be_link_color,
                            colorize_date, extract_be)
 
 ROOT = Path(__file__).resolve().parents[1]
-RULES = [(2, "#ff7d7d"), (3, "#1565c0"), (10, "#e65100"),
+RULES = [(2, "#ff7d7d"), (5, "#1565c0"), (10, "#e65100"),
          (20, "#c62828")]
 DATE = "2025/11/18(火) 15:42:05.86 ID:G1yGPDtg0 BE:662593167-2BP(2000)"
 
