@@ -76,7 +76,8 @@ def test_id_link_has_no_underline_in_any_color_state(tmp_path):
     # Jane系スキンがリンク全体へ下線を付けたり、DATE を <u> で
     # 包んだりしても、IDリンクのインライン指定が残る
     (tmp_path / "Header.html").write_text(
-        "<html><head><style>a{text-decoration:underline}</style>"
+        "<html><head><style>a{color:#0000ff;"
+        "text-decoration:underline}</style>"
         "</head><body>", encoding="utf-8")
     (tmp_path / "Res.html").write_text(
         "<div><u><DATE/></u> <MESSAGE/></div>", encoding="utf-8")
@@ -92,7 +93,9 @@ def test_id_link_has_no_underline_in_any_color_state(tmp_path):
             skin.render_popup(thread.res_list[0], "x",
                               id_color_rules=RULES,
                               id_counts={"abcd": 1})):
-        assert 'href="id:abcd" style="text-decoration:none"' in rendered
+        # ID本体は日付色を継承し、スキンの a 色に染まらない
+        assert ('href="id:abcd" '
+                'style="color:inherit;text-decoration:none"') in rendered
 
 
 def test_settings_sanitizes_broken_id_colors(tmp_path):
@@ -164,7 +167,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
                             ordinal=3)
     assert '<span style="color:#c62828;font-weight:bold">ID:</span>' \
         in colored
-    assert 'style="text-decoration:none">' in colored
+    assert 'style="color:inherit;text-decoration:none">' in colored
     assert "color:#c62828" not in colored.split("<span")[0]
     # 1回だけのIDはJane風に濃いめグレーで「ID:」だけ着色
     # （基本色や閾値1の色分けルールより優先）。ID本体は通常色
