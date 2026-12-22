@@ -48,7 +48,7 @@ def test_render_uses_full_thread_counts(tmp_path):
                     res_list=[_res(1, "2026 ID:abcd1234")])
     html = skin.render_thread(thread, {1: "x"}, id_color_rules=RULES,
                               id_counts={"abcd1234": 20})
-    assert "#c62828" in html and "ID:abcd1234 [20]" in html
+    assert "#c62828" in html and "ID:</span>abcd1234 [20]" in html
 
 
 def test_colorize_date_tolerates_broken_rules():
@@ -148,3 +148,34 @@ def test_clamp_popup_pos_stays_on_screen():
     assert x + 720 <= 1920 and y + 600 <= 1080 and x >= 0 and y >= 0
     x, y = clamp_popup_pos(500, 500, 2000, 1200, 0, 0, 1920, 1080)
     assert (x, y) == (0, 0)
+
+
+def test_single_post_has_no_ordinal_and_only_prefix_colored(tmp_path):
+    # 1回だけの書き込みでは [1/1] を出さない
+    out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES, ordinal=1)
+    assert "[1/1]" not in out and "[" not in out
+    assert 'href="id:abcd"' in out  # ホバー用リンクは維持
+    # 2回以上では [何回目/総数] を出す
+    out = colorize_date("2026 ID:abcd", {"abcd": 2}, RULES, ordinal=1)
+    assert "[1/2]" in out
+    # 着色は「ID:」だけ（書き込み数色分け・基本色とも）。
+    # リンク自体に色を付けるとID本体まで染まるので付けない
+    colored = colorize_date("2026 ID:abcd", {"abcd": 20}, RULES,
+                            ordinal=3)
+    assert '<span style="color:#c62828;font-weight:bold">ID:</span>' \
+        in colored
+    assert 'style="text-decoration:none">' in colored
+    assert "color:#c62828" not in colored.split("<span")[0]
+    base = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
+                         base_color="#123456")
+    assert '<span style="color:#123456">ID:</span>abcd' in base
+    # ポップアップ内も同じ（1回だけなら回数表示なし）
+    (tmp_path / "PopupRes.html").write_text(
+        "<div><DATE/> <MESSAGE/></div>", encoding="utf-8")
+    skin = Skin(tmp_path)
+    rendered = skin.render_popup(
+        _res(1, "2026 ID:abcd"), "x", id_color_rules=RULES,
+        id_counts={"abcd": 1}, id_ordinals={1: 1},
+        id_base_color="#123456")
+    assert "[1/1]" not in rendered
+    assert '<span style="color:#123456">ID:</span>abcd' in rendered
