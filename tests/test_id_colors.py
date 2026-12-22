@@ -57,7 +57,7 @@ def test_colorize_date_tolerates_broken_rules():
                          None, (3, "#1565c0")])
     assert "#1565c0" in out and "<b>x" not in out
     # 1回だけは濃いめグレー、ID非表示は色付けしない
-    assert "#555555" in colorize_date("2026 ID:abcd", {"abcd": 1}, RULES)
+    assert "#454545" in colorize_date("2026 ID:abcd", {"abcd": 1}, RULES)
     assert "span" not in colorize_date("2026 ID:???", {"???": 99}, RULES)
 
 
@@ -179,7 +179,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
                           base_color="#123456"),
             colorize_date("2026 ID:abcd", {"abcd": 1},
                           [(1, "#123456")], base_color="#654321")):
-        assert '<span style="color:#555555">ID:</span>abcd</a>' in out
+        assert '<span style="color:#454545">ID:</span>abcd</a>' in out
         assert "#123456" not in out and "#654321" not in out
         assert "font-weight:bold" not in out
     # 2回以上で色分け未満なら基本色が「ID:」だけに付く
@@ -196,7 +196,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
         id_base_color="#123456")
     assert "[1/1]" not in rendered
     assert "#123456" not in rendered
-    assert '<span style="color:#555555">ID:</span>abcd</a>' in rendered
+    assert '<span style="color:#454545">ID:</span>abcd</a>' in rendered
     # ポップアップでも2回以上なら従来通り「ID:」だけ着色
     rendered = skin.render_popup(
         _res(1, "2026 ID:abcd"), "x", id_color_rules=RULES,
@@ -215,7 +215,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
     # 壊れた single_color は既定グレーへ寄せる
     out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
                         single_color='red"><b>x')
-    assert "#555555" in out and "<b>x" not in out
+    assert "#454545" in out and "<b>x" not in out
     # 設定プレビューは1回のグレーと2回以上の基本色を並べる
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
@@ -231,7 +231,7 @@ def test_popup_single_gray_ignores_thread_background_override(tmp_path):
     # 単発IDグレー判定に残らない。ポップアップ地はスキン背景
     # （既定スキン: ライト #f4f5f7 / ダーク #17191d）
     for theme, main_override, expected in (
-            ("light", "#111111", "#555555"),
+            ("light", "#111111", "#454545"),
             ("dark", "#ffffff", "#a7aeb9")):
         skin = Skin(ROOT / "skins" / "default", theme=theme)
         thread = Thread(board_url="https://example.5ch.io/board/",
@@ -282,7 +282,7 @@ def test_jane_skin_dark_background_single_gray(tmp_path):
     assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
     out = Skin(tmp_path, theme="light").render_thread(
         thread, {1: "x"}, id_counts={"abcd": 1})
-    assert '<span style="color:#555555">ID:</span>abcd</a>' in out
+    assert '<span style="color:#454545">ID:</span>abcd</a>' in out
     # 設定プレビューもダークでは明るめグレーで示す
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
