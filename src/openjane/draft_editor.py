@@ -693,6 +693,17 @@ class DraftEditorWidget(QWidget):
                 "thread_title": thread.title
                 if self.kind == "reply" else "",
             }
+        if board is not None and getattr(
+                board, "category", "") == "過去ログ":
+            # 過去ログタブの仮想URLを下書き宛先にしない
+            from .pastlog import real_board_url
+            return {
+                "board_url": real_board_url(board.url),
+                "board_name": board.name.removesuffix(
+                    "（過去ログ）"),
+                "dat_name": "",
+                "thread_title": "",
+            }
         return {
             "board_url": board.url if board else "",
             "board_name": board.name if board else "",
