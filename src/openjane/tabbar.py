@@ -261,7 +261,11 @@ class MultiRowTabBar(QWidget):
                         abs(pixel.x()) > abs(pixel.y()):
                     return False
                 return bool(self.on_tab_wheel(angle.y(), pixel.y()))
-            if event.button() == Qt.MouseButton.MiddleButton:
+            # Resize/Paint 等では button() が無い（起動時クラッシュ）
+            if event.type() in (QEvent.Type.MouseButtonPress,
+                                QEvent.Type.MouseButtonRelease,
+                                QEvent.Type.MouseButtonDblClick) and \
+                    event.button() == Qt.MouseButton.MiddleButton:
                 if event.type() == QEvent.Type.MouseButtonPress:
                     # ボタンは位置で再利用されるのでタブ実体を控える
                     self._middle_candidate = self.tabs.widget(
