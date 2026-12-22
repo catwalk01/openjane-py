@@ -287,8 +287,11 @@ def scaled_gif_size(width: int, height: int,
     if width <= 0 or height <= 0:
         return (0, 0)
     limit = target_width if target_width > 0 else GIF_MAX_WIDTH
-    out_w = min(width, limit)
-    out_h = max(1, round(height * out_w / width))
+    # 縦長動画で高さが無制限に伸び、フレーム保持でメモリを
+    # 食い潰さないよう高さにも同じ上限を掛ける
+    scale = min(1.0, limit / width, GIF_MAX_WIDTH / height)
+    out_w = max(1, round(width * scale))
+    out_h = max(1, round(height * scale))
     return (max(2, out_w - out_w % 2), max(2, out_h - out_h % 2))
 
 
