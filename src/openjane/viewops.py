@@ -797,7 +797,8 @@ class ViewOpsMixin:
         from PySide6.QtGui import QFont
         s = self.settings
         def set_font(widget, size):
-            font = QFont(widget.font())
+            from .colors import smooth_text_font
+            font = smooth_text_font(QFont(widget.font()))
             font.setPixelSize(size)
             widget.setFont(font)
             # アイテムビューは描画が viewport 側なのでそちらへも
@@ -1049,12 +1050,18 @@ class ViewOpsMixin:
         from PySide6.QtGui import QFont
         app_font = QFont(QApplication.instance().font())
         try:
+            # 日本語フォントを先頭にする。Segoe UI 先頭だと
+            # 本文（日本語）は Yu Gothic UI へ落ちるのに
+            # 日時・ID等の英数字だけ Segoe UI になり、小さい
+            # サイズで描画の質感が揃わずギザギザに見えた
             app_font.setFamilies(
-                ["Segoe UI", "Yu Gothic UI", "Hiragino Sans",
+                ["Yu Gothic UI", "Segoe UI", "Hiragino Sans",
                  "sans-serif"])
         except Exception:  # noqa: BLE001 - 古い Qt では単一指定
             app_font.setFamily("Yu Gothic UI")
         app_font.setPixelSize(13)
+        from .colors import smooth_text_font
+        app_font = smooth_text_font(app_font)
         QApplication.instance().setFont(app_font)
         # テーマ切替でスレ一覧の選択色・グリッド線既定も追随させる
         # （起動直後はまだウィジェットが無いのでその場合は何もしない）

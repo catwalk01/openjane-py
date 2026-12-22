@@ -223,6 +223,12 @@ class ThreadView(QTextBrowser):
             size = 0
         if size:
             font.setPixelSize(max(6, min(72, size)))
+        # 小さい日時表示がギザギザにならないよう、文書の
+        # 既定フォントにも縦ヒンティング＋AA優先を当てる
+        # （スキンCSSで種類・サイズだけ上書きされる文字にも
+        # 描画指定は既定フォント側から継がれる想定）
+        from .colors import smooth_text_font
+        font = smooth_text_font(font)
         self.setFont(font)
         try:
             self.document().setDefaultFont(font)

@@ -331,6 +331,8 @@ class PopupOpsMixin:
             font.setFamily(family)
         if size:
             font.setPixelSize(size)
+        from .colors import smooth_text_font
+        font = smooth_text_font(font)
         return font, family, size, hint
 
     def _show_res_popup_at(self, thread: Thread, number: int,
