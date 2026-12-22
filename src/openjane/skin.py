@@ -120,6 +120,55 @@ def extract_id(date_id: str) -> str | None:
     return ident
 
 
+_NAME_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+
+
+def name_to_html(raw_name: str) -> str:
+    """名前欄を太字／通常文字の区切り付きHTMLにする。
+
+    名前欄は太字が既定だが、サーバーが付けるワッチョイ等は
+    dat 上で ``名前 </b>(ﾜｯﾁｮｲ xxxx-xxxx)<b>`` のように
+    </b>…<b> で挟まれ、通常文字で表示される（Jane仕様）。
+    名前欄に書き込んで偽装したワッチョイ風文字列にはこの
+    区切りが無いので太字のままとなり、本物と区別できる。
+    そのため文字列のパターンではなく <b>/</b> の区切りで
+    判定する。<b> 以外のタグ（<font>・<small> 等）は従来
+    通り除去し、テキストはエスケープする。通常文字の区間は
+    スキン側の太字指定（.name の font-weight や <NAME/> を
+    包む <b>・SA の太字）に負けないよう font-weight:normal
+    を明示する。
+    """
+    bold = True
+    segments: list[tuple[bool, str]] = []
+
+    def add(text: str) -> None:
+        if not text:
+            return
+        if segments and segments[-1][0] == bold:
+            segments[-1] = (bold, segments[-1][1] + text)
+        else:
+            segments.append((bold, text))
+
+    pos = 0
+    for m in _NAME_TAG_RE.finditer(raw_name or ""):
+        add((raw_name or "")[pos:m.start()])
+        tag = m.group(0)
+        name = re.match(r"</?\s*([a-zA-Z]+)", tag).group(1).lower()
+        if name in ("b", "strong"):
+            bold = not tag.startswith("</")
+        pos = m.end()
+    add((raw_name or "")[pos:])
+    parts = []
+    for is_bold, text in segments:
+        escaped = html.escape(text)
+        if is_bold:
+            parts.append(f"<b>{escaped}</b>")
+        else:
+            parts.append(
+                f'<span style="font-weight:normal">{escaped}</span>')
+    return "".join(parts)
+
+
 def count_ids(res_list) -> dict[str, int]:
     """IDごとの書き込み数。NG・人気レス抽出で表示を絞る前の
     スレ全体で数えるために、呼び出し側で全レスを渡すこと。"""
@@ -371,7 +420,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                 reply=res.number in set(reply_numbers or ()),
                 marked=res.number in set(marked_numbers or ())))
             continue
-        name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
+        name = name_to_html(res.name)
         date = colorize_date(res.date_id, counts, rules,
                              ordinal=ordinals.get(res.number),
                              base_color=id_base_color)
@@ -1384,7 +1433,7 @@ class Skin:
                     my_post: bool | None = None,
                     reply: bool | None = None,
                     marked: bool | None = None) -> str:
-        name = html.escape(re.sub(r"</?[a-zA-Z][^>]*>", "", res.name))
+        name = name_to_html(res.name)
         mail = html.escape(res.mail)
         link = link_color if link_color is not None \
             else getattr(self, "_link_color", "")
@@ -1392,9 +1441,9 @@ class Skin:
             if link and _COLOR_RE.match(link) else ""
         if res.mail and not res.is_sage:
             mailname = (f'<a href="mailto:{mail}"{link_style}>'
-                        f"<b>{name}</b></a>")
+                        f"{name}</a>")
         else:
-            mailname = f"<b>{name}</b>"
+            mailname = name
         sage_mark = "sage" if res.is_sage else ""
         # ポップアップは単体描画なので判定を引数で受け、本表示
         # （render_thread が控えた集合）と食い違わせない
@@ -1442,7 +1491,7 @@ class Skin:
             else plain, out)
         out = out.replace("<NUMBER/>", number_html)
         out = out.replace("<MAILNAME/>", mailname)
-        out = out.replace("<NAME/>", f"<b>{name}</b>")
+        out = out.replace("<NAME/>", name)
         out = out.replace("<SAGEONLY/>", mail if res.is_sage else "")
         out = out.replace("<SAGE/>", sage_mark)
         out = out.replace("<MAIL/>", mail)
