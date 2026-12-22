@@ -20,6 +20,22 @@ ID_POPUP_MAX_HEIGHT = 520
 # それでも収まらない分だけポップアップ内スクロールに落とす
 ID_POPUP_MIN_FONT_SIZE = 11
 ID_POPUP_MAX_FONT_SIZE = 15
+# 文字ポップアップの最小幅。idealWidth や sizeHint が極端に
+# 狭い値を返す経路（段ウィジェット再利用時の文書測定等）でも、
+# 1文字ずつ折り返す細長い窓にしないための下限
+# （2026-12-23 実機スクショ: アンカー子段が約60px幅で
+# 画面いっぱいの高さになった）。画面がこれより狭い場合は
+# 画面幅（cap）が優先する
+TEXT_POPUP_MIN_WIDTH = 320
+
+
+def text_popup_min_width(cap_width) -> int:
+    """文字ポップアップの最小幅（cap が狭ければ cap まで）。"""
+    try:
+        cap = int(cap_width)
+    except (TypeError, ValueError, OverflowError):
+        cap = ID_POPUP_WIDTH
+    return max(1, min(TEXT_POPUP_MIN_WIDTH, cap))
 
 
 def _sanitize(value, default: int, low: int, high: int) -> int:
@@ -101,7 +117,8 @@ def choose_popup_width(cap_width, hint_width, hint_height,
         hint = cap
     if hint <= 0:
         hint = cap
-    hint = min(hint, cap)
+    # sizeHint が極端に狭くても最小幅を下回らない
+    hint = max(text_popup_min_width(cap), min(hint, cap))
     try:
         hint_h = int(hint_height)
         cap_h = int(height_at_cap)
@@ -135,7 +152,8 @@ def popup_width_candidates(cap_width, ideal_width) -> list[int]:
         ideal = cap
     if ideal <= 0:
         ideal = cap
-    ideal = min(ideal, cap)
+    # 理想幅が極端に狭い測定でも最小幅から測り始める
+    ideal = max(text_popup_min_width(cap), min(ideal, cap))
     # 理想幅の倍数も候補に入れる。最大幅の割合だけだと
     # 理想幅200→最大幅560で次が336まで飛び、260程度で
     # 収まる内容まで無駄に広がる
@@ -188,16 +206,42 @@ def choose_measured_popup_width(measurements, height_at_cap,
     """
     chosen = None
     target = popup_height_target(height_at_cap, height_limit)
-    for width, height in measurements:
+    for index, (width, height) in enumerate(measurements):
         chosen = (width, height)
         if target is None:
             return chosen
         try:
             if int(height) <= target:
+                # 高さ上限を超えてスクロールするのに、広げれば
+                # 低くなる候補がある場合は狭い幅を選ばない。
+                # 最大幅時の測定が膨らんで目標が緩んだ経路でも
+                # 細長い窓にしないための最終ガード
+                try:
+                    limit = int(height_limit) \
+                        if height_limit is not None else None
+                except (TypeError, ValueError, OverflowError):
+                    limit = None
+                if limit is not None and int(height) > limit:
+                    wider = [
+                        (w, h) for w, h in measurements[index + 1:]
+                        if _height_value(h) is not None
+                        and _height_value(h) < int(height)]
+                    if wider:
+                        return min(
+                            wider,
+                            key=lambda item: (_height_value(item[1]),
+                                              item[0]))
                 return chosen
         except (TypeError, ValueError, OverflowError):
             return chosen
     return chosen
+
+
+def _height_value(height):
+    try:
+        return int(height)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def compact_popup_font_size(size) -> int:
