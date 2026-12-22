@@ -358,7 +358,8 @@ def test_refit_popup_keeps_generic_height_limit():
         def _popup_avail(self):
             return self._avail
 
-        def _fit_popup_widget(self, _widget, _cap, height_limit):
+        def _fit_popup_widget(self, _widget, _cap, height_limit,
+                              text=None):
             self.seen_limit = height_limit
             return 100
 
