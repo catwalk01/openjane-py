@@ -99,6 +99,11 @@ class Settings:
     # オフでは取得済みログがあるときだけポップアップし、
     # 表示しただけでサーバーへ取りに行かない）
     res_url_popup_prefetch: bool = True
+    # IDポップアップ（コンパクト表示。既定は最大7レス・
+    # 幅560px・最大高520px。設定→基本→一般で変更）
+    id_popup_max_res: int = 7
+    id_popup_width: int = 560
+    id_popup_max_height: int = 520
     res_view_mode: str = "normal"       # normal/outline/tree
     popular_threshold: int = 3          # 人気レス2段階目の閾値
     # 人気レス抽出で使う段階（1〜3）。閾値は被アンカー色分けの
@@ -443,6 +448,15 @@ class Settings:
         # レスURL先読みも既定オン。明示的に False のときだけオフ
         obj.res_url_popup_prefetch = \
             obj.res_url_popup_prefetch is not False
+        from .popupsize import (sanitize_id_popup_max_height,
+                                sanitize_id_popup_max_res,
+                                sanitize_id_popup_width)
+        obj.id_popup_max_res = sanitize_id_popup_max_res(
+            obj.id_popup_max_res)
+        obj.id_popup_width = sanitize_id_popup_width(
+            obj.id_popup_width)
+        obj.id_popup_max_height = sanitize_id_popup_max_height(
+            obj.id_popup_max_height)
         from .proofread import (sanitize_long_sentence_limit,
                                 sanitize_proofread_rules)
         obj.proofread_rules = sanitize_proofread_rules(
