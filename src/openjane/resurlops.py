@@ -330,8 +330,7 @@ class ResUrlOpsMixin:
             if len(cache) > 32:
                 cache.clear()
             cache[identity] = (
-                thread, time.monotonic(),
-                getattr(self, "_log_clean_epoch", 0))
+                thread, time.monotonic(), epoch)
             # ログとして保存し、クリック時に差分取得で済む
             # ようにする。削除済み・一括削除直後は復活させない。
             # 既読・履歴は付けない（読んだことにはしない）
@@ -339,12 +338,27 @@ class ResUrlOpsMixin:
                     and not thread_key_in(
                         getattr(self, "_log_deleted_keys", set()),
                         thread.board_url, thread.dat_name):
+                # 既存ログより短いdatで上書きしない（あぼーん
+                # 再作成・倉庫の古い版・競合でログが後退する）
+                existing_count = 0
+                opened = self._res_url_open_thread(
+                    type("T", (), {"board_url": thread.board_url,
+                                   "dat_name": thread.dat_name})())
+                if opened is not None:
+                    existing_count = len(opened.res_list)
                 try:
-                    self.board_log(thread.board_url).save_dat(
-                        thread.dat_name, raw, thread.title,
-                        len(res_list), last_modified)
-                except OSError:
-                    pass  # 保存できなくてもポップアップは出す
+                    local_raw = self.log_path(thread).read_bytes()
+                    existing_count = max(
+                        existing_count, len(parse_dat(local_raw)))
+                except (OSError, AttributeError):
+                    pass
+                if len(res_list) >= existing_count:
+                    try:
+                        self.board_log(thread.board_url).save_dat(
+                            thread.dat_name, raw, thread.title,
+                            len(res_list), last_modified)
+                    except OSError:
+                        pass  # 保存できなくてもポップアップは出す
         else:
             fails = getattr(self, "_res_url_prefetch_fails", None)
             if fails is None:
@@ -366,6 +380,12 @@ class ResUrlOpsMixin:
                 self._show_res_range_popup(
                     thread, lo, hi, note, level, key)
             else:
+                # 存在しないレスへのホバーで全文取得を繰り返さない
+                fails = getattr(
+                    self, "_res_url_prefetch_fails", None)
+                if fails is None:
+                    fails = self._res_url_prefetch_fails = {}
+                fails[identity] = (note, time.monotonic())
                 self._show_res_url_reason(
                     source_thread, note, url_text, level, key)
 
@@ -390,6 +410,10 @@ class ResUrlOpsMixin:
                 target.res_start, target.res_end,
                 len(existing.res_list))
             if lo:
+                pending = getattr(self, "_pending_res_jumps", None)
+                if pending:
+                    pending.pop(thread_identity(
+                        target.board_url, target.dat_name), None)
                 self._jump_to_res_url_res(existing, lo)
                 return True
             # 未取得／指定レスがまだ無い: 取得してからジャンプ
