@@ -812,6 +812,10 @@ class WriteOpsMixin:
         if board is None:
             QMessageBox.information(self, "書き込み", "先に板を開いてください")
             return
+        from .pastlog import is_past_board
+        if is_past_board(board):
+            # 過去ログタブからスレ立てしても宛先は実板
+            board = self._real_board_for_past(board) or board
         dialog = WriteDialog(self, self.poster, board,
                              None if new_thread else thread,
                              time_value=self.server_now(), window=self,
