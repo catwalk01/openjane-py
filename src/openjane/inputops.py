@@ -112,15 +112,27 @@ class InputOpsMixin:
                     return True
         if event.type() == QEvent.Type.MouseButtonRelease:
             self._tab_drag_candidate = None
-        if obj is getattr(getattr(self, "find_edit", None),
-                          "lineEdit", lambda: None)() \
+        _find_line_edits = tuple(
+            edit.lineEdit() for edit in (
+                getattr(self, "find_edit", None),
+                getattr(self, "vertical_find_edit", None))
+            if edit is not None)
+        if obj in _find_line_edits \
                 and event.type() == QEvent.Type.KeyPress:
             if event.key() == Qt.Key.Key_Escape:
+                # 縦欄では toggle_find_bar が縦側の解除・
+                # フォーカス戻しとして働く
                 self.toggle_find_bar()
                 return True
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
                     and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                self.find_in_thread(False)
+                vertical = getattr(
+                    self, "vertical_find_edit", None)
+                if vertical is not None \
+                        and obj is vertical.lineEdit():
+                    self._find_from_vertical(False)
+                else:
+                    self.find_in_thread(False)
                 return True
         if obj is self.statusBar() \
                 and event.type() == QEvent.Type.MouseButtonRelease:
