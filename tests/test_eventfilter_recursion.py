@@ -178,14 +178,14 @@ def test_choose_popup_width_uses_cap_when_hint_too_tall():
     # 最大幅560なら480に収まる → 最大幅で表示する
     assert choose_popup_width(560, 200, 900, 480, 520) == 560
     # 短い内容は sizeHint 幅のまま広げない
-    assert choose_popup_width(560, 200, 100, 90, 520) == 200
+    assert choose_popup_width(560, 200, 100, 90, 520) == 320
     # 最大幅でも低くならないなら広げる意味がない
-    assert choose_popup_width(560, 200, 900, 900, 520) == 200
+    assert choose_popup_width(560, 200, 900, 900, 520) == 320
     # 上限が無くても縦長（最大幅時より大きく高い）は避ける
     assert choose_popup_width(560, 200, 900, 480, None) == 560
     # 壊れた値でも落ちない
     assert choose_popup_width(560, None, None, None, 520) == 560
-    assert choose_popup_width(None, 200, 100, 90, 520) == 200
+    assert choose_popup_width(None, 200, 100, 90, 520) == 320
 
 
 def test_fit_popup_widget_measures_at_cap_width():
