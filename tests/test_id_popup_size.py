@@ -278,8 +278,11 @@ def test_anchor_popup_width_avoids_tall_narrow():
     # 再折り返しで縦長になる（2026-12-23 実機報告）。
     # 理想幅から最大幅まで段階候補を測る
     # 理想幅の1.4倍・2倍も候補（336まで飛んで無駄に広げない）
+    # 最小幅320pxを下回る候補は出さない（極小幅の細長防止）
     assert popup_width_candidates(560, 200) == [
-        200, 280, 336, 400, 420, 504, 560]
+        320, 336, 420, 448, 504, 560]
+    assert popup_width_candidates(560, 60)[0] == 320
+    assert popup_width_candidates(240, 60) == [240]
     assert popup_width_candidates(560, 560) == [560]
     assert popup_width_candidates(560, 999) == [560]
     assert popup_width_candidates(560, 0) == [560]
@@ -306,7 +309,7 @@ def test_anchor_popup_width_avoids_tall_narrow():
     # ラベル段も画面高に収まる範囲の縦長を避ける
     assert choose_popup_width(560, 200, 900, 480, 1080) == 560
     assert choose_popup_width(560, 200, 900, 480, None) == 560
-    assert choose_popup_width(560, 200, 100, 90, 1080) == 200
+    assert choose_popup_width(560, 200, 100, 90, 1080) == 320
 
 
 def test_fit_document_popup_widens_instead_of_tall_narrow():
@@ -369,17 +372,104 @@ def test_fit_document_popup_widens_instead_of_tall_narrow():
         def resize(self, width, height):
             self.resized = (width, height)
 
-    # アンカー段: 理想幅202の縦長を避け、目標に収まる
-    # 最も狭い282幅・542高で出す（420まで広げない）
+    # アンカー段: 理想幅202でも最小幅320を下回らず、
+    # 縦長にならない幅で出す
     widget = _Widget()
-    assert fit(widget, 560, 900) == 542
-    assert widget.resized == (282, 542)
-    assert widget.minimum == (0, 0)
+    assert fit(widget, 560, 900) == 482
+    assert widget.resized == (320, 482)
+    assert widget.minimum == (320, 0)
     # ID段（prefer_cap_width）: 自動縮小の測定基準である
     # 最大幅のまま狭めない
     widget = _Widget()
     assert fit(widget, 560, 520, prefer_cap_width=True) == 482
     assert widget.resized == (560, 482)
+
+
+def test_popup_never_extremely_narrow_tall():
+    # 2026-12-23 実機スクショ: アンカー子段が約60px幅で
+    # 1文字ずつ折り返し、画面いっぱいの高さになった。
+    # 理想幅が極小でも最小幅320pxを下回らない
+    from openjane.popupsize import text_popup_min_width
+    assert text_popup_min_width(560) == 320
+    assert text_popup_min_width(720) == 320
+    assert text_popup_min_width(240) == 240
+    assert text_popup_min_width(None) == 320
+    # 最大幅時の測定が膨らんで目標が緩んでも、スクロール
+    # する狭い幅より低くなる広い幅を選ぶ
+    assert choose_measured_popup_width(
+        [(320, 2000), (560, 482)], 2000, 900) == (560, 482)
+    # 広げても低くならない AA 等は狭い幅のまま
+    assert choose_measured_popup_width(
+        [(320, 1200), (560, 1250)], 1250, 520) == (320, 1200)
+
+    # _fit_popup_widget 実メソッドでも、理想幅が極小で
+    # 狭い幅の高さが膨らむ文書は最大幅へ広げる
+    import ast
+    source = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_fit_popup_widget")
+    namespace = {"__package__": "openjane"}
+    exec(compile(ast.Module(body=[method], type_ignores=[]),
+                 "popupops.py", "exec"), namespace)
+    fit = namespace["_fit_popup_widget"]
+
+    class _Doc:
+        def __init__(self):
+            self.width = None
+
+        def documentMargin(self):  # noqa: N802
+            return 3
+
+        def setTextWidth(self, width):  # noqa: N802
+            self.width = width
+
+        def size(self):
+            # 310px幅（最小幅320-pad）では画面超えの高さ、
+            # 最大幅では通常の高さになる文書
+            height = 472 if self.width >= 550 else 2000
+            return SimpleNamespace(height=lambda: height)
+
+        def idealWidth(self):  # noqa: N802
+            return 52
+
+    class _Widget:
+        def __init__(self):
+            self.doc = _Doc()
+            self.resized = None
+            self.minimum = None
+
+        def pixmap(self):
+            return None
+
+        def document(self):
+            return self.doc
+
+        def frameWidth(self):  # noqa: N802
+            return 1
+
+        def verticalScrollBar(self):  # noqa: N802
+            return SimpleNamespace(
+                sizeHint=lambda: SimpleNamespace(width=lambda: 16))
+
+        def setMinimumSize(self, width, height):  # noqa: N802
+            self.minimum = (width, height)
+
+        def resize(self, width, height):
+            self.resized = (width, height)
+
+    widget = _Widget()
+    assert fit(widget, 560, 900) == 482
+    assert widget.resized == (560, 482)
+    assert widget.minimum == (320, 0)
+    # 測定は表示文書ではなく新しい文書で行う配線
+    ops = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    assert "measure_doc = fresh" in ops
+    assert "doc.setTextWidth(max(1, width - pad))" in ops
 
 
 def _extract_popup_method(name, namespace=None):
