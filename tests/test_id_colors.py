@@ -93,9 +93,12 @@ def test_id_link_has_no_underline_in_any_color_state(tmp_path):
             skin.render_popup(thread.res_list[0], "x",
                               id_color_rules=RULES,
                               id_counts={"abcd": 1})):
-        # ID本体は日付色を継承し、スキンの a 色に染まらない
+        # ID本体は日時色を実色で明示し（color:inherit は Qt が
+        # 解釈せず黒に落ちる）、スキンの a 色に染まらない。
+        # このスキンは日時色指定が無いのでテーマ文字色
         assert ('href="id:abcd" '
-                'style="color:inherit;text-decoration:none"') in rendered
+                'style="color:#20242b;text-decoration:none"') in rendered
+        assert "color:inherit" not in rendered
 
 
 def test_settings_sanitizes_broken_id_colors(tmp_path):
@@ -218,4 +221,144 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
         encoding="utf-8")
     assert "ID基本色（2回以上・色分け未満）" in settings
     assert "ID_SINGLE_COLOR" in settings
-    assert '"abcd1234 [1/2]"' in settings
+    assert '"abcd1234 [1/2]</span>"' in settings
+    # プレビューのID本体も日時の銀色グレーで示す
+    assert 'THEME_CSS_PALETTES' in settings
+
+
+def test_popup_single_gray_ignores_thread_background_override(tmp_path):
+    # 本表示の背景上書き（色・フォント設定）がポップアップの
+    # 単発IDグレー判定に残らない。ポップアップ地はスキン背景
+    # （既定スキン: ライト #f4f5f7 / ダーク #17191d）
+    for theme, main_override, expected in (
+            ("light", "#111111", "#555555"),
+            ("dark", "#ffffff", "#a7aeb9")):
+        skin = Skin(ROOT / "skins" / "default", theme=theme)
+        thread = Thread(board_url="https://example.5ch.io/board/",
+                        dat_name="1700000000", title="t", res_count=1,
+                        res_list=[_res(1, "2026 ID:abcd")])
+        skin.render_thread(thread, {1: "x"}, id_color_rules=RULES,
+                           id_counts={"abcd": 1},
+                           background_override=main_override)
+        popup = skin.render_popup(
+            thread.res_list[0], "x", id_color_rules=RULES,
+            id_counts={"abcd": 1}, id_ordinals={1: 1})
+        assert f'<span style="color:{expected}">ID:</span>abcd</a>' \
+            in popup
+    # ヒント背景が暗いときは明るめグレー（スキン背景なし想定）
+    (tmp_path / "PopupRes.html").write_text(
+        "<div><DATE/> <MESSAGE/></div>", encoding="utf-8")
+    skin = Skin(tmp_path)
+    popup = skin.render_popup(
+        _res(1, "2026 ID:abcd"), "x", id_counts={"abcd": 1},
+        background_override="#111111")
+    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in popup
+    # IDポップアップのスキン無しフォールバックも同じ判定
+    out = id_popup_html([_res(1, "2026 ID:abcd")], "abcd", RULES,
+                        background_override="#111111")
+    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
+
+
+def test_jane_skin_dark_background_single_gray(tmp_path):
+    # attrib.ini の無い Jane 系スキンでも、CSS の暗い背景や
+    # アプリのダークテーマ（色指定なし＝テーマ地）では
+    # 単発IDの濃いめグレーが読めなくならない
+    (tmp_path / "Header.html").write_text(
+        "<html><head><style>body{background-color:#101216}"
+        "</style></head><body>", encoding="utf-8")
+    (tmp_path / "Res.html").write_text(
+        "<div><DATE/> <MESSAGE/></div>", encoding="utf-8")
+    thread = Thread(board_url="https://example.5ch.io/board/",
+                    dat_name="1700000000", title="t", res_count=1,
+                    res_list=[_res(1, "2026 ID:abcd")])
+    out = Skin(tmp_path).render_thread(
+        thread, {1: "x"}, id_counts={"abcd": 1})
+    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
+    # CSS 背景も無いスキンをダークテーマで使う場合
+    (tmp_path / "Header.html").write_text(
+        "<html><body>", encoding="utf-8")
+    out = Skin(tmp_path, theme="dark").render_thread(
+        thread, {1: "x"}, id_counts={"abcd": 1})
+    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
+    out = Skin(tmp_path, theme="light").render_thread(
+        thread, {1: "x"}, id_counts={"abcd": 1})
+    assert '<span style="color:#555555">ID:</span>abcd</a>' in out
+    # 設定プレビューもダークでは明るめグレーで示す
+    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "ID_SINGLE_COLOR_DARK_BG" in settings
+    assert "_refresh_res_preview" in settings
+
+
+def test_id_body_matches_date_color_everywhere(tmp_path):
+    # 既定スキン: 日時は銀色グレー（ライト #626b78 /
+    # ダーク #a7aeb9）。ID本体・回数表示も完全に同じ色で、
+    # 黒（color:inherit の Qt 落ち）にならない
+    thread = Thread(board_url="https://example.5ch.io/board/",
+                    dat_name="1700000000", title="t", res_count=2,
+                    res_list=[_res(1, "2026/12/22 12:00 ID:abcd"),
+                              _res(2, "2026/12/22 12:01 ID:abcd")])
+    for theme, muted in (("light", "#626b78"), ("dark", "#a7aeb9")):
+        skin = Skin(ROOT / "skins" / "default", theme=theme)
+        for rendered in (
+                skin.render_thread(
+                    thread, {1: "x", 2: "y"}, id_color_rules=RULES,
+                    id_counts={"abcd": 2}, id_ordinals={1: 1, 2: 2}),
+                skin.render_popup(
+                    thread.res_list[0], "x", id_color_rules=RULES,
+                    id_counts={"abcd": 2}, id_ordinals={1: 1}),
+                id_popup_html(thread.res_list, "abcd", RULES,
+                              skin=skin)):
+            assert f'style="color:{muted};text-decoration:none">' \
+                in rendered
+            assert "color:inherit" not in rendered
+        # 1回だけでも本体は日時色、「ID:」だけ濃いめグレー
+        popup = skin.render_popup(
+            thread.res_list[0], "x", id_color_rules=RULES,
+            id_counts={"abcd": 1})
+        assert f'style="color:{muted};text-decoration:none">' \
+            in popup
+    # Jane系スキンの日時色指定（font color / inline / class /
+    # 子孫セレクタ / SA / attrib 基本色 / body CSS）に追随する
+    cases = [
+        ("<html><body>", '<font color="#778899"><DATE/></font>', "", ""),
+        ("<html><body>",
+         '<span style="color:rgb(119,136,153)"><DATE/></span>', "", ""),
+        ("<html><head><style>.dt{color:#778899}</style></head><body>",
+         '<span class="dt"><DATE/></span>', "", ""),
+        ("<html><body>",
+         '<div class="head"><span class="date"><DATE/></span></div>',
+         ".head{color:#111111}.head .date{color:#778899}", ""),
+        ("<html><body>", "<SA i=3><DATE/>", "",
+         "TextAttrib3=998877,0\n"),
+        ("<html><body>", "<DATE/>", "",
+         "TextAttrib0=998877,0\nTextViewColor=ffffff\n"),
+        ("<html><head><style>body{color:#778899}</style></head><body>",
+         "<DATE/>", "", ""),
+    ]
+    for header, res_tmpl, css, attrib in cases:
+        (tmp_path / "Header.html").write_text(header, encoding="utf-8")
+        (tmp_path / "Res.html").write_text(res_tmpl, encoding="utf-8")
+        (tmp_path / "PopupRes.html").write_text(
+            res_tmpl, encoding="utf-8")
+        (tmp_path / "style.css").write_text(css, encoding="utf-8")
+        (tmp_path / "attrib.ini").write_text(attrib, encoding="utf-8")
+        skin = Skin(tmp_path)
+        assert skin.date_color(skin.res) == "#778899", res_tmpl
+        rendered = skin.render_popup(
+            thread.res_list[0], "x", id_counts={"abcd": 2},
+            id_ordinals={1: 1})
+        assert 'style="color:#778899;text-decoration:none">' in rendered
+    # スキン無しフォールバックも日時とID本体が同じ銀色グレー
+    out = id_popup_html(thread.res_list, "abcd", RULES)
+    assert '<span style="color:#626b78">' in out
+    assert 'style="color:#626b78;text-decoration:none">' in out
+    # ヒント文字色の明示があれば日時・ID本体ともそちら
+    out = id_popup_html(thread.res_list, "abcd", RULES,
+                        foreground_override="#445566")
+    assert '<span style="color:#445566">' in out
+    assert 'style="color:#445566;text-decoration:none">' in out
+    # 壊れた date_color は inherit へ寄せて落とさない
+    out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
+                        date_color='red"><b>x')
+    assert "color:inherit" in out and "<b>x" not in out
