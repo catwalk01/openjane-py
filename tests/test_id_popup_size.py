@@ -10,9 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.config import Settings  # noqa: E402
 from openjane.model import Res  # noqa: E402
 from openjane.popupsize import (  # noqa: E402
-    choose_compact_font_size, compact_font_candidates,
+    choose_compact_font_size, choose_measured_popup_width,
+    choose_popup_width, compact_font_candidates,
     effective_popup_max_height, id_popup_limit_candidates,
-    id_popup_max_res, sanitize_id_popup_max_res)
+    id_popup_max_res, popup_height_target,
+    popup_width_candidates, sanitize_id_popup_max_res)
 from openjane.skin import Skin, id_popup_html  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -269,3 +271,106 @@ def test_text_popup_is_browser_with_anchor_hover():
     # 子段表示で猶予タイマーを止め、近傍では閉じ判定を延ばす
     assert "timer.stop()" in ops
     assert "geo[0] - 96" in ops
+
+
+def test_anchor_popup_width_avoids_tall_narrow():
+    # 短い行が多いレスは idealWidth が狭くなり、その幅だと
+    # 再折り返しで縦長になる（2026-12-23 実機報告）。
+    # 理想幅から最大幅まで段階候補を測る
+    assert popup_width_candidates(560, 200) == [200, 336, 420, 504, 560]
+    assert popup_width_candidates(560, 560) == [560]
+    assert popup_width_candidates(560, 999) == [560]
+    assert popup_width_candidates(560, 0) == [560]
+    assert popup_width_candidates(560, None) == [560]
+    # 高さ目標は最大幅時＋許容差。最大幅で上限に収まるなら
+    # 上限を超える狭い幅は選ばない（スクロール化を防ぐ）
+    assert popup_height_target(480, 900) == 576
+    assert popup_height_target(500, 520) == 520
+    assert popup_height_target(700, 520) == 840
+    assert popup_height_target(0, 520) is None
+    # 縦長になる理想幅は避け、目標に収まる最も狭い幅を選ぶ
+    assert choose_measured_popup_width(
+        [(200, 900), (336, 620), (420, 540)],
+        480, 900) == (420, 540)
+    # 短い内容は理想幅のまま広げない
+    assert choose_measured_popup_width(
+        [(200, 100)], 90, 900) == (200, 100)
+    # どれも目標に収まらなければ最大幅
+    assert choose_measured_popup_width(
+        [(200, 900), (560, 700)], 700, 520) == (560, 700)
+    assert choose_measured_popup_width([], 480, 900) is None
+    # ラベル段も画面高に収まる範囲の縦長を避ける
+    assert choose_popup_width(560, 200, 900, 480, 1080) == 560
+    assert choose_popup_width(560, 200, 900, 480, None) == 560
+    assert choose_popup_width(560, 200, 100, 90, 1080) == 200
+
+
+def test_fit_document_popup_widens_instead_of_tall_narrow():
+    # _fit_popup_widget の文書段を実メソッドで実行する。
+    # 理想幅200では高さ900、最大幅560では480の文書を模す
+    import ast
+    source = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_fit_popup_widget")
+    namespace = {"__package__": "openjane"}
+    exec(compile(ast.Module(body=[method], type_ignores=[]),
+                 "popupops.py", "exec"), namespace)
+    fit = namespace["_fit_popup_widget"]
+
+    class _Doc:
+        def __init__(self):
+            self.width = None
+
+        def documentMargin(self):  # noqa: N802
+            return 3
+
+        def setTextWidth(self, width):  # noqa: N802
+            self.width = width
+
+        def size(self):
+            heights = {552: 472, 192: 892, 328: 612, 412: 532}
+            height = heights.get(self.width, 472)
+            return SimpleNamespace(height=lambda: height)
+
+        def idealWidth(self):  # noqa: N802
+            return 192
+
+    class _Widget:
+        def __init__(self):
+            self.doc = _Doc()
+            self.resized = None
+            self.minimum = None
+
+        def pixmap(self):
+            return None
+
+        def document(self):
+            return self.doc
+
+        def frameWidth(self):  # noqa: N802
+            return 1
+
+        def verticalScrollBar(self):  # noqa: N802
+            return SimpleNamespace(
+                sizeHint=lambda: SimpleNamespace(width=lambda: 16))
+
+        def setMinimumSize(self, width, height):  # noqa: N802
+            self.minimum = (width, height)
+
+        def resize(self, width, height):
+            self.resized = (width, height)
+
+    # アンカー段: 理想幅200の縦長を避け、420幅・540高で出す
+    widget = _Widget()
+    assert fit(widget, 560, 900) == 540
+    assert widget.resized == (420, 540)
+    assert widget.minimum == (0, 0)
+    # ID段（prefer_cap_width）: 自動縮小の測定基準である
+    # 最大幅のまま狭めない
+    widget = _Widget()
+    assert fit(widget, 560, 520, prefer_cap_width=True) == 480
+    assert widget.resized == (560, 480)
