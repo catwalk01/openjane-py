@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -29,8 +30,11 @@ def clean_ng_name(name: str) -> str:
     表示（skin）側はタグを除いて出す。タグ付きのまま登録すると
     メニュー表示・NGnames.txt 書き出しにタグが残り、名無し等の
     共通名判定もすり抜け、タグ無しの同じ名前を取り逃がす。
+    dat 由来の名前は実体参照が再エスケープ済みなので、
+    タグ除去後に1回だけ戻してプレーンな名前へ揃える
+    （ログ検索結果等のプレーン表示にもそのまま使える）。
     """
-    return _TAG_RE.sub("", name or "").strip()
+    return html.unescape(_TAG_RE.sub("", name or "")).strip()
 
 
 def _collapse_ws(text: str) -> str:
