@@ -620,10 +620,9 @@ class ThreadOpsMixin:
             self.open_tab(thread, activate=activate)
             self._step_log("open_tab ok")
         except Exception as e:  # noqa: BLE001
-            import traceback
-            with open(self.log_dir / "crash.log", "a",
-                      encoding="utf-8") as f:
-                f.write(traceback.format_exc() + "\n")
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(self, "log_dir", None))
             self.statusBar().showMessage(
                 f"スレッドを開けませんでした: {type(e).__name__}: {e}")
             return

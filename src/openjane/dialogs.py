@@ -77,6 +77,12 @@ class ThreadView(QTextBrowser):
         self.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._healing_scroll_range = False
+        # スクロールバー上のホイールを wheelEvent へ回している最中か。
+        # QAbstractScrollArea::wheelEvent はホイールをスクロールバーへ
+        # sendEvent し直すため、倍率1.0等で既定処理へ落ちると
+        # eventFilter→wheelEvent→sendEvent→eventFilter…と再帰する
+        # （2026-12-22 実機の RecursionError の真因）
+        self._forwarding_scrollbar_wheel = False
         # ホイールスクロール倍率（設定→外観→表示。1.0=従来通り）
         self.wheel_scroll_multiplier = 1.0
         self._wheel_scroll_remainder = 0.0
@@ -634,10 +640,21 @@ class ThreadView(QTextBrowser):
         self._wheel_scroll_remainder = 0.0
 
     def eventFilter(self, obj, event):  # noqa: N802
-        # 縦スクロールバー上のホイールも倍率経路へ回す
+        # 縦スクロールバー上のホイールも倍率経路へ回す。
+        # ただし wheelEvent の既定処理（super）はホイールを
+        # スクロールバーへ sendEvent し直すので、回している
+        # 最中に戻ってきた分は消費せずバー自身に処理させる
+        # （そうしないと eventFilter と wheelEvent が互いを
+        # 呼び続けて RecursionError になる）
         if obj is self.verticalScrollBar() and \
                 event.type() == QEvent.Type.Wheel:
-            self.wheelEvent(event)
+            if getattr(self, "_forwarding_scrollbar_wheel", False):
+                return False
+            self._forwarding_scrollbar_wheel = True
+            try:
+                self.wheelEvent(event)
+            finally:
+                self._forwarding_scrollbar_wheel = False
             return True
         # 横バー上も倍率を効かせる（縦へ化けさせず横移動。
         # 末尾固定は外さず、保留中の当て直しだけ取り消す）
@@ -645,7 +662,14 @@ class ThreadView(QTextBrowser):
                 event.type() == QEvent.Type.Wheel:
             if event.modifiers() & \
                     Qt.KeyboardModifier.ControlModifier:
-                self.wheelEvent(event)  # 文字サイズ変更
+                if getattr(self, "_forwarding_scrollbar_wheel",
+                           False):
+                    return False
+                self._forwarding_scrollbar_wheel = True
+                try:
+                    self.wheelEvent(event)  # 文字サイズ変更
+                finally:
+                    self._forwarding_scrollbar_wheel = False
                 return True
             from .scrollspeed import apply_wheel_scroll_horizontal
             h_bar = self.horizontalScrollBar()

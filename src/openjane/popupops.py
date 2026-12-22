@@ -147,6 +147,50 @@ class PopupOpsMixin:
                for entry in self._popup_stack_list()):
             self.close_popups()
 
+    @staticmethod
+    def _fit_popup_widget(widget, cap_width, height_limit) -> int:
+        """ポップアップの幅・高さを決めて本来の高さを返す。
+
+        QLabel の adjustSize（sizeHint）は折り返し幅を自分で
+        決めるため、最大幅より狭い幅基準の高さになりやすい。
+        その高さで ID／被アンカーの件数を減らすと、最大幅
+        なら収まるのに1レスまで減ってしまう（2026-12-22
+        実機報告）。heightForWidth(最大幅) でも測り、高さ
+        上限を超えるときは最大幅で表示する。短い内容は
+        sizeHint 幅のまま（無駄に広げない）。
+        """
+        from .popupsize import choose_popup_width
+        pixmap = getattr(widget, "pixmap", None)
+        if callable(pixmap) and pixmap() is not None \
+                and not pixmap().isNull():
+            widget.adjustSize()
+            return widget.height()
+        hint = widget.sizeHint()
+        hint_width = hint.width()
+        hint_height = hint.height()
+        height_at_cap = hint_height
+        height_for_width = getattr(widget, "heightForWidth", None)
+        has_hfw = getattr(widget, "hasHeightForWidth", None)
+        if callable(height_for_width) and callable(has_hfw) \
+                and has_hfw():
+            measured = height_for_width(cap_width)
+            if measured and measured > 0:
+                height_at_cap = measured
+        width = choose_popup_width(
+            cap_width, hint_width, hint_height,
+            height_at_cap, height_limit)
+        desired = hint_height
+        if width != hint_width and callable(height_for_width):
+            measured = height_for_width(width)
+            if measured and measured > 0:
+                desired = measured
+        elif width == cap_width:
+            desired = height_at_cap
+        shown = desired if height_limit is None \
+            else min(desired, height_limit)
+        widget.resize(width, max(1, shown))
+        return desired
+
     def _refit_popup_widget(self, widget) -> None:
         """フォント再適用後に表示中ポップアップを収め直す。
 
@@ -156,8 +200,19 @@ class PopupOpsMixin:
         """
         if widget is None or not widget.isVisible():
             return
-        widget.adjustSize()
         avail = self._popup_avail()
+        cap = widget.maximumWidth()
+        if avail is not None:
+            cap = min(cap, avail.width())
+        if cap >= 16777215:
+            cap = widget.width()
+        from .popupsize import effective_popup_max_height
+        max_height = widget.maximumHeight()
+        height_limit = effective_popup_max_height(
+            max_height if max_height < 16777215 else None,
+            avail.height() if avail is not None else None)
+        widget._popup_desired_height = self._fit_popup_widget(
+            widget, max(1, cap), height_limit)
         if avail is None:
             return
         x = max(avail.x(),
@@ -446,23 +501,24 @@ class PopupOpsMixin:
         widget.setWordWrap(True)
         avail = self._popup_avail()
         # 狭い画面では固定最大幅（720等）のまま右が切れる
-        widget.setMaximumWidth(
-            min(max_width, avail.width()) if avail is not None
-            else max_width)
+        cap_width = min(max_width, avail.width()) \
+            if avail is not None else max_width
+        widget.setMaximumWidth(cap_width)
         # 先に最大高を外して本来の高さを測る。最大高を当てた
-        # ままだと adjustSize が画面高で頭打ちになり、ID等の
-        # 件数削減ループが「収まっている」と誤判定して末尾が
-        # 切れたままになる（推定含む）
+        # ままだと測定が画面高で頭打ちになり、ID等の件数削減
+        # ループが「収まっている」と誤判定して末尾が切れた
+        # ままになる。測定は _fit_popup_widget で最大幅基準
+        # でも行う（sizeHint の狭い幅基準だと1レスまで
+        # 減ってしまうため）
         widget.setMaximumHeight(16777215)
         widget.setText(text)
-        widget.adjustSize()
-        widget._popup_desired_height = widget.height()
         from .popupsize import effective_popup_max_height
         height_limit = effective_popup_max_height(
             max_height, avail.height() if avail is not None else None)
+        widget._popup_desired_height = self._fit_popup_widget(
+            widget, cap_width, height_limit)
         if height_limit is not None:
             widget.setMaximumHeight(height_limit)
-            widget.adjustSize()
         entry = self._set_popup_entry(
             level, widget, thread, key, "text")
         # 右クリック「本文をコピー」用。表示済みHTMLから作る

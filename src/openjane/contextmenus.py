@@ -477,13 +477,9 @@ class ContextMenuMixin:
             return self._purge_thread_log(
                 thread, confirm=confirm, stats=stats)
         except Exception as e:  # noqa: BLE001 - 無反応にしない
-            import traceback
-            try:
-                with open(self.log_dir / "crash.log", "a",
-                          encoding="utf-8") as f:
-                    f.write(traceback.format_exc() + "\n")
-            except (OSError, AttributeError, TypeError):
-                pass
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(self, "log_dir", None))
             if stats is not None:
                 stats["partial"] = stats.get("partial", 0) + 1
             self.statusBar().showMessage(
@@ -843,13 +839,9 @@ class ContextMenuMixin:
         try:
             self._delete_log_action_inner()
         except Exception as e:  # noqa: BLE001 - 無反応にしない
-            import traceback
-            try:
-                with open(self.log_dir / "crash.log", "a",
-                          encoding="utf-8") as f:
-                    f.write(traceback.format_exc() + "\n")
-            except (OSError, AttributeError, TypeError):
-                pass
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(self, "log_dir", None))
             self.statusBar().showMessage(
                 f"ログを削除できませんでした: {e}"
                 "（詳細は Log/crash.log）")

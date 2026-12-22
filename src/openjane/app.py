@@ -137,21 +137,20 @@ def install_crash_log(log_dir: Path) -> None:
     実機で問題が起きたときに内容を送ってもらえるようにする。
     """
     import threading
-    import traceback
-    from datetime import datetime
+
+    from .crashlog import append_crash_log
 
     def write(exc_type, exc, tb) -> None:
-        try:
-            log_dir.mkdir(parents=True, exist_ok=True)
-            with open(log_dir / "crash.log", "a", encoding="utf-8") as f:
-                f.write(f"\n=== {datetime.now().isoformat()} ===\n")
-                traceback.print_exception(exc_type, exc, tb, file=f)
-        except OSError:
-            pass
+        # 整形・書き込み失敗で空の見出しだけ大量に残らない
+        # よう、チェーンを辿らない安全な記録経路を使う
+        append_crash_log(log_dir, exc_type, exc, tb)
 
     def hook(exc_type, exc, tb) -> None:
         write(exc_type, exc, tb)
-        sys.__excepthook__(exc_type, exc, tb)
+        try:
+            sys.__excepthook__(exc_type, exc, tb)
+        except Exception:  # noqa: BLE001 - 再帰例外の連鎖を止める
+            pass
 
     sys.excepthook = hook
     threading.excepthook = lambda args: write(
@@ -936,13 +935,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 # 生成・表示で例外になると「設定が開かない」
                 # だけに見える。理由を残し、保存した大きさ等を
                 # 既定へ戻して1回だけ再試行する
-                import traceback
-                try:
-                    with open(self.log_dir / "crash.log", "a",
-                              encoding="utf-8") as f:
-                        f.write(traceback.format_exc() + "\n")
-                except OSError:
-                    pass
+                from .crashlog import append_current_exception
+                append_current_exception(self.log_dir)
                 if attempt == 0:
                     self.settings.settings_dialog_size = [880, 600]
                     self.settings.settings_dialog_tree_width = 180
