@@ -167,4 +167,4 @@ def test_wiring_fresh_only_and_estimate_labelled():
     assert "new_thread_mark_hours" in dialog
     # ソート比較値を新列にも持たせる
     assert "-1 if delta is None else delta" in boardops
-    assert "last_fetch, est, 1 if new_mark else 0" in boardops
+    assert "2 if past else (1 if new_mark else 0)" in boardops
