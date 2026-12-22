@@ -60,10 +60,19 @@ def popup_ancestor_allows(chain_keys, key, level: int) -> bool:
     同じ段の差し替え（スレ更新後に同じリンクをホバーし直して
     作り直す等）はここでは止めない。同じ段に同じものが表示中
     かどうかの判定は呼び出し側が先に行う。
+
+    IDポップアップだけは例外で、祖先に同じIDがあっても子段に
+    開ける。IDポップアップ内のIDや、アンカー先レスから戻った
+    同じIDへホバーしても無反応だと、ポップアップ先から辿れ
+    なくなる（2026-12-22 実機報告）。無限に重なることは
+    MAX_POPUP_DEPTH で止まる。
     """
     if level < 0 or level >= MAX_POPUP_DEPTH:
         return False
     identity = popup_key_identity(key)
+    if isinstance(identity, tuple) and len(identity) >= 2 \
+            and str(identity[1]).startswith("id:"):
+        return True
     return all(popup_key_identity(ancestor) != identity
                for ancestor in list(chain_keys)[:level])
 
