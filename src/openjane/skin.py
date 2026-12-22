@@ -60,7 +60,8 @@ THEME_CSS_PALETTES = {
         "BG": "#f4f5f7", "SURFACE": "#ffffff",
         "TEXT": "#20242b", "MUTED": "#626b78",
         "FAINT": "#98a0ab", "ACCENT": "#3563c9",
-        "ACCENT_SOFT": "#edf2fb", "LINK": "#2f62b8",
+        # URLリンクはJaneXeno風にID2回目と同じ薄赤
+        "ACCENT_SOFT": "#edf2fb", "LINK": ID_SECOND_COLOR,
         "ANCHOR": "#b23a6d", "NAME": "#2e7d4f",
         "BORDER": "#dfe3e8", "BORDER_SOFT": "#e9ecf0",
         "NEW_BG": "#fff7e0", "NEW_BORDER": "#ecd9a0",
@@ -74,7 +75,7 @@ THEME_CSS_PALETTES = {
         "BG": "#17191d", "SURFACE": "#1f2228",
         "TEXT": "#e8eaed", "MUTED": "#a7aeb9",
         "FAINT": "#7d8590", "ACCENT": "#8ab4f8",
-        "ACCENT_SOFT": "#232d42", "LINK": "#8ab4f8",
+        "ACCENT_SOFT": "#232d42", "LINK": ID_SECOND_COLOR,
         "ANCHOR": "#f08bb4", "NAME": "#7bc98f",
         "BORDER": "#343a44", "BORDER_SOFT": "#2b3038",
         "NEW_BG": "#2d2818", "NEW_BORDER": "#5c4d22",
@@ -122,6 +123,38 @@ def extract_id(date_id: str) -> str | None:
     if not ident or set(ident) == {"?"}:
         return None
     return ident
+
+
+_BE_RE = re.compile(r"BE:(\d+)(?:-([A-Za-z0-9]+\(\d+\)))?")
+
+
+def extract_be(date_id: str) -> tuple[str, str] | None:
+    """date_id から BE基礎番号と表示文字列を取り出す。
+
+    dat の日付欄は ``BE:662593167-2BP(2000)`` の形（-BRZ(11000)
+    等のランク表記もある）。番号だけの ``BE:123456789`` も拾う。
+    戻り値は (基礎番号, 表示文字列全体)。
+    """
+    m = _BE_RE.search(date_id or "")
+    if not m:
+        return None
+    return m.group(1), m.group(0)
+
+
+def be_link_color(rules) -> str:
+    """BEリンクの色。ID2回目の色（既定は薄赤 #ff7d7d）に追随する。
+
+    ID色分けの閾値を変えていても「2回目の段階」の色を使う。
+    2回目に当たる段階が無ければ最初の段階、それも無ければ既定。
+    """
+    valid = _valid_rules(rules)
+    color = ""
+    for threshold, rule_color in valid:
+        if 2 >= threshold:
+            color = rule_color
+    if color:
+        return color
+    return valid[0][1] if valid else ID_SECOND_COLOR
 
 
 _NAME_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
@@ -330,7 +363,7 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     date_text = html.escape(date_id)
     ident = extract_id(date_id)
     if not ident:
-        return date_text
+        return _linkify_be(date_text, date_id, rules)
     count = counts.get(ident, 0)
     color = ""
     if count >= 2:
@@ -371,11 +404,31 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     label = f'<span style="text-decoration:none">{label}</span>'
     body_color = date_color if date_color \
         and _COLOR_RE.match(date_color) else "inherit"
-    return date_text.replace(
+    linked = date_text.replace(
         f"ID:{html.escape(ident)}",
         f'<a href="id:{html.escape(ident)}" '
         f'style="color:{body_color};text-decoration:none">'
         f"{label}</a>", 1)
+    return _linkify_be(linked, date_id, rules)
+
+
+def _linkify_be(date_text: str, date_id: str, rules) -> str:
+    """日付欄の BE:番号-2BP(2000) をBEプロフィールへのリンクにする。
+
+    色はID2回目と同じ薄赤（ID色分け設定に追随）。ホバーで
+    BEの中身をポップアップし、クリックでプロフィールを開く
+    （href は be:基礎番号）。下線はID表示と揃えて付けない。
+    """
+    found = extract_be(date_id)
+    if not found:
+        return date_text
+    number, label = found
+    color = be_link_color(rules)
+    return date_text.replace(
+        html.escape(label),
+        f'<a href="be:{number}" '
+        f'style="color:{color};text-decoration:none">'
+        f"{html.escape(label)}</a>", 1)
 
 
 def aboon_label(number: int, *, my_post: bool = False,
@@ -1080,9 +1133,54 @@ def _css_color(declarations: str) -> str:
     return color
 
 
+def _strip_at_rules(css: str) -> str:
+    """@media / @supports 等の @規則を丸ごと除く。
+
+    QTextBrowser は @media を解釈しないので、中の規則を
+    無条件の規則として拾うと、実際には付かない日時色を
+    ID本体だけに付けてしまう。入れ子の波括弧まで数えて
+    除き、@import 等の ; 終わりの @規則も落とす。
+    """
+    out = []
+    i = 0
+    while i < len(css):
+        if css[i] == "@" and "".join(out).rstrip()[-1:] \
+                not in ("", "}", ";"):
+            # 規則の途中にある @ はそのまま残す
+            out.append(css[i])
+            i += 1
+            continue
+        if css[i] != "@":
+            out.append(css[i])
+            i += 1
+            continue
+        # @規則: ; か { の早い方までが前置き
+        j = i
+        while j < len(css) and css[j] not in ";{":
+            j += 1
+        if j >= len(css):
+            break
+        if css[j] == ";":
+            i = j + 1
+            continue
+        depth = 0
+        while j < len(css):
+            if css[j] == "{":
+                depth += 1
+            elif css[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    j += 1
+                    break
+            j += 1
+        i = j
+    return "".join(out)
+
+
 def _parse_css_rules(css: str) -> list[tuple[str, str]]:
     """(セレクタ, color) の並び。color の無い規則は落とす。"""
     css = re.sub(r"/\*.*?\*/", "", css or "", flags=re.DOTALL)
+    css = _strip_at_rules(css)
     rules = []
     for selectors, decls in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         color = _css_color(decls)
@@ -1126,19 +1224,37 @@ def _selector_specificity(selector: str) -> tuple[int, int, int]:
 
 def _selector_matches(selector: str, stack: list[dict]) -> bool:
     """末尾の複合セレクタが stack[-1] に、祖先指定がその上の
-    要素に（子孫／子として）当たるか。"""
-    parts = [part for part in re.split(r"\s*>\s*|\s+", selector)
-             if part]
-    if not parts or not _compound_matches(parts[-1], stack[-1]):
+    要素に当たるか。空白は子孫、> は直下の子だけに当てる
+    （> を子孫として扱うと、実際には付かない日時色を
+    ID本体だけに付けてしまう）。"""
+    parts: list[str] = []
+    combinators: list[str] = []  # parts[i] と parts[i+1] の間
+    for child, part in re.findall(
+            r"\s*(>)\s*|\s+|([^\s>]+)", selector or ""):
+        if part:
+            if parts and len(combinators) < len(parts):
+                combinators.append(" ")
+            parts.append(part)
+        elif child and parts:
+            if len(combinators) < len(parts):
+                combinators.append(">")
+            else:
+                combinators[-1] = ">"
+    if not parts or not stack:
         return False
-    ancestors = stack[:-1]
-    for part in reversed(parts[:-1]):
-        while ancestors and not _compound_matches(part, ancestors[-1]):
-            ancestors = ancestors[:-1]
-        if not ancestors:
+
+    def matches_from(index: int, pos: int) -> bool:
+        if pos < 0 or not _compound_matches(parts[index],
+                                            stack[pos]):
             return False
-        ancestors = ancestors[:-1]
-    return True
+        if index == 0:
+            return True
+        if combinators[index - 1] == ">":
+            return matches_from(index - 1, pos - 1)
+        return any(matches_from(index - 1, ancestor)
+                   for ancestor in range(pos - 1, -1, -1))
+
+    return matches_from(len(parts) - 1, len(stack) - 1)
 
 
 _TAG_SCAN_RE = re.compile(
@@ -1322,9 +1438,14 @@ class Skin:
         return THEME_CSS_PALETTES[self.theme]["BG"]
 
 
-    def _date_css_rules(self) -> list[tuple[str, str]]:
-        """日時色判定用の CSS 規則（style.css＋Header の style）。
+    def _date_css_rules(self) -> list[tuple[str, str, str]]:
+        """日時色判定用の CSS 規則（Header の style → style.css）。
 
+        (セレクタ, color, 出所) の並び。出所は "header" /
+        "style"。描画時は style.css を含む style ブロックが
+        Header の <style> より後（</head> 直前）へ差し込まれる
+        ため、同順位の規則では style.css 側が勝つ。並びを
+        逆にすると ID本体だけ Header 側の色になる。
         既定スキンの色トークンはテーマ実色へ解決してから読む。
         テーマ・attrib 色が変われば作り直す。
         """
@@ -1338,9 +1459,42 @@ class Skin:
         header_styles = "\n".join(re.findall(
             r"<style[^>]*>(.*?)</style>", self.header or "",
             flags=re.DOTALL | re.IGNORECASE))
-        rules = _parse_css_rules(css) + _parse_css_rules(header_styles)
+        rules = [(selector, color, "header")
+                 for selector, color
+                 in _parse_css_rules(header_styles)]
+        rules += [(selector, color, "style")
+                  for selector, color in _parse_css_rules(css)]
         self._date_css_cache = (key, rules)
         return rules
+
+    def _header_ancestor_elements(self) -> list[dict]:
+        """Header.html の html / body 要素（祖先判定用）。
+
+        <body class="dark"> のような指定があると
+        .dark .date 等の規則が日時に効くため、テンプレート
+        内の要素だけでなく祖先として数える。html / body
+        自体の色は date_color の継承順で別に扱う。
+        """
+        elements = []
+        for tag, pattern in (
+                ("html", re.compile(r"<html([^>]*)>",
+                                    re.IGNORECASE)),
+                ("body", _BODY_OPEN_RE)):
+            m = pattern.search(self.header or "")
+            if not m:
+                continue
+            attr = {name.lower(): value.strip("\"'")
+                    for name, value
+                    in _FONT_ATTR_RE.findall(m.group(1))}
+            elements.append({
+                "tag": tag,
+                "classes": attr.get("class", "").split(),
+                "id": attr.get("id", ""),
+                "style": attr.get("style", ""),
+                "color": attr.get("color", "")
+                or attr.get("text", ""),
+            })
+        return elements
 
     def date_color(self, template: str,
                    foreground_override: str = "") -> str:
@@ -1350,20 +1504,25 @@ class Skin:
         <DATE/> を包む要素のインライン style・<font color>・
         class 等への CSS 指定を内側から辿る。指定が無ければ
         ポップアップのヒント文字色（foreground_override）、
-        attrib.ini の基本文字色、Header の body 指定、テーマ
-        文字色の順に、日時が継承するはずの色へ落とす。
+        style.css の body 指定（attrib 基本色の body 指定より
+        後ろに差し込まれる）、attrib.ini の基本文字色、
+        Header の body 指定、テーマ文字色の順に、日時が
+        継承するはずの色へ落とす。
         """
         cache = getattr(self, "_date_color_cache", None)
         if cache is None:
             cache = self._date_color_cache = {}
         key = (template, foreground_override, self.theme,
-               self.base_colors())
+               self.base_colors(), self.css, self.header)
         if key in cache:
             return cache[key]
         rules = self._date_css_rules()
-        stack = _element_stack_before(template)
+        header_stack = self._header_ancestor_elements()
+        stack = header_stack + _element_stack_before(template)
         color = ""
-        for i in range(len(stack) - 1, -1, -1):
+        # テンプレート内の要素だけを内側から辿る（html / body
+        # は祖先判定には使うが、色の継承順は下で別に扱う）
+        for i in range(len(stack) - 1, len(header_stack) - 1, -1):
             element = stack[i]
             color = _css_color(element["style"])
             if not color and element["color"] \
@@ -1372,7 +1531,7 @@ class Skin:
             if not color:
                 matched = [(_selector_specificity(selector), order,
                             rule_color)
-                           for order, (selector, rule_color)
+                           for order, (selector, rule_color, _src)
                            in enumerate(rules)
                            if _selector_matches(selector, stack[:i + 1])]
                 if matched:
@@ -1382,27 +1541,61 @@ class Skin:
         if not color and foreground_override \
                 and _COLOR_RE.match(foreground_override):
             color = foreground_override
+        # html / body への指定（継承）。body が無ければ暗黙の
+        # body を補う。内側（body）の指定が外側（html）より
+        # 優先され、同順位では後の規則が勝つ
+        fallback_stack = list(header_stack)
+        if not any(e["tag"] == "body" for e in fallback_stack):
+            fallback_stack.append(
+                {"tag": "body", "classes": [], "id": "",
+                 "style": "", "color": ""})
+        if not any(e["tag"] == "html" for e in fallback_stack):
+            fallback_stack.insert(
+                0, {"tag": "html", "classes": [], "id": "",
+                    "style": "", "color": ""})
+
+        def inherited_rule_color(source: str) -> str:
+            for level in range(len(fallback_stack) - 1, -1, -1):
+                matched = [
+                    (_selector_specificity(selector), order,
+                     rule_color)
+                    for order, (selector, rule_color, src)
+                    in enumerate(rules)
+                    if src == source and _selector_matches(
+                        selector, fallback_stack[:level + 1])]
+                if matched:
+                    return max(matched)[2]
+            return ""
+
+        def element_color(tag: str) -> str:
+            for element in fallback_stack:
+                if element["tag"] != tag:
+                    continue
+                inline = _css_color(element["style"])
+                if inline:
+                    return inline
+                if element["color"] \
+                        and _COLOR_RE.match(element["color"]):
+                    return element["color"]
+            return ""
+
+        if not color:
+            # body のインライン style は style.css の body
+            # 規則や attrib 基本色より優先される
+            body_inline = ""
+            for element in fallback_stack:
+                if element["tag"] == "body":
+                    body_inline = _css_color(element["style"])
+            color = body_inline or inherited_rule_color("style")
         if not color:
             _background, base = self.base_colors()
             color = base
         if not color:
-            body = {"tag": "body", "classes": [], "id": "",
-                    "style": "", "color": ""}
-            matched = [(_selector_specificity(selector), order,
-                        rule_color)
-                       for order, (selector, rule_color)
-                       in enumerate(rules)
-                       if _selector_matches(selector, [body])]
-            if matched:
-                color = max(matched)[2]
+            color = inherited_rule_color("header")
         if not color:
-            m = _BODY_OPEN_RE.search(self.header or "")
-            if m:
-                attr = {name.lower(): value.strip("\"'")
-                        for name, value
-                        in _FONT_ATTR_RE.findall(m.group(1))}
-                if _COLOR_RE.match(attr.get("text", "")):
-                    color = attr["text"]
+            color = element_color("body")
+        if not color:
+            color = element_color("html")
         if not color:
             color = THEME_CSS_PALETTES[self.theme]["TEXT"]
         if len(cache) > 32:
@@ -1738,8 +1931,11 @@ class Skin:
             mailname = name
         sage_mark = "sage" if res.is_sage else ""
         # ポップアップは単体描画なので判定を引数で受け、本表示
-        # （render_thread が控えた集合）と食い違わせない
-        out = apply_markers(
+        # （render_thread が控えた集合）と食い違わせない。
+        # 日時色もマーカー適用後のテンプレートで判定する
+        # （MYPOST 等で出し分ける <font color> ラッパーを、
+        # 出ていないレスでも ID本体の色に使わないため）
+        marked_tmpl = apply_markers(
             tmpl,
             my_post=(res.number in getattr(self, "_my_posts", ())
                      if my_post is None else my_post),
@@ -1747,6 +1943,7 @@ class Skin:
                    if reply is None else reply),
             marked=(res.number in getattr(self, "_marked", ())
                     if marked is None else marked))
+        out = marked_tmpl
         # 被アンカー色分けでレス番号を色付けする（人気レス抽出と
         # 同じ数え方の anchor_counts を使う）。被アンカーが無い
         # 番号リンクはリンク色設定があればそちら。
@@ -1803,7 +2000,7 @@ class Skin:
             res.date_id, counts, rules,
             ordinal=ordinals.get(res.number), base_color=base or "",
             single_color=single_id_color(background),
-            date_color=self.date_color(tmpl, foreground_override))
+            date_color=self.date_color(marked_tmpl, foreground_override))
         out = out.replace("<DATE/>", date_text)
         out = out.replace("<SKINPATH/>", self.skinpath_uri)
         # 一行スキンは <MESSAGENOBR>（スラッシュ無し）表記もある。

@@ -1263,12 +1263,14 @@ class SettingsDialog(QDialog):
                     + ("background-color:#333333;padding:0 4px;"
                        if "background-color" in style else ""))
                 self._anchor_color_buttons[i].setText(color)
+            # 未指定はスキン/既定（既定スキンはID2回目と同じ
+            # 薄赤 #ff7d7d）。プレビューもその色で示す
             self._link_preview.setStyleSheet(
-                f"color:{self._link_color}" if self._link_color
-                else "")
+                f"color:{self._link_color or '#ff7d7d'}")
             self._link_preview.setText(
                 "URLリンク" + (f" {self._link_color}"
-                                if self._link_color else "（未指定）"))
+                                if self._link_color
+                                else "（未指定・既定は薄赤）"))
             anchor_color = self._anchor_link_color or self._link_color
             self._anchor_link_preview.setStyleSheet(
                 f"color:{anchor_color}" if anchor_color else "")
@@ -1279,7 +1281,9 @@ class SettingsDialog(QDialog):
             self._id_preview.setStyleSheet("")
             # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
             # 濃いめグレー固定なので、その例と2回以上の基本色
-            # の例（[1/2]）を並べて示す
+            # の例（[1/2]）を並べて示す。基本色は色分け未満の
+            # ときだけ付く（既定閾値2では2回目は薄赤が優先
+            # される）ため、例にもその旨を明記する
             from .skin import ID_SINGLE_COLOR, THEME_CSS_PALETTES
             # 1回だけのIDはテーマによらず #454545（JaneXeno風。
             # 暗い背景でも明るめへ寄せない）
@@ -1298,10 +1302,11 @@ class SettingsDialog(QDialog):
                     "ID:</span>"
                     f'<span style="color:{date_color}">'
                     "abcd1234 [1/2]</span>"
-                    f" {self._id_base_color}"
+                    f" {self._id_base_color}（色分け未満の場合）"
                     if self._id_base_color
                     else f'<span style="color:{date_color}">'
-                    "ID:abcd1234 [1/2]（未指定）</span>"))
+                    "ID:abcd1234 [1/2]（未指定・色分け未満の場合）"
+                    "</span>"))
 
         def pick_color(current: str, title: str) -> str | None:
             from PySide6.QtGui import QColor

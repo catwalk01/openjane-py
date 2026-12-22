@@ -2122,6 +2122,11 @@ class ContextMenuMixin:
             number = str(found) if found is not None else ""
         link = anchor if anchor.lower().startswith(
             ("http://", "https://")) else ""
+        if anchor.startswith("be:"):
+            # 外部コマンドの $LINK はBEプロフィールURLにする
+            from .beprofile import be_profile_url, valid_be_number
+            be_number = valid_be_number(anchor[3:])
+            link = be_profile_url(be_number) if be_number else ""
         command_context = self._command_context(
             thread=thread, text=ng_selected, link=link,
             number=number)

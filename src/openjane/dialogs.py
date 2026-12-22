@@ -719,6 +719,13 @@ class ThreadView(QTextBrowser):
             except ValueError:
                 pass
             return
+        if text.startswith("be:"):
+            # BEリンクのクリックはプロフィールを外部ブラウザで
+            from .beprofile import be_profile_url, valid_be_number
+            number = valid_be_number(text[3:])
+            if number:
+                self.on_external(be_profile_url(number))
+            return
         if text.startswith("resnum:"):
             # レス番号左クリック: アンカー元のレス表示
             try:

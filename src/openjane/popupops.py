@@ -685,6 +685,10 @@ class PopupOpsMixin:
         # リンク上: URLコピーとクリック相当の「開く」
         link_url = anchor if anchor.lower().startswith(
             ("http://", "https://", "mailto:")) else ""
+        if anchor.startswith("be:"):
+            from .beprofile import be_profile_url, valid_be_number
+            be_number = valid_be_number(anchor[3:])
+            link_url = be_profile_url(be_number) if be_number else ""
         if not link_url and entry.get("kind") == "image":
             # 画像ポップアップ自体は表示／クリック先URLが対象
             link_url = entry.get("click_url") \
@@ -886,6 +890,10 @@ class PopupOpsMixin:
             self.show_id_popup(thread, url_text[3:],
                                level=level, key=key)
             return
+        if url_text.startswith("be:"):
+            # BEリンク: BEの中身（プロフィール）をポップアップ
+            self.show_be_popup(thread, url_text[3:], level, key)
+            return
         number = internal_res_number(url_text)
         if number is not None:
             self._show_res_popup_at(thread, number, level, key)
@@ -945,6 +953,13 @@ class PopupOpsMixin:
                 else:
                     self.show_id_popup(thread, url_text[3:],
                                        level=level + 1, key=key)
+            return
+        if url_text.startswith("be:"):
+            from .beprofile import be_profile_url, valid_be_number
+            number = valid_be_number(url_text[3:])
+            if number:
+                self.close_popups()
+                self.open_external(be_profile_url(number))
             return
         number = internal_res_number(url_text)
         if number is not None:
