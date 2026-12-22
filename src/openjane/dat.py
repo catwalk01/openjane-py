@@ -8,6 +8,7 @@ dat 形式（旧 OpenJane U2chThread.pas の仕様に準拠）:
 
 from __future__ import annotations
 
+import html
 import re
 
 from .model import Board, Res, SubjectEntry
@@ -34,6 +35,30 @@ def parse_dat(raw: bytes) -> list[Res]:
     return res_list
 
 
+_RAW_TAG_SPLIT_RE = re.compile(r"(</?[a-zA-Z][^>]*>)")
+
+
+def decode_name_field(name: str) -> str:
+    """名前欄の実体参照をほどく。ただし生タグと区別を保つ。
+
+    サーバーが付けるワッチョイは生の ``</b>…<b>`` で、名前欄に
+    書き込んだ偽装は ``&lt;/b&gt;…&lt;b&gt;`` のように
+    エスケープされて dat に入る（推定）。全体をそのまま
+    decode_entities すると偽装側も生タグに化けて、本物と
+    区別できなくなる。そのため生タグはそのまま残し、タグの
+    外のテキストだけほどいてから &<>" を再エスケープする。
+    表示側（skin.name_to_html）はテキスト区間を1回だけ
+    unescape してから escape するので二重にはならない。
+    """
+    parts = []
+    for part in _RAW_TAG_SPLIT_RE.split(name or ""):
+        if _RAW_TAG_SPLIT_RE.fullmatch(part):
+            parts.append(part)
+        else:
+            parts.append(html.escape(decode_entities(part)))
+    return "".join(parts)
+
+
 def parse_dat_line(line: str, number: int) -> Res | None:
     parts = line.split("<>")
     if len(parts) < 4:
@@ -46,9 +71,10 @@ def parse_dat_line(line: str, number: int) -> Res | None:
     if body.endswith(" "):
         body = body[:-1]
     # 名前・メール・日付・タイトルはプレーン欄なので、&quot; や
-    # &#127994; 等の実体参照をここでほどく。本文は <br> 等の
-    # マークアップを含むため render 側で処理する。
-    return Res(number=number, name=decode_entities(name),
+    # &#127994; 等の実体参照をここでほどく。名前だけは生タグ
+    # （ワッチョイ区切り）とエスケープ済み偽装の区別を保つ。
+    # 本文は <br> 等のマークアップを含むため render 側で処理する。
+    return Res(number=number, name=decode_name_field(name),
                mail=decode_entities(mail),
                date_id=decode_entities(date_id),
                body=body, title=decode_entities(title))
