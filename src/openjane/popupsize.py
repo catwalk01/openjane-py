@@ -1,0 +1,88 @@
+"""IDポップアップの表示件数・大きさ設定（表示なしロジック）。
+
+既定は最大7レス・幅560px・最大高520px。従来の幅720px・
+最大20レスを画面高だけで減らす方式より領域を小さくしつつ、
+余白と行間を詰めて7レスを見せやすくする。設定画面と
+config 読み込み、ポップアップ表示で同じ範囲・既定を使う。
+"""
+
+from __future__ import annotations
+
+import math
+
+ID_POPUP_DEFAULT_MAX_RES = 7
+ID_POPUP_MIN_MAX_RES = 1
+ID_POPUP_MAX_MAX_RES = 20
+ID_POPUP_DEFAULT_WIDTH = 560
+ID_POPUP_MIN_WIDTH = 320
+ID_POPUP_MAX_WIDTH = 1200
+ID_POPUP_DEFAULT_MAX_HEIGHT = 520
+ID_POPUP_MIN_MAX_HEIGHT = 240
+ID_POPUP_MAX_MAX_HEIGHT = 1200
+
+
+def _sanitize(value, default: int, low: int, high: int) -> int:
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
+    return max(low, min(high, int(value)))
+
+
+def sanitize_id_popup_max_res(value) -> int:
+    return _sanitize(
+        value, ID_POPUP_DEFAULT_MAX_RES,
+        ID_POPUP_MIN_MAX_RES, ID_POPUP_MAX_MAX_RES)
+
+
+def sanitize_id_popup_width(value) -> int:
+    return _sanitize(
+        value, ID_POPUP_DEFAULT_WIDTH,
+        ID_POPUP_MIN_WIDTH, ID_POPUP_MAX_WIDTH)
+
+
+def sanitize_id_popup_max_height(value) -> int:
+    return _sanitize(
+        value, ID_POPUP_DEFAULT_MAX_HEIGHT,
+        ID_POPUP_MIN_MAX_HEIGHT, ID_POPUP_MAX_MAX_HEIGHT)
+
+
+def id_popup_settings(settings) -> tuple[int, int, int]:
+    """設定オブジェクトから (最大レス数, 幅, 最大高) を得る。
+
+    旧設定・手編集で項目が無い／壊れている場合も既定へ寄せる。
+    """
+    return (
+        sanitize_id_popup_max_res(
+            getattr(settings, "id_popup_max_res", None)),
+        sanitize_id_popup_width(
+            getattr(settings, "id_popup_width", None)),
+        sanitize_id_popup_max_height(
+            getattr(settings, "id_popup_max_height", None)),
+    )
+
+
+def id_popup_limit_candidates(max_res) -> list[int]:
+    """高さに収まるまで試す件数（最大から1件ずつ減らす）。
+
+    従来の 20→10→5 のような粗い刻みだと、少しはみ出した
+    だけで表示件数が大きく減る。最大20件までなので1件刻みで
+    試し、設定した最大高の中でできるだけ多く見せる。
+    """
+    return list(range(sanitize_id_popup_max_res(max_res), 0, -1))
+
+
+def effective_popup_max_height(max_height, avail_height) -> int | None:
+    """設定最大高と画面高の小さい方（画面不明なら設定値）。"""
+    limit = sanitize_id_popup_max_height(max_height) \
+        if max_height is not None else None
+    if avail_height is None:
+        return limit
+    try:
+        avail = int(avail_height)
+    except (TypeError, ValueError):
+        return limit
+    if avail <= 0:
+        return limit
+    return avail if limit is None else min(limit, avail)
