@@ -164,6 +164,15 @@ def test_wiring():
     assert "vertical_url_edit" in vertical
     assert "vertical_search_edit" in vertical
     assert "vertical_list_search" in vertical
+    # スレ内検索も縦検索欄にある（前後・抽出・オプション付き）
+    assert "vertical_find_edit" in vertical
+    assert "vertical_find_prev_button" in vertical
+    assert "vertical_find_next_button" in vertical
+    assert "vertical_find_extract_button" in vertical
+    assert "vertical_find_extract_tree_button" in vertical
+    assert "_on_vertical_find_changed" in vertical
+    assert "_find_from_vertical" in vertical
+    assert "build_find_option_widgets" in vertical
     assert "dockLocationChanged.connect" in vertical
     assert "visibilityChanged.connect" in vertical
     assert "on_user_close" in vertical
@@ -226,3 +235,44 @@ def test_wiring():
     keyconf = (ROOT / "src/openjane/keyconf.py").read_text(
         encoding="utf-8")
     assert '"toggle_vertical_bars": ("",' in keyconf
+
+
+def test_vertical_find_sync_wiring():
+    # 縦スレ内検索と横Ctrl+Fバーの双方向同期・隣接経路
+    vertical = (ROOT / "src/openjane/verticalbars.py").read_text(
+        encoding="utf-8")
+    # 縦→横は鏡写し（横側のeditTextChangedで検索が1回走る）、
+    # 横→縦も鏡写し接続がある
+    assert "_mirror_vertical_text(find, text)" in vertical
+    assert "find.editTextChanged.connect" in vertical
+    assert "self.vertical_find_edit" in vertical
+    # 横バーを隠すときスレ内検索バーも隠す（解除はしない）
+    assert 'getattr(self, "find_bar", None)' in vertical
+    findops = (ROOT / "src/openjane/findops.py").read_text(
+        encoding="utf-8")
+    # 抽出ボタンは横・縦の両方を同期する
+    assert "_find_extract_buttons" in findops
+    assert "vertical_find_extract_button" in findops
+    assert "vertical_find_extract_tree_button" in findops
+    # Ctrl+Fは縦欄へ、抽出メニューも横バーを出し直さない
+    assert "_vertical_find_available" in findops
+    assert 'ensure_vertical_panel_open("search")' in findops
+    # 縦欄の語を明示的に受け、F3も開いた縦欄の語を優先する
+    assert "query: str | None = None" in findops
+    assert "vertical.currentText().strip()" in findops
+    inputops = (ROOT / "src/openjane/inputops.py").read_text(
+        encoding="utf-8")
+    # Esc／Shift+Enterは縦欄でも効く
+    assert "vertical_find_edit" in inputops
+    assert "_find_from_vertical(False)" in inputops
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    # Ctrl+Fのフォーカス判定と色・フォント適用に縦欄が入る
+    assert viewops.count("vertical_find_edit") >= 3
+    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    # 検索履歴の候補更新にも縦欄が入る
+    assert 'getattr(self, "vertical_find_edit", None)' in app
+    threadops = (ROOT / "src/openjane/threadops.py").read_text(
+        encoding="utf-8")
+    # タブ切替で抽出語を横欄へ写したら縦欄へも写す
+    assert "vertical_find_edit" in threadops
