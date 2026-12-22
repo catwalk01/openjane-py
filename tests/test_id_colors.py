@@ -14,7 +14,8 @@ from openjane.skin import (Skin, clamp_popup_pos, colorize_date,
                            id_popup_html)
 
 ROOT = Path(__file__).resolve().parent.parent
-RULES = [(2, "#2e7d32"), (3, "#1565c0"), (10, "#e65100"), (20, "#c62828")]
+# 既定のID色分け（2回目はJaneXenoの薄赤 #ff7d7d）
+RULES = [(2, "#ff7d7d"), (3, "#1565c0"), (10, "#e65100"), (20, "#c62828")]
 
 
 def _res(number, date_id):
@@ -168,7 +169,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
     # リンク自体に色を付けるとID本体まで染まるので付けない
     colored = colorize_date("2026 ID:abcd", {"abcd": 20}, RULES,
                             ordinal=3)
-    assert '<span style="color:#c62828;font-weight:bold">ID:</span>' \
+    assert '<span style="color:#c62828;font-weight:bold;text-decoration:none">ID:</span>' \
         in colored
     assert 'style="color:inherit;text-decoration:none">' in colored
     assert "color:#c62828" not in colored.split("<span")[0]
@@ -179,13 +180,13 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
                           base_color="#123456"),
             colorize_date("2026 ID:abcd", {"abcd": 1},
                           [(1, "#123456")], base_color="#654321")):
-        assert '<span style="color:#454545">ID:</span>abcd</a>' in out
+        assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in out
         assert "#123456" not in out and "#654321" not in out
         assert "font-weight:bold" not in out
     # 2回以上で色分け未満なら基本色が「ID:」だけに付く
     base = colorize_date("2026 ID:abcd", {"abcd": 2},
                          [(3, "#1565c0")], base_color="#123456")
-    assert '<span style="color:#123456">ID:</span>abcd [2]' in base
+    assert '<span style="color:#123456;text-decoration:none">ID:</span>abcd [2]</span>' in base
     # ポップアップ内も同じ（1回だけなら回数表示なし・グレー）
     (tmp_path / "PopupRes.html").write_text(
         "<div><DATE/> <MESSAGE/></div>", encoding="utf-8")
@@ -196,22 +197,22 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
         id_base_color="#123456")
     assert "[1/1]" not in rendered
     assert "#123456" not in rendered
-    assert '<span style="color:#454545">ID:</span>abcd</a>' in rendered
-    # ポップアップでも2回以上なら従来通り「ID:」だけ着色
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in rendered
+    # ポップアップでも2回目ならJaneXenoの薄赤で「ID:」だけ着色
     rendered = skin.render_popup(
         _res(1, "2026 ID:abcd"), "x", id_color_rules=RULES,
         id_counts={"abcd": 2}, id_ordinals={1: 1},
         id_base_color="#123456")
-    assert '<span style="color:#2e7d32;font-weight:bold">ID:</span>' \
+    assert '<span style="color:#ff7d7d;font-weight:bold;text-decoration:none">ID:</span>' \
         "abcd [1/2]" in rendered
-    # 暗い背景では明るめグレーに寄せて読めるようにする
+    # 暗い背景でも明るめへ寄せず #454545 のまま（JaneXeno風）
     thread = Thread(board_url="https://example.5ch.io/board/",
                     dat_name="1700000000", title="t", res_count=1,
                     res_list=[_res(1, "2026 ID:abcd")])
     rendered = skin.render_thread(
         thread, {1: "x"}, id_color_rules=RULES,
         id_counts={"abcd": 1}, background_override="#111111")
-    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in rendered
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in rendered
     # 壊れた single_color は既定グレーへ寄せる
     out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
                         single_color='red"><b>x')
@@ -228,11 +229,10 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
 
 def test_popup_single_gray_ignores_thread_background_override(tmp_path):
     # 本表示の背景上書き（色・フォント設定）がポップアップの
-    # 単発IDグレー判定に残らない。ポップアップ地はスキン背景
-    # （既定スキン: ライト #f4f5f7 / ダーク #17191d）
+    # 単発IDグレーに影響しない（背景によらず #454545）
     for theme, main_override, expected in (
             ("light", "#111111", "#454545"),
-            ("dark", "#ffffff", "#a7aeb9")):
+            ("dark", "#ffffff", "#454545")):
         skin = Skin(ROOT / "skins" / "default", theme=theme)
         thread = Thread(board_url="https://example.5ch.io/board/",
                         dat_name="1700000000", title="t", res_count=1,
@@ -243,26 +243,26 @@ def test_popup_single_gray_ignores_thread_background_override(tmp_path):
         popup = skin.render_popup(
             thread.res_list[0], "x", id_color_rules=RULES,
             id_counts={"abcd": 1}, id_ordinals={1: 1})
-        assert f'<span style="color:{expected}">ID:</span>abcd</a>' \
+        assert f'<span style="color:{expected};text-decoration:none">ID:</span>abcd</span></a>' \
             in popup
-    # ヒント背景が暗いときは明るめグレー（スキン背景なし想定）
+    # ヒント背景が暗くても #454545 のまま（スキン背景なし想定）
     (tmp_path / "PopupRes.html").write_text(
         "<div><DATE/> <MESSAGE/></div>", encoding="utf-8")
     skin = Skin(tmp_path)
     popup = skin.render_popup(
         _res(1, "2026 ID:abcd"), "x", id_counts={"abcd": 1},
         background_override="#111111")
-    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in popup
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in popup
     # IDポップアップのスキン無しフォールバックも同じ判定
     out = id_popup_html([_res(1, "2026 ID:abcd")], "abcd", RULES,
                         background_override="#111111")
-    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in out
 
 
 def test_jane_skin_dark_background_single_gray(tmp_path):
     # attrib.ini の無い Jane 系スキンでも、CSS の暗い背景や
-    # アプリのダークテーマ（色指定なし＝テーマ地）では
-    # 単発IDの濃いめグレーが読めなくならない
+    # アプリのダークテーマ（色指定なし＝テーマ地）でも
+    # 単発IDは明るめへ寄せず #454545 のまま（JaneXeno風）
     (tmp_path / "Header.html").write_text(
         "<html><head><style>body{background-color:#101216}"
         "</style></head><body>", encoding="utf-8")
@@ -273,20 +273,20 @@ def test_jane_skin_dark_background_single_gray(tmp_path):
                     res_list=[_res(1, "2026 ID:abcd")])
     out = Skin(tmp_path).render_thread(
         thread, {1: "x"}, id_counts={"abcd": 1})
-    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in out
     # CSS 背景も無いスキンをダークテーマで使う場合
     (tmp_path / "Header.html").write_text(
         "<html><body>", encoding="utf-8")
     out = Skin(tmp_path, theme="dark").render_thread(
         thread, {1: "x"}, id_counts={"abcd": 1})
-    assert '<span style="color:#a7aeb9">ID:</span>abcd</a>' in out
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in out
     out = Skin(tmp_path, theme="light").render_thread(
         thread, {1: "x"}, id_counts={"abcd": 1})
-    assert '<span style="color:#454545">ID:</span>abcd</a>' in out
-    # 設定プレビューもダークでは明るめグレーで示す
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in out
+    # 設定プレビューもテーマによらず #454545 で示す
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
-    assert "ID_SINGLE_COLOR_DARK_BG" in settings
+    assert "ID_SINGLE_COLOR_DARK_BG" not in settings
     assert "_refresh_res_preview" in settings
 
 
@@ -362,3 +362,43 @@ def test_id_body_matches_date_color_everywhere(tmp_path):
     out = colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
                         date_color='red"><b>x')
     assert "color:inherit" in out and "<b>x" not in out
+
+
+def test_janexeno_id_colors_and_old_default_migration(tmp_path):
+    # JaneXenoスクリーンショット（暗い地 #002020）から抽出:
+    # 1回目の「ID:」#454545、2回目の「ID:」#ff7d7d。
+    # 下線はJaneXeno側の仕様で、こちらは下線なしを維持する
+    from openjane.skin import ID_SECOND_COLOR, ID_SINGLE_COLOR, \
+        single_id_color
+    assert ID_SINGLE_COLOR == "#454545"
+    assert ID_SECOND_COLOR == "#ff7d7d"
+    # 暗い背景でも明るめへ寄せない
+    assert single_id_color("#002020") == "#454545"
+    assert single_id_color("#ffffff") == "#454545"
+    # 既定の2回目色は薄赤
+    assert Settings().id_colors[0] == "#ff7d7d"
+    out = colorize_date("2026 ID:abcd", {"abcd": 2}, RULES, ordinal=2)
+    assert ('<span style="color:#ff7d7d;font-weight:bold;'
+            'text-decoration:none">ID:</span>abcd [2/2]</span>') in out
+    # 下線なしは <a> と内側spanの両方に明示（スキンの a 規則や
+    # <u> 包みでもID全体に下線が出ないように）
+    assert out.count("text-decoration:none") >= 3
+    assert "text-decoration:underline" not in out
+    # 旧既定のまま保存された設定だけ薄赤へ移行する
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#2e7d32", "#1565c0", "#e65100", "#c62828"],
+    }), encoding="utf-8")
+    s = Settings.load(path)
+    assert s.id_colors == ["#ff7d7d", "#1565c0", "#e65100", "#c62828"]
+    # 移行後に意図的に旧色へ戻して保存しても再移行しない
+    s.id_colors[0] = "#2e7d32"
+    s.save(path)
+    assert Settings.load(path).id_colors[0] == "#2e7d32"
+    # カスタムした色は移行で触らない
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#2e7d32", "#0000ff", "#e65100", "#c62828"],
+    }), encoding="utf-8")
+    assert Settings.load(path).id_colors[0] == "#2e7d32"
