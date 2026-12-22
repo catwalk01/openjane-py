@@ -30,6 +30,36 @@ def is_vertical_area(area: object) -> bool:
     return sanitize_toolbar_area(area) in ("left", "right")
 
 
+def toolbar_moves(targets: dict, current: dict,
+                  previous: dict | None = None,
+                  skip_floating: bool = False) -> list:
+    """設定の配置へ移すべきツールバー名の一覧（純粋ロジック）。
+
+    targets/current/previous は {名前: 領域名}。current が None
+    のものは分離中（浮動）か未配置。
+    - previous（設定画面を開く前の値）がある場合、設定で
+      変更されたものだけ移す。配置を変えていない無関係な
+      設定保存で、ドラッグで浮かせたツールバーを勝手に
+      結合し直さないため。
+    - skip_floating（起動時）は分離中のものをそのままにし、
+      結合中のものだけ config の配置へ寄せる（window_state.txt
+      が無い・古い場合でも config の配置が勝つ）。
+    """
+    moves = []
+    for name, area in targets.items():
+        area = sanitize_toolbar_area(area)
+        if previous is not None and \
+                sanitize_toolbar_area(previous.get(name)) == area:
+            continue
+        here = current.get(name)
+        if here == area:
+            continue
+        if here is None and skip_floating:
+            continue
+        moves.append(name)
+    return moves
+
+
 def menubar_vertical_width(label_widths) -> int:
     """縦表示メニューバーの幅。最長ラベルが1行に収まる幅。
 
@@ -63,3 +93,7 @@ def reset_layout_settings(settings) -> None:
     settings.image_viewer_geometry = []
     settings.video_viewer_geometry = []
     settings.video_viewer_in_window = False
+    # ビューア窓の最前面も配置の一部。残すと次回開いたときに
+    # 最前面のまま復活する（窓側のフラグは呼び出し側で外す）
+    settings.image_viewer_always_on_top = False
+    settings.video_viewer_always_on_top = False
