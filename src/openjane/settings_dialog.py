@@ -526,6 +526,18 @@ class SettingsDialog(QDialog):
             getattr(settings, "new_thread_mark_hours", 24)))
         column_rows.append(
             ("！マーク（作成から）", self.new_thread_mark_hours))
+        # dat落ちした過去ログ（ローカルdat）を現行スレと
+        # 一緒にスレ一覧へ出す。過去ログだけのタブは
+        # スレ覧メニュー／右クリックから開く
+        self.show_past_logs_check = QCheckBox(
+            "スレ一覧に過去ログ（dat落ち）も表示する", self)
+        self.show_past_logs_check.setChecked(
+            getattr(settings, "show_past_logs_in_list", False)
+            is True)
+        column_rows.append(("", self.show_past_logs_check))
+        column_rows.append(("", QLabel(
+            "過去ログは［過去］・「過」印と灰色斜体で現行スレと"
+            "見分けられます。現行スレと重複する分は出しません", self)))
         # 勢い着色（閾値以上の勢いセルを着色＋太字）
         self.momentum_highlight_check = QCheckBox(
             "勢いが閾値以上のスレを着色する", self)
@@ -2076,6 +2088,8 @@ class SettingsDialog(QDialog):
             if not check.isChecked()]
         settings.new_thread_mark_hours = sanitize_new_mark_hours(
             self.new_thread_mark_hours.value())
+        settings.show_past_logs_in_list = \
+            self.show_past_logs_check.isChecked()
         settings.momentum_highlight_enabled = \
             self.momentum_highlight_check.isChecked()
         settings.momentum_highlight_threshold = \

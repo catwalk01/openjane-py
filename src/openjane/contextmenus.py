@@ -8,6 +8,7 @@ from .dialogs import DetachedThreadWindow, ThreadView
 from .logdeleteconfirm import (add_thread_key, multi_delete_summary,
                                thread_identity, thread_key_in)
 from .model import Board, Thread
+from .pastlog import is_past_board, real_board_url
 
 
 class ContextMenuMixin:
@@ -113,8 +114,13 @@ class ContextMenuMixin:
         menu.addAction("新着を1つ開く(&O)", self.open_one_new)
         menu.addSeparator()
         # $LIST の仮想板は実板ではないので、お気に入り・
-        # 新規スレ・板別スキン・看板の対象にしない
-        is_virtual = getattr(board, "category", "") == "外部コマンド"
+        # 新規スレ・板別スキン・看板の対象にしない。
+        # 過去ログタブも同様（看板だけ実板のものを出す）
+        is_past = is_past_board(board)
+        is_virtual = getattr(board, "category", "") == "外部コマンド" \
+            or is_past
+        real_url = real_board_url(board.url)
+        real_name = board.name.removesuffix("（過去ログ）")
         fav_act = menu.addAction(
             "お気に入りに追加(&A)",
             lambda: self._add_board_favorite(board))
@@ -126,6 +132,11 @@ class ContextMenuMixin:
         new_act.setEnabled(not is_virtual)
         skin_menu = menu.addMenu("板別スキン")
         skin_menu.setEnabled(not is_virtual)
+        past_act = menu.addAction(
+            "過去ログ一覧を新しいタブで開く",
+            lambda: self.open_past_log_list_new_tab(board=board))
+        past_act.setEnabled(
+            getattr(board, "category", "") != "外部コマンド")
         skin_menu.addAction("既定スキン",
                             lambda: self._set_board_skin(board, ""))
         from .skin import has_res_html, load_custom_skins
@@ -146,17 +157,19 @@ class ContextMenuMixin:
                         self._set_board_skin(board, n))
         menu.addSeparator()
         menu.addAction("ブラウザで開く(&Z)",
-                       lambda: self.open_external(board.url))
+                       lambda: self.open_external(real_url))
         info_act = menu.addAction(
             "看板を表示(&V)",
             lambda: (self.load_board(board),
                      self.show_board_info()))
-        info_act.setEnabled(not is_virtual)
+        # 過去ログタブでは実板の看板を出す（show_board_info側で解決）
+        info_act.setEnabled(
+            getattr(board, "category", "") != "外部コマンド")
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("板名をコピー",
-                            lambda: self._copy_text(board.name))
+                            lambda: self._copy_text(real_name))
         copy_menu.addAction("URLをコピー",
-                            lambda: self._copy_text(board.url))
+                            lambda: self._copy_text(real_url))
         menu.addSeparator()
         menu.addAction("再読み込み(&R)", lambda: self.load_board(board))
         self.customize_context_menu(menu, "context.board_tab")
@@ -474,8 +487,22 @@ class ContextMenuMixin:
         例外では一部削除済みの可能性も知らせる）。
         """
         try:
-            return self._purge_thread_log(
+            result = self._purge_thread_log(
                 thread, confirm=confirm, stats=stats)
+            if result and stats is None:
+                # 単体削除では消えた過去ログ行をすぐ外す。
+                # 結果表示は _purge_thread_log 側が出したものを
+                # 残す（refresh は announce しない）
+                bar = self.statusBar()
+                message = bar.currentMessage() if hasattr(
+                    bar, "currentMessage") else ""
+                refresh_past = getattr(
+                    self, "_refresh_past_logs_after_delete", None)
+                if refresh_past is not None:
+                    refresh_past(thread.board_url)
+                if message:
+                    self.statusBar().showMessage(message)
+            return result
         except Exception as e:  # noqa: BLE001 - 無反応にしない
             from .crashlog import append_current_exception
             append_current_exception(
@@ -824,6 +851,12 @@ class ContextMenuMixin:
                     deleted += 1
             except Exception:  # noqa: BLE001 - 残りを続ける
                 stats["partial"] = stats.get("partial", 0) + 1
+        # 消えた過去ログ行を一覧に残さない（最終表示の前に）
+        refresh_past = getattr(
+            self, "_refresh_past_logs_after_delete", None)
+        if refresh_past is not None and deleted:
+            for board_url in {t.board_url for t in unique}:
+                refresh_past(board_url)
         self.statusBar().showMessage(multi_delete_summary(
             deleted, len(unique), stats, confirm_note))
 
@@ -1434,6 +1467,19 @@ class ContextMenuMixin:
                             lambda: self._copy_text(thread.title))
         copy_menu.addAction("URLをコピー", lambda:
                             self._copy_thread_url(thread))
+        menu.addSeparator()
+        menu.addAction(
+            "過去ログ一覧を新しいタブで開く",
+            lambda: self.open_past_log_list_new_tab(
+                board_url=thread.board_url))
+        past_toggle = menu.addAction(
+            "スレ一覧に過去ログも表示する")
+        past_toggle.setCheckable(True)
+        past_toggle.setChecked(
+            getattr(self.settings, "show_past_logs_in_list", False)
+            is True)
+        past_toggle.triggered.connect(
+            lambda on: self.set_show_past_logs(on))
         menu.addSeparator()
         self._add_next_thread_menu(menu, thread)
         # 外部コマンド（command.dat の % と無印。対象は右クリック行）

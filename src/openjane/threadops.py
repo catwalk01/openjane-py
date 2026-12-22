@@ -513,6 +513,10 @@ class ThreadOpsMixin:
             label = thread.title
         elif self.current_board is not None:
             board = self.current_board
+            from .pastlog import is_past_board
+            if is_past_board(board):
+                # 過去ログタブでは実板をお気に入りにする
+                board = self._real_board_for_past(board) or board
             add = lambda: self.favorites.add_board(  # noqa: E731
                 board.name, board.url)
             label = board.name
@@ -595,8 +599,10 @@ class ThreadOpsMixin:
             return thread
         if self.current_board is None:
             return None
-        return Thread(board_url=self.current_board.url,
-                      dat_name="", title=item.text())
+        from .pastlog import real_board_url
+        return Thread(
+            board_url=real_board_url(self.current_board.url),
+            dat_name="", title=item.text())
 
     def load_thread(self, thread: Thread,
                     follow_latest: bool = False,

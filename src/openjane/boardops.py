@@ -36,6 +36,7 @@ from .listcolumns import (COL_MOMENTUM, ListMetaStore, format_epoch,
 from .loglayout import BoardLog, board_folder
 from .model import Board, Thread, resolve_board
 from .net import fetch
+from .pastlog import is_past_board, real_board_url
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
 
@@ -316,6 +317,11 @@ class BoardOpsMixin:
             self.statusBar().showMessage("先に板を開いてください")
 
     def load_board(self, board: Board) -> None:
+        if is_past_board(board):
+            # 過去ログタブ。subject.txt は取りに行かず、
+            # ローカルdatだけを一覧にする
+            self._show_past_log_list(board)
+            return
         if board.category == "外部コマンド":
             # $LIST の仮想板。subject.txt は取りに行かず、
             # 抽出条件が残っていればページを取り直す
@@ -473,6 +479,11 @@ class BoardOpsMixin:
     def _refresh_thread_list_for_ng(self) -> None:
         """NGThread 変更を現在板の一覧へ即反映する（再取得なし）。"""
         board = getattr(self, "current_board", None)
+        if is_past_board(board):
+            # 過去ログタブ表示中はNGThread変更をそちらへ反映
+            if getattr(self, "_thread_list_source", None) == board.url:
+                self._show_past_log_list(board, announce=False)
+            return
         cache = getattr(self, "_subject_raw_cache", None) or {}
         raw = cache.get(board.url) if board is not None else None
         if board is not None and raw is not None:
@@ -508,6 +519,9 @@ class BoardOpsMixin:
         while len(cache) > 8:
             cache.pop(next(iter(cache)))
         entries = parse_subject(raw)
+        # 過去ログ判定はNGで除く前の現行キー全部で行う
+        # （NGThreadのローカルdatが過去ログとして復活しない）
+        current_keys = {e.dat_name for e in entries}
         if fresh and entries:
             # 増レス・最終書込推定はNGで除く前の全件で比べる
             import time as _time
@@ -566,7 +580,14 @@ class BoardOpsMixin:
             source is None or source == board.url)
         if show_list and self.current_board \
                 and self.current_board.url == board.url:
+            # board_threads は現行スレだけ（新着判定・巡回・
+            # 板タブ色の材料に過去ログを混ぜない）
             self.board_threads = threads
+            display_threads = threads
+            past_signature = ()
+            if getattr(self.settings,
+                       "show_past_logs_in_list", False):
+                past_signature = self._past_log_signature(board)
             # 同じ板の再読み込みでは見ている位置を保ち、板切替では
             # 先頭から見せる（ChMate式に新着ありが上位にまとまる）
             same_board = getattr(
@@ -594,12 +615,20 @@ class BoardOpsMixin:
                 int(time_mod.time()) // 3600,
                 # ！マークの時間設定を変えたら詰め直す
                 getattr(self.settings, "new_thread_mark_hours", 24),
+                # 過去ログ表示のオン/オフとローカルdatの増減
+                bool(getattr(self.settings,
+                             "show_past_logs_in_list", False)),
+                past_signature,
             )
             shown = getattr(self, "_shown_subject_fingerprint", None)
             if same_board and shown == (board.url, fingerprint):
                 return len(entries)
+            if past_signature:
+                display_threads = threads + self._past_threads_for(
+                    board, current_keys)
             self._fill_thread_table(
-                threads, preserve_scroll=same_board, source=board.url)
+                display_threads, preserve_scroll=same_board,
+                source=board.url)
             # 指紋は詰め直しが成功してから保存する。先に保存
             # すると例外時に半端な一覧のまま省略され続ける
             self._shown_subject_fingerprint = (board.url, fingerprint)
@@ -894,7 +923,11 @@ class BoardOpsMixin:
                     if res_count:
                         cand.res_count = res_count
                     unread = max(0, res_count - read) if read else 0
-                    fetched_unread = has_fetched_unread(read, res_count)
+                    # 過去ログ行は新着扱いしない（上位表示・太字へ
+                    # 混ぜない。未読として閉じても同様）
+                    fetched_unread = not getattr(
+                        cand, "past_log", False) and \
+                        has_fetched_unread(read, res_count)
                     last_fetch = self.read_state.opened_at(
                         thread.board_url, thread.dat_name)
                     values = {2: (str(res_count or ""), res_count or 0),
@@ -1020,8 +1053,10 @@ class BoardOpsMixin:
                 if board is not None:
                     board_name = board.name
                 elif self.current_board and \
-                        t.board_url == self.current_board.url:
-                    board_name = self.current_board.name
+                        t.board_url == real_board_url(
+                            self.current_board.url):
+                    board_name = self.current_board.name.removesuffix(
+                        "（過去ログ）")
                 else:
                     board_name = ""
                 # 増レス・最終書込（推定）・！は前回 subject との
@@ -1036,19 +1071,34 @@ class BoardOpsMixin:
                     meta, created, int(time_mod.time()),
                     getattr(self.settings,
                             "new_thread_mark_hours", 24))
-                values = [str(row + 1), t.title, str(t.res_count or ""),
+                past = bool(getattr(t, "past_log", False))
+                if past:
+                    # 過去ログに勢い・増レス・最終書込推定・！は
+                    # 付けない（現行スレの材料ではない）
+                    ikioi = 0.0
+                    ikioi_text = ""
+                    delta = None
+                    est = 0
+                    new_mark = False
+                title_text = f"［過去］{t.title}" if past else t.title
+                values = [str(row + 1), title_text,
+                          str(t.res_count or ""),
                           str(read or ""), str(unread or ""), since_text,
                           ikioi_text, board_name,
                           "" if delta is None else
                           (f"+{delta}" if delta > 0 else str(delta)),
                           format_epoch(last_fetch),
                           format_epoch(est),
-                          "！" if new_mark else ""]
+                          "過" if past else
+                          ("！" if new_mark else "")]
                 sort_values = [row + 1, None, t.res_count or 0, read or 0,
                                unread or 0, created, ikioi, None,
                                -1 if delta is None else delta,
-                               last_fetch, est, 1 if new_mark else 0]
-                fetched_unread = has_fetched_unread(read, t.res_count or 0)
+                               last_fetch, est,
+                               2 if past else (1 if new_mark else 0)]
+                # 過去ログは取得済み新着として上位・太字にしない
+                fetched_unread = not past and has_fetched_unread(
+                    read, t.res_count or 0)
                 for col, value in enumerate(values):
                     item = _SortItem(value)
                     # 同値時のタイブレーク用に元の行順を持たせる
@@ -1056,6 +1106,8 @@ class BoardOpsMixin:
                     # 取得済み新着ありか（上位表示の判定。番号表示は
                     # 元の番号のまま、並び替えで振り直さない）
                     item.setData(Qt.ItemDataRole.UserRole + 3, fetched_unread)
+                    # 過去ログ行か（行色を灰色・斜体にする判定）
+                    item.setData(Qt.ItemDataRole.UserRole + 4, past)
                     if sort_values[col] is not None:
                         # 数値列は数値で並ぶよう比較値を保持する
                         # （文字列だと 9 > 10 になる）
@@ -1082,6 +1134,9 @@ class BoardOpsMixin:
                             "新規スレ、または作成から"
                             f"{getattr(self.settings, 'new_thread_mark_hours', 24)}"
                             "時間以内のスレ")
+                    if past and col in (1, 11):
+                        item.setToolTip(
+                            "過去ログ（dat落ち・ローカルdat）")
                     self.thread_table.setItem(row, col, item)
         finally:
             # 例外でも並べ替え無効のまま残さない
@@ -1151,6 +1206,9 @@ class BoardOpsMixin:
             QMessageBox.information(self, "板情報", "先に板を開いてください")
             return
         board = self.current_board
+        if is_past_board(board):
+            # 過去ログタブでも看板は実板のもの
+            board = self._real_board_for_past(board) or board
         self.statusBar().showMessage(f"{board.name} の板情報を取得中…")
 
         def job():
@@ -1231,6 +1289,8 @@ class BoardOpsMixin:
         # ようにする。行背景・絞り込みハイライト・選択色は従来通り
         dark = getattr(self.settings, "theme", "light") == "dark"
         unread_fg = QBrush(QColor("#ff8a80" if dark else "#c62828"))
+        # 過去ログ行は灰色で現行スレと見分ける
+        past_fg = QBrush(QColor("#9e9e9e" if dark else "#757575"))
         # 勢い着色（既定オン・10000以上・赤）。判定は表示用の
         # 丸め値でなくセルの比較値（生の勢い）で行う
         momentum_enabled = getattr(
@@ -1257,6 +1317,9 @@ class BoardOpsMixin:
             fetched_unread = bool(title_item is not None
                                   and title_item.data(
                                       Qt.ItemDataRole.UserRole + 3))
+            past_row = bool(title_item is not None
+                            and title_item.data(
+                                Qt.ItemDataRole.UserRole + 4))
             momentum_item = self.thread_table.item(
                 row, COL_MOMENTUM)
             momentum_hot = momentum_item is not None and \
@@ -1276,7 +1339,9 @@ class BoardOpsMixin:
                     fg = QBrush(QColor(filter_fg))
                 else:
                     bg = brush
-                    if fetched_unread and col == 4:
+                    if past_row:
+                        fg = past_fg
+                    elif fetched_unread and col == 4:
                         fg = unread_fg
                     elif momentum_hot and col == COL_MOMENTUM:
                         # 勢い着色。選択中は QSS の選択色が
@@ -1290,14 +1355,15 @@ class BoardOpsMixin:
                     item.setBackground(bg)
                 if item.foreground() != fg:
                     item.setForeground(fg)
-                if col in (1, 4, COL_MOMENTUM):
-                    # 現在の表フォント基準で太字だけ切り替える
+                if col in (1, 4, COL_MOMENTUM) or past_row:
+                    # 現在の表フォント基準で太字・斜体だけ切り替える
                     # （文字サイズ・種類の設定を凍らせない。
                     # 領域フォント自体が太字ならそれも保つ）
                     font = QFont(base_font)
                     font.setBold(base_font.bold() or (
                         momentum_hot if col == COL_MOMENTUM
                         else fetched_unread))
+                    font.setItalic(base_font.italic() or past_row)
                     if item.font() != font:
                         item.setFont(font)
                 if col == COL_MOMENTUM:
