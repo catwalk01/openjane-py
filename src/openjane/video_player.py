@@ -1352,7 +1352,11 @@ class VideoPlayerWidget(QWidget):
                         self.tabs.currentIndex() + steps))
                     self.tabs.setCurrentIndex(index)
                 return True
-            if event.button() == Qt.MouseButton.MiddleButton:
+            # Resize/Paint 等では button() が無い（起動時クラッシュ）
+            if event.type() in (QEvent.Type.MouseButtonPress,
+                                QEvent.Type.MouseButtonRelease,
+                                QEvent.Type.MouseButtonDblClick) and \
+                    event.button() == Qt.MouseButton.MiddleButton:
                 index = self.tabs.tabAt(
                     event.position().toPoint())
                 if event.type() == QEvent.Type.MouseButtonPress:
