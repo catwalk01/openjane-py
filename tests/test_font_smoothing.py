@@ -1,11 +1,10 @@
-"""小さい日時表示がギザギザにならないフォント描画指定の回帰テスト。
+"""本文と日時欄で描画指定を分ける回帰テスト。
 
-Qt 既定（Windows + DirectWrite のフルヒンティング）では
-13px前後の英数字（投稿日時・ID）がピクセル格子へ強く寄せ
-られて縦棒の太さが揃わずギザギザに見える。縦ヒンティング
-＋アンチエイリアス優先を全表示面へ当てることと、既定
-フォントの先頭が日本語フォント（日時も本文と同じ種類）に
-なっていることを固定する。
+縦ヒンティング＋AA優先を全体へ当てたら日時（小さい英数字）
+は滑らかになった一方、スキンの本文がギザギザになった
+（実機報告）。本文等の既定フォントは Qt 既定描画へ戻し、
+日時欄だけ境界マーカー範囲へ縦ヒンティングを当てること、
+既定フォントの先頭が日本語フォントなことを固定する。
 """
 
 import enum
@@ -68,11 +67,16 @@ def _smooth(font):
                 sys.modules[name] = module
 
 
-def test_smooth_text_font_vertical_hinting_and_antialias():
-    result = _smooth(_FakeQFont())
+def test_body_font_back_to_default_hinting():
+    # 本文へ縦ヒンティングを継がせない（スキン本文の
+    # ギザギザ再発防止）。前回までの全体適用も剥がす
+    font = _FakeQFont()
+    font.hinting = _FakeQFont.HintingPreference.PreferVerticalHinting
+    font.strategy = _FakeQFont.StyleStrategy.PreferAntialias
+    result = _smooth(font)
     assert result.hinting is (
-        _FakeQFont.HintingPreference.PreferVerticalHinting)
-    assert _FakeQFont.StyleStrategy.PreferAntialias in result.strategy
+        _FakeQFont.HintingPreference.PreferDefaultHinting)
+    assert _FakeQFont.StyleStrategy.PreferAntialias not in result.strategy
     assert _FakeQFont.StyleStrategy.NoAntialias not in result.strategy
 
 
@@ -83,7 +87,7 @@ def test_smooth_text_font_clears_no_antialias_keeps_others():
     result = _smooth(font)
     assert _FakeQFont.StyleStrategy.NoAntialias not in result.strategy
     assert _FakeQFont.StyleStrategy.PreferOutline in result.strategy
-    assert _FakeQFont.StyleStrategy.PreferAntialias in result.strategy
+    assert _FakeQFont.StyleStrategy.PreferAntialias not in result.strategy
     # 元のフォントは書き換えない
     assert font.hinting is (
         _FakeQFont.HintingPreference.PreferDefaultHinting)
@@ -96,9 +100,15 @@ def test_smooth_applied_on_all_text_surfaces():
     assert colors.count("smooth_text_font") >= 3
     dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
         encoding="utf-8")
-    # スレビュー文書の既定フォント（日時表示の描画指定の源）
+    # 文書既定フォントは本文優先（既定描画）、日時欄だけ
+    # setHtml 後に文字単位で縦ヒンティングを当てる
     assert "smooth_text_font(font)" in dialogs
     assert "setDefaultFont(font)" in dialogs
+    assert "apply_date_hinting(self.document())" in dialogs
+    datehint = (ROOT / "src/openjane/datehint.py").read_text(
+        encoding="utf-8")
+    assert "PreferVerticalHinting" in datehint
+    assert "setFontHintingPreference" in datehint
     popupops = (ROOT / "src/openjane/popupops.py").read_text(
         encoding="utf-8")
     assert "smooth_text_font(font)" in popupops
@@ -117,3 +127,39 @@ def test_default_family_starts_with_japanese_font():
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")
     assert '["Yu Gothic UI", "Segoe UI"' in viewops
+
+
+def test_date_hint_ranges_pairing():
+    from openjane.datehint import date_hint_ranges
+    assert date_hint_ranges([
+        ("start", 10), ("end", 30),
+        ("start", 50), ("end", 50),   # 空範囲は捨てる
+        ("end", 70),                  # 対応しない終了
+        ("start", 90),                # 閉じていない開始
+    ]) == [(10, 30)]
+    # 開始が重なったら後の開始を正とし、本文へ広げない
+    assert date_hint_ranges([
+        ("start", 0), ("start", 10), ("end", 20)]) == [(10, 20)]
+    assert date_hint_ranges([]) == []
+    assert date_hint_ranges(None) == []
+
+
+def test_date_markers_wrap_only_date():
+    from openjane.datehint import DATE_END_MARKER, DATE_START_MARKER
+    from openjane.model import Res, Thread
+    from openjane.skin import Skin
+    skin = Skin(ROOT / "skins" / "default")
+    thread = Thread(
+        board_url="https://example.com/board/", dat_name="1.dat",
+        title="t",
+        res_list=[Res(number=1, name="名無し", mail="",
+                      date_id="2026/12/22 ID:abcd1234",
+                      body="本文テキスト")])
+    html = skin.render_thread(thread, {1: "本文テキスト"})
+    assert html.count(DATE_START_MARKER) == 1
+    assert html.count(DATE_END_MARKER) == 1
+    # マーカーは日時欄を包み、本文は包まない
+    start = html.index(DATE_START_MARKER)
+    end = html.index(DATE_END_MARKER)
+    assert start < html.index("2026/12/22") < end
+    assert not (start < html.index("本文テキスト") < end)
