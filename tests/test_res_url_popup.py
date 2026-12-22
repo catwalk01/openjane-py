@@ -329,3 +329,25 @@ def test_wiring():
     assert "res_url_prefetch_check" in settings
     app = (root / "app.py").read_text(encoding="utf-8")
     assert "ResUrlOpsMixin" in app
+
+
+def test_adjacent_audit_regressions():
+    from openjane.menuui import sanitize_toolbar_icon_size
+    from openjane.popup_chain import popup_ancestor_allows
+    from openjane.urlinput import parse_res_spec
+    # 同板・別スレの子ポップアップは循環ではない
+    parent = ("resurl", "example", "board", "111", 1, 1)
+    child = ("resurl", "example", "board", "222", 1, 1)
+    assert popup_ancestor_allows([parent], child, 1)
+    assert not popup_ancestor_allows([parent], parent, 1)
+    # 巨大桁レス番号で例外にならない
+    assert parse_res_spec("9" * 5000) == (0, 0)
+    assert sanitize_toolbar_icon_size(float("nan")) == 24
+    assert sanitize_toolbar_icon_size(float("inf")) == 24
+    root = Path(__file__).resolve().parents[1]
+    resurl = (root / "src/openjane/resurlops.py").read_text(
+        encoding="utf-8")
+    assert "既存ログより短いdatで上書きしない" in resurl
+    menus = (root / "src/openjane/menus.py").read_text(
+        encoding="utf-8")
+    assert "ToolButtonTextOnly" in menus
