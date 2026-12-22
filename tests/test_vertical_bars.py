@@ -3,12 +3,12 @@ import json
 from pathlib import Path
 
 from openjane.config import Settings
-from openjane.windowlayout import (VERTICAL_BARS_SIDES,
-                                   migrate_vertical_bars,
-                                   reset_layout_settings,
-                                   sanitize_toolbar_area,
-                                   sanitize_vertical_side,
-                                   vertical_visibility_plan)
+from openjane.windowlayout import (
+    VERTICAL_BARS_COLLAPSED_WIDTH, VERTICAL_BARS_EXPANDED_WIDTH,
+    VERTICAL_BARS_SIDES, migrate_vertical_bars,
+    reset_layout_settings, sanitize_toolbar_area,
+    sanitize_vertical_side, vertical_bars_width,
+    vertical_panel_state, vertical_visibility_plan)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,17 +45,53 @@ def test_migrate_legacy_left_right():
         True, "壊れた値", "x", "top", "top") == (True, "left", True)
 
 
+def test_panel_state_and_width():
+    # 閉じている間は細く、どちらか開くと入力欄の分だけ広い
+    assert VERTICAL_BARS_COLLAPSED_WIDTH < 180  # 旧最小幅より細い
+    assert vertical_bars_width(False, False) == \
+        VERTICAL_BARS_COLLAPSED_WIDTH
+    assert vertical_bars_width(True, False) == \
+        VERTICAL_BARS_EXPANDED_WIDTH
+    assert vertical_bars_width(False, True) == \
+        VERTICAL_BARS_EXPANDED_WIDTH
+    assert vertical_bars_width(True, True) == \
+        VERTICAL_BARS_EXPANDED_WIDTH
+    # アイコン大では列が切れない分だけ広く、小では細いまま
+    assert vertical_bars_width(False, False, 32) == \
+        VERTICAL_BARS_COLLAPSED_WIDTH + 8
+    assert vertical_bars_width(False, False, 16) == \
+        VERTICAL_BARS_COLLAPSED_WIDTH
+    assert vertical_bars_width(False, False, "壊れた値") == \
+        VERTICAL_BARS_COLLAPSED_WIDTH
+    # 壊れた値は閉じている扱い
+    assert vertical_panel_state("yes", 1) == (False, False)
+    assert vertical_bars_width("yes", None) == \
+        VERTICAL_BARS_COLLAPSED_WIDTH
+    # 片方だけ切り替えても、もう片方は残る
+    assert vertical_panel_state(False, True, "address", True) == \
+        (True, True)
+    assert vertical_panel_state(True, True, "search", False) == \
+        (True, False)
+    # 未知の欄名では勝手に開かない
+    assert vertical_panel_state(False, False, "memo", True) == \
+        (False, False)
+
+
 def test_config_roundtrip_and_legacy(tmp_path):
     path = tmp_path / "config.json"
     settings = Settings()
     settings.vertical_bars_enabled = True
     settings.vertical_bars_side = "right"
     settings.vertical_hide_horizontal = False
+    settings.vertical_address_open = True
+    settings.vertical_search_open = False
     settings.save(path)
     loaded = Settings.load(path)
     assert loaded.vertical_bars_enabled is True
     assert loaded.vertical_bars_side == "right"
     assert loaded.vertical_hide_horizontal is False
+    assert loaded.vertical_address_open is True
+    assert loaded.vertical_search_open is False
     # 旧config: 左右配置だけ書かれている
     data = json.loads(path.read_text(encoding="utf-8"))
     for key in ("vertical_bars_enabled", "vertical_bars_side",
@@ -72,10 +108,14 @@ def test_config_roundtrip_and_legacy(tmp_path):
     # 壊れた値
     data["vertical_bars_enabled"] = "yes"
     data["vertical_bars_side"] = "斜め"
+    data["vertical_address_open"] = "yes"
+    data["vertical_search_open"] = 1
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = Settings.load(path)
     assert loaded.vertical_bars_enabled is False
     assert loaded.vertical_bars_side == "left"
+    assert loaded.vertical_address_open is False
+    assert loaded.vertical_search_open is False
 
 
 def test_reset_layout_turns_vertical_off():
@@ -83,11 +123,15 @@ def test_reset_layout_turns_vertical_off():
     settings.vertical_bars_enabled = True
     settings.vertical_bars_side = "right"
     settings.vertical_hide_horizontal = False
+    settings.vertical_address_open = True
+    settings.vertical_search_open = True
     settings.theme = "dark"
     reset_layout_settings(settings)
     assert settings.vertical_bars_enabled is False
     assert settings.vertical_bars_side == "left"
     assert settings.vertical_hide_horizontal is True
+    assert settings.vertical_address_open is False
+    assert settings.vertical_search_open is False
     assert settings.theme == "dark"
 
 
@@ -103,7 +147,26 @@ def test_wiring():
     assert "vertical_search_edit" in vertical
     assert "vertical_list_search" in vertical
     assert "dockLocationChanged.connect" in vertical
+    assert "visibilityChanged.connect" in vertical
     assert "on_user_close" in vertical
+    # メニュー列とアイコン列が分離して横並び（2列）
+    assert "vertical_menu_column" in vertical
+    assert "vertical_icon_column" in vertical
+    assert "columns.addWidget(menu_column" in vertical
+    assert "columns.addWidget(icon_column" in vertical
+    # アドレス／検索は開閉式で、開閉が幅へ反映される
+    assert "vertical_address_toggle" in vertical
+    assert "vertical_search_toggle" in vertical
+    assert "vertical_address_panel" in vertical
+    assert "vertical_search_panel" in vertical
+    assert "set_vertical_panel_open" in vertical
+    assert "ensure_vertical_panel_open" in vertical
+    assert "reset_vertical_bars" in vertical
+    # Alt+A は横バーを出し直さず縦アドレス欄を開閉する
+    assert 'set_vertical_panel_open("address", opened)' in vertical
+    # 旧い太い最小幅は残っていない
+    assert "setMinimumWidth(180)" not in vertical
+    assert "setMinimumWidth(168)" not in vertical
     menus = (ROOT / "src/openjane/menus.py").read_text(
         encoding="utf-8")
     assert '"toggle_vertical_bars"' in menus
@@ -121,6 +184,21 @@ def test_wiring():
     assert "vertical_bars_check" in settings
     assert "vertical_side_combo" in settings
     assert "vertical_hide_horizontal_check" in settings
+    assert "vertical_address_open_check" in settings
+    assert "vertical_search_open_check" in settings
+    # 閉じた検索欄へのフォーカス経路は開いてから当てる
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    assert viewops.count(
+        'ensure_vertical_panel_open("search")') >= 2
+    contextmenus = (
+        ROOT / "src/openjane/contextmenus.py").read_text(
+            encoding="utf-8")
+    assert 'ensure_vertical_panel_open("search")' in contextmenus
+    # 配置初期化は縦バー自体も隠して開閉・幅を戻す
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    assert "reset_vertical_bars" in windowops
     assert "toolbar_area_combos" not in settings
     keyconf = (ROOT / "src/openjane/keyconf.py").read_text(
         encoding="utf-8")
