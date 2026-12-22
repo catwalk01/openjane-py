@@ -30,6 +30,33 @@ VERTICAL_BARS_COLLAPSED_WIDTH = 128
 VERTICAL_BARS_EXPANDED_WIDTH = 236
 VERTICAL_PANELS = ("address", "search")
 
+# 縦アイコン列の末尾に常に出すスレ先頭／末尾移動。
+# 横ツールバー構成（mtoolbar.txt）に無くても縦バーでは使える
+VERTICAL_SCROLL_ACTIONS = (
+    ("scroll_top", "⇧", "スレの一番上へ"),
+    ("scroll_bottom", "⇩", "スレの一番下へ（最新レスへ）"),
+)
+
+
+def vertical_icon_action_names(names) -> list:
+    """縦アイコン列のアクション名を返す。
+
+    横ツールバーの構成を保ちつつ重複を取り除き、先頭／
+    末尾移動（⇧／⇩）は mtoolbar.txt の指定位置によらず
+    末尾へそろえて必ず出す。
+    """
+    scroll_names = {name for name, _glyph, _label
+                    in VERTICAL_SCROLL_ACTIONS}
+    result = []
+    for name in names or []:
+        if isinstance(name, str) and name \
+                and name not in scroll_names \
+                and name not in result:
+            result.append(name)
+    result.extend(name for name, _glyph, _label
+                  in VERTICAL_SCROLL_ACTIONS)
+    return result
+
 
 def sanitize_toolbar_area(value: object) -> str:
     """旧配置名を寄せる。横バーは上下だけなので左右は上へ。"""
