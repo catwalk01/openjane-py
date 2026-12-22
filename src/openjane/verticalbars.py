@@ -162,7 +162,8 @@ class VerticalBarsMixin:
             "▸ 検索", content)
         self.vertical_search_toggle.setCheckable(True)
         self.vertical_search_toggle.setToolTip(
-            "縦検索バー（過去ログ検索・スレ一覧絞り込み）を"
+            "縦検索バー（過去ログ検索・スレ一覧絞り込み・"
+            "スレ内検索）を"
             "開く／閉じる")
         toggle_row.addWidget(self.vertical_address_toggle, 1)
         toggle_row.addWidget(self.vertical_search_toggle, 1)
@@ -186,7 +187,7 @@ class VerticalBarsMixin:
         address_layout.addWidget(go)
         layout.addWidget(self.vertical_address_panel)
 
-        # 縦検索バー: 過去ログ検索とスレ一覧絞り込み
+        # 縦検索バー: 過去ログ検索・スレ一覧絞り込み・スレ内検索
         self.vertical_search_panel = QWidget(content)
         search_layout = QVBoxLayout(self.vertical_search_panel)
         search_layout.setContentsMargins(0, 0, 0, 0)
@@ -213,6 +214,70 @@ class VerticalBarsMixin:
         self.vertical_list_search.lineEdit().returnPressed.connect(
             self._on_vertical_list_search_committed)
         search_layout.addWidget(self.vertical_list_search)
+        # スレ内検索（横のCtrl+F検索バーと双方向同期）。
+        # 欄・前後・抽出・オプションまでそろえ、横バーを
+        # 隠したままハイライト／次・前／抽出が使えるようにする
+        self.vertical_find_edit = QComboBox(
+            self.vertical_search_panel)
+        self.vertical_find_edit.setEditable(True)
+        self.vertical_find_edit.addItems(self.search_history.items)
+        self.vertical_find_edit.setCurrentText("")
+        self.vertical_find_edit.lineEdit().setPlaceholderText(
+            "スレ内検索（Enter=次、Shift+Enter=前）")
+        self.vertical_find_edit.lineEdit().returnPressed.connect(
+            lambda: self._find_from_vertical(True))
+        self.vertical_find_edit.editTextChanged.connect(
+            self._on_vertical_find_changed)
+        self.vertical_find_edit.lineEdit().installEventFilter(self)
+        search_layout.addWidget(self.vertical_find_edit)
+        find_nav_row = QHBoxLayout()
+        find_nav_row.setContentsMargins(0, 0, 0, 0)
+        find_nav_row.setSpacing(3)
+        self.vertical_find_prev_button = QPushButton(
+            "前へ", self.vertical_search_panel)
+        self.vertical_find_prev_button.setToolTip(
+            "スレ内検索の前の一致へ")
+        self.vertical_find_prev_button.clicked.connect(
+            lambda _checked=False: self._find_from_vertical(False))
+        self.vertical_find_next_button = QPushButton(
+            "次へ", self.vertical_search_panel)
+        self.vertical_find_next_button.setToolTip(
+            "スレ内検索の次の一致へ")
+        self.vertical_find_next_button.clicked.connect(
+            lambda _checked=False: self._find_from_vertical(True))
+        find_nav_row.addWidget(self.vertical_find_prev_button, 1)
+        find_nav_row.addWidget(self.vertical_find_next_button, 1)
+        search_layout.addLayout(find_nav_row)
+        find_extract_row = QHBoxLayout()
+        find_extract_row.setContentsMargins(0, 0, 0, 0)
+        find_extract_row.setSpacing(3)
+        self.vertical_find_extract_button = QPushButton(
+            "抽出", self.vertical_search_panel)
+        self.vertical_find_extract_button.setCheckable(True)
+        self.vertical_find_extract_button.setToolTip(
+            "一致したレスだけを抽出表示（もう一度押すと解除）")
+        self.vertical_find_extract_button.toggled.connect(
+            lambda on: self._on_find_extract_toggled(
+                "extract", on))
+        self.vertical_find_extract_tree_button = QPushButton(
+            "抽出＋ツリー", self.vertical_search_panel)
+        self.vertical_find_extract_tree_button.setCheckable(True)
+        self.vertical_find_extract_tree_button.setToolTip(
+            "一致レスと返信関係（祖先・子孫）をツリーで抽出表示")
+        self.vertical_find_extract_tree_button.toggled.connect(
+            lambda on: self._on_find_extract_toggled(
+                "extract_tree", on))
+        find_extract_row.addWidget(
+            self.vertical_find_extract_button, 1)
+        find_extract_row.addWidget(
+            self.vertical_find_extract_tree_button, 1)
+        search_layout.addLayout(find_extract_row)
+        # 検索オプションも横バーと同じ共有設定で出す
+        # （build_find_option_widgets が同期対象へ登録する）
+        _vertical_find_opts = self.build_find_option_widgets(
+            self.vertical_search_panel)
+        for _key in ("mode", "multi", "incremental", "width"):
+            search_layout.addWidget(_vertical_find_opts[_key])
         layout.addWidget(self.vertical_search_panel)
         layout.addStretch(1)
 
@@ -294,7 +359,8 @@ class VerticalBarsMixin:
             address_text = url.text().strip()
         search_text = ""
         for name in ("vertical_search_edit",
-                     "vertical_list_search"):
+                     "vertical_list_search",
+                     "vertical_find_edit"):
             combo = getattr(self, name, None)
             if combo is not None and combo.currentText().strip():
                 search_text = combo.currentText().strip()
@@ -465,6 +531,11 @@ class VerticalBarsMixin:
             self.vertical_search_edit.editTextChanged.connect(
                 lambda text: self._mirror_vertical_text(
                     search, text))
+        find = getattr(self, "find_edit", None)
+        if find is not None:
+            find.editTextChanged.connect(
+                lambda text: self._mirror_vertical_text(
+                    self.vertical_find_edit, text))
 
     def _mirror_vertical_text(self, combo_or_edit, text) -> None:
         if getattr(self, "_vertical_syncing", False):
@@ -498,6 +569,10 @@ class VerticalBarsMixin:
             self._mirror_vertical_text(
                 self.vertical_list_search,
                 list_search.currentText())
+        find = getattr(self, "find_edit", None)
+        if find is not None:
+            self._mirror_vertical_text(
+                self.vertical_find_edit, find.currentText())
 
     def _open_vertical_menu(self, menu, button) -> None:
         # 履歴メニューは開く直前に最新化する（横側と同じ内容）
@@ -555,6 +630,37 @@ class VerticalBarsMixin:
         self._on_vertical_list_search_changed(
             self.vertical_list_search.currentText())
         self._on_list_search_committed()
+
+    def _on_vertical_find_changed(self, text: str) -> None:
+        if getattr(self, "_vertical_syncing", False):
+            return
+        find = getattr(self, "find_edit", None)
+        if find is None:
+            return
+        # 横側へ写すと editTextChanged 経由でインクリメンタル
+        # 検索・ハイライトが走る。戻りの鏡写しは
+        # _vertical_syncing で止める（検索は1回だけ）
+        self._mirror_vertical_text(find, text)
+        self._sync_vertical_toggle_labels()
+
+    def _find_from_vertical(self, forward: bool) -> None:
+        # 横バーが隠れていても縦欄の語で次／前へ移動する
+        # （find_in_thread の既定はバー非表示時に過去ログ
+        # 検索欄の語を使うため、明示的に渡す）
+        self._on_vertical_find_changed(
+            self.vertical_find_edit.currentText())
+        self.find_in_thread(
+            forward,
+            query=self.vertical_find_edit.currentText().strip())
+
+    def _vertical_find_available(self) -> bool:
+        """横を隠して縦バーでスレ内検索する状態か。"""
+        dock = getattr(self, "vertical_bars_dock", None)
+        return (dock is not None and dock.isVisible()
+                and self._vertical_bars_enabled()
+                and self._hide_horizontal_bars()
+                and getattr(self, "vertical_find_edit", None)
+                is not None)
 
     def _sync_vertical_scroll_button(self, name: str) -> None:
         """⇧／⇩ ボタンの文字・有効状態を共有アクションへ合わせる。"""
@@ -652,6 +758,12 @@ class VerticalBarsMixin:
                 if self._hide_horizontal_bars():
                     for bar in self._horizontal_bars():
                         bar.hide()
+                    # スレ内検索バーも縦側へ移るので隠す。
+                    # ハイライト・抽出は消さない（縦欄と同期
+                    # しているのでそのまま続けられる）
+                    find_bar = getattr(self, "find_bar", None)
+                    if find_bar is not None:
+                        find_bar.hide()
                 elif not startup:
                     for bar in self._horizontal_bars():
                         bar.show()
