@@ -148,7 +148,10 @@ def test_popup_adjacent_wiring():
     # ReplaceStr を本表示と揃える（伏せた語・URLを漏らさない）
     assert "def _popup_body_html" in ops
     assert "embed_images=False" in ops
-    assert "body_html_of=self._popup_body_html" in ops
+    # IDポップアップは候補サイズで本文HTMLを再利用する
+    # ラッパー経由（中身は _popup_body_html）
+    assert "body_html_of=body_html" in ops
+    assert "self._popup_body_html(body)" in ops
     # タブ切替・閉じる・再描画・ダイアログで残留しない
     threadops = _src("threadops.py")
     assert "_close_popups_for_thread" in threadops
