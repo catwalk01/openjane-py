@@ -93,7 +93,13 @@ def test_entities_in_plain_fields_and_body():
            "&quot;本文&#127994 &amp;#127994; &lt;b&gt; <>"
            "&quot;&#127994;題\n").encode("cp932")
     res = parse_dat(raw)[0]
-    assert res.name == '"\U0001F3FA名'
+    # 名前は生タグ（ワッチョイ区切り）と偽装の区別を保つため、
+    # ほどいた実体参照を再エスケープして保持する（表示で戻る）
+    assert res.name == '&quot;\U0001F3FA名'
+    from openjane.ng import clean_ng_name
+    from openjane.skin import name_to_html
+    assert clean_ng_name(res.name) == '"\U0001F3FA名'
+    assert name_to_html(res.name) == '<b>&quot;\U0001F3FA名</b>'
     assert res.mail == "\U0001F3FA"
     assert res.title == '"\U0001F3FA題'
     html = body_to_html(res.body)
