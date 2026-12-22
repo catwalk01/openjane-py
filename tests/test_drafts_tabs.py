@@ -170,6 +170,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QTableWidget.itemSelectionChanged（スタブで確認）
         "itemSelectionChanged",
         "textChanged", "valueChanged", "visibilityChanged",
+        "dockLocationChanged",  # QDockWidget（スタブで確認）
         # QSplitter.splitterMoved(int,int)／QShortcut.activated()
         # （PySide6スタブで確認）
         "splitterMoved", "activated",
