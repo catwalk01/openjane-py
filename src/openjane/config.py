@@ -18,6 +18,14 @@ def save_with_backup(path: str | Path, text: str) -> None:
     """書き込み前に世代バックアップ（.bak → .bak2 → .bak3）を回す。"""
     p = Path(path)
     if p.exists():
+        try:
+            if p.read_text(encoding="utf-8") == text:
+                # 同内容の再保存で mtime・.bak 世代を回さない
+                # （終了時保存のたびに設定変更と誤認され、
+                # 自動バックアップ世代が押し出されていた）
+                return
+        except (OSError, UnicodeDecodeError):
+            pass
         for i in (2, 1):
             src = Path(f"{p}.bak{i if i > 1 else ''}")
             dst = Path(f"{p}.bak{i + 1}")
@@ -250,6 +258,10 @@ class Settings:
     extra: dict = field(default_factory=dict)
 
     def save(self, path: str | Path) -> None:
+        if getattr(self, "_save_frozen", False):
+            # バックアップ復元後・再起動前: メモリ上の旧設定で
+            # 復元した config.json を上書きしない
+            return
         save_with_backup(
             path, json.dumps(asdict(self), ensure_ascii=False, indent=2))
 
