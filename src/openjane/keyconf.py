@@ -60,6 +60,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "detach_board_pane": ("", "板一覧を分離／結合"),
     "detach_list_pane": ("", "スレッド一覧を分離／結合"),
     "reattach_all": ("", "分離ウィンドウをすべて戻す"),
+    "reset_window_layout": ("", "ウィンドウ・ペイン配置を初期設定に戻す"),
     "toggle_menubar": ("Alt+M", "メニューバーの表示・非表示"),
     "toggle_toolbar": ("", "ツールバーの表示・非表示"),
     "toggle_address": ("Alt+A", "アドレスバーの表示・非表示"),
