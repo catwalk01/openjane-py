@@ -1062,38 +1062,53 @@ class WindowOpsMixin:
                 self._on_toolbar_orientation(
                     toolbar, toolbar.orientation())
 
-    def apply_toolbar_areas(self) -> None:
+    def apply_toolbar_areas(self, previous: dict | None = None,
+                            startup: bool = False) -> None:
         """設定の配置へメニューバー／ツールバーを移す。
 
-        設定画面の保存時に呼ぶ。分離中でも結合して指定領域へ
-        置く（設定で選んだ場所に出ないと効かないように見える）。
+        設定画面の保存時（previous=開く前の配置）と起動時に
+        呼ぶ。設定で変更されたものは分離中でも結合して指定
+        領域へ置く（選んだ場所に出ないと効かないように
+        見える）。変更されていないものは、浮かせたままでも
+        無関係な設定保存で結合し直さない。起動時は分離中を
+        そのままにし、結合中のものだけ config の配置へ寄せる
+        （window_state.txt が無い・設定保存直後の異常終了で
+        古い場合でも、config に保存済みの配置が勝つ）。
         アドレスバーは上のまま。ただし上へ戻すときは順序
         （メニュー→ツール→アドレス）を保つため付け直す。
         """
-        from .windowlayout import sanitize_toolbar_area
-        targets = [
-            (getattr(self, "menubar_toolbar", None),
-             sanitize_toolbar_area(
-                 getattr(self.settings, "menubar_area", "top"))),
-            (getattr(self, "main_toolbar", None),
-             sanitize_toolbar_area(
-                 getattr(self.settings, "toolbar_area", "top"))),
-        ]
-        if any(toolbar is None for toolbar, _area in targets):
+        from .windowlayout import sanitize_toolbar_area, toolbar_moves
+        toolbars = {
+            "menubar_area": getattr(self, "menubar_toolbar", None),
+            "toolbar_area": getattr(self, "main_toolbar", None),
+        }
+        if any(toolbar is None for toolbar in toolbars.values()):
             return
-        # 既に指定領域にいるものは動かさない（ドラッグで
-        # 決めた並び・区切りを無関係な設定保存で崩さない）
-        moving = [(toolbar, area) for toolbar, area in targets
-                  if self._toolbar_area_name(toolbar) != area]
+        targets = {
+            name: sanitize_toolbar_area(
+                getattr(self.settings, name, "top"))
+            for name in toolbars}
+        current = {name: self._toolbar_area_name(toolbar)
+                   for name, toolbar in toolbars.items()}
+        moving = [(toolbars[name], targets[name])
+                  for name in toolbar_moves(
+                      targets, current, previous=previous,
+                      skip_floating=startup)]
         if not moving:
             self._sync_toolbar_orientation()
             return
+        # 起動時は隠していたツールバーを勝手に出さない
+        was_visible = {id(toolbar): toolbar.isVisible()
+                       for toolbar, _area in moving}
         for toolbar, _area in moving:
             toolbar.setFloating(False)
             self.removeToolBar(toolbar)
         for toolbar, area in moving:
             self.addToolBar(self._TOOLBAR_AREA_BY_NAME[area], toolbar)
-            toolbar.show()
+            if startup:
+                toolbar.setVisible(was_visible[id(toolbar)])
+            else:
+                toolbar.show()
         if any(area == "top" for _toolbar, area in moving):
             address = getattr(self, "address_toolbar", None)
             if address is not None and not address.isFloating() \
@@ -1139,13 +1154,35 @@ class WindowOpsMixin:
         from .windowlayout import (DEFAULT_WINDOW_SIZE,
                                    reset_layout_settings)
         reset_layout_settings(self.settings)
-        # ビューア窓は同じ実体を使い回すので、旧位置のまま
-        # 次回開かないよう既定位置・大きさへ戻しておく
+        # ビューア窓は同じ実体を使い回すので、旧位置・全画面・
+        # 最大化・最前面のまま次回開かないよう既定へ戻しておく。
+        # 移動直後の位置保存タイマーが残っていると、初期化の
+        # 後で旧位置を設定へ書き戻すので止める
         for dialog in (getattr(self, "_image_dialog", None),
                        getattr(self, "_video_dialog", None)):
-            if dialog is not None:
-                dialog._saved_geometry_values = None
-                dialog._shown_geometry_values = None
+            if dialog is None:
+                continue
+            timer = getattr(dialog, "_geometry_timer", None)
+            if timer is not None:
+                timer.stop()
+            dialog._saved_geometry_values = None
+            dialog._shown_geometry_values = None
+            dialog._normal_geometry = None
+            dialog._was_maximized = False
+            if dialog.windowFlags() & \
+                    Qt.WindowType.WindowStaysOnTopHint:
+                dialog.set_always_on_top(False)
+            dialog.setWindowState(Qt.WindowState.WindowNoState)
+            screen = QApplication.primaryScreen()
+            if screen is not None:
+                geo = screen.availableGeometry()
+                width = min(900, geo.width())
+                height = min(700, geo.height())
+                dialog.setGeometry(
+                    geo.x() + (geo.width() - width) // 2,
+                    geo.y() + (geo.height() - height) // 2,
+                    width, height)
+            else:
                 dialog.resize(900, 700)
         # ドックを結合して既定の場所へ
         self._applying_pane_layout = True
@@ -1249,7 +1286,15 @@ class WindowOpsMixin:
                     .write_text(list_state, encoding="ascii")
         except OSError as e:
             errors.append(f"配置状態を保存できませんでした: {e}")
-        self._schedule_session_save()
+        # 分割解除・分離戻しをセッションへ即時保存する。
+        # 遅延保存のままだと直後の異常終了で旧い分割・分離が
+        # 次回起動で復活する
+        save_session = getattr(self, "_save_session_state", None)
+        if save_session is not None:
+            if not save_session(force=True):
+                errors.append("セッションを保存できませんでした")
+        else:
+            self._schedule_session_save()
         message = "ウィンドウ・ペイン配置を初期設定に戻しました"
         if errors:
             message += "（" + "／".join(errors) + "）"

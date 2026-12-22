@@ -627,8 +627,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         state_file = self.config_dir / "window_state.txt"
         if state_file.exists():
             from PySide6.QtCore import QByteArray
-            self.restoreState(QByteArray.fromBase64(
-                state_file.read_text(encoding="ascii").encode()))
+            try:
+                self.restoreState(QByteArray.fromBase64(
+                    state_file.read_text(
+                        encoding="ascii").encode()))
+            except (OSError, UnicodeDecodeError):
+                # 壊れた配置状態で起動できなくならないように。
+                # ツールバー配置は直後の config 適用で戻る
+                pass
         # スレ一覧検索バーの位置・表示状態（入れ子ウィンドウ側）
         list_state_file = self.config_dir / "window_state_list.txt"
         if list_state_file.exists():
@@ -645,9 +651,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 分離中だったドックは引き戻さない
         self._apply_pane_layout()
         self._sync_pane_layout_menu()
-        # 復元したツールバー配置（左右=縦表示）に幅を合わせる
-        self._sync_toolbar_orientation()
-        self.capture_toolbar_areas()
+        # ツールバー配置は config を正として寄せ、縦表示の幅も
+        # 合わせる。window_state.txt が無い・古い（設定保存
+        # 直後の異常終了）場合に、復元側の古い配置で config
+        # の保存済み配置を上書きしない。分離中はそのまま
+        self.apply_toolbar_areas(startup=True)
         # 手動のペイン表示/非表示（表示メニュー・ドックの×）を
         # 配置プリセットへ同期する。起動時の復元では発火させない
         self.board_dock.visibilityChanged.connect(
@@ -938,6 +946,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.close_popups()
         # ドラッグで移した配置を設定画面の現在値へ合わせる
         self.capture_toolbar_areas()
+        # 設定で配置を変更したものだけ移すための基準。
+        # 変更していない保存で浮動ツールバーを結合し直さない
+        previous_toolbar_areas = {
+            "menubar_area": self.settings.menubar_area,
+            "toolbar_area": self.settings.toolbar_area,
+        }
         dialog = None
         accepted = False
         for attempt in range(2):
@@ -1037,7 +1051,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                         f"MenuConfig.ini を保存できませんでした: {e}"
                         "（再起動でメニュー編集が戻ります）")
             self.apply_menu_customization()
-            self.apply_toolbar_areas()
+            self.apply_toolbar_areas(
+                previous=previous_toolbar_areas)
             self.refresh_tab_colors()
             self.apply_column_visibility()
             # ！マークの時間設定等を現在の一覧へ即反映する
