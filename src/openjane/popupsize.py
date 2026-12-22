@@ -18,8 +18,8 @@ ID_POPUP_WIDTH = 560
 ID_POPUP_MAX_HEIGHT = 520
 # 自動縮小の下限。これ未満は読みにくいので縮めず、
 # それでも収まらない分だけポップアップ内スクロールに落とす
-ID_POPUP_MIN_FONT_SIZE = 9
-ID_POPUP_MAX_FONT_SIZE = 13
+ID_POPUP_MIN_FONT_SIZE = 11
+ID_POPUP_MAX_FONT_SIZE = 15
 
 
 def _sanitize(value, default: int, low: int, high: int) -> int:
@@ -117,8 +117,8 @@ def compact_popup_font_size(size) -> int:
     """IDポップアップ本文フォントの開始サイズ（px）。
 
     スレ欄フォントが大きい環境でも最大7レスを収めるため
-    上限13px。ヒント／スレ欄で小さく設定している場合は
-    そちらを尊重し（下限9px）、未指定は13px。
+    上限15px。ヒント／スレ欄で小さく設定している場合は
+    そちらを尊重し（下限11px）、未指定は15px。
     """
     try:
         value = int(size)
