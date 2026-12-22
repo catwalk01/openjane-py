@@ -212,7 +212,7 @@ class ImageViewerWidget(QWidget):
                  proxy: str = "", decode=None, open_external=None,
                  two_page: bool = False, right_to_left: bool = True,
                  fit: bool = True, on_settings_changed=None,
-                 replacer_provider=None):
+                 replacer_provider=None, tab_wheel_provider=None):
         super().__init__(parent)
         self.cache_dir = cache_dir
         self.proxy = proxy
@@ -225,6 +225,11 @@ class ImageViewerWidget(QWidget):
         self.right_to_left = right_to_left
         self.fit = fit
         self._on_settings_changed = on_settings_changed
+        # タブホイール設定（切替・方向反転・中クリック閉じ）。
+        # 未指定なら既定（オン・下回しで次・中クリックで閉じる）
+        self._tab_wheel_provider = tab_wheel_provider
+        self._tab_wheel_remainder = 0.0
+        self._tab_middle_candidate = None
         self.pages: list[_ImagePage] = []
         # リサイズ直後はレイアウト未確定で viewport が旧サイズの
         # ことがあるため、確定後にもう一度フィットを当て直す
@@ -646,6 +651,16 @@ class ImageViewerWidget(QWidget):
         self.fit = on
         self._settings_changed()
 
+    def _tab_wheel(self) -> tuple[bool, bool, bool]:
+        if self._tab_wheel_provider is not None:
+            try:
+                enabled, reverse, middle = \
+                    self._tab_wheel_provider()
+                return bool(enabled), bool(reverse), bool(middle)
+            except Exception:  # noqa: BLE001 — 設定取得で落とさない
+                pass
+        return True, False, True
+
     # --- ホイール / キー ----------------------------------------------
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
@@ -668,17 +683,49 @@ class ImageViewerWidget(QWidget):
                     # 全画面の Esc で窓ごと閉じない
                     window.toggle_fullscreen(False)
                     return True
+        # タブの中クリックで閉じる（設定オフでも消費して
+        # Qt既定の中クリック閉じを止める）
+        if obj is self.tabs and \
+                event.button() == Qt.MouseButton.MiddleButton:
+            index = self.tabs.tabAt(event.position().toPoint())
+            if event.type() == QEvent.Type.MouseButtonPress:
+                if index < 0:
+                    return False
+                self._tab_middle_candidate = \
+                    self.pages[index] \
+                    if 0 <= index < len(self.pages) else None
+                return True
+            if event.type() == QEvent.Type.MouseButtonRelease:
+                candidate = self._tab_middle_candidate
+                self._tab_middle_candidate = None
+                if index < 0:
+                    return candidate is not None
+                if candidate is not None and \
+                        index < len(self.pages) and \
+                        self.pages[index] is candidate and \
+                        self._tab_wheel()[2]:
+                    self.close_tab(index)
+                return True
+            if event.type() == QEvent.Type.MouseButtonDblClick:
+                return index >= 0
         if event.type() == QEvent.Type.Wheel:
             on_tab_bar = obj is self.tabs
             ctrl = bool(event.modifiers()
                         & Qt.KeyboardModifier.ControlModifier)
             # タブバー上 / Ctrl+ホイール / フィット中（スクロール不要）
-            # はタブ移動。原寸表示中の通常ホイールはスクロールに任せる
+            # はタブ移動。原寸表示中の通常ホイールはスクロールに任せる。
+            # 設定でホイール切替オフならどれも移動しない
             if on_tab_bar or ctrl or self.fit:
-                step = wheel_step(event.angleDelta().y())
-                if step:
-                    self.move_tab(step)
-                    return True
+                enabled, reverse, _middle = self._tab_wheel()
+                if not enabled:
+                    return on_tab_bar
+                from .tabwheel import wheel_tab_steps
+                steps, self._tab_wheel_remainder = wheel_tab_steps(
+                    event.angleDelta().y(), event.pixelDelta().y(),
+                    self._tab_wheel_remainder, reverse=reverse)
+                for _ in range(abs(steps)):
+                    self.move_tab(1 if steps > 0 else -1)
+                return True
         return super().eventFilter(obj, event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
@@ -829,7 +876,8 @@ class ImageViewerDialog(QDialog):
                  decode=None, open_external=None,
                  two_page: bool = False, right_to_left: bool = True,
                  fit: bool = True, on_settings_changed=None,
-                 viewer: ImageViewerWidget | None = None):
+                 viewer: ImageViewerWidget | None = None,
+                 tab_wheel_provider=None):
         super().__init__(parent)
         # 最大化・最小化ボタン付きでリサイズ可能にし、保存
         # ジオメトリが無い初回も画面からはみ出して開かない
@@ -853,7 +901,8 @@ class ImageViewerDialog(QDialog):
             self, cache_dir=cache_dir, proxy=proxy, decode=decode_fn,
             open_external=open_external, two_page=two_page,
             right_to_left=right_to_left, fit=fit,
-            on_settings_changed=on_settings_changed)
+            on_settings_changed=on_settings_changed,
+            tab_wheel_provider=tab_wheel_provider)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.viewer)
