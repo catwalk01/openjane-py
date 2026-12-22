@@ -685,7 +685,10 @@ class ImageViewerWidget(QWidget):
                     return True
         # タブの中クリックで閉じる（設定オフでも消費して
         # Qt既定の中クリック閉じを止める）
-        if obj is self.tabs and \
+        if obj is self.tabs and event.type() in (
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonRelease,
+                QEvent.Type.MouseButtonDblClick) and \
                 event.button() == Qt.MouseButton.MiddleButton:
             index = self.tabs.tabAt(event.position().toPoint())
             if event.type() == QEvent.Type.MouseButtonPress:
