@@ -149,6 +149,8 @@ def reset_layout_settings(settings) -> None:
     settings.vertical_hide_horizontal = True
     settings.vertical_address_open = False
     settings.vertical_search_open = False
+    settings.board_list_edge_hover = True
+    settings.board_list_pinned = False
     settings.memo_panel_height = 260
     settings.memo_panel_list_width = 260
     settings.image_viewer_geometry = []
