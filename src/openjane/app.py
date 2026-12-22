@@ -868,6 +868,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
 
     def closeEvent(self, event) -> None:
+        # 終了中であることを先に立てる。メイン窓の後に届く
+        # 縦バードックの closeEvent をユーザーの×閉じと
+        # 誤判定して、表示オンの設定をオフで保存し直さない
+        # ため（バックアップ復元直後の終了でも同じ）
+        self._app_closing = True
         hover_timer = getattr(self, "_board_hover_timer", None)
         if hover_timer is not None:
             hover_timer.stop()

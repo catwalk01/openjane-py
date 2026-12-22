@@ -898,11 +898,15 @@ class WindowOpsMixin:
                 self._applying_vertical_bars = True
                 try:
                     vertical.hide()
+                    # 左へ戻す移動で、設定の左右（右配置）を
+                    # 左へ上書きしない。後段の apply で設定の
+                    # 側へ出し直す
+                    self.addDockWidget(
+                        Qt.DockWidgetArea.LeftDockWidgetArea,
+                        vertical)
+                    vertical.hide()
                 finally:
                     self._applying_vertical_bars = False
-                self.addDockWidget(
-                    Qt.DockWidgetArea.LeftDockWidgetArea, vertical)
-                vertical.hide()
                 if dock is self.viewer_dock:
                     # 動画が別窓にある等で中身が無いまま
                     # 空白のドックを表示しない
