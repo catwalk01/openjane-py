@@ -619,6 +619,8 @@ class SearchDialog(QDialog):
         self.results.clear()
         import html as _html
         import re as _re
+
+        from .ng import clean_ng_name
         terms = [t for t in _re.split(r"[\s|]+", query) if t]
         for hit in hits:
             snippet = " ".join(hit.snippet.split())
@@ -627,8 +629,10 @@ class SearchDialog(QDialog):
             board_label = hit.board
             if len(parts) >= 3 and parts[0] == "2ch":
                 board_label = f"{hit.board}（{parts[1]}）"
+            # 名前欄の生タグ（ワッチョイ区切り </b>…<b> 等）は
+            # プレーン表示では落とす（タグがそのまま見えない）
             text = (f"[{board_label}] {hit.title} >>{hit.res_number} "
-                    f"{hit.name}: {snippet}")
+                    f"{clean_ng_name(hit.name)}: {snippet}")
             item = QListWidgetItem(text)
             item.setData(0x0100, hit)
             self.results.addItem(item)
