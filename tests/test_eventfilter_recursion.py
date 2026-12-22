@@ -181,8 +181,8 @@ def test_choose_popup_width_uses_cap_when_hint_too_tall():
     assert choose_popup_width(560, 200, 100, 90, 520) == 200
     # 最大幅でも低くならないなら広げる意味がない
     assert choose_popup_width(560, 200, 900, 900, 520) == 200
-    # 上限が無ければ従来通り
-    assert choose_popup_width(560, 200, 900, 480, None) == 200
+    # 上限が無くても縦長（最大幅時より大きく高い）は避ける
+    assert choose_popup_width(560, 200, 900, 480, None) == 560
     # 壊れた値でも落ちない
     assert choose_popup_width(560, None, None, None, 520) == 560
     assert choose_popup_width(None, 200, 100, 90, 520) == 200
@@ -359,8 +359,9 @@ def test_refit_popup_keeps_generic_height_limit():
             return self._avail
 
         def _fit_popup_widget(self, _widget, _cap, height_limit,
-                              text=None):
+                              text=None, prefer_cap_width=False):
             self.seen_limit = height_limit
+            self.seen_prefer_cap = prefer_cap_width
             return 100
 
     host = _Host(_Avail(1920, 1600))
