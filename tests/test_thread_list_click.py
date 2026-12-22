@@ -42,9 +42,10 @@ def test_open_from_list_reuses_existing_tab():
     app = _src("threadops.py")
     body = _body(app, "def _existing_tab_thread",
                  "def on_thread_chosen")
-    # 重複タブのキー形式でも値側を探して既存タブへ移動する
+    # 重複タブのキー形式でも値側を探して既存タブへ移動する。
+    # 板URL表記・.dat有無のゆれでも同一スレとして拾う
     assert "for existing, _view in self.tabs.values():" in body
-    assert "existing.dat_name == thread.dat_name" in body
+    assert "thread_identity(existing.board_url," in body
     assert "self.open_tab(existing)" in body
     # 既存なら再取得（load_thread）しない
     assert body.index("self.open_tab(existing)") < \
