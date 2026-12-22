@@ -92,8 +92,8 @@ def test_id_popup_html_defaults_to_seven_and_compact():
     assert "…他 3 件" in out
     # コンパクト専用の余白・行間が入り、ブロック間の
     # <br> 空行は入らない
-    assert ".res.popup{padding:2px 5px 3px 5px}" in out
-    assert ".res-body{line-height:1.35" in out
+    assert ".res.popup{padding:2px 5px 3px 5px;font-size:13px" in out
+    assert ".res-body{font-size:13px;line-height:1.3" in out
     assert "padding:3px 5px" in out
     assert "</div><br><div" not in out
 
@@ -111,7 +111,11 @@ def test_id_popup_wiring_uses_settings_and_compact():
     show_id = popupops[popupops.index("def show_id_popup"):]
     show_id = show_id[:show_id.index("def show_refs_popup")]
     assert "id_popup_settings" in show_id
-    assert "id_popup_limit_candidates(max_res)" in show_id
+    # 件数は測定で減らさず設定最大を必ず入れる（高さ超過分は
+    # スクロール）。途中経過の表示もしない（1回だけ）
+    assert "limit=max_res" in show_id
+    assert "id_popup_limit_candidates" not in show_id
+    assert show_id.count("self._show_popup(") == 1
     assert "compact=True" in show_id
     assert "max_height=max_height" in show_id
     assert "text, width," in show_id
@@ -173,7 +177,47 @@ def test_fit_measurement_and_compact_font_wiring():
         encoding="utf-8")
     assert "QTextDocument" in popupsize
     assert "text=text" in popupops
-    # コンパクト表示は本文フォントを少し小さくする
-    assert "font.setPixelSize(max(11, size - 2))" in popupops
+    # コンパクト表示は本文フォント上限13px
+    assert "compact_popup_font_size(size)" in popupops
     # 被アンカー元も少しはみ出しただけで半分に減らさない
     assert "(20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1)" in popupops
+
+
+def test_compact_popup_font_size_caps_at_13():
+    from openjane.popupsize import compact_popup_font_size
+    # スレ欄フォントが大きい環境でも13pxまで（7レスを収める）
+    assert compact_popup_font_size(20) == 13
+    assert compact_popup_font_size(15) == 13
+    assert compact_popup_font_size(12) == 12
+    assert compact_popup_font_size(0) == 13
+    assert compact_popup_font_size(None) == 13
+    assert compact_popup_font_size("x") == 13
+
+
+def test_text_popup_is_browser_with_anchor_hover():
+    # 文字ポップアップは QTextBrowser＋anchorAt 自前判定。
+    # QLabel の sizeHint 高さで窓だけ大きくなり中身の下に
+    # 空きが残る経路と、linkHovered で子段が開かない経路を
+    # どちらも使わない（2026-12-22 実機スクショ）
+    widget = (ROOT / "src/openjane/popup_widget.py").read_text(
+        encoding="utf-8")
+    assert "class HoverPopupBrowser(_PopupCallbacks, QTextBrowser)" \
+        in widget
+    assert "self.anchorAt(event.pos())" in widget
+    assert "linkHovered = Signal(str)" in widget
+    assert "setMinimumSize(0, 0)" in widget
+    assert "QSizePolicy.Policy.Ignored" in widget
+    # 選択中目印が残ってもホバーが死なない
+    assert "not event.buttons() & Qt.MouseButton.LeftButton" \
+        in widget
+    ops = (ROOT / "src/openjane/popupops.py").read_text(
+        encoding="utf-8")
+    # 文字段と画像段は別々に再利用する
+    assert 'pool.get((level, kind))' in ops
+    assert "HoverPopupBrowser(self)" in ops
+    # 窓の大きさは文書の実寸で決める
+    assert "doc.idealWidth()" in ops
+    assert "doc.setTextWidth" in ops
+    # 子段表示で猶予タイマーを止め、近傍では閉じ判定を延ばす
+    assert "timer.stop()" in ops
+    assert "geo[0] - 96" in ops
