@@ -65,7 +65,7 @@ def test_popup_widget_is_hoverable():
     assert "def enterEvent" in widget
     assert "def leaveEvent" in widget
     app = _src("app.py")
-    assert "self.popup = HoverPopupLabel(self)" in app
+    assert "self.popup = HoverPopupBrowser(self)" in app
     assert "self.image_popup = HoverPopupLabel(self)" in app
 
 
