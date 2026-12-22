@@ -1275,13 +1275,12 @@ class SettingsDialog(QDialog):
                 ">>12" + (f" {self._anchor_link_color}"
                           if self._anchor_link_color
                           else "（URLリンク色/未指定）"))
-            self._id_preview.setStyleSheet(
-                f"color:{self._id_base_color}"
-                if self._id_base_color else "")
+            self._id_preview.setStyleSheet("")
+            # 本表示と同じく着色は「ID:」だけ
             self._id_preview.setText(
-                "ID:abcd1234" + (f" {self._id_base_color}"
-                                  if self._id_base_color
-                                  else "（未指定）"))
+                (f'<span style="color:{self._id_base_color}">ID:</span>'
+                 "abcd1234" + f" {self._id_base_color}")
+                if self._id_base_color else "ID:abcd1234（未指定）")
 
         def pick_color(current: str, title: str) -> str | None:
             from PySide6.QtGui import QColor

@@ -246,8 +246,10 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
                   base_color: str = "") -> str:
     """DATE表示用にエスケープし、IDをリンク化して色付けする。
 
-    IDの横に [何回目/総数] を表示し、ホバーでそのIDのレス一覧を
-    ポップアップできるよう id: リンクにする。
+    2回以上書いているIDは横に [何回目/総数] を表示し（1回だけ
+    なら出さない）、ホバーでそのIDのレス一覧をポップアップ
+    できるよう id: リンクにする。着色は「ID:」の部分だけで、
+    ID本体と回数表示は通常色。
     """
     date_text = html.escape(date_id)
     ident = extract_id(date_id)
@@ -262,19 +264,22 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     # 下線は付けない。インライン指定にすることで、既定
     # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
     # 下線が出ないようにする（色分けはそのまま）
-    declarations = ["text-decoration:none"]
+    # 着色は「ID:」だけ。リンク自体には色を付けず（付けると
+    # ID本体まで染まる）、内側の span で ID: だけを染める
+    prefix = "ID:"
     if color:
-        declarations += [f"color:{color}", "font-weight:bold"]
+        prefix = (f'<span style="color:{color};font-weight:bold">'
+                  "ID:</span>")
     elif base_color and _COLOR_RE.match(base_color):
         # 書き込み数色分けに当たらない通常IDの基本色
-        declarations.append(f"color:{base_color}")
-    style = f' style="{";".join(declarations)}"'
-    label = f"ID:{html.escape(ident)}"
-    if count:
+        prefix = f'<span style="color:{base_color}">ID:</span>'
+    label = prefix + html.escape(ident)
+    if count >= 2:
         label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
     return date_text.replace(
         f"ID:{html.escape(ident)}",
-        f'<a href="id:{html.escape(ident)}"{style}>{label}</a>', 1)
+        f'<a href="id:{html.escape(ident)}" '
+        f'style="text-decoration:none">{label}</a>', 1)
 
 
 def aboon_label(number: int, *, my_post: bool = False,
