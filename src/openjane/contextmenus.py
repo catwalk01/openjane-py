@@ -1183,6 +1183,16 @@ class ContextMenuMixin:
         if bar.isVisible():
             bar.hide()
             self.thread_table.setFocus()
+        elif getattr(self, "vertical_bars_dock", None) is not None \
+                and self.vertical_bars_dock.isVisible() \
+                and getattr(
+                    self.settings, "vertical_hide_horizontal", True) \
+                is not False:
+            # 横を隠す設定では横バーを出し直さず縦検索欄へ
+            self.show_pane_right_side("list")
+            vertical = self.vertical_list_search
+            vertical.setFocus()
+            vertical.lineEdit().selectAll()
         else:
             self.show_pane_right_side("list")
             bar.show()

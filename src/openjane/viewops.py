@@ -690,8 +690,23 @@ class ViewOpsMixin:
                 edit.setFocus()
                 edit.selectAll()
                 return
+        vertical_list = getattr(
+            self, "vertical_list_search", None)
+        if focus is vertical_list or (
+                vertical_list is not None and focus is not None
+                and vertical_list.isAncestorOf(focus)):
+            self.thread_table.setFocus()
+            return
         if focus is self.thread_table or focus is self.list_search \
                 or (focus is not None and self.list_pane.isAncestorOf(focus)):
+            if vertical_list is not None \
+                    and not self.list_search_bar.isVisible() \
+                    and getattr(self, "vertical_bars_dock", None) \
+                    is not None \
+                    and self.vertical_bars_dock.isVisible():
+                vertical_list.setFocus()
+                vertical_list.lineEdit().selectAll()
+                return
             if self.list_search_bar.isVisible():
                 self.list_search_bar.hide()
                 self.thread_table.setFocus()
@@ -703,6 +718,14 @@ class ViewOpsMixin:
         self.toggle_find_bar()
 
     def focus_search(self) -> None:
+        vertical = getattr(self, "vertical_search_edit", None)
+        dock = getattr(self, "vertical_bars_dock", None)
+        if vertical is not None and dock is not None \
+                and dock.isVisible() \
+                and not self.main_toolbar.isVisible():
+            vertical.setFocus()
+            vertical.lineEdit().selectAll()
+            return
         self.search_edit.setFocus()
         self.search_edit.lineEdit().selectAll()
 
@@ -1165,7 +1188,8 @@ class ViewOpsMixin:
             "board_tree", "fav_tree", "thread_table", "list_search",
             "board_search_edit", "fav_search_edit",
             "search_results", "popup", "image_popup", "url_edit",
-            "find_edit", "search_edit",
+            "find_edit", "search_edit", "vertical_url_edit",
+            "vertical_search_edit", "vertical_list_search",
             "board_multi_bar", "thread_multi_bar",
             "thread_multi_bar_b", "status_info")]
         for tabs_name in ("board_tabs", "thread_tabs", "thread_tabs_b",
@@ -1289,6 +1313,12 @@ class ViewOpsMixin:
             refit(popup)
         # その他（アドレスバー・検索欄・板タブ・ステータスバー）
         apply(getattr(self, "url_edit", None), "other", "QLineEdit")
+        apply(getattr(self, "vertical_url_edit", None),
+              "other", "QLineEdit")
+        apply(getattr(self, "vertical_search_edit", None),
+              "other", "QComboBox")
+        apply(getattr(self, "vertical_list_search", None),
+              "extract", "QComboBox")
         # 板一覧／お気に入りの検索窓も「その他」扱い
         apply(getattr(self, "board_search_edit", None), "other",
               "QLineEdit")

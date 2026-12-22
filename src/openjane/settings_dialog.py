@@ -1842,25 +1842,40 @@ class SettingsDialog(QDialog):
             "小にするとツールバーの高さも詰まります", self))
         icon_size_row.addStretch(1)
         layout.addLayout(icon_size_row)
-        # メニューバー／ツールバーの配置。左右を選ぶと縦表示に
-        # なり、横の余った場所へ置ける（ドラッグでも移せる）
-        from .windowlayout import TOOLBAR_AREAS, sanitize_toolbar_area
-        self.toolbar_area_combos = {}
-        for _attr, _label in (("menubar_area", "メニューバーの配置"),
-                              ("toolbar_area", "ツールバーの配置")):
-            _row = QHBoxLayout()
-            _row.addWidget(QLabel(_label, self))
-            _combo = QComboBox(self)
-            for _area, _area_label in TOOLBAR_AREAS.items():
-                _combo.addItem(_area_label, _area)
-            _combo.setCurrentIndex(_combo.findData(
-                sanitize_toolbar_area(getattr(settings, _attr, "top"))))
-            _row.addWidget(_combo)
-            _row.addWidget(QLabel(
-                "左右は縦表示（ドラッグでも移動できます）", self))
-            _row.addStretch(1)
-            layout.addLayout(_row)
-            self.toolbar_area_combos[_attr] = _combo
+        # 縦バー（縦メニュー・縦アイコン・縦アドレス／検索）。
+        # 既存の横バーを回すのではなく左右専用の縦バーを出し、
+        # 横バーは非表示にできる
+        self.vertical_bars_check = QCheckBox(
+            "縦バーを表示する（縦メニュー・縦アイコン・"
+            "縦アドレス／検索バー）", self)
+        self.vertical_bars_check.setChecked(
+            getattr(settings, "vertical_bars_enabled", False)
+            is True)
+        layout.addWidget(self.vertical_bars_check)
+        _vrow = QHBoxLayout()
+        _vrow.addWidget(QLabel("縦バーの配置", self))
+        self.vertical_side_combo = QComboBox(self)
+        from .windowlayout import (VERTICAL_BARS_SIDES,
+                                   sanitize_vertical_side)
+        for _side, _side_label in VERTICAL_BARS_SIDES.items():
+            self.vertical_side_combo.addItem(_side_label, _side)
+        self.vertical_side_combo.setCurrentIndex(
+            self.vertical_side_combo.findData(
+                sanitize_vertical_side(
+                    getattr(settings, "vertical_bars_side", "left"))))
+        _vrow.addWidget(self.vertical_side_combo)
+        _vrow.addWidget(QLabel(
+            "左右の余った場所へ置けます"
+            "（ドラッグでも左右を移せます）", self))
+        _vrow.addStretch(1)
+        layout.addLayout(_vrow)
+        self.vertical_hide_horizontal_check = QCheckBox(
+            "縦バー使用中は横のメニュー／ツール／アドレス／"
+            "スレ一覧検索バーを隠す", self)
+        self.vertical_hide_horizontal_check.setChecked(
+            getattr(settings, "vertical_hide_horizontal", True)
+            is not False)
+        layout.addWidget(self.vertical_hide_horizontal_check)
         layout.addWidget(QLabel(
             "メニューを選んで、チェックで表示／非表示、"
             "上下ボタンで順序を変えられます。項目を"
@@ -2079,10 +2094,20 @@ class SettingsDialog(QDialog):
         from .menuui import sanitize_toolbar_icon_size
         settings.toolbar_icon_size = sanitize_toolbar_icon_size(
             self.toolbar_icon_size_combo.currentData())
+        from .windowlayout import sanitize_vertical_side
+        settings.vertical_bars_enabled = \
+            self.vertical_bars_check.isChecked()
+        settings.vertical_bars_side = sanitize_vertical_side(
+            self.vertical_side_combo.currentData())
+        settings.vertical_hide_horizontal = \
+            self.vertical_hide_horizontal_check.isChecked()
+        # 横バーは上下だけ。ドラッグで下へ移した配置は
+        # 無関係な設定保存で上へ戻さない
         from .windowlayout import sanitize_toolbar_area
-        for _attr, _combo in self.toolbar_area_combos.items():
-            setattr(settings, _attr,
-                    sanitize_toolbar_area(_combo.currentData()))
+        settings.menubar_area = sanitize_toolbar_area(
+            settings.menubar_area)
+        settings.toolbar_area = sanitize_toolbar_area(
+            settings.toolbar_area)
         from .proofread import sanitize_proofread_rules
         settings.proofread_rules = sanitize_proofread_rules({
             rule: check.isChecked()

@@ -60,6 +60,7 @@ from .logcleanops import LogCleanOpsMixin
 from .logdeleteconfirm import LogDeleteConfirmMixin
 from .nextthreadops import NextThreadMixin
 from .pastlog import PastLogOpsMixin
+from .verticalbars import VerticalBarsMixin
 from .leftpane import LeftPaneMixin
 from .listcolumns import THREAD_COLUMNS
 from .tabcolorops import TabColorOpsMixin
@@ -177,6 +178,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
                  FavPatrolMixin, NextThreadMixin, PastLogOpsMixin,
+                 VerticalBarsMixin,
                  LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
@@ -288,13 +290,14 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.menubar_toolbar.setObjectName("menubar_toolbar")
         self.menubar_toolbar.setMovable(True)
         self.menubar_toolbar.setFloatable(True)
+        # 横メニューバーは上下だけ。縦は専用の縦バーを使う
+        self.menubar_toolbar.setAllowedAreas(
+            Qt.ToolBarArea.TopToolBarArea
+            | Qt.ToolBarArea.BottomToolBarArea)
         self.menubar_toolbar.addWidget(self.menu_bar)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
                         self.menubar_toolbar)
         self.insertToolBar(self.main_toolbar, self.menubar_toolbar)
-        self.menubar_toolbar.orientationChanged.connect(
-            lambda orientation: self._on_toolbar_orientation(
-                self.menubar_toolbar, orientation))
         self.apply_theme(self.settings.theme)
 
         # --- レイアウト（JaneXeno式を現代化） ---
@@ -620,6 +623,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                        self.fav_tree):
             widget.verticalScrollBar().installEventFilter(self)
             widget.horizontalScrollBar().installEventFilter(self)
+        # 縦バー（縦メニュー・縦アイコン・縦アドレス／検索）。
+        # window_state 復元前に作り、復元後に config を正として
+        # 表示・左右・横バーの非表示を当て直す
+        self._build_vertical_bars()
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
@@ -651,11 +658,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 分離中だったドックは引き戻さない
         self._apply_pane_layout()
         self._sync_pane_layout_menu()
-        # ツールバー配置は config を正として寄せ、縦表示の幅も
-        # 合わせる。window_state.txt が無い・古い（設定保存
-        # 直後の異常終了）場合に、復元側の古い配置で config
-        # の保存済み配置を上書きしない。分離中はそのまま
-        self.apply_toolbar_areas(startup=True)
+        # 縦バーは config を正として寄せる。window_state.txt が
+        # 無い・古い場合に復元側の表示状態で上書きしない
+        self.apply_vertical_bars(startup=True)
         # 手動のペイン表示/非表示（表示メニュー・ドックの×）を
         # 配置プリセットへ同期する。起動時の復元では発火させない
         self.board_dock.visibilityChanged.connect(
@@ -734,7 +739,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.search_history.save(self.config_dir / "SearchHistory.txt")
         for combo in (getattr(self, "list_search", None),
                       getattr(self, "find_edit", None),
-                      getattr(self, "search_edit", None)):
+                      getattr(self, "search_edit", None),
+                      getattr(self, "vertical_search_edit", None),
+                      getattr(self, "vertical_list_search", None)):
             if combo is None:
                 continue
             current = combo.currentText()
@@ -895,7 +902,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # ドラッグで移したツールバー配置を設定へ取り込む
         # （window_state.txt と食い違わないように）
         capture_areas = getattr(
-            self, "capture_toolbar_areas", None)
+            self, "capture_vertical_bars", None)
         if capture_areas is not None:
             capture_areas()
         # 別ウィンドウの動画／画像ビューアも閉じる。移動直後の
@@ -944,13 +951,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
     def open_settings(self) -> None:
         # 最前面ポップアップがモーダルを覆わないよう閉じる
         self.close_popups()
-        # ドラッグで移した配置を設定画面の現在値へ合わせる
-        self.capture_toolbar_areas()
-        # 設定で配置を変更したものだけ移すための基準。
-        # 変更していない保存で浮動ツールバーを結合し直さない
-        previous_toolbar_areas = {
-            "menubar_area": self.settings.menubar_area,
-            "toolbar_area": self.settings.toolbar_area,
+        # ドラッグで移した縦バーの左右を設定画面へ合わせる
+        self.capture_vertical_bars()
+        previous_vertical_bars = {
+            "enabled": self.settings.vertical_bars_enabled,
+            "side": self.settings.vertical_bars_side,
         }
         dialog = None
         accepted = False
@@ -1051,8 +1056,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                         f"MenuConfig.ini を保存できませんでした: {e}"
                         "（再起動でメニュー編集が戻ります）")
             self.apply_menu_customization()
-            self.apply_toolbar_areas(
-                previous=previous_toolbar_areas)
+            self.apply_vertical_bars(
+                previous=previous_vertical_bars)
             self.refresh_tab_colors()
             self.apply_column_visibility()
             # ！マークの時間設定等を現在の一覧へ即反映する
