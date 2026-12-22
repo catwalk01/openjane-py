@@ -99,7 +99,12 @@ class CommandOpsMixin:
                         candidate.url == thread.board_url:
                     return candidate
             return Board(name="", url=thread.board_url)
-        return getattr(self, "current_board", None)
+        board = getattr(self, "current_board", None)
+        from .pastlog import is_past_board
+        if is_past_board(board):
+            # $BURL 等へ仮想URLを渡さない
+            return self._real_board_for_past(board) or board
+        return board
 
     def _command_context(self, thread: Thread | None = None,
                          text: str = "", link: str = "",
