@@ -1038,15 +1038,12 @@ class SettingsDialog(QDialog):
                 initial.setFamily(style["font_family"])
             if style["font_size"]:
                 initial.setPixelSize(style["font_size"])
-            font, ok = QFontDialog.getFont(
-                initial, self, "フォントを選択")
-            if not ok:
-                return None
-            size = font.pixelSize()
-            if size <= 0 and font.pointSizeF() > 0:
-                size = round(font.pointSizeF() * 96 / 72)
-            return {"font_family": font.family(),
-                    "font_size": max(6, min(72, size)) if size else 0}
+            # getFont は (ok, font) の順（getText 等と逆）。
+            # 逆に受けると例外で選択が保存・反映されない
+            from .colors import font_choice_from_dialog_result
+            return font_choice_from_dialog_result(
+                QFontDialog.getFont(
+                    initial, self, "フォントを選択"))
 
         def choose_color(key: str, field: str,
                          title: str) -> dict | None:
