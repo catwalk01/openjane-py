@@ -51,6 +51,8 @@ def parse_res_spec(spec: str) -> tuple[int, int]:
     終了0は末尾まで、開始負数は末尾からの件数。
     """
     text = (spec or "").strip().lower()
+    if len(text) > 12:
+        return (0, 0)  # 巨大桁で int 変換上限例外にしない
     if text.endswith("n") and len(text) > 1:
         text = text[:-1]
     m = re.fullmatch(r"l(\d+)", text)
