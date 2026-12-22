@@ -36,6 +36,8 @@ from typing import NamedTuple
 from urllib.parse import unquote, urlparse
 
 from .model import Res, Thread
+from .popupsize import (ID_POPUP_MAX_FONT_SIZE,
+                        ID_POPUP_MIN_FONT_SIZE)
 
 _ID_RE = re.compile(r"ID:(\S+)")
 # 1回だけのIDの着色（JaneXenoの濃いめグレー R69 G69 B69）。
@@ -539,7 +541,7 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
                   foreground_override: str = "",
                   date_font_family: str = "",
                   date_font_size: int = 0,
-                  compact_font_size: int = 13) -> str | None:
+                  compact_font_size: int = ID_POPUP_MAX_FONT_SIZE) -> str | None:
     """IDホバーポップアップのHTML。そのIDのレスが無ければ None。
 
     NGに当たるレスは本文を伏せて「あぼーん」と出す（メイン表示で
@@ -619,7 +621,10 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             + RES_END_MARKER.format(number=res.number))
     if len(posts) > limit:
         note = f"…他 {len(posts) - limit} 件"
-        small = max(8, min(13, int(compact_font_size or 13)) - 1)
+        small = max(ID_POPUP_MIN_FONT_SIZE - 1,
+                    min(ID_POPUP_MAX_FONT_SIZE,
+                        int(compact_font_size
+                            or ID_POPUP_MAX_FONT_SIZE)) - 1)
         parts.append(
             f'<div style="font-size:{small}px;line-height:1.25;'
             f'padding:2px 5px">{note}</div>'
@@ -627,7 +632,10 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
     if compact:
         # 見出しを小さくし、スキンのブロック要素の間に
         # <br> の空行を入れない（7レスを小さい領域へ収める）
-        small = max(8, min(13, int(compact_font_size or 13)) - 1)
+        small = max(ID_POPUP_MIN_FONT_SIZE - 1,
+                    min(ID_POPUP_MAX_FONT_SIZE,
+                        int(compact_font_size
+                            or ID_POPUP_MAX_FONT_SIZE)) - 1)
         header = (f'<div style="font-size:{small}px;'
                   f'line-height:1.25;margin-bottom:2px">'
                   f"{parts[0]}</div>")
@@ -1706,7 +1714,7 @@ class Skin:
 
     def popup_wrap(self, fragment: str,
                    compact: bool = False,
-                   compact_font_size: int = 13) -> str:
+                   compact_font_size: int = ID_POPUP_MAX_FONT_SIZE) -> str:
         """ポップアップHTMLへスキンの背景色・基本文字色を付ける。
 
         色トークンを使うスキン（既定スキン）では style.css も
@@ -1734,12 +1742,17 @@ class Skin:
             # 当てる。当てないと dt/dd の既定余白で1レスが
             # 高くなり、最大7レスが高さ上限に収まらず件数が
             # 減ってしまう（2026-12-22 実機報告）。色は触らない
-            # 自動縮小の下限は9px（popupsize と揃える）。
+            # 自動縮小の下限は11px（popupsize と揃える）。
             # 縮めるほど行間も詰め、7レスが最初から収まる
             # ようにする（JaneXeno式。スクロール頼みにしない）
-            csize = max(9, min(13, int(compact_font_size or 13)))
-            line = 1.3 - (13 - csize) * 0.03
-            head_line = 1.25 - (13 - csize) * 0.03
+            csize = max(
+                ID_POPUP_MIN_FONT_SIZE,
+                min(ID_POPUP_MAX_FONT_SIZE,
+                    int(compact_font_size
+                        or ID_POPUP_MAX_FONT_SIZE)))
+            shrink = ID_POPUP_MAX_FONT_SIZE - csize
+            line = 1.3 - shrink * 0.03
+            head_line = 1.25 - shrink * 0.03
             # 本文サイズはクラス・要素の両方へ明示する。
             # 既定スキンの .res-body サイズや Jane 系の
             # dt/dd 既定に引きずられると、スレ欄フォントが

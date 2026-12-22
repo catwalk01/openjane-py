@@ -560,13 +560,14 @@ class PopupOpsMixin:
         font, family, size, hint = self._popup_font(widget)
         if compact:
             # IDポップアップは自動縮小で決めたサイズ（未指定
-            # なら上限13px）で描く。HTML側の compact CSS と
-            # ウィジェットフォントを揃えないと測定とずれる
+            # なら上限15px）で描く。HTML側の compact CSS と
+            # ウィジェットフォントを揃えないと測定とずれる。
+            # 呼び出し側の値も同じ上下限へ寄せ、CSS側だけ
+            # クランプされて測定・表示がずれる経路を塞ぐ
             from .popupsize import compact_popup_font_size
-            font.setPixelSize(
+            font.setPixelSize(compact_popup_font_size(
                 compact_font_size
-                if compact_font_size is not None
-                else compact_popup_font_size(size))
+                if compact_font_size is not None else size))
         # 表示中のフォント再適用（設定保存・テーマ切替）で
         # 自動縮小したサイズが通常サイズへ戻ってスクロールに
         # ならないよう、段ごとに控える（次回ホバーで再計算）
@@ -654,7 +655,7 @@ class PopupOpsMixin:
         各レスはそのスレのスキン（板別含む）の PopupRes.html で
         描く。NGは伏せる。サイズは設定させず（JaneXeno式）、
         件数は設定最大（既定7レス）を必ず入れ、最初から収まる
-        ようフォントと行間を下限9pxまで自動縮小する。下限でも
+        ようフォントと行間を下限11pxまで自動縮小する。下限でも
         収まらない分だけポップアップ内スクロールに落とす。
         測定は表示前に候補サイズごとに行い、表示は1回だけ
         （途中経過を表示するとホバー・猶予クローズと干渉して
