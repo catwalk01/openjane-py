@@ -496,7 +496,7 @@ def aboon_label(number: int, *, my_post: bool = False,
 
 
 def id_popup_html(res_list, ident: str, rules, is_ng=None,
-                  limit: int = 20, skin=None,
+                  limit: int = 7, skin=None, compact: bool = False,
                   anchor_counts: dict | None = None,
                   anchor_color_rules: list | None = None,
                   link_color: str = "", anchor_link_color: str = "",
@@ -580,9 +580,23 @@ def id_popup_html(res_list, ident: str, rules, is_ng=None,
             f"{make_body(res.body)}"
             + RES_END_MARKER.format(number=res.number))
     if len(posts) > limit:
-        parts.append(f"…他 {len(posts) - limit} 件")
-    text = "<br>".join(parts)
-    return skin.popup_wrap(text) if skin is not None else text
+        note = f"…他 {len(posts) - limit} 件"
+        parts.append(
+            f'<div style="font-size:12px;line-height:1.25;'
+            f'padding:2px 5px">{note}</div>'
+            if compact and skin is not None else note)
+    if compact:
+        # 見出しを小さくし、スキンのブロック要素の間に
+        # <br> の空行を入れない（7レスを小さい領域へ収める）
+        header = (f'<div style="font-size:12px;line-height:1.25;'
+                  f'margin-bottom:2px">{parts[0]}</div>')
+        body = "".join(parts[1:]) if skin is not None \
+            else "<br>".join(parts[1:])
+        text = header + body
+    else:
+        text = "<br>".join(parts)
+    return skin.popup_wrap(text, compact=compact) \
+        if skin is not None else text
 
 
 def skin_for_thread(tab_items, thread, default_skin):
@@ -1647,7 +1661,8 @@ class Skin:
         cache[key] = color
         return color
 
-    def popup_wrap(self, fragment: str) -> str:
+    def popup_wrap(self, fragment: str,
+                   compact: bool = False) -> str:
         """ポップアップHTMLへスキンの背景色・基本文字色を付ける。
 
         色トークンを使うスキン（既定スキン）では style.css も
@@ -1665,15 +1680,26 @@ class Skin:
             rules.append(f"color:{base}")
         style = ""
         if "__OJ_" in (self.css or ""):
-            style = "<style>" + resolve_theme_css(
-                self.css, self.theme, background, base) + "</style>"
+            css = resolve_theme_css(
+                self.css, self.theme, background, base)
+            if compact:
+                # IDポップアップ専用に余白と行間を詰める。
+                # 本表示・アンカーポップアップの .res は変えない
+                css += (".res.popup{padding:2px 5px 3px 5px}"
+                        ".res-head{font-size:12px;line-height:1.25;"
+                        "margin-bottom:0}"
+                        ".res-body{line-height:1.35}")
+            style = "<style>" + css + "</style>"
+        if compact:
+            rules.append("line-height:1.35")
         if not rules and not style:
             return fragment
+        padding = "3px 5px" if compact else "6px"
         return (style
-                + f'<div style="{";".join(rules)};padding:6px">'
+                + f'<div style="{";".join(rules)};padding:{padding}">'
                 f"{fragment}</div>")
 
-    def popup_stylesheet(self) -> str:
+    def popup_stylesheet(self, compact: bool = False) -> str:
         """ポップアップ用 QLabel のスタイルシート。
 
         背景色・基本文字色が無ければ空文字（既定のツールチップ
@@ -1691,7 +1717,7 @@ class Skin:
         border = (THEME_CSS_PALETTES[self.theme]["BORDER"]
                   if "__OJ_" in (self.css or "") else "#888888")
         rules.append(f"border:1px solid {border}")
-        rules.append("padding:6px")
+        rules.append("padding:3px 5px" if compact else "padding:6px")
         return ";".join(rules) + ";"
 
     def _style_block(self) -> str:

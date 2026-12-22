@@ -390,11 +390,14 @@ class PopupOpsMixin:
     def _show_popup(self, text: str, max_width: int,
                     skin: Skin | None = None, level: int = 0,
                     thread=None, key=None,
-                    keep_position: bool = False):
+                    keep_position: bool = False,
+                    max_height: int | None = None,
+                    compact: bool = False):
         """ポップアップを画面内に収めて表示する。
 
-        最大幅は表示のたびに設定し直す（IDポップアップの720が
-        アンカーポップアップに残らないように）。スキンに背景色・
+        最大幅・最大高は表示のたびに設定し直す（IDポップ
+        アップの設定値がアンカーポップアップに残らないように）。
+        compact はIDポップアップ用の余白を詰めた表示。スキンに背景色・
         基本文字色（attrib.ini）があればラベル自体にも付け、
         暗い背景スキンで白地に白文字等にならないようにする
         （本文側の popup_wrap と二重に効いても問題ない）。
@@ -416,14 +419,17 @@ class PopupOpsMixin:
             rules = qss_rules({**hint, "font_family": "",
                                "font_size": 0})
             rules.append("border:1px solid #888888")
-            rules.append("padding:6px")
+            rules.append(
+                "padding:3px 5px" if compact else "padding:6px")
             widget.setStyleSheet(";".join(rules) + ";")
         else:
             # フレームレス窓なので、スキン色が無くても境界が
             # 分かるよう枠と余白だけ付ける（背景はテーマ任せ）
+            padding = "3px 5px" if compact else "6px"
             widget.setStyleSheet(
-                (skin.popup_stylesheet() if skin else "")
-                or "border:1px solid #888888;padding:6px;")
+                (skin.popup_stylesheet(compact=compact)
+                 if skin else "")
+                or f"border:1px solid #888888;padding:{padding};")
         # QSS 適用の polish で setFont 済みのサイズが既定へ
         # 戻る経路に備え、フォントは QSS の後で当てる
         # （タブバー・領域 QSS と同じ順序。adjustSize より前）
@@ -449,8 +455,11 @@ class PopupOpsMixin:
         widget.setText(text)
         widget.adjustSize()
         widget._popup_desired_height = widget.height()
-        if avail is not None:
-            widget.setMaximumHeight(avail.height())
+        from .popupsize import effective_popup_max_height
+        height_limit = effective_popup_max_height(
+            max_height, avail.height() if avail is not None else None)
+        if height_limit is not None:
+            widget.setMaximumHeight(height_limit)
             widget.adjustSize()
         entry = self._set_popup_entry(
             level, widget, thread, key, "text")
@@ -482,18 +491,26 @@ class PopupOpsMixin:
         """
         skin = self._skin_for_thread(thread)
         avail = self._popup_avail()
-        # 画面に収まる件数まで減らす（収まらないと末尾の
-        # 「…他 n 件」ごと画面外へ消えてしまう）
-        for limit in (20, 10, 5, 2, 1):
-            my_posts, replies, marked = \
-                self._res_mark_numbers(thread)
+        from .popupsize import (effective_popup_max_height,
+                                id_popup_limit_candidates,
+                                id_popup_settings)
+        max_res, width, max_height = id_popup_settings(
+            getattr(self, "settings", None))
+        height_limit = effective_popup_max_height(
+            max_height, avail.height() if avail is not None else None)
+        # 設定最大高（画面高が小さければそちら）に収まる件数
+        # まで1件ずつ減らす。収まらないと末尾の「…他 n 件」
+        # ごと切れてしまう。既定は最大7レス・幅560px・
+        # 最大高520pxのコンパクト表示
+        my_posts, replies, marked = self._res_mark_numbers(thread)
+        for limit in id_popup_limit_candidates(max_res):
             text = id_popup_html(
                 thread.res_list, ident,
                 self._id_color_rules(),
                 is_ng=lambda r: self._is_ng_res(thread, r),
                 my_post_numbers=my_posts, reply_numbers=replies,
                 marked_numbers=marked,
-                limit=limit, skin=skin,
+                limit=limit, skin=skin, compact=True,
                 anchor_link_color=self.settings.anchor_link_color,
                 body_html_of=self._popup_body_html,
                 **self._res_color_kwargs(thread))
@@ -501,11 +518,12 @@ class PopupOpsMixin:
                 self._close_popups_from(level)
                 return False
             widget = self._show_popup(
-                text, 720, skin=skin, level=level,
-                thread=thread, key=key)
-            if avail is None or getattr(
+                text, width, skin=skin, level=level,
+                thread=thread, key=key,
+                max_height=max_height, compact=True)
+            if height_limit is None or getattr(
                     widget, "_popup_desired_height",
-                    widget.height()) <= avail.height() \
+                    widget.height()) <= height_limit \
                     or limit == 1:
                 break
         return True
@@ -796,7 +814,7 @@ class PopupOpsMixin:
         if level < len(stack) and stack[level]["key"] == key \
                 and stack[level]["widget"].isVisible():
             # mouseMove / linkHovered のたびに作り直さない
-            # （IDポップアップは最大20レス分の再生成になる）
+            # （IDポップアップは設定最大レス分の再生成になる）
             timer = getattr(self, "_popup_close_timer", None)
             if timer is not None:
                 timer.stop()

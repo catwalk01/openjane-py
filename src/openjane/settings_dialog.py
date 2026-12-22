@@ -134,6 +134,21 @@ class SettingsDialog(QDialog):
         self.res_url_prefetch_check.setChecked(
             getattr(settings, "res_url_popup_prefetch", True)
             is not False)
+        from .popupsize import id_popup_settings as _id_popup_settings
+        _id_max_res, _id_width, _id_max_height = \
+            _id_popup_settings(settings)
+        self.id_popup_max_res_spin = QSpinBox(self)
+        self.id_popup_max_res_spin.setRange(1, 20)
+        self.id_popup_max_res_spin.setSuffix(" レス（既定7）")
+        self.id_popup_max_res_spin.setValue(_id_max_res)
+        self.id_popup_width_spin = QSpinBox(self)
+        self.id_popup_width_spin.setRange(320, 1200)
+        self.id_popup_width_spin.setSuffix(" px（既定560）")
+        self.id_popup_width_spin.setValue(_id_width)
+        self.id_popup_max_height_spin = QSpinBox(self)
+        self.id_popup_max_height_spin.setRange(240, 1200)
+        self.id_popup_max_height_spin.setSuffix(" px（既定520）")
+        self.id_popup_max_height_spin.setValue(_id_max_height)
         self.log_delete_confirm_check = QCheckBox(
             "ログ削除の前に確認ダイアログを表示する", self)
         self.log_delete_confirm_check.setChecked(
@@ -172,6 +187,19 @@ class SettingsDialog(QDialog):
                 "だけポップアップし、表示しただけでサーバーへ"
                 "取りに行きません。クリックではそのスレを開いて"
                 "そのレスへジャンプします（オフでも同じ）。",
+                self)),
+            ("IDポップアップの最大表示レス数",
+             self.id_popup_max_res_spin),
+            ("IDポップアップの幅", self.id_popup_width_spin),
+            ("IDポップアップの最大高さ",
+             self.id_popup_max_height_spin),
+            ("", QLabel(
+                "IDにマウスを乗せたときのポップアップは余白と"
+                "行間を詰めたコンパクト表示で、既定では最大"
+                "7レス・幅560px・最大高520pxです。高さに収まら"
+                "ない場合は表示レス数を減らし、残りは「…他 n 件」"
+                "と出します（画面が小さいときは画面高が優先）。"
+                "アンカー等の他のポップアップには影響しません。",
                 self)),
             ("", self.log_delete_confirm_check),
             ("", self.log_clean_confirm_check),
@@ -1891,6 +1919,16 @@ class SettingsDialog(QDialog):
         settings.embed_images = self.embed_check.isChecked()
         settings.res_url_popup_prefetch = \
             self.res_url_prefetch_check.isChecked()
+        from .popupsize import (sanitize_id_popup_max_height,
+                                sanitize_id_popup_max_res,
+                                sanitize_id_popup_width)
+        settings.id_popup_max_res = sanitize_id_popup_max_res(
+            self.id_popup_max_res_spin.value())
+        settings.id_popup_width = sanitize_id_popup_width(
+            self.id_popup_width_spin.value())
+        settings.id_popup_max_height = \
+            sanitize_id_popup_max_height(
+                self.id_popup_max_height_spin.value())
         settings.log_delete_confirm = \
             self.log_delete_confirm_check.isChecked()
         settings.log_clean_confirm = \
