@@ -233,13 +233,9 @@ class MenuMixin:
         try:
             action.trigger()
         except Exception as e:  # noqa: BLE001 - 無反応にしない
-            import traceback
-            try:
-                with open(self.log_dir / "crash.log", "a",
-                          encoding="utf-8") as f:
-                    f.write(traceback.format_exc() + "\n")
-            except (OSError, AttributeError, TypeError):
-                pass
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(self, "log_dir", None))
             self.statusBar().showMessage(
                 f"アクション {name} を実行できませんでした: {e}"
                 "（詳細は Log/crash.log）")
