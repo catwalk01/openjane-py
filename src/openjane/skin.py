@@ -38,9 +38,9 @@ from urllib.parse import unquote, urlparse
 from .model import Res, Thread
 
 _ID_RE = re.compile(r"ID:(\S+)")
-# 1回だけのIDの着色（Jane風の濃いめグレー）。暗い背景では
+# 1回だけのIDの着色（Janeの濃いめグレー R69 G69 B69）。暗い背景では
 # 読めなくなるので、描画側が背景に合わせて明るめへ寄せる
-ID_SINGLE_COLOR = "#555555"
+ID_SINGLE_COLOR = "#454545"
 ID_SINGLE_COLOR_DARK_BG = "#a7aeb9"
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
 
