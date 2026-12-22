@@ -292,6 +292,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
                         self.menubar_toolbar)
         self.insertToolBar(self.main_toolbar, self.menubar_toolbar)
+        self.menubar_toolbar.orientationChanged.connect(
+            lambda orientation: self._on_toolbar_orientation(
+                self.menubar_toolbar, orientation))
         self.apply_theme(self.settings.theme)
 
         # --- レイアウト（JaneXeno式を現代化） ---
@@ -642,6 +645,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 分離中だったドックは引き戻さない
         self._apply_pane_layout()
         self._sync_pane_layout_menu()
+        # 復元したツールバー配置（左右=縦表示）に幅を合わせる
+        self._sync_toolbar_orientation()
+        self.capture_toolbar_areas()
         # 手動のペイン表示/非表示（表示メニュー・ドックの×）を
         # 配置プリセットへ同期する。起動時の復元では発火させない
         self.board_dock.visibilityChanged.connect(
@@ -878,6 +884,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self, "_capture_column_widths", None)
         if capture_columns is not None:
             capture_columns()
+        # ドラッグで移したツールバー配置を設定へ取り込む
+        # （window_state.txt と食い違わないように）
+        capture_areas = getattr(
+            self, "capture_toolbar_areas", None)
+        if capture_areas is not None:
+            capture_areas()
         # 別ウィンドウの動画／画像ビューアも閉じる。移動直後の
         # 位置・サイズ保存デバウンス待ちを取り込み、音を止め、
         # メイン窓だけ消えてビューア窓が残る／終了を妨げる
@@ -924,6 +936,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
     def open_settings(self) -> None:
         # 最前面ポップアップがモーダルを覆わないよう閉じる
         self.close_popups()
+        # ドラッグで移した配置を設定画面の現在値へ合わせる
+        self.capture_toolbar_areas()
         dialog = None
         accepted = False
         for attempt in range(2):
@@ -1023,6 +1037,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                         f"MenuConfig.ini を保存できませんでした: {e}"
                         "（再起動でメニュー編集が戻ります）")
             self.apply_menu_customization()
+            self.apply_toolbar_areas()
             self.refresh_tab_colors()
             self.apply_column_visibility()
             # ！マークの時間設定等を現在の一覧へ即反映する

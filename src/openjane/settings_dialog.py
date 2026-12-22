@@ -1842,6 +1842,25 @@ class SettingsDialog(QDialog):
             "小にするとツールバーの高さも詰まります", self))
         icon_size_row.addStretch(1)
         layout.addLayout(icon_size_row)
+        # メニューバー／ツールバーの配置。左右を選ぶと縦表示に
+        # なり、横の余った場所へ置ける（ドラッグでも移せる）
+        from .windowlayout import TOOLBAR_AREAS, sanitize_toolbar_area
+        self.toolbar_area_combos = {}
+        for _attr, _label in (("menubar_area", "メニューバーの配置"),
+                              ("toolbar_area", "ツールバーの配置")):
+            _row = QHBoxLayout()
+            _row.addWidget(QLabel(_label, self))
+            _combo = QComboBox(self)
+            for _area, _area_label in TOOLBAR_AREAS.items():
+                _combo.addItem(_area_label, _area)
+            _combo.setCurrentIndex(_combo.findData(
+                sanitize_toolbar_area(getattr(settings, _attr, "top"))))
+            _row.addWidget(_combo)
+            _row.addWidget(QLabel(
+                "左右は縦表示（ドラッグでも移動できます）", self))
+            _row.addStretch(1)
+            layout.addLayout(_row)
+            self.toolbar_area_combos[_attr] = _combo
         layout.addWidget(QLabel(
             "メニューを選んで、チェックで表示／非表示、"
             "上下ボタンで順序を変えられます。項目を"
@@ -2060,6 +2079,10 @@ class SettingsDialog(QDialog):
         from .menuui import sanitize_toolbar_icon_size
         settings.toolbar_icon_size = sanitize_toolbar_icon_size(
             self.toolbar_icon_size_combo.currentData())
+        from .windowlayout import sanitize_toolbar_area
+        for _attr, _combo in self.toolbar_area_combos.items():
+            setattr(settings, _attr,
+                    sanitize_toolbar_area(_combo.currentData()))
         from .proofread import sanitize_proofread_rules
         settings.proofread_rules = sanitize_proofread_rules({
             rule: check.isChecked()

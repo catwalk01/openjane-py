@@ -4,7 +4,8 @@ from __future__ import annotations
 
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QMessageBox, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from .dialogs import DetachedThreadWindow
 from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
@@ -986,3 +987,270 @@ class WindowOpsMixin:
                 f"別ウィンドウを{label}表示しました"
                 "（分割表示はそのままです。"
                 "解除は表示メニューの「分割を解除」から）")
+
+
+    # --- ツールバー配置（左右=縦表示）と配置の初期化 ---
+    _TOOLBAR_AREA_BY_NAME = {
+        "top": Qt.ToolBarArea.TopToolBarArea,
+        "left": Qt.ToolBarArea.LeftToolBarArea,
+        "right": Qt.ToolBarArea.RightToolBarArea,
+        "bottom": Qt.ToolBarArea.BottomToolBarArea,
+    }
+
+    def _toolbar_area_name(self, toolbar) -> str | None:
+        """ツールバーが今いる領域名。分離中・未配置は None。"""
+        if toolbar is None or toolbar.isFloating():
+            return None
+        area = self.toolBarArea(toolbar)
+        for name, value in self._TOOLBAR_AREA_BY_NAME.items():
+            if area == value:
+                return name
+        return None
+
+    def capture_toolbar_areas(self) -> None:
+        """ドラッグで移した配置を設定へ取り込む（分離中は据置）。"""
+        for attr, toolbar in (
+                ("menubar_area", getattr(self, "menubar_toolbar", None)),
+                ("toolbar_area", getattr(self, "main_toolbar", None))):
+            name = self._toolbar_area_name(toolbar)
+            if name is not None:
+                setattr(self.settings, attr, name)
+
+    def _on_toolbar_orientation(self, toolbar, orientation) -> None:
+        """左右配置（縦）／上下配置（横）で中身の幅を合わせる。"""
+        vertical = orientation == Qt.Orientation.Vertical
+        if toolbar is getattr(self, "menubar_toolbar", None):
+            menu_bar = getattr(self, "menu_bar", None)
+            if menu_bar is not None:
+                if vertical:
+                    # QMenuBar に向き指定は無い。幅を最長項目に
+                    # 絞ると項目が折り返して1列（縦表示）になる
+                    import re
+                    metrics = menu_bar.fontMetrics()
+                    widths = [
+                        metrics.horizontalAdvance(
+                            re.sub(r"\(&.\)|&", "", action.text()))
+                        for action in menu_bar.actions()
+                        if not action.isSeparator()]
+                    from .windowlayout import menubar_vertical_width
+                    menu_bar.setFixedWidth(
+                        menubar_vertical_width(widths))
+                else:
+                    menu_bar.setMinimumWidth(0)
+                    menu_bar.setMaximumWidth(16777215)
+                    menu_bar.updateGeometry()
+        elif toolbar is getattr(self, "main_toolbar", None):
+            search = getattr(self, "search_edit", None)
+            if search is not None:
+                if vertical:
+                    # 検索欄が横に広がって縦バーを太らせない
+                    search.setMinimumWidth(90)
+                    search.setMaximumWidth(170)
+                else:
+                    search.setMinimumWidth(0)
+                    search.setMaximumWidth(16777215)
+        toolbar.updateGeometry()
+        if toolbar.isFloating():
+            toolbar.adjustSize()
+        else:
+            self.capture_toolbar_areas()
+
+    def _sync_toolbar_orientation(self) -> None:
+        for toolbar in (getattr(self, "menubar_toolbar", None),
+                        getattr(self, "main_toolbar", None)):
+            if toolbar is not None:
+                self._on_toolbar_orientation(
+                    toolbar, toolbar.orientation())
+
+    def apply_toolbar_areas(self) -> None:
+        """設定の配置へメニューバー／ツールバーを移す。
+
+        設定画面の保存時に呼ぶ。分離中でも結合して指定領域へ
+        置く（設定で選んだ場所に出ないと効かないように見える）。
+        アドレスバーは上のまま。ただし上へ戻すときは順序
+        （メニュー→ツール→アドレス）を保つため付け直す。
+        """
+        from .windowlayout import sanitize_toolbar_area
+        targets = [
+            (getattr(self, "menubar_toolbar", None),
+             sanitize_toolbar_area(
+                 getattr(self.settings, "menubar_area", "top"))),
+            (getattr(self, "main_toolbar", None),
+             sanitize_toolbar_area(
+                 getattr(self.settings, "toolbar_area", "top"))),
+        ]
+        if any(toolbar is None for toolbar, _area in targets):
+            return
+        # 既に指定領域にいるものは動かさない（ドラッグで
+        # 決めた並び・区切りを無関係な設定保存で崩さない）
+        moving = [(toolbar, area) for toolbar, area in targets
+                  if self._toolbar_area_name(toolbar) != area]
+        if not moving:
+            self._sync_toolbar_orientation()
+            return
+        for toolbar, _area in moving:
+            toolbar.setFloating(False)
+            self.removeToolBar(toolbar)
+        for toolbar, area in moving:
+            self.addToolBar(self._TOOLBAR_AREA_BY_NAME[area], toolbar)
+            toolbar.show()
+        if any(area == "top" for _toolbar, area in moving):
+            address = getattr(self, "address_toolbar", None)
+            if address is not None and not address.isFloating() \
+                    and self._toolbar_area_name(address) == "top":
+                # アドレスバーを最下段へ付け直す
+                was_visible = address.isVisible()
+                self.removeToolBar(address)
+                self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+                self.addToolBar(Qt.ToolBarArea.TopToolBarArea, address)
+                address.setVisible(was_visible)
+        self._sync_toolbar_orientation()
+
+    def reset_window_layout_action(self) -> None:
+        """ウィンドウ・ペイン配置を初期設定に戻す（確認付き）。
+
+        ドック・分離窓・分割・ツールバー類・メイン窓の位置と
+        大きさを既定へ戻す。開いているタブ・設定値そのもの
+        （テーマやフォント等）は変えない。
+        """
+        answer = QMessageBox.question(
+            self, "配置を初期設定に戻す",
+            "ウィンドウ・ペイン・ツールバーの配置を"
+            "初期設定に戻しますか？\n"
+            "分離したウィンドウはタブに戻り、分割は解除され、"
+            "ビューア／メモ欄は閉じます。"
+            "開いているタブはそのままです。",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._close_popups_for_layout()
+        # 先に分割解除・分離戻し（この過程で旧比率等が設定へ
+        # 取り込まれるため、設定の初期化はその後に行う）
+        if getattr(self, "thread_tabs_b", None) is not None:
+            self.unsplit_view()
+        for window in list(getattr(self, "detached_windows", [])):
+            window.close()  # closeEvent でタブに戻る
+        for dialog in (getattr(self, "_image_dialog", None),
+                       getattr(self, "_video_dialog", None)):
+            if dialog is not None and dialog.isVisible():
+                dialog.close()
+        from .windowlayout import (DEFAULT_WINDOW_SIZE,
+                                   reset_layout_settings)
+        reset_layout_settings(self.settings)
+        # ビューア窓は同じ実体を使い回すので、旧位置のまま
+        # 次回開かないよう既定位置・大きさへ戻しておく
+        for dialog in (getattr(self, "_image_dialog", None),
+                       getattr(self, "_video_dialog", None)):
+            if dialog is not None:
+                dialog._saved_geometry_values = None
+                dialog._shown_geometry_values = None
+                dialog.resize(900, 700)
+        # ドックを結合して既定の場所へ
+        self._applying_pane_layout = True
+        try:
+            for dock in (self.board_dock, self.list_dock,
+                         self.viewer_dock):
+                dock.setFloating(False)
+            self.addDockWidget(
+                Qt.DockWidgetArea.RightDockWidgetArea,
+                self.viewer_dock)
+            self._ensure_viewer_dock_content()
+            self.viewer_dock.hide()
+            memo = getattr(self, "memo_dock", None)
+            if memo is not None:
+                memo.setFloating(False)
+                self.addDockWidget(
+                    Qt.DockWidgetArea.BottomDockWidgetArea, memo)
+                # 閉じる際の高さ・一覧幅の取り込みで旧サイズが
+                # 書き戻らないよう、既定へ寄せてから隠す
+                editor = getattr(self, "memo_editor", None)
+                if editor is not None:
+                    editor._pending_list_width = 260
+                    editor.splitter.setSizes([260, 1000])
+                self._memo_panel_baseline_height = memo.height()
+                self._memo_panel_hiding = True
+                try:
+                    memo.hide()
+                finally:
+                    self._memo_panel_hiding = False
+            find_bar = getattr(self, "find_bar", None)
+            if find_bar is not None:
+                find_bar.hide()
+            self._sync_memo_panel_action()
+        finally:
+            self._applying_pane_layout = False
+        # ペイン配置（通常3ペイン・既定サイズ）を当て直す
+        self._applied_pane_layout = None
+        self._apply_pane_layout()
+        self._sync_pane_layout_menu()
+        # ツールバー類を上へ（メニュー→ツール→アドレスの順）
+        for toolbar in (self.menubar_toolbar, self.main_toolbar,
+                        self.address_toolbar):
+            toolbar.setFloating(False)
+            self.removeToolBar(toolbar)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                        self.menubar_toolbar)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                        self.main_toolbar)
+        self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                        self.address_toolbar)
+        for toolbar in (self.menubar_toolbar, self.main_toolbar,
+                        self.address_toolbar):
+            toolbar.show()
+        # スレ一覧検索バーも一覧ペインの上へ戻す
+        list_pane = getattr(self, "list_pane", None)
+        list_bar = getattr(self, "list_search_bar", None)
+        if list_pane is not None and list_bar is not None:
+            list_bar.setFloating(False)
+            list_pane.removeToolBar(list_bar)
+            list_pane.addToolBar(
+                Qt.ToolBarArea.TopToolBarArea, list_bar)
+            list_bar.show()
+        self._sync_toolbar_orientation()
+        # メイン窓: 最前面解除・通常表示・既定サイズで画面中央へ
+        set_top = getattr(self, "set_always_on_top", None)
+        if set_top is not None:
+            set_top(self, False)
+        action = getattr(self, "always_on_top_action", None)
+        if action is not None:
+            action.setChecked(False)
+        self.showNormal()
+        width, height = DEFAULT_WINDOW_SIZE
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            width = min(width, geo.width())
+            height = min(height, geo.height())
+            self.setGeometry(
+                geo.x() + (geo.width() - width) // 2,
+                geo.y() + (geo.height() - height) // 2,
+                width, height)
+        else:
+            self.resize(width, height)
+        self.raise_()
+        self.activateWindow()
+        # 保存値も既定へ（再起動・終了時の取り込みで戻らない）
+        errors = []
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except OSError as e:
+            errors.append(f"設定を保存できませんでした: {e}")
+        try:
+            state = self.saveState().toBase64().data().decode()
+            (self.config_dir / "window_state.txt").write_text(
+                state, encoding="ascii")
+            if list_pane is not None:
+                list_state = list_pane.saveState() \
+                    .toBase64().data().decode()
+                (self.config_dir / "window_state_list.txt") \
+                    .write_text(list_state, encoding="ascii")
+        except OSError as e:
+            errors.append(f"配置状態を保存できませんでした: {e}")
+        self._schedule_session_save()
+        message = "ウィンドウ・ペイン配置を初期設定に戻しました"
+        if errors:
+            message += "（" + "／".join(errors) + "）"
+        self.statusBar().showMessage(message)
