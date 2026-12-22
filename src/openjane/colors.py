@@ -173,9 +173,44 @@ def widget_qss(selector: str, style: dict,
     return qss
 
 
+def smooth_text_font(font):
+    """小さい文字がギザギザ（ガビる）にならない描画指定を足す。
+
+    Qt の既定（Windows + DirectWrite ではフルヒンティング）は
+    グリフをピクセル格子へ強く寄せるため、投稿日時（13px前後
+    の英数字・灰色）のような小さい文字で縦棒の太さが揃わず
+    ギザギザに見える。ブラウザ等と同じ縦方向だけの
+    ヒンティング（PreferVerticalHinting。Windows では
+    DirectWrite の自然な描画になる）とアンチエイリアス優先に
+    して、輪郭通りの滑らかな描画にする。種類・サイズ・太字
+    等は変えない。
+    """
+    from PySide6.QtGui import QFont
+    result = QFont(font)
+    try:
+        result.setHintingPreference(
+            QFont.HintingPreference.PreferVerticalHinting)
+    except Exception:  # noqa: BLE001 - 古い Qt では既定のまま
+        pass
+    try:
+        strategy = result.styleStrategy()
+        strategy |= QFont.StyleStrategy.PreferAntialias
+        if QFont.StyleStrategy.NoAntialias in strategy:
+            strategy ^= QFont.StyleStrategy.NoAntialias
+        result.setStyleStrategy(strategy)
+    except Exception:  # noqa: BLE001 - 指定できなくても描画は続ける
+        try:
+            result.setStyleStrategy(
+                QFont.StyleStrategy.PreferAntialias)
+        except Exception:  # noqa: BLE001
+            pass
+    return result
+
+
 def _set_font_recursive(widget, font) -> None:
     """ウィジェットと viewport 等の子へ同じフォントを当てる。"""
     from PySide6.QtGui import QFont
+    font = smooth_text_font(font)
     widget.setFont(QFont(font))
     for getter_name in ("viewport", "lineEdit", "view"):
         getter = getattr(widget, getter_name, None)
@@ -278,6 +313,7 @@ def set_widget_font(widget, family: str = "", size: int = 0) -> None:
     font = QFont(widget.font())
     if family:
         font.setFamily(family)
+    font = smooth_text_font(font)
     try:
         size = int(size or 0)
     except (TypeError, ValueError):
