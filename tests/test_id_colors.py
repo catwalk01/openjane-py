@@ -547,3 +547,36 @@ def test_date_color_adjacent_skin_paths(tmp_path):
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")
     assert "1回だけのIDはグレー固定" in viewops
+
+
+def test_id_color_migration_adjacent_patterns(tmp_path):
+    path = tmp_path / "config.json"
+    # 大文字表記の旧既定色でも移行する
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#FF7D7D", "#1565C0", "#E65100", "#C62828"],
+    }), encoding="utf-8")
+    assert Settings.load(path).id_color_thresholds == [2, 5, 10, 20]
+    # 旧々既定（緑＋閾値2/3/10/20）は色と閾値の両方が移行する
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#2E7D32", "#1565c0", "#e65100", "#c62828"],
+    }), encoding="utf-8")
+    s = Settings.load(path)
+    assert s.id_colors[0] == "#ff7d7d"
+    assert s.id_color_thresholds == [2, 5, 10, 20]
+    # 色を1段階だけ変えたカスタムは閾値も触らない
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#ff7d7d", "#1565c0", "#e65100", "#000000"],
+    }), encoding="utf-8")
+    assert Settings.load(path).id_color_thresholds == [2, 3, 10, 20]
+    # 移行マーカーがある設定で意図的に旧閾値へ戻したら保持する
+    # （バックアップ復元でマーカーごと戻る場合も同じ）
+    path.write_text(json.dumps({
+        "id_color_thresholds": [2, 3, 10, 20],
+        "id_colors": ["#ff7d7d", "#1565c0", "#e65100", "#c62828"],
+        "extra": {"id_second_color_janexeno": True,
+                  "id_color_2_to_4_same": True},
+    }), encoding="utf-8")
+    assert Settings.load(path).id_color_thresholds == [2, 3, 10, 20]
