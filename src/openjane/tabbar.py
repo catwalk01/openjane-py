@@ -23,6 +23,9 @@ class MultiRowTabBar(QWidget):
 
     def __init__(self, tabs: QTabWidget, parent=None):
         super().__init__(parent)
+        # ボタンなし移動でも古い中クリック候補を捨てられるよう
+        # トラッキングする（通常タブバーは既定で有効）
+        self.setMouseTracking(True)
         self.tabs = tabs
         self.buttons: list[QPushButton] = []
         self.on_context_menu = None  # (index, global_pos) -> None
@@ -186,6 +189,10 @@ class MultiRowTabBar(QWidget):
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self._timer.stop()
+        # 隠れている間に解放されると候補が残り、次に別の場所で
+        # 押してここで離しただけで閉じる／開いてしまう
+        self._middle_candidate = None
+        self._middle_restore_candidate = False
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -203,6 +210,7 @@ class MultiRowTabBar(QWidget):
 
     def _make_button(self, index: int) -> QPushButton:
         button = QPushButton(self._button_text(index), self)
+        button.setMouseTracking(True)
         # 後から作られたボタンへもバーの実効フォントを当てる
         # （親からの継承だけに頼らない）
         button.setFont(self.font())
@@ -253,6 +261,7 @@ class MultiRowTabBar(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton and \
                 self.on_middle_click_restore is not None:
             self._middle_restore_candidate = True
+            self._middle_candidate = None
             event.accept()
             return
         super().mousePressEvent(event)
@@ -263,11 +272,24 @@ class MultiRowTabBar(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton and \
                 self.on_middle_click_restore is not None:
             self._middle_restore_candidate = True
+            self._middle_candidate = None
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
 
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        # 中ボタンを押していない移動が届いたら、バー外で
+        # 解放済みの古い候補を捨てる（ボタン上の押下は
+        # eventFilter で消費されグラブが付かないため）
+        if not event.buttons() & Qt.MouseButton.MiddleButton:
+            self._middle_candidate = None
+            self._middle_restore_candidate = False
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.MiddleButton:
+            # ボタン上で押して空き領域で離した分もここで捨てる
+            self._middle_candidate = None
         if event.button() == Qt.MouseButton.MiddleButton and \
                 self._middle_restore_candidate:
             self._middle_restore_candidate = False
@@ -288,6 +310,11 @@ class MultiRowTabBar(QWidget):
         # （通常タブバーと揃える。ここが無いと多段表示中だけ
         # 無反応になる）
         if obj in self.buttons:
+            if event.type() == QEvent.Type.MouseMove and \
+                    not event.buttons() & Qt.MouseButton.MiddleButton:
+                # バー外で解放済みの古い候補を捨てる
+                self._middle_candidate = None
+                self._middle_restore_candidate = False
             if event.type() == QEvent.Type.Wheel:
                 if self.on_tab_wheel is None or event.modifiers() & (
                         Qt.KeyboardModifier.ControlModifier
@@ -307,13 +334,18 @@ class MultiRowTabBar(QWidget):
                                 QEvent.Type.MouseButtonDblClick) and \
                     event.button() == Qt.MouseButton.MiddleButton:
                 if event.type() == QEvent.Type.MouseButtonPress:
-                    # ボタンは位置で再利用されるのでタブ実体を控える
+                    # ボタンは位置で再利用されるのでタブ実体を控える。
+                    # 空き領域の復元候補が残っていたら捨てる
+                    # （解放がボタンへ行くと復元候補だけ残り、
+                    # 次の解放で勝手に開いてしまう）
+                    self._middle_restore_candidate = False
                     self._middle_candidate = self.tabs.widget(
                         self.buttons.index(obj))
                     return True
                 if event.type() == QEvent.Type.MouseButtonRelease:
                     candidate = self._middle_candidate
                     self._middle_candidate = None
+                    self._middle_restore_candidate = False
                     index = self.buttons.index(obj)
                     # ボタン上で押して外で離したら閉じない
                     # （通常タブバーと揃える。空き領域で離しても
@@ -326,6 +358,7 @@ class MultiRowTabBar(QWidget):
                         self.on_middle_click_close(index)
                     return True
                 if event.type() == QEvent.Type.MouseButtonDblClick:
+                    self._middle_restore_candidate = False
                     return True
         # 多段ボタン上の右ボタンドラッグもジェスチャにする
         # （通常タブバー・スレ表示と揃える。ここが無いと
