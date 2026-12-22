@@ -83,3 +83,136 @@ def test_jump_back_forward_ui_is_gone():
         assert "jump_back" not in source, name
         assert "jump_forward" not in source, name
         assert "jump_history" not in source, name
+
+
+def test_recent_list_broken_when_does_not_crash(tmp_path):
+    # 手編集・旧形式の NaN / inf 時刻で int() が落ちて
+    # 起動が止まらない（壊れた時刻は 0 へ寄せる）
+    import json
+
+    from openjane.session import RecentList
+
+    path = tmp_path / "RecentlyClosed.dat"
+    path.write_text(json.dumps([
+        {"board_url": "https://a.example/b/",
+         "dat_name": "1", "title": "x", "when": float("nan")},
+        {"board_url": "https://a.example/b/",
+         "dat_name": "2", "title": "y", "when": float("inf")},
+        {"board_url": "https://a.example/b/",
+         "dat_name": "3", "title": "z", "when": 123},
+    ]), encoding="utf-8")
+    loaded = RecentList.load(path)
+    assert [e.when for e in loaded.entries] == [0, 0, 123]
+
+
+def _threadops_methods(*names):
+    import ast
+    import textwrap
+
+    from openjane.logdeleteconfirm import thread_identity
+    from openjane.model import Thread
+
+    src = _source("threadops.py")
+    tree = ast.parse(src)
+    namespace = {"Thread": Thread,
+                 "thread_identity": thread_identity}
+    for name in names:
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == name)
+        exec(textwrap.dedent(ast.get_source_segment(src, method)),
+             namespace)  # noqa: S102 - 自リポジトリの実メソッド
+    return namespace
+
+
+def test_restore_matches_open_tab_despite_notation(tmp_path):
+    # 履歴（http・末尾スラッシュなし・.dat付き）と開いている
+    # タブ（https・スラッシュあり）が同一スレなら、二重に
+    # 開かず既存タブへ移動する
+    from openjane.model import Thread
+    from openjane.session import RecentEntry, RecentList
+
+    ns = _threadops_methods("restore_closed_tab",
+                            "_existing_tab_thread")
+    existing = Thread(board_url="https://a.example/b/",
+                      dat_name="1700000000", title="既存")
+    opened = []
+
+    class _Status:
+        messages = []
+
+        def showMessage(self, message):  # noqa: N802
+            self.messages.append(message)
+
+    class _Host:
+        config_dir = tmp_path
+        locked_views = set()
+        tabs = {("https://a.example/b/", "1700000000"):
+                (existing, object())}
+
+        def __init__(self):
+            self.recent_closed = RecentList(entries=[RecentEntry(
+                "http://a.example/b", "1700000000.dat", "既存", 1)])
+            self._status = _Status()
+
+        def statusBar(self):  # noqa: N802
+            return self._status
+
+        def _refresh_history_menu(self):
+            pass
+
+        def _open_thread_from_list(self, thread):
+            opened.append(thread)
+            return True
+
+    for name in ("restore_closed_tab", "_existing_tab_thread"):
+        setattr(_Host, name, ns[name])
+    host = _Host()
+    host.restore_closed_tab()
+    assert host.recent_closed.entries == []
+    assert "既に開いている" in host._status.messages[-1]
+
+
+def test_restore_requeues_history_when_open_fails(tmp_path):
+    # open_tab の例外等でタブが開いていないのに「戻しました」
+    # と出して履歴だけ消費しない。先頭へ戻して再試行できる
+    from openjane.session import RecentEntry, RecentList
+
+    ns = _threadops_methods("restore_closed_tab",
+                            "_existing_tab_thread")
+
+    class _Status:
+        messages = []
+
+        def showMessage(self, message):  # noqa: N802
+            self.messages.append(message)
+
+    class _Host:
+        config_dir = tmp_path
+        locked_views = set()
+        tabs = {}
+
+        def __init__(self):
+            self.recent_closed = RecentList(entries=[RecentEntry(
+                "https://a.example/b/", "1700000000", "題", 1)])
+            self._status = _Status()
+
+        def statusBar(self):  # noqa: N802
+            return self._status
+
+        def _refresh_history_menu(self):
+            pass
+
+        def _open_thread_from_list(self, _thread):
+            return False  # タブが開かなかった
+
+    for name in ("restore_closed_tab", "_existing_tab_thread"):
+        setattr(_Host, name, ns[name])
+    host = _Host()
+    host.restore_closed_tab()
+    assert len(host.recent_closed.entries) == 1
+    assert host.recent_closed.entries[0].dat_name == "1700000000"
+    assert "履歴に戻しました" in host._status.messages[-1]
+    saved = RecentList.load(tmp_path / "RecentlyClosed.dat")
+    assert len(saved.entries) == 1
