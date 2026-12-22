@@ -37,6 +37,7 @@ from .scroll_anchor import (ScrollAnchor, is_at_bottom,
                             resolve_scroll_anchor,
                             scrollbar_range_broken)
 from .scrollspeed import (apply_wheel_scroll,
+                          is_default_vertical_wheel,
                           sanitize_wheel_scroll_multiplier)
 from .skin import resolve_skin_resource
 
@@ -650,6 +651,15 @@ class ThreadView(QTextBrowser):
                 event.type() == QEvent.Type.Wheel:
             if getattr(self, "_forwarding_scrollbar_wheel", False):
                 return False
+            # 倍率1.0の素の縦ホイールはバー自身の既定処理で
+            # 足りる。wheelEvent へ回すと既定処理がバーへ
+            # sendEvent し直す往復になるので、回さずに渡す
+            # （範囲の自己修復だけ先に当てる）
+            if is_default_vertical_wheel(
+                    event,
+                    getattr(self, "wheel_scroll_multiplier", 1.0)):
+                self._ensure_scrollable()
+                return False
             self._forwarding_scrollbar_wheel = True
             try:
                 self.wheelEvent(event)
@@ -707,7 +717,19 @@ class ThreadView(QTextBrowser):
             getattr(self, "_wheel_scroll_remainder", 0.0))
         self._wheel_scroll_remainder = remainder
         if not handled:
-            super().wheelEvent(event)
+            # 既定処理はホイールをスクロールバーへ sendEvent
+            # し直す。本文上起点では eventFilter の目印が
+            # 立っていないため、ここで立てないとバー上の
+            # eventFilter が wheelEvent へ回し直して二重に
+            # 処理する（バー起点では既に立っているので
+            # 元の値を戻す）
+            _forwarding = getattr(
+                self, "_forwarding_scrollbar_wheel", False)
+            self._forwarding_scrollbar_wheel = True
+            try:
+                super().wheelEvent(event)
+            finally:
+                self._forwarding_scrollbar_wheel = _forwarding
         # 実際に縦が動いたときだけ、保留中の当て直し・末尾固定を
         # 取り消す（0.5倍の端数だけ・末尾でさらに下・Shift/横
         # ホイールで画面が動いていないのに固定が外れると、

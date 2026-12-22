@@ -180,12 +180,14 @@ class PopupOpsMixin:
             cap_width, hint_width, hint_height,
             height_at_cap, height_limit)
         desired = hint_height
-        if width != hint_width and callable(height_for_width):
+        if width == cap_width:
+            # 最大幅で測った高さが正（heightForWidth の再測定が
+            # 0 を返しても、狭い幅基準の高い値で件数を減らさない）
+            desired = height_at_cap
+        elif width != hint_width and callable(height_for_width):
             measured = height_for_width(width)
             if measured and measured > 0:
                 desired = measured
-        elif width == cap_width:
-            desired = height_at_cap
         shown = desired if height_limit is None \
             else min(desired, height_limit)
         widget.resize(width, max(1, shown))
@@ -206,11 +208,17 @@ class PopupOpsMixin:
             cap = min(cap, avail.width())
         if cap >= 16777215:
             cap = widget.width()
-        from .popupsize import effective_popup_max_height
-        max_height = widget.maximumHeight()
-        height_limit = effective_popup_max_height(
-            max_height if max_height < 16777215 else None,
-            avail.height() if avail is not None else None)
+        # 高さ上限は表示時に決めた maximumHeight と画面高の
+        # 小さい方。IDポップアップ用の effective_popup_max_height
+        # は設定範囲 240〜1200 へ寄せるため、被アンカー・BE 等の
+        # 汎用ポップアップに使うと、大きな画面で 1200px へ
+        # 縮んだり、小さな画面で決めた上限を超えたりする
+        limits = []
+        if widget.maximumHeight() < 16777215:
+            limits.append(widget.maximumHeight())
+        if avail is not None and avail.height() > 0:
+            limits.append(avail.height())
+        height_limit = min(limits) if limits else None
         widget._popup_desired_height = self._fit_popup_widget(
             widget, max(1, cap), height_limit)
         if avail is None:
@@ -501,8 +509,8 @@ class PopupOpsMixin:
         widget.setWordWrap(True)
         avail = self._popup_avail()
         # 狭い画面では固定最大幅（720等）のまま右が切れる
-        cap_width = min(max_width, avail.width()) \
-            if avail is not None else max_width
+        cap_width = max(1, min(max_width, avail.width())) \
+            if avail is not None else max(1, max_width)
         widget.setMaximumWidth(cap_width)
         # 先に最大高を外して本来の高さを測る。最大高を当てた
         # ままだと測定が画面高で頭打ちになり、ID等の件数削減

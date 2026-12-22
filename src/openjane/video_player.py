@@ -1327,6 +1327,11 @@ class VideoPlayerWidget(QWidget):
         # （画像ビューア・本体タブと揃える。設定オフでも
         # 中クリックは消費して Qt 既定の閉じを止める）
         if obj is self.tabs:
+            if event.type() == QEvent.Type.MouseMove \
+                    and not event.buttons() & \
+                    Qt.MouseButton.MiddleButton:
+                # バー外で解放済みの古い中クリック候補を捨てる
+                self._tab_middle_candidate = None
             if event.type() == QEvent.Type.Wheel:
                 if event.modifiers() & (
                         Qt.KeyboardModifier.ControlModifier

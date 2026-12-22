@@ -341,6 +341,20 @@ class ThreadOpsMixin:
                 f"既に開いているためそのタブへ移動しました{note}: {label}")
             return
         self._open_thread_from_list(thread)
+        if self._existing_tab_thread(thread) is None:
+            # open_tab の例外等でタブが開いていないのに
+            # 「戻しました」と出して履歴だけ消費しない。
+            # 先頭へ戻して、次回また試せるようにする
+            entries.insert(0, entry)
+            try:
+                self.recent_closed.save(
+                    self.config_dir / "RecentlyClosed.dat")
+            except OSError:
+                pass
+            self._refresh_history_menu()
+            self.statusBar().showMessage(
+                f"スレを開けなかったため履歴に戻しました: {label}")
+            return
         note = ""
         if save_error is not None:
             note = (f"（履歴の保存に失敗: {save_error}。"
@@ -525,11 +539,15 @@ class ThreadOpsMixin:
         """同じスレ（板URL+キー）で既に開いているタブの Thread。
 
         重複タブはキーが (板, キー, id(view)) になるので、
-        self.tabs のキー一致だけでなく値側も探す。
+        self.tabs のキー一致だけでなく値側も探す。板URLの
+        http/https・末尾スラッシュ・dat_name の ".dat" 有無が
+        食い違う同一スレ（履歴と開いているタブ等）を別タブで
+        二重に開かないよう、正規化キーで照合する。
         """
+        target = thread_identity(thread.board_url, thread.dat_name)
         for existing, _view in self.tabs.values():
-            if existing.board_url == thread.board_url and \
-                    existing.dat_name == thread.dat_name:
+            if thread_identity(existing.board_url,
+                               existing.dat_name) == target:
                 return existing
         return None
 

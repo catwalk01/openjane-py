@@ -1134,9 +1134,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         return self.board_log(thread.board_url).dat_path(thread.dat_name)
 
     def _step_log(self, message: str) -> None:
-        import datetime
-        with open(self.log_dir / "crash.log", "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.datetime.now().isoformat()}] {message}\n")
+        # 直接 open すると Log が書けないだけで load_thread／
+        # 描画が例外で止まる。crashlog の安全な経路へ統一する
+        from .crashlog import append_step_log
+        append_step_log(getattr(self, "log_dir", None), message)
 
     # --- 右クリックコンテクストメニュー（Xeno参考） ---
 
