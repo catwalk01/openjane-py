@@ -96,6 +96,19 @@ def migrate_vertical_bars(enabled, side, hide_horizontal,
             hide_horizontal is not False)
 
 
+def vertical_close_is_user_close(enabled, applying, applied,
+                                 app_closing) -> bool:
+    """縦バードックの closeEvent がユーザーの×閉じかどうか。
+
+    ソフト終了時はメイン窓に続いてドックにも closeEvent が
+    届くため、それを×閉じと誤判定すると表示オンの設定を
+    オフで保存し直してしまい、次回起動で縦バーが消える。
+    終了中・適用中・起動適用前はユーザー操作として扱わない。
+    """
+    return (enabled is True and not applying and bool(applied)
+            and not app_closing)
+
+
 def vertical_visibility_plan(enabled, hide_horizontal):
     """(縦バーを出すか, 横バーを出すか) の純粋判定。"""
     if enabled is True:
