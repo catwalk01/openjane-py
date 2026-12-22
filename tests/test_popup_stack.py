@@ -105,10 +105,18 @@ def test_popupops_stack_wiring():
 
 
 def test_cycle_identity_ignores_res_count_and_notation():
-    # スレ更新でレス数が変わっても同じIDを重ね直せない
+    # IDポップアップ内のID（同じIDでも）子段に開ける。
+    # 無反応だとポップアップ先から辿れない（実機報告）。
+    # 段数上限では止まる
     parent = (1, "id:abcd1234", 100)
-    assert not popup_ancestor_allows(
+    assert popup_ancestor_allows(
         [parent], (1, "id:abcd1234", 101), 1)
+    assert popup_ancestor_allows(
+        [parent, (1, "#res42", 100)],
+        (1, "id:abcd1234", 101), 2)
+    assert not popup_ancestor_allows(
+        [parent] * MAX_POPUP_DEPTH,
+        (1, "id:abcd1234", 101), MAX_POPUP_DEPTH)
     # 数字キー表示とアンカー表示は同じ対象
     assert popup_key_identity((1, "reskey:42", 100)) == \
         popup_key_identity((1, "#res42", 101))
