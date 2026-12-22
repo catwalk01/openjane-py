@@ -43,7 +43,7 @@ _ID_RE = re.compile(r"ID:(\S+)")
 # 明るめへ寄せず、この色のままにする
 ID_SINGLE_COLOR = "#454545"
 ID_SINGLE_COLOR_DARK_BG = ID_SINGLE_COLOR
-# 2回目のIDの既定色（JaneXenoのスクリーンショットから抽出）。
+# 2〜4回目のIDの既定色（JaneXenoのスクリーンショットから抽出）。
 # config.py の id_colors 既定1段階目と揃える
 ID_SECOND_COLOR = "#ff7d7d"
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
@@ -60,7 +60,7 @@ THEME_CSS_PALETTES = {
         "BG": "#f4f5f7", "SURFACE": "#ffffff",
         "TEXT": "#20242b", "MUTED": "#626b78",
         "FAINT": "#98a0ab", "ACCENT": "#3563c9",
-        # URLリンクはJaneXeno風にID2回目と同じ薄赤
+        # URLリンクはJaneXeno風にID2〜4回目と同じ薄赤
         "ACCENT_SOFT": "#edf2fb", "LINK": ID_SECOND_COLOR,
         "ANCHOR": "#b23a6d", "NAME": "#2e7d4f",
         "BORDER": "#dfe3e8", "BORDER_SOFT": "#e9ecf0",
@@ -142,9 +142,9 @@ def extract_be(date_id: str) -> tuple[str, str] | None:
 
 
 def be_link_color(rules) -> str:
-    """BEリンクの色。ID2回目の色（既定は薄赤 #ff7d7d）に追随する。
+    """BEリンクの色。ID2〜4回目の色（既定は薄赤 #ff7d7d）に追随する。
 
-    ID色分けの閾値を変えていても「2回目の段階」の色を使う。
+    ID色分けの閾値を変えていても「2回目に当たる段階」の色を使う。
     2回目に当たる段階が無ければ最初の段階、それも無ければ既定。
     """
     valid = _valid_rules(rules)
@@ -415,7 +415,7 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
 def _linkify_be(date_text: str, date_id: str, rules) -> str:
     """日付欄の BE:番号-2BP(2000) をBEプロフィールへのリンクにする。
 
-    色はID2回目と同じ薄赤（ID色分け設定に追随）。ホバーで
+    色はID2〜4回目と同じ薄赤（ID色分け設定に追随）。ホバーで
     BEの中身をポップアップし、クリックでプロフィールを開く
     （href は be:基礎番号）。下線はID表示と揃えて付けない。
     """

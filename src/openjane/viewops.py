@@ -230,7 +230,8 @@ class ViewOpsMixin:
                 self, "ID色分け",
                 f"{i + 1}段階目の書き込み数"
                 + ("（1回だけのIDはグレー固定で、"
-                   "色分けは2回以上から）" if i == 0 else ""),
+                   "色分けは2回以上から。既定では2〜4レスが"
+                   "同じ色）" if i == 0 else ""),
                 thresholds[i] if i < len(thresholds) else 2, 1, 1000)
             if not ok:
                 return

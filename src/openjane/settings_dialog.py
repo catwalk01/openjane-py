@@ -1263,7 +1263,7 @@ class SettingsDialog(QDialog):
                     + ("background-color:#333333;padding:0 4px;"
                        if "background-color" in style else ""))
                 self._anchor_color_buttons[i].setText(color)
-            # 未指定はスキン/既定（既定スキンはID2回目と同じ
+            # 未指定はスキン/既定（既定スキンはID2〜4回目と同じ
             # 薄赤 #ff7d7d）。プレビューもその色で示す
             self._link_preview.setStyleSheet(
                 f"color:{self._link_color or '#ff7d7d'}")
@@ -1282,7 +1282,7 @@ class SettingsDialog(QDialog):
             # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
             # 濃いめグレー固定なので、その例と2回以上の基本色
             # の例（[1/2]）を並べて示す。基本色は色分け未満の
-            # ときだけ付く（既定閾値2では2回目は薄赤が優先
+            # ときだけ付く（既定では2〜4回目は薄赤が優先
             # される）ため、例にもその旨を明記する
             from .skin import ID_SINGLE_COLOR, THEME_CSS_PALETTES
             # 1回だけのIDはテーマによらず #454545（JaneXeno風。
