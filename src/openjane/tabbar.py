@@ -33,7 +33,11 @@ class MultiRowTabBar(QWidget):
         self.on_tab_wheel = None
         # (index) -> bool。中クリックでタブを閉じる用
         self.on_middle_click_close = None
+        # () -> bool。空き領域の中クリックで閉じたタブを開く用
+        # （スレタブ用だけ配線し、板タブでは None のまま）
+        self.on_middle_click_restore = None
         self._middle_candidate = None
+        self._middle_restore_candidate = False
         self._gesture_points: list = []
         self._gesture_index = -1
         self._gesture_done = False
@@ -243,6 +247,42 @@ class MultiRowTabBar(QWidget):
                 return
         super().wheelEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        # ボタンの無い空き領域の中クリック候補
+        # （ボタン上は eventFilter 側で閉じる操作になる）
+        if event.button() == Qt.MouseButton.MiddleButton and \
+                self.on_middle_click_restore is not None:
+            self._middle_restore_candidate = True
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        # 速い連打の2回目押下は DblClick で届くので、
+        # 空き領域では通常押下と同じ候補にする
+        if event.button() == Qt.MouseButton.MiddleButton and \
+                self.on_middle_click_restore is not None:
+            self._middle_restore_candidate = True
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.MiddleButton and \
+                self._middle_restore_candidate:
+            self._middle_restore_candidate = False
+            # 空き領域で押してボタン上／バーの外で離したら開かない
+            pos = event.position().toPoint()
+            on_button = any(
+                button.geometry().contains(pos)
+                for button in self.buttons)
+            if self.rect().contains(pos) and not on_button and \
+                    self.on_middle_click_restore is not None:
+                self.on_middle_click_restore()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         # 多段ボタン上のホイール切替・中クリックで閉じる
         # （通常タブバーと揃える。ここが無いと多段表示中だけ
@@ -275,7 +315,12 @@ class MultiRowTabBar(QWidget):
                     candidate = self._middle_candidate
                     self._middle_candidate = None
                     index = self.buttons.index(obj)
-                    if candidate is not None and \
+                    # ボタン上で押して外で離したら閉じない
+                    # （通常タブバーと揃える。空き領域で離しても
+                    # 閉じたタブを開く操作にはならない）
+                    inside = obj.rect().contains(
+                        event.position().toPoint())
+                    if inside and candidate is not None and \
                             self.tabs.widget(index) is candidate and \
                             self.on_middle_click_close is not None:
                         self.on_middle_click_close(index)
@@ -394,9 +439,14 @@ class MultiRowTabBar(QWidget):
         self._dirty = False
         self._last_width = self.width()
         count = self.tabs.count()
-        # タブ0件のときは余白の帯だけ残さない
+        # タブ0件のときは余白の帯だけ残さない。ただし空き領域
+        # 中クリックで閉じたタブを開けるスレタブ用バーは、
+        # 全タブを閉じた直後こそ押す場所が要るので帯を残す
+        restore_strip = count == 0 and \
+            self.on_middle_click_restore is not None
         self.setMaximumHeight(
-            0 if self.tabs.count() == 0 else 16777215)
+            0 if count == 0 and not restore_strip else 16777215)
+        self.setMinimumHeight(28 if restore_strip else 0)
         # ボタンは位置（index）で再利用する。増えた分だけ作り、
         # 余った分だけ捨てる（増減のたび全再構築すると
         # 「他のタブを全て閉じる」等で生成が二乗になる）。
