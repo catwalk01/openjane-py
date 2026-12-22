@@ -860,21 +860,41 @@ class VerticalBarsMixin:
             return
         bar.setVisible(not bar.isVisible())
 
-    def capture_vertical_bars(self) -> None:
-        """ドラッグで移した左右を設定へ取り込む（分離中は据置）。"""
+    def capture_vertical_bars(self) -> bool:
+        """ドラッグで移した左右を設定へ取り込む（分離中は据置）。
+
+        左右が変わったら True（呼び出し側で保存する）。
+        """
         dock = getattr(self, "vertical_bars_dock", None)
         if dock is None or dock.isFloating():
-            return
+            return False
         area = self.dockWidgetArea(dock)
         if area == Qt.DockWidgetArea.LeftDockWidgetArea:
-            self.settings.vertical_bars_side = "left"
+            side = "left"
         elif area == Qt.DockWidgetArea.RightDockWidgetArea:
-            self.settings.vertical_bars_side = "right"
+            side = "right"
+        else:
+            return False
+        if getattr(self.settings, "vertical_bars_side",
+                   None) == side:
+            return False
+        self.settings.vertical_bars_side = side
+        return True
 
     def _on_vertical_bars_moved(self, _area) -> None:
         if getattr(self, "_applying_vertical_bars", False):
             return
-        self.capture_vertical_bars()
+        # 起動時の window_state 復元で古い左右へ移っても、
+        # config の左右を上書きしない（復元後に config を
+        # 正として当て直す）。適用後のドラッグだけ取り込む
+        if not getattr(self, "_vertical_bars_applied", False):
+            return
+        if getattr(self, "_app_closing", False):
+            return
+        # ドラッグで移した左右はその場で保存する。終了時の
+        # 取り込みだけだと、異常終了で移す前の側へ戻る
+        if self.capture_vertical_bars():
+            self._save_vertical_bars_settings()
 
     def _on_vertical_bars_visibility(self, visible: bool) -> None:
         # タブ化して裏へ回っていた縦バーが表に出たとき、
@@ -890,11 +910,15 @@ class VerticalBarsMixin:
         # ドックの×で閉じたら縦バー自体をオフとして扱う。
         # 閉じたのに設定だけオンで、横バーも隠れたまま
         # 操作手段が無くなる状態を作らない
-        if getattr(self, "_applying_vertical_bars", False):
-            return
-        if not self._vertical_bars_enabled():
-            return
-        if not getattr(self, "_vertical_bars_applied", False):
+        from .windowlayout import vertical_close_is_user_close
+        if not vertical_close_is_user_close(
+                self._vertical_bars_enabled(),
+                getattr(self, "_applying_vertical_bars", False),
+                getattr(self, "_vertical_bars_applied", False),
+                getattr(self, "_app_closing", False)):
+            # ソフト終了時はドックにも closeEvent が届く。
+            # それを×閉じと誤判定して表示オンをオフで保存
+            # し直すと、次回起動で縦バーが消えてしまう
             return
         self.settings.vertical_bars_enabled = False
         for bar in self._horizontal_bars():
