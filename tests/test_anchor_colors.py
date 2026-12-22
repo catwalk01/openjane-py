@@ -108,7 +108,9 @@ def test_render_number_colors_and_plainnumber_attr(tmp_path):
     # ID基本色（書き込み数色分けルール無し）
     # ID本体は日時色（指定の無いスキンではテーマ文字色）を実色で
     assert ('style="color:#20242b;text-decoration:none">'
-            '<span style="color:#654321">ID:</span>abcd1234' in html)
+            '<span style="text-decoration:none">'
+            '<span style="color:#654321;text-decoration:none">'
+            'ID:</span>abcd1234' in html)
 
 
 def test_id_base_color_loses_to_count_rules():
@@ -122,7 +124,7 @@ def test_id_base_color_loses_to_count_rules():
     out = colorize_date("2026 ID:abcd", {"abcd": 1},
                         [(20, "#c62828")], base_color="#654321")
     assert "#654321" not in out
-    assert '<span style="color:#454545">ID:</span>abcd' in out
+    assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span>' in out
 
 
 def test_link_colors_in_body():
