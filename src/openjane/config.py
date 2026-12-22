@@ -183,6 +183,9 @@ class Settings:
     vertical_bars_enabled: bool | None = None
     vertical_bars_side: str = "left"  # left/right
     vertical_hide_horizontal: bool = True  # 縦使用中に横バーを隠す
+    # アドレス／検索欄は開閉式。閉じている間は縦バーが細くなる
+    vertical_address_open: bool = False
+    vertical_search_open: bool = False
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
@@ -487,6 +490,11 @@ class Settings:
             obj.menubar_area, obj.toolbar_area)
         obj.menubar_area = sanitize_toolbar_area(obj.menubar_area)
         obj.toolbar_area = sanitize_toolbar_area(obj.toolbar_area)
+        # 開閉式の欄は明示的に True のときだけ開く
+        obj.vertical_address_open = \
+            obj.vertical_address_open is True
+        obj.vertical_search_open = \
+            obj.vertical_search_open is True
         # レスURL先読みも既定オン。明示的に False のときだけオフ
         obj.res_url_popup_prefetch = \
             obj.res_url_popup_prefetch is not False
