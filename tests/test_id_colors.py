@@ -61,6 +61,40 @@ def test_colorize_date_tolerates_broken_rules():
     assert "span" not in colorize_date("2026 ID:???", {"???": 99}, RULES)
 
 
+def test_id_link_has_no_underline_in_any_color_state(tmp_path):
+    # 色分けなし・基本色・書き込み数色分けのどれでも、IDリンク
+    # 自体に下線なしを指定する（ホバー／クリックは維持）
+    for out in (
+            colorize_date("2026 ID:abcd", {"abcd": 1}, RULES),
+            colorize_date("2026 ID:abcd", {"abcd": 1}, RULES,
+                          base_color="#123456"),
+            colorize_date("2026 ID:abcd", {"abcd": 20}, RULES)):
+        assert 'href="id:abcd"' in out
+        assert "text-decoration:none" in out
+    colored = colorize_date("2026 ID:abcd", {"abcd": 20}, RULES)
+    assert "color:#c62828" in colored and "font-weight:bold" in colored
+    # Jane系スキンがリンク全体へ下線を付けたり、DATE を <u> で
+    # 包んだりしても、IDリンクのインライン指定が残る
+    (tmp_path / "Header.html").write_text(
+        "<html><head><style>a{text-decoration:underline}</style>"
+        "</head><body>", encoding="utf-8")
+    (tmp_path / "Res.html").write_text(
+        "<div><u><DATE/></u> <MESSAGE/></div>", encoding="utf-8")
+    (tmp_path / "PopupRes.html").write_text(
+        "<div><u><DATE/></u> <MESSAGE/></div>", encoding="utf-8")
+    skin = Skin(tmp_path)
+    thread = Thread(board_url="https://example.5ch.io/board/",
+                    dat_name="1700000000", title="t", res_count=1,
+                    res_list=[_res(1, "2026 ID:abcd")])
+    for rendered in (
+            skin.render_thread(thread, {1: "x"}, id_color_rules=RULES,
+                               id_counts={"abcd": 1}),
+            skin.render_popup(thread.res_list[0], "x",
+                              id_color_rules=RULES,
+                              id_counts={"abcd": 1})):
+        assert 'href="id:abcd" style="text-decoration:none"' in rendered
+
+
 def test_settings_sanitizes_broken_id_colors(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({
