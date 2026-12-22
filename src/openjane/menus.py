@@ -80,6 +80,10 @@ class MenuMixin:
                 self.toggle_horizontal_bar("address"),
             "toggle_vertical_bars": lambda:
                 self.toggle_vertical_bars_action(),
+            "toggle_board_edge_hover": lambda:
+                self.toggle_board_edge_hover_action(),
+            "toggle_board_pin": lambda:
+                self.toggle_board_pin_action(),
             # triggered(bool) の bool を query として受け取らない
             "search_dialog": lambda: self.open_search_dialog(),
             "find_next": lambda: self.find_in_thread(True),
@@ -405,6 +409,19 @@ class MenuMixin:
             getattr(self.settings, "vertical_bars_enabled", False)
             is True)
         view_menu.addAction(self.vertical_bars_action)
+        self.board_edge_hover_action = \
+            a["toggle_board_edge_hover"]
+        self.board_edge_hover_action.setCheckable(True)
+        self.board_edge_hover_action.setChecked(
+            getattr(self.settings, "board_list_edge_hover", True)
+            is not False)
+        view_menu.addAction(self.board_edge_hover_action)
+        self.board_pin_action = a["toggle_board_pin"]
+        self.board_pin_action.setCheckable(True)
+        self.board_pin_action.setChecked(
+            getattr(self.settings, "board_list_pinned", False)
+            is True)
+        view_menu.addAction(self.board_pin_action)
         res_mode_menu = view_menu.addMenu("レス表示")
         self.res_mode_actions = {}
         for mode, label in (("normal", "通常表示"),
