@@ -269,6 +269,8 @@ class _VideoPage(QWidget):
             "リピート再生（終了したら頭から自動再生）")
         self.repeat_btn.setAutoDefault(False)
         self.repeat_btn.setDefault(False)
+        # フォーカスが残るとSpace（再生のつもり）でリピートが反転する
+        self.repeat_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.repeat_btn.toggled.connect(self._repeat_toggled)
         controls.addWidget(self.repeat_btn)
         controls.addWidget(QLabel("音量", self))
@@ -280,9 +282,11 @@ class _VideoPage(QWidget):
         self.volume_slider.valueChanged.connect(self._volume_changed)
         controls.addWidget(self.volume_slider)
         self.save_btn = QPushButton("保存", self)
+        self.save_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.save_btn.clicked.connect(self.save_video)
         controls.addWidget(self.save_btn)
         ext_btn = QPushButton("外部で開く", self)
+        ext_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         ext_btn.clicked.connect(self._external)
         controls.addWidget(ext_btn)
         layout.addLayout(controls)
@@ -418,6 +422,13 @@ class _VideoPage(QWidget):
             self._notify("このタブではA-B区間を設定できません")
             return
         position = max(0, self.player.position())
+        # 100ms未満の区間は normalize_ab で無効になり、表示は
+        # 区間ありなのにGIFが全体切り出しになるため弾く
+        other = self.ab_b if which == "a" else self.ab_a
+        if other is not None and 0 < abs(other - position) < 100:
+            self._notify(
+                "A-B区間が短すぎます（0.1秒以上空けてください）")
+            return
         if which == "a":
             self.ab_a = position
             if self.ab_b is not None and self.ab_b <= position:
@@ -481,7 +492,10 @@ class _VideoPage(QWidget):
 
     def _ab_loop_if_needed(self, position: int) -> bool:
         """B点到達でA点へ。全体リピートより優先。"""
-        if self.player is None or not self.is_playing():
+        if self.player is None or not self.is_playing() \
+                or getattr(self, "_seeking", False):
+            # シークバードラッグ中は割り込まない（Bより後ろへ
+            # ドラッグしてもA点へ戻され続けてしまう）
             return False
         target = ab_loop_target(
             position, self.ab_a, self.ab_b,
@@ -516,7 +530,7 @@ class _VideoPage(QWidget):
     def _restart_if_ended(self) -> bool:
         # EndOfMedia 時点で playbackState がまだ Playing の
         # バックエンドでも取りこぼさないよう状態では弾かない
-        if self.player is None:
+        if self.player is None or getattr(self, "_seeking", False):
             return False
         duration = self.player.duration()
         if duration <= 0 or self.player.position() < duration:
@@ -968,6 +982,11 @@ class _VideoPage(QWidget):
             state["size"] = scaled_gif_size(
                 image.width(), image.height(), state["width"])
         out_w, out_h = state["size"]
+        if len(state["timestamps"]) * out_w * out_h > 60_000_000:
+            self._finish_gif_export(
+                "フレームの総量が大きすぎます"
+                "（fpsか幅を下げてください）")
+            return
         if (image.width(), image.height()) != (out_w, out_h):
             image = image.scaled(
                 out_w, out_h,
@@ -990,6 +1009,7 @@ class _VideoPage(QWidget):
         if state is None or state["done"]:
             return
         state["timer"].stop()
+        state["writing"] = True
         # 書き出し自体は止められないのでキャンセルを消す
         # （中止と言ってファイルが残る食い違いを防ぐ）
         state["progress"].setCancelButton(None)
@@ -1005,8 +1025,16 @@ class _VideoPage(QWidget):
                 message))
 
     def _cancel_gif_export(self, reason: str) -> None:
-        if self._gif_export is not None:
-            self._finish_gif_export(reason)
+        state = self._gif_export
+        if state is None:
+            return
+        if state.get("writing"):
+            # 書き出しフェーズは止められない。ここで「中止」
+            # 表示にすると、後からファイルが完成するのに
+            # 成功表示が出ず、同じ保存先へ二重書き出しもできる
+            self._notify("GIFを書き出し中です（完了までお待ちください）")
+            return
+        self._finish_gif_export(reason)
 
     def _finish_gif_export(self, error: str,
                            saved=None) -> None:

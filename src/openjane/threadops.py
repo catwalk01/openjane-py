@@ -756,6 +756,10 @@ class ThreadOpsMixin:
         def done(payload):
             _old, result = payload
             if result.status == 304 and old:
+                consume = getattr(
+                    self, "_consume_pending_res_jump", None)
+                if consume is not None:
+                    consume(thread)
                 self._finish_thread_refresh(thread)
                 self.statusBar().showMessage("新着はありません")
                 self._play_sound("no")

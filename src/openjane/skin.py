@@ -258,13 +258,17 @@ def colorize_date(date_id: str, counts: dict[str, int], rules,
     for threshold, rule_color in _valid_rules(rules):
         if count >= threshold:
             color = rule_color
+    # IDリンクはホバー／クリック用で、通常リンクと違って
+    # 下線は付けない。インライン指定にすることで、既定
+    # スキンでも Jane 系スキンの a 規則や <u> 等の装飾でも
+    # 下線が出ないようにする（色分けはそのまま）
+    declarations = ["text-decoration:none"]
     if color:
-        style = f' style="color:{color};font-weight:bold"'
+        declarations += [f"color:{color}", "font-weight:bold"]
     elif base_color and _COLOR_RE.match(base_color):
         # 書き込み数色分けに当たらない通常IDの基本色
-        style = f' style="color:{base_color}"'
-    else:
-        style = ""
+        declarations.append(f"color:{base_color}")
+    style = f' style="{";".join(declarations)}"'
     label = f"ID:{html.escape(ident)}"
     if count:
         label += f" [{ordinal}/{count}]" if ordinal else f" [{count}]"
