@@ -60,7 +60,11 @@ def test_date_font_family_css_fallbacks():
 
 
 def test_wrap_date_font_unspecified_is_unchanged():
-    assert wrap_date_font("<b>x</b>") == "<b>x</b>"
+    # フォント未指定でも日時欄の境界マーカーだけは付く
+    # （日時だけ縦ヒンティングを当てるため。本文には付かない）
+    assert wrap_date_font("<b>x</b>") == (
+        '<a name="ojdatestart"></a><b>x</b>'
+        '<a name="ojdateend"></a>')
     wrapped = wrap_date_font("x", "MaruGoR-AA", 13)
     assert 'font-family:"MaruGoR-AA"' in wrapped
     assert "font-size:13px" in wrapped
@@ -137,3 +141,51 @@ def test_wiring():
     assert "date_font_family=_date_family" in threadops
     popupops = (SRC / "popupops.py").read_text(encoding="utf-8")
     assert popupops.count("**self._res_color_kwargs(thread))") >= 3
+
+
+def test_broken_font_sizes_do_not_crash_or_shrink():
+    # 手編集 config は sanitize で落ちるが、解決関数へ未サニタイズ
+    # の値が渡っても inf で落ちたり bool が6pxになったりしない
+    from openjane.colors import thread_font_style_block, thread_view_font
+    for broken in (float("inf"), float("-inf"), float("nan"),
+                   True, "big", None):
+        assert date_id_font(
+            {"date_id": {"font_size": broken}}) == ("", 0)
+        assert "font-size" not in wrap_date_font("x", "", broken)
+    assert thread_view_font(
+        {"thread_view": {"font_size": float("inf")}}, 15) == ("", 15)
+    assert "font-size:15px" in thread_font_style_block(
+        "", float("inf"))
+
+
+def test_font_family_installed_unknown_when_no_families():
+    # フォント一覧自体が取れないときは「未インストール」と
+    # 断定せず判定不可（代替表示ラベルを出さない）
+    import types
+
+    from openjane.colors import font_family_installed
+
+    def with_families(families):
+        fake_gui = types.ModuleType("PySide6.QtGui")
+        fake_gui.QFontDatabase = types.SimpleNamespace(
+            families=lambda: families)
+        fake_pkg = types.ModuleType("PySide6")
+        fake_pkg.QtGui = fake_gui
+        saved = {name: sys.modules.get(name)
+                 for name in ("PySide6", "PySide6.QtGui")}
+        sys.modules["PySide6"] = fake_pkg
+        sys.modules["PySide6.QtGui"] = fake_gui
+        try:
+            return font_family_installed("MaruGoR-AA")
+        finally:
+            for name, module in saved.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+
+    assert with_families([]) is None
+    assert with_families(["marugor-aa"]) is True
+    assert with_families(["Yu Gothic UI"]) is False
+    assert font_family_installed("") is None
+    assert font_family_installed(None) is None
