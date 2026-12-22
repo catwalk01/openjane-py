@@ -47,13 +47,9 @@ class LogCleanOpsMixin:
         try:
             self._clean_all_logs_action_inner()
         except Exception as e:  # noqa: BLE001 - 無反応にしない
-            import traceback
-            try:
-                with open(self.log_dir / "crash.log", "a",
-                          encoding="utf-8") as f:
-                    f.write(traceback.format_exc() + "\n")
-            except (OSError, AttributeError, TypeError):
-                pass
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(self, "log_dir", None))
             self.statusBar().showMessage(
                 "datログ一括削除で失敗しました"
                 f"（一部削除済みの可能性があります）: {e}"
