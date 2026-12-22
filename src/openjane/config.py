@@ -195,6 +195,9 @@ class Settings:
     tab_wheel_switch: bool = True       # ホイールでタブ切り替え
     tab_wheel_reverse: bool = False     # 方向反転（下回しで前のタブ）
     tab_middle_click_close: bool = True  # 中クリックでタブを閉じる
+    # スレタブバーの空き領域を中クリックして閉じたタブを開く
+    # （繰り返すと履歴を古い順にさかのぼる）
+    tab_middle_click_restore_closed: bool = True
     theme: str = "light"  # light / dark
     # 設定ダイアログの大きさと左ツリー幅（リサイズして閉じたら
     # 次回もその大きさで開く。キャンセルでも大きさだけは覚える）
@@ -422,9 +425,11 @@ class Settings:
         obj.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(
                 obj.wheel_scroll_multiplier)
-        from .tabwheel import (sanitize_tab_middle_click_close,
-                               sanitize_tab_wheel_reverse,
-                               sanitize_tab_wheel_switch)
+        from .tabwheel import (
+            sanitize_tab_middle_click_close,
+            sanitize_tab_middle_click_restore_closed,
+            sanitize_tab_wheel_reverse,
+            sanitize_tab_wheel_switch)
         obj.tab_wheel_switch = sanitize_tab_wheel_switch(
             obj.tab_wheel_switch)
         obj.tab_wheel_reverse = sanitize_tab_wheel_reverse(
@@ -432,6 +437,9 @@ class Settings:
         obj.tab_middle_click_close = \
             sanitize_tab_middle_click_close(
                 obj.tab_middle_click_close)
+        obj.tab_middle_click_restore_closed = \
+            sanitize_tab_middle_click_restore_closed(
+                obj.tab_middle_click_restore_closed)
         from .splitdrag import (sanitize_ratio_percent,
                                 sanitize_split_ratio)
         # 分割まわりは既定オン。明示的に False のときだけオフ
