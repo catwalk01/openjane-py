@@ -71,7 +71,8 @@ def test_apply_after_sort_and_fill():
     assert fill.index("self.thread_table.setSortingEnabled(True)") < \
         fill.index("self._apply_unread_first()")
     # 新着判定は既存の read/unread 計算と同じ材料を使う
-    assert "has_fetched_unread(read, t.res_count or 0)" in fill
+    # 過去ログ行だけ新着判定から外す
+    assert "fetched_unread = not past and has_fetched_unread(" in fill
     assert "UserRole + 3" in fill
 
 
