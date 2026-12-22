@@ -539,6 +539,12 @@ class ViewOpsMixin:
             self._on_board_tab_double_clicked(index, from_multi=True)
         self.board_multi_bar.tab_appearance = \
             self._board_tab_appearance
+        self.board_multi_bar.on_tab_wheel = \
+            lambda angle_y, pixel_y: self._handle_tab_wheel(
+                self.board_tabs, "board", angle_y, pixel_y)
+        self.board_multi_bar.on_middle_click_close = \
+            lambda index: self._handle_tab_middle_close(
+                self.board_tabs, "board", index)
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)
@@ -556,6 +562,12 @@ class ViewOpsMixin:
             self.start_tab_drag(
                 self.thread_tabs.widget(index),
                 self.thread_multi_bar)
+        self.thread_multi_bar.on_tab_wheel = \
+            lambda angle_y, pixel_y: self._handle_tab_wheel(
+                self.thread_tabs, "thread", angle_y, pixel_y)
+        self.thread_multi_bar.on_middle_click_close = \
+            lambda index: self._handle_tab_middle_close(
+                self.thread_tabs, "thread", index)
         # 旧設定（両方共通）からの移行
         if self.settings.multi_row_tabs and not (
                 self.settings.multi_row_board_tabs
@@ -589,6 +601,12 @@ class ViewOpsMixin:
                 self._thread_tab_appearance(group_b, index)
             bar_b.on_tab_drag = lambda index: \
                 self.start_tab_drag(group_b.widget(index), bar_b)
+            bar_b.on_tab_wheel = \
+                lambda angle_y, pixel_y: self._handle_tab_wheel(
+                    group_b, "thread", angle_y, pixel_y)
+            bar_b.on_middle_click_close = \
+                lambda index: self._handle_tab_middle_close(
+                    group_b, "thread", index)
             bar_b.setVisible(on)
             group_b.tabBar().setVisible(not on)
         if on_board:

@@ -691,6 +691,26 @@ class SettingsDialog(QDialog):
             _mark_multiplier_dirty)
         self.wheel_scroll_multiplier.lineEdit().textEdited.connect(
             _mark_multiplier_dirty)
+        # タブバー上のホイール操作（板・スレ・画像／動画タブ共通）
+        from .tabwheel import tab_wheel_settings as _tab_wheel
+        _wheel_on, _wheel_reverse, _middle_close = _tab_wheel(settings)
+        self.tab_wheel_switch_check = QCheckBox(
+            "タブバー上のホイールスクロールでタブを切り替える",
+            self)
+        self.tab_wheel_switch_check.setChecked(_wheel_on)
+        self.tab_wheel_direction_combo = QComboBox(self)
+        self.tab_wheel_direction_combo.addItem(
+            "下へ回すと次のタブ", False)
+        self.tab_wheel_direction_combo.addItem(
+            "下へ回すと前のタブ（方向反転）", True)
+        self.tab_wheel_direction_combo.setCurrentIndex(
+            1 if _wheel_reverse else 0)
+        self.tab_wheel_direction_combo.setEnabled(_wheel_on)
+        self.tab_wheel_switch_check.toggled.connect(
+            self.tab_wheel_direction_combo.setEnabled)
+        self.tab_middle_click_close_check = QCheckBox(
+            "タブをホイールクリック（中クリック）で閉じる", self)
+        self.tab_middle_click_close_check.setChecked(_middle_close)
         # スレタブ分割・ドラッグ移動
         self.split_tab_drag_check = QCheckBox(
             "スレタブをドラッグして反対側へ移動・並べ替え", self)
@@ -746,6 +766,17 @@ class SettingsDialog(QDialog):
                 "1.0倍が従来通り。スレ欄・スレ一覧・板一覧／"
                 "お気に入りのホイールに効きます"
                 "（Ctrl+ホイールの文字サイズ変更は除く）", self)),
+            ("", self.tab_wheel_switch_check),
+            ("タブ切り替えの方向",
+             self.tab_wheel_direction_combo),
+            ("", self.tab_middle_click_close_check),
+            ("", QLabel(
+                "板タブ・スレタブ（分割・多段タブ含む）と画像／"
+                "動画ビューアのタブに効きます。1ノッチで1タブ"
+                "進み、端では反対側へ回ります（画像ビューアの"
+                "見開きは2枚ずつ）。ホイールスクロール倍率は"
+                "掛かりません。ロック中のタブは中クリックでも"
+                "閉じません。保存で即反映されます", self)),
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
                 "オフのときは従来通り同じタブで抽出します。"
@@ -2086,6 +2117,12 @@ class SettingsDialog(QDialog):
             spin_value = initial
         settings.wheel_scroll_multiplier = \
             sanitize_wheel_scroll_multiplier(spin_value)
+        settings.tab_wheel_switch = \
+            self.tab_wheel_switch_check.isChecked()
+        settings.tab_wheel_reverse = \
+            self.tab_wheel_direction_combo.currentData() is True
+        settings.tab_middle_click_close = \
+            self.tab_middle_click_close_check.isChecked()
         settings.find_extract_in_new_tab = \
             self.find_extract_new_tab_check.isChecked()
         settings.split_tab_drag = \

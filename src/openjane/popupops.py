@@ -1253,7 +1253,8 @@ class PopupOpsMixin:
                 right_to_left=self.settings.image_right_to_left,
                 fit=self.settings.image_fit,
                 on_settings_changed=self._save_image_viewer_settings,
-                replacer_provider=self.ensure_image_replacer)
+                replacer_provider=self.ensure_image_replacer,
+                tab_wheel_provider=self.tab_wheel_provider)
         return self._image_viewer
 
     def _save_image_viewer_settings(self, two_page: bool,

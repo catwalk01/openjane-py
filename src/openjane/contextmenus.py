@@ -18,6 +18,10 @@ class ContextMenuMixin:
                 Qt.ContextMenuPolicy.CustomContextMenu)
             # ダブルクリック更新の位置・ボタン判定用
             tabs.tabBar().installEventFilter(self)
+        # 左ペイン（板一覧／お気に入り）もホイール切替の対象
+        left_tabs = getattr(self, "left_tabs", None)
+        if left_tabs is not None:
+            left_tabs.tabBar().installEventFilter(self)
         self.board_tabs.tabBar().customContextMenuRequested.connect(
             self._board_tab_menu)
         self.thread_tabs.tabBar().customContextMenuRequested.connect(

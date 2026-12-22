@@ -1106,7 +1106,8 @@ class VideoPlayerWidget(QWidget):
                  repeat: bool = False,
                  gif_fps: int = 10, gif_width: int = 480,
                  on_settings_changed=None,
-                 on_gif_settings_changed=None, notify=None):
+                 on_gif_settings_changed=None, notify=None,
+                 tab_wheel_provider=None):
         super().__init__(parent)
         self.proxy = proxy
         self.cache_dir = cache_dir
@@ -1119,6 +1120,10 @@ class VideoPlayerWidget(QWidget):
         self._on_settings_changed = on_settings_changed
         self._on_gif_settings_changed = on_gif_settings_changed
         self._notify = notify
+        # タブホイール設定（切替・方向反転・中クリック閉じ）
+        self._tab_wheel_provider = tab_wheel_provider
+        self._tab_wheel_remainder = 0.0
+        self._tab_middle_candidate = None
         self.pages: list[_VideoPage] = []
 
         self.tabs = QTabBar(self)
@@ -1132,6 +1137,7 @@ class VideoPlayerWidget(QWidget):
             Qt.ContextMenuPolicy.CustomContextMenu)
         self.tabs.customContextMenuRequested.connect(
             self._tab_context_menu)
+        self.tabs.installEventFilter(self)
         self.stack = QStackedWidget(self)
         self.empty_label = QLabel(
             "動画サムネイルをクリックするとここで再生", self)
@@ -1305,6 +1311,71 @@ class VideoPlayerWidget(QWidget):
 
     def _on_tab_moved(self, from_index: int, to_index: int) -> None:
         self.pages = reorder(self.pages, from_index, to_index)
+
+    def _tab_wheel(self) -> tuple[bool, bool, bool]:
+        if self._tab_wheel_provider is not None:
+            try:
+                enabled, reverse, middle = \
+                    self._tab_wheel_provider()
+                return bool(enabled), bool(reverse), bool(middle)
+            except Exception:  # noqa: BLE001
+                pass
+        return True, False, True
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        # タブバー上のホイール切替・中クリックで閉じる
+        # （画像ビューア・本体タブと揃える。設定オフでも
+        # 中クリックは消費して Qt 既定の閉じを止める）
+        if obj is self.tabs:
+            if event.type() == QEvent.Type.Wheel:
+                if event.modifiers() & (
+                        Qt.KeyboardModifier.ControlModifier
+                        | Qt.KeyboardModifier.ShiftModifier
+                        | Qt.KeyboardModifier.MetaModifier
+                        | Qt.KeyboardModifier.AltModifier):
+                    return False
+                angle = event.angleDelta()
+                pixel = event.pixelDelta()
+                if abs(angle.x()) > abs(angle.y()) or \
+                        abs(pixel.x()) > abs(pixel.y()):
+                    return False
+                enabled, reverse, _middle = self._tab_wheel()
+                if not enabled:
+                    return False
+                from .tabwheel import wheel_tab_steps
+                steps, self._tab_wheel_remainder = wheel_tab_steps(
+                    angle.y(), pixel.y(),
+                    self._tab_wheel_remainder, reverse=reverse)
+                if steps and self.pages:
+                    index = max(0, min(
+                        len(self.pages) - 1,
+                        self.tabs.currentIndex() + steps))
+                    self.tabs.setCurrentIndex(index)
+                return True
+            if event.button() == Qt.MouseButton.MiddleButton:
+                index = self.tabs.tabAt(
+                    event.position().toPoint())
+                if event.type() == QEvent.Type.MouseButtonPress:
+                    if index < 0:
+                        return False
+                    self._tab_middle_candidate = \
+                        self.pages[index] \
+                        if 0 <= index < len(self.pages) else None
+                    return True
+                if event.type() == QEvent.Type.MouseButtonRelease:
+                    candidate = self._tab_middle_candidate
+                    self._tab_middle_candidate = None
+                    if index < 0:
+                        return candidate is not None
+                    if candidate is not None and \
+                            index < len(self.pages) and \
+                            self.pages[index] is candidate and \
+                            self._tab_wheel()[2]:
+                        self.close_tab(index)
+                    return True
+                if event.type() == QEvent.Type.MouseButtonDblClick:
+                    return index >= 0
+        return super().eventFilter(obj, event)
 
     def close_tab(self, index: int) -> None:
         if not 0 <= index < len(self.pages):
