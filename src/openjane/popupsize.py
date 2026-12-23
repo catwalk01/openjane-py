@@ -8,7 +8,11 @@ JaneXeno式に、サイズは設定させず、設定した最大レス数
 
 from __future__ import annotations
 
+import html as _html
 import math
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 ID_POPUP_DEFAULT_MAX_RES = 7
 ID_POPUP_MIN_MAX_RES = 1
@@ -27,6 +31,15 @@ ID_POPUP_MAX_FONT_SIZE = 15
 # 画面いっぱいの高さになった）。画面がこれより狭い場合は
 # 画面幅（cap）が優先する
 TEXT_POPUP_MIN_WIDTH = 320
+# 短い内容（あぼーん表示・BE取得中／失敗理由・画像の
+# 「読み込み中…」等）まで最小幅320へ広げないための例外条件。
+# 理想幅で測った高さ自体が小さく、最大幅時と比べても
+# 大きく増えていないときだけ狭い幅を許す。測定高さが
+# 小さい以上、細長い窓にはならない（2026-12-23 隣接監査）
+SHORT_POPUP_MAX_HEIGHT = 192
+# 短い内容でもこれ未満にはしない（1〜2文字だけの窓で
+# 枠・余白に文字が埋もれないように）
+SHORT_POPUP_MIN_WIDTH = 120
 
 
 def text_popup_min_width(cap_width) -> int:
@@ -36,6 +49,44 @@ def text_popup_min_width(cap_width) -> int:
     except (TypeError, ValueError, OverflowError):
         cap = ID_POPUP_WIDTH
     return max(1, min(TEXT_POPUP_MIN_WIDTH, cap))
+
+
+def short_popup_width(cap_width, ideal_width, height_at_ideal,
+                      height_at_cap, height_limit):
+    """短い内容だけ最小幅を下回ってよい幅（無ければ None）。
+
+    理想幅（sizeHint 幅）で測った高さが小さく、最大幅時の
+    高さ＋許容差にも収まり、高さ上限も超えないときだけ
+    理想幅（下限 SHORT_POPUP_MIN_WIDTH）を返す。理想幅の
+    測定が壊れて極小でも、その幅での高さが大きければ
+    例外にはならないので細長化は再発しない。
+    """
+    try:
+        cap = int(cap_width)
+        ideal = int(ideal_width)
+        ideal_height = int(height_at_ideal)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    cap = max(1, cap)
+    if ideal <= 0 or ideal >= text_popup_min_width(cap):
+        return None
+    if ideal_height <= 0 \
+            or ideal_height > SHORT_POPUP_MAX_HEIGHT:
+        return None
+    target = popup_height_target(height_at_cap, height_limit)
+    if target is not None and ideal_height > target:
+        return None
+    try:
+        limit = int(height_limit) \
+            if height_limit is not None else None
+    except (TypeError, ValueError, OverflowError):
+        limit = None
+    if limit is not None and ideal_height > limit:
+        return None
+    width = max(ideal, min(SHORT_POPUP_MIN_WIDTH, cap))
+    if ideal_height > width * 3:
+        return None
+    return width
 
 
 def _sanitize(value, default: int, low: int, high: int) -> int:
@@ -117,13 +168,22 @@ def choose_popup_width(cap_width, hint_width, hint_height,
         hint = cap
     if hint <= 0:
         hint = cap
-    # sizeHint が極端に狭くても最小幅を下回らない
-    hint = max(text_popup_min_width(cap), min(hint, cap))
+    hint = min(hint, cap)
     try:
         hint_h = int(hint_height)
         cap_h = int(height_at_cap)
     except (TypeError, ValueError, OverflowError):
-        return hint
+        # 高さを測れていないときは短い内容の例外を当てず、
+        # 最小幅を下回らない側へ倒す
+        return max(text_popup_min_width(cap), hint)
+    # 短い内容（読み込み中・短い失敗理由等）は最小幅320へ
+    # 無駄に広げない。高さが小さい測定のときだけ許す
+    short = short_popup_width(
+        cap, hint, hint_h, cap_h, height_limit)
+    if short is not None:
+        return short
+    # sizeHint が極端に狭くても最小幅を下回らない
+    hint = max(text_popup_min_width(cap), hint)
     target = popup_height_target(cap_h, height_limit)
     if target is not None and hint_h > target \
             and 0 < cap_h < hint_h:
@@ -292,6 +352,144 @@ def choose_compact_font_size(measurements, height_limit):
     return chosen
 
 
+_IMG_SRC_RE = re.compile(
+    r"<img\b[^>]*?\bsrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))",
+    re.IGNORECASE)
+_LINK_HREF_RE = re.compile(
+    r"<link\b[^>]*?\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'"
+    r"|([^\s>]+))", re.IGNORECASE)
+
+
+def _local_file_path(src: str):
+    """file URI をローカルパスへ（file 以外・壊れていれば None）。"""
+    try:
+        parsed = urlparse(src)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() != "file":
+        return None
+    path = unquote(parsed.path or "")
+    # file:///C:/... の先頭スラッシュは Windows パスではない
+    if re.match(r"^/[A-Za-z]:/", path):
+        path = path[1:]
+    return path or None
+
+
+def local_file_resources(html_text) -> list:
+    """HTML中のローカル画像・CSS参照 [(種別, src, パス), ...]。
+
+    表示側 QTextBrowser は file URI のスキン画像・CSS を
+    読み込むが、測定用の素の QTextDocument は読み込まない。
+    そのままだと <SKINPATH/> 画像入りの PopupRes 等で
+    測定だけ小さくなり、窓が中身より小さくなる。
+    相対パスは表示側でも基準が定まらないため対象外。
+    """
+    found = []
+    seen = set()
+    for kind, pattern in (("image", _IMG_SRC_RE),
+                          ("stylesheet", _LINK_HREF_RE)):
+        for match in pattern.finditer(html_text or ""):
+            src = _html.unescape(
+                next(g for g in match.groups() if g is not None))
+            path = _local_file_path(src.strip())
+            if path is None:
+                continue
+            if kind == "stylesheet" \
+                    and not path.lower().endswith(".css"):
+                continue
+            if (kind, src) in seen:
+                continue
+            seen.add((kind, src))
+            found.append((kind, src, path))
+    return found
+
+
+def prime_measure_document(measure_doc, text, source_doc=None,
+                           font=None):
+    """測定用文書を表示文書と同じ素性へ揃える（setHtml 前）。
+
+    フォント（明示指定＞表示文書の defaultFont）・文書余白・
+    基準URL・defaultStyleSheet を表示文書から引き継ぎ、
+    ローカル画像は addResource で、ローカルCSSは
+    defaultStyleSheet へ足して、表示と測定がずれないように
+    する。読めないものは黙って飛ばす（測定失敗で表示自体を
+    止めない）。
+    """
+    chosen_font = font
+    if chosen_font is None and source_doc is not None:
+        getter = getattr(source_doc, "defaultFont", None)
+        if callable(getter):
+            try:
+                chosen_font = getter()
+            except Exception:  # noqa: BLE001
+                chosen_font = None
+    if chosen_font is not None:
+        try:
+            measure_doc.setDefaultFont(chosen_font)
+        except Exception:  # noqa: BLE001
+            pass
+    css = ""
+    if source_doc is not None:
+        for getter_name, setter_name in (
+                ("documentMargin", "setDocumentMargin"),
+                ("baseUrl", "setBaseUrl")):
+            getter = getattr(source_doc, getter_name, None)
+            setter = getattr(measure_doc, setter_name, None)
+            if callable(getter) and callable(setter):
+                try:
+                    setter(getter())
+                except Exception:  # noqa: BLE001
+                    pass
+        getter = getattr(source_doc, "defaultStyleSheet", None)
+        if callable(getter):
+            try:
+                css = getter() or ""
+            except Exception:  # noqa: BLE001
+                css = ""
+    resources = local_file_resources(text)
+    for kind, _src, path in resources:
+        if kind != "stylesheet":
+            continue
+        try:
+            raw = Path(path).read_bytes()[:262144]
+        except OSError:
+            continue
+        for encoding in ("utf-8", "cp932"):
+            try:
+                css += "\n" + raw.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            css += "\n" + raw.decode("utf-8", errors="replace")
+    if css:
+        try:
+            measure_doc.setDefaultStyleSheet(css)
+        except Exception:  # noqa: BLE001
+            pass
+    images = [(src, path) for kind, src, path in resources
+              if kind == "image"]
+    if images:
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QPixmap, QTextDocument
+        except Exception:  # noqa: BLE001 - Qt 無し環境では飛ばす
+            return measure_doc
+        for src, path in images:
+            try:
+                if Path(path).stat().st_size > 16 * 1024 * 1024:
+                    continue
+                pixmap = QPixmap(path)
+                if pixmap.isNull():
+                    continue
+                measure_doc.addResource(
+                    QTextDocument.ResourceType.ImageResource,
+                    QUrl(src), pixmap)
+            except Exception:  # noqa: BLE001
+                continue
+    return measure_doc
+
+
 def measure_popup_text_height(widget, text, width, font=None,
                               inset: int = 8):
     """表示HTMLを幅 width で組んだときの高さ（測れなければ None）。
@@ -310,8 +508,17 @@ def measure_popup_text_height(widget, text, width, font=None,
         doc = QTextDocument()
         if font is None and widget is not None:
             font = widget.font()
-        if font is not None:
-            doc.setDefaultFont(font)
+        doc.setDocumentMargin(3)
+        # 表示文書がある段（文字ポップアップ）では素性を
+        # 引き継ぎ、スキンのローカル画像・CSSでも測定が
+        # 表示より小さくならないようにする。余白は inset の
+        # 前提（3px）と揃えるため prime の後に戻す
+        source_doc = None
+        document = getattr(widget, "document", None)
+        if callable(document):
+            source_doc = document()
+        prime_measure_document(
+            doc, text, source_doc=source_doc, font=font)
         doc.setDocumentMargin(3)
         doc.setHtml(text)
         # 枠・余白分を引く。文字ブラウザは文書余白左右各3px
