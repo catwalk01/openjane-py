@@ -413,3 +413,86 @@ def test_vertical_find_sync_wiring():
         encoding="utf-8")
     # タブ切替で抽出語を横欄へ写したら縦欄へも写す
     assert "vertical_find_edit" in threadops
+
+
+def test_adjacent_entry_points_do_not_bypass_vertical_settings():
+    # 2026-12-23夜の隣接監査。縦バー本体だけでなく、横バーを
+    # 出し直す入口・タブ化して裏へ回った縦バー・すべて戻す
+    # 経路が設定と食い違わないことを固定する
+    vertical = (ROOT / "src/openjane/verticalbars.py").read_text(
+        encoding="utf-8")
+    # 右クリック既定メニュー: 横非表示設定中は横バーの
+    # 表示トグルも出さない（併用・縦オフでは残す判定）
+    popup = vertical[vertical.index("def createPopupMenu"):]
+    popup = popup[:popup.index("def _horizontal_bars")]
+    assert "vertical_visibility_plan" in popup
+    assert "== (True, False)" in popup
+    assert "menu.removeAction(bar.toggleViewAction())" in popup
+    # 表示メニューのスレ一覧検索バーは生の表示トグルでなく
+    # 縦使用中は縦検索欄へ寄せる共通アクションを使う
+    menus = (ROOT / "src/openjane/menus.py").read_text(
+        encoding="utf-8")
+    assert 'view_menu.addAction(a["list_search_bar"])' in menus
+    assert "list_search_bar.toggleViewAction()" not in menus
+    # タブ化して裏へ回った縦バーでも Ctrl+F／Alt+A／
+    # スレ一覧検索は横バーへフォールバックせず前面へ出す
+    ensure = vertical[vertical.index(
+        "def ensure_vertical_panel_open"):]
+    ensure = ensure[:ensure.index("def reset_vertical_bars")]
+    assert "dock.show()" in ensure
+    assert "dock.raise_()" in ensure
+    assert "_vertical_bars_enabled()" in ensure
+    available = vertical[vertical.index(
+        "def _vertical_find_available"):]
+    available = available[:available.index(
+        "def _sync_vertical_scroll_button")]
+    assert "dock.isVisible()" not in available
+    alt_a = vertical[vertical.index(
+        "def toggle_horizontal_bar"):]
+    alt_a = alt_a[:alt_a.index("def capture_vertical_bars")]
+    assert "dock is not None and dock.isVisible()" not in alt_a
+    assert "dock.raise_()" in alt_a
+    contextmenus = (
+        ROOT / "src/openjane/contextmenus.py").read_text(
+            encoding="utf-8")
+    toggle_list = contextmenus[contextmenus.index(
+        "def toggle_list_search_bar_action"):]
+    toggle_list = toggle_list[:toggle_list.index(
+        "def ref_tree_off_action")]
+    assert "vertical_bars_enabled" in toggle_list
+    assert "vertical_bars_dock.isVisible()" not in toggle_list
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    search_bar = viewops[viewops.index(
+        "def toggle_search_bar"):]
+    search_bar = search_bar[:search_bar.index(
+        "def focus_search")]
+    assert "vertical_bars_enabled" in search_bar
+    assert "vertical_bars_dock.isVisible()" not in search_bar
+    # 隠れている間に幅条件が変わったら、次に表示するとき
+    # 標準幅を当て直す（古い幅のまま残さない）
+    sync_width = vertical[vertical.index(
+        "def _sync_vertical_bars_width"):]
+    sync_width = sync_width[:sync_width.index(
+        "def _sync_vertical_main_minimum_width")]
+    assert "if dock.isHidden():" in sync_width
+    assert "self._vertical_width_applied = False" in sync_width
+    # 配置初期化の結合し直しも適用中として扱い、左右を
+    # 結合先で上書きしない
+    reset = vertical[vertical.index("def reset_vertical_bars"):]
+    reset = reset[:reset.index("def _connect_vertical_field_sync")]
+    assert reset.index("_applying_vertical_bars = True") < \
+        reset.index("addDockWidget") < \
+        reset.index("_applying_vertical_bars = False")
+    # 「すべて戻す」で閉じていたビューアを開かない。
+    # ビューア処理が縦バーの有無やループ変数に依存しない
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    reattach = windowops[windowops.index("def reattach_all"):]
+    reattach = reattach[:reattach.index("def detach_tab")]
+    assert "viewer_was_visible" in reattach
+    assert reattach.index("viewer_was_visible") < \
+        reattach.index('getattr(self, "vertical_bars_dock"')
+    assert "if dock is self.viewer_dock" not in reattach
+    # ループ変数 dock の表示（ビューアだけ無条件表示）に戻さない
+    assert "\n                dock.show()" not in reattach
