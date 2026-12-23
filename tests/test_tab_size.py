@@ -135,3 +135,61 @@ def test_legacy_tab_size_always_cleared_on_apply():
     line = body[body.rindex("\n", 0, clear) + 1:
                 body.index("\n", clear)]
     assert line == "        self.settings.tab_width = 0"
+
+
+def test_multi_row_fixed_width_packing():
+    from openjane.tabsize import (effective_multi_row_width,
+                                  multi_row_text_width,
+                                  pack_multi_row_rows)
+    # バーより広い指定はバー内側で頭打ち、自動は0のまま
+    assert effective_multi_row_width(240, 500) == 240
+    assert effective_multi_row_width(240, 180) == 180
+    assert effective_multi_row_width(0, 180) == 0
+    assert effective_multi_row_width(240, 0) == 240
+    assert effective_multi_row_width("wide", 180) == 0
+    # ちょうど収まる分は同じ行（行末の間隔を数え過ぎない）。
+    # 160*3+2*2=484。以前は末尾の間隔分で3個目が落ちていた
+    assert pack_multi_row_rows([160] * 5, 484) == [
+        [0, 1, 2], [3, 4]]
+    assert pack_multi_row_rows([160] * 3, 483) == [
+        [0, 1], [2]]
+    # 幅未確定は8個/行で仮置き、単独で超える幅も1行に置く
+    assert pack_multi_row_rows([160] * 10, 0) == [
+        list(range(8)), [8, 9]]
+    assert pack_multi_row_rows([500, 100], 300) == [[0], [1]]
+    assert pack_multi_row_rows([], 300) == []
+    # 文字幅は padding・枠線（＋状態マーク）分を引く
+    assert multi_row_text_width(160) == 160 - 34
+    assert multi_row_text_width(160, has_mark=True) == 160 - 52
+    assert multi_row_text_width(20) == 0
+
+
+def test_multi_row_fixed_width_elides_and_presets():
+    tabbar = _src("tabbar.py")
+    # 固定幅では末尾省略（中央で両端が切れない）、
+    # ツールチップ空でも全文が分かる
+    assert "ElideRight" in tabbar
+    assert "pack_multi_row_rows(widths, available)" in tabbar
+    assert "or self._button_text(index)" in tabbar
+    viewops = _src("viewops.py")
+    # プリセットと数値欄が双方向同期し、入力確定で
+    # 下限未満の表示が実効値へそろう
+    assert "TAB_WIDTH_PRESETS" in viewops
+    assert "width_preset.currentIndexChanged.connect" in viewops
+    assert "width_spin.valueChanged.connect(sync_preset)" in viewops
+    assert "width_spin.editingFinished.connect" in viewops
+    assert "固定幅プリセット" in viewops
+    # 多段ONで固定幅未設定なら設定場所を案内する
+    assert "タブ固定幅・サイズの設定…" in viewops
+    settings = _src("settings_dialog.py")
+    assert "板タブ固定幅" in settings
+    assert "スレタブ固定幅" in settings
+    assert "spin.editingFinished.connect" in settings
+    # メニュー名も固定幅が分かる形へ（旧 MenuConfig 指定は
+    # normalize_label の別名で引き継ぐ）
+    from openjane.menuconfig import normalize_label
+    assert normalize_label("タブサイズの設定…") == \
+        "タブ固定幅・サイズの設定"
+    assert normalize_label("タブ固定幅・サイズの設定…") == \
+        "タブ固定幅・サイズの設定"
+    assert "タブ固定幅・サイズの設定…" in _src("contextmenus.py")
