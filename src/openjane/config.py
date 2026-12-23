@@ -194,6 +194,10 @@ class Settings:
     write_wait_adjust: int = 0          # Sambaカウント補正（秒）
     # あぼーん
     ng_transparent: bool = False        # 透明あぼーん
+    # 連鎖NG: NGレスへ返信したレスもあぼーんする。
+    # 深さ 1=直接の返信だけ、0=無制限
+    ng_chain_enabled: bool = True
+    ng_chain_depth: int = 0
     # 表示
     skin_name: str = "default"           # 同名サブフォルダを優先（default=従来）
     skin_path: str = ""                  # スキンフォルダ（空=実行ファイル直下skin/既定）
@@ -544,6 +548,7 @@ class Settings:
                 ("sound_on_update", False), ("embed_images", True),
                 ("record_kakikomi", True), ("be_confirm", False),
                 ("ng_transparent", False), ("image_cache", True),
+                ("ng_chain_enabled", True),
                 ("image_two_page", False),
                 ("image_right_to_left", True),
                 ("image_fit", True)):
@@ -567,6 +572,8 @@ class Settings:
                 obj.momentum_highlight_threshold)
         obj.momentum_highlight_color = sanitize_momentum_color(
             obj.momentum_highlight_color)
+        from .ng import sanitize_chain_depth
+        obj.ng_chain_depth = sanitize_chain_depth(obj.ng_chain_depth)
         # 設定バックアップは既定オン。明示的に False のとき
         # だけオフ（手編集の文字列等で勝手に切れない）
         obj.backup_auto_enabled = obj.backup_auto_enabled is not False
