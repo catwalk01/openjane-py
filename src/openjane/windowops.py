@@ -892,11 +892,13 @@ class WindowOpsMixin:
                 dock.setFloating(False)
             vertical = getattr(self, "vertical_bars_dock", None)
             if vertical is not None:
-                vertical.setFloating(False)
                 # ×閉じ扱い（設定オフ＋横バー表示）を通さず、
-                # 初期化として直接隠す。横バーは後段で出す
+                # 初期化として直接隠す。横バーは後段で出す。
+                # 結合し直す移動（topLevelChanged 含む）で
+                # 設定の左右を上書きしないよう先に印を立てる
                 self._applying_vertical_bars = True
                 try:
+                    vertical.setFloating(False)
                     vertical.hide()
                     # 左へ戻す移動で、設定の左右（右配置）を
                     # 左へ上書きしない。後段の apply で設定の
