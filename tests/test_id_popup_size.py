@@ -309,7 +309,8 @@ def test_anchor_popup_width_avoids_tall_narrow():
     # ラベル段も画面高に収まる範囲の縦長を避ける
     assert choose_popup_width(560, 200, 900, 480, 1080) == 560
     assert choose_popup_width(560, 200, 900, 480, None) == 560
-    assert choose_popup_width(560, 200, 100, 90, 1080) == 320
+    # 短い内容（高さ100）は最小幅320へ広げず hint 幅のまま
+    assert choose_popup_width(560, 200, 100, 90, 1080) == 200
 
 
 def test_fit_document_popup_widens_instead_of_tall_narrow():
@@ -324,7 +325,9 @@ def test_fit_document_popup_widens_instead_of_tall_narrow():
         node for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef)
         and node.name == "_fit_popup_widget")
-    namespace = {"__package__": "openjane"}
+    namespace = {"__package__": "openjane",
+                 "_make_measure_doc":
+                     lambda _w, doc, _t: (doc, False)}
     exec(compile(ast.Module(body=[method], type_ignores=[]),
                  "popupops.py", "exec"), namespace)
     fit = namespace["_fit_popup_widget"]
@@ -412,7 +415,9 @@ def test_popup_never_extremely_narrow_tall():
         node for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef)
         and node.name == "_fit_popup_widget")
-    namespace = {"__package__": "openjane"}
+    namespace = {"__package__": "openjane",
+                 "_make_measure_doc":
+                     lambda _w, doc, _t: (doc, False)}
     exec(compile(ast.Module(body=[method], type_ignores=[]),
                  "popupops.py", "exec"), namespace)
     fit = namespace["_fit_popup_widget"]
@@ -468,7 +473,9 @@ def test_popup_never_extremely_narrow_tall():
     # 測定は表示文書ではなく新しい文書で行う配線
     ops = (ROOT / "src/openjane/popupops.py").read_text(
         encoding="utf-8")
-    assert "measure_doc = fresh" in ops
+    assert "_make_measure_doc(" in ops
+    assert "prime_measure_document(fresh, text, source_doc=doc)" \
+        in ops
     assert "doc.setTextWidth(max(1, width - pad))" in ops
 
 
@@ -644,3 +651,265 @@ def test_popup_cap_and_inset_wiring():
     assert "pad = frame + 2 * margin + 2" in ops
     # 読み込み中も adjustSize 任せにしない
     assert 'text="読み込み中…")' in ops
+
+
+def test_short_popup_width_only_when_measured_short():
+    # 2026-12-23 隣接監査: あぼーん・BE取得中等の短い内容まで
+    # 最小幅320へ広げない。ただし理想幅での測定高さが小さい
+    # ときだけ（細長化の再発防止は測定高さで判断する）
+    from openjane.popupsize import short_popup_width
+    # あぼーん相当（理想幅140・高さ70）はその幅のまま
+    assert short_popup_width(560, 140, 70, 60, 900) == 140
+    # 極小の理想幅でも下限120までは寄せる
+    assert short_popup_width(560, 60, 35, 35, 900) == 120
+    # 理想幅で高い（折り返しが多い）内容は例外にしない
+    assert short_popup_width(560, 140, 500, 300, 900) is None
+    # 高さ自体は小さくても最大幅時より大きく増えるなら不可
+    assert short_popup_width(560, 140, 180, 60, 900) is None
+    # 高さ上限を超えるなら不可（スクロール化させない）
+    assert short_popup_width(560, 140, 150, 140, 120) is None
+    # 上限なしでも短ければ可、理想幅が最小幅以上なら対象外
+    assert short_popup_width(560, 140, 70, 60, None) == 140
+    assert short_popup_width(560, 320, 70, 60, 900) is None
+    assert short_popup_width(560, 0, 70, 60, 900) is None
+    assert short_popup_width(560, None, 70, 60, 900) is None
+    # 小さい画面（cap<320）でも cap を超えず破綻しない
+    assert short_popup_width(240, 90, 35, 35, 600) == 120
+    assert short_popup_width(100, 60, 35, 35, 600) == 100
+    # ラベル段の幅選択も同じ例外を使う
+    assert choose_popup_width(560, 90, 35, 35, 900) == 120
+    # 高さを測れていないときは例外を当てず最小幅へ倒す
+    assert choose_popup_width(560, 90, None, None, 900) == 320
+
+
+class _FakeMeasureDoc:
+    """文書段 fit 用の測定文書（幅→高さの表で組む）。"""
+
+    def __init__(self, heights, ideal):
+        self.heights = heights
+        self.ideal = ideal
+        self.width = None
+
+    def documentMargin(self):  # noqa: N802
+        return 3
+
+    def setTextWidth(self, width):  # noqa: N802
+        self.width = width
+
+    def size(self):
+        height = self.heights(self.width)
+        return SimpleNamespace(height=lambda: height)
+
+    def idealWidth(self):  # noqa: N802
+        return self.ideal
+
+
+class _FakeDocWidget:
+    def __init__(self, measure_doc):
+        self.doc = _FakeMeasureDoc(lambda _w: 50, 130)
+        self.measure_doc = measure_doc
+        self.resized = None
+        self.minimum = None
+
+    def pixmap(self):
+        return None
+
+    def document(self):
+        return self.doc
+
+    def frameWidth(self):  # noqa: N802
+        return 1
+
+    def verticalScrollBar(self):  # noqa: N802
+        return SimpleNamespace(
+            sizeHint=lambda: SimpleNamespace(width=lambda: 16))
+
+    def setMinimumSize(self, width, height):  # noqa: N802
+        self.minimum = (width, height)
+
+    def resize(self, width, height):
+        self.resized = (width, height)
+
+
+def _fit_with_measure_doc(measure_doc, fresh=True):
+    return _extract_popup_method(
+        "_fit_popup_widget",
+        {"__package__": "openjane",
+         "_make_measure_doc":
+             lambda _w, _d, _t: (measure_doc, fresh)})
+
+
+def test_fit_document_short_content_not_widened_to_min():
+    # pad=枠2+余白6+border2=10。理想幅140・高さ70の短い
+    # 内容（あぼーん等）は320へ広げず、最小サイズも選んだ
+    # 幅以下にして窓が320へ戻らないようにする
+    measure = _FakeMeasureDoc(
+        lambda w: 50 if w >= 550 else 55 if w >= 310 else 60,
+        ideal=130)
+    fit = _fit_with_measure_doc(measure)
+    widget = _FakeDocWidget(measure)
+    assert fit(widget, 560, 900, text="<b>1</b> あぼーん") == 70
+    assert widget.resized == (140, 70)
+    assert widget.minimum == (140, 0)
+    # ID段（prefer_cap_width）は短くても最大幅基準のまま
+    widget = _FakeDocWidget(measure)
+    assert fit(widget, 560, 520, text="x",
+               prefer_cap_width=True) == 60
+    assert widget.resized == (560, 60)
+    # 測定が表示文書フォールバック（freshでない）ときは
+    # 短い内容の例外を当てず最小幅を守る
+    fit = _fit_with_measure_doc(measure, fresh=False)
+    widget = _FakeDocWidget(measure)
+    fit(widget, 560, 900, text="<b>1</b> あぼーん")
+    assert widget.resized[0] == 320
+    assert widget.minimum == (320, 0)
+    # 理想幅で高い内容は例外にならず最小幅以上で出す
+    tall = _FakeMeasureDoc(
+        lambda w: 290 if w >= 550 else 320 if w >= 310 else 500,
+        ideal=130)
+    fit = _fit_with_measure_doc(tall)
+    widget = _FakeDocWidget(tall)
+    assert fit(widget, 560, 900, text="x") == 330
+    assert widget.resized == (320, 330)
+    assert widget.minimum == (320, 0)
+    # 小さい画面（cap240<320）でも短い内容は狭く保ち、
+    # 最小サイズが cap や320と競合しない
+    fit = _fit_with_measure_doc(measure)
+    widget = _FakeDocWidget(measure)
+    assert fit(widget, 240, 600, text="<b>1</b> あぼーん") == 70
+    assert widget.resized == (140, 70)
+    assert widget.minimum == (140, 0)
+
+
+def test_fit_label_short_and_remeasured_height(monkeypatch):
+    # 画像ラベル段: 「読み込み中…」を320へ広げない。最小幅へ
+    # 広げた幅では選んだ幅で高さを測り直し、heightForWidth が
+    # 0を返しても狭い幅基準の高さで空きを残さない
+    import openjane.popupsize as popupsize
+    heights = {}
+
+    def fake_measure(_widget, _text, width, font=None, inset=8):
+        return heights.get(int(width))
+
+    monkeypatch.setattr(
+        popupsize, "measure_popup_text_height", fake_measure)
+    fit = _extract_popup_method("_fit_popup_widget")
+
+    class _Label:
+        def __init__(self, hint_w, hint_h):
+            self.hint = SimpleNamespace(
+                width=lambda: hint_w, height=lambda: hint_h)
+            self.resized = None
+            self.minimum = None
+
+        def pixmap(self):
+            return None
+
+        def sizeHint(self):  # noqa: N802
+            return self.hint
+
+        def hasHeightForWidth(self):  # noqa: N802
+            return True
+
+        def heightForWidth(self, _width):  # noqa: N802
+            return 0
+
+        def setMinimumSize(self, width, height):  # noqa: N802
+            self.minimum = (width, height)
+
+        def resize(self, width, height):
+            self.resized = (width, height)
+
+    heights.update({560: 35, 90: 35, 120: 35})
+    label = _Label(90, 35)
+    assert fit(label, 560, 900, text="読み込み中…") == 35
+    assert label.resized == (120, 35)
+    assert label.minimum == (120, 0)
+    # 短くない失敗文は最小幅320で出し、高さは320幅で測り直す
+    heights.clear()
+    heights.update({560: 260, 200: 300, 320: 275})
+    label = _Label(200, 300)
+    assert fit(label, 560, 900, text="取得に失敗（…）") == 275
+    assert label.resized == (320, 275)
+    assert label.minimum == (320, 0)
+    # 小さい画面（cap240）でも最小幅と競合しない
+    heights.clear()
+    heights.update({240: 35, 90: 35, 120: 35})
+    label = _Label(90, 35)
+    assert fit(label, 240, 600, text="読み込み中…") == 35
+    assert label.resized == (120, 35)
+    assert label.minimum == (120, 0)
+    heights.clear()
+    heights.update({240: 800, 200: 900})
+    label = _Label(200, 900)
+    assert fit(label, 240, 600, text="取得に失敗（…）") == 800
+    assert label.resized == (240, 600)
+    assert label.minimum == (240, 0)
+
+
+def test_local_file_resources_and_prime_measure_document(tmp_path):
+    # 測定文書は表示文書のフォント・余白・基準URL・
+    # defaultStyleSheet を引き継ぎ、スキンのローカルCSSも
+    # 足す（表示と測定がずれて窓が小さくならないように）
+    from openjane.popupsize import (local_file_resources,
+                                    prime_measure_document)
+    css_file = tmp_path / "skin.css"
+    css_file.write_text(".res{font-size:20px}", encoding="utf-8")
+    text = (
+        '<img src="file:///C:/skin/icon%20a.png">'
+        '<img src="https://example.com/x.png">'
+        '<img src="relative.png">'
+        '<img src="file:///C:/skin/icon%20a.png">'
+        f'<link rel="stylesheet" href="{css_file.as_uri()}">'
+        '<link rel="stylesheet" href="file:///C:/skin/notcss.txt">')
+    resources = local_file_resources(text)
+    assert resources[0] == (
+        "image", "file:///C:/skin/icon%20a.png",
+        "C:/skin/icon a.png")
+    assert [kind for kind, _s, _p in resources] == [
+        "image", "stylesheet"]
+
+    class _Source:
+        def defaultFont(self):  # noqa: N802
+            return "source-font"
+
+        def documentMargin(self):  # noqa: N802
+            return 5
+
+        def baseUrl(self):  # noqa: N802
+            return "base-url"
+
+        def defaultStyleSheet(self):  # noqa: N802
+            return "body{color:red}"
+
+    class _Measure:
+        def __init__(self):
+            self.font = None
+            self.margin = None
+            self.base = None
+            self.css = None
+
+        def setDefaultFont(self, font):  # noqa: N802
+            self.font = font
+
+        def setDocumentMargin(self, margin):  # noqa: N802
+            self.margin = margin
+
+        def setBaseUrl(self, url):  # noqa: N802
+            self.base = url
+
+        def setDefaultStyleSheet(self, css):  # noqa: N802
+            self.css = css
+
+    measure = _Measure()
+    prime_measure_document(measure, text, source_doc=_Source())
+    assert measure.font == "source-font"
+    assert measure.margin == 5
+    assert measure.base == "base-url"
+    assert "body{color:red}" in measure.css
+    assert ".res{font-size:20px}" in measure.css
+    # 明示フォント（ID自動縮小の候補サイズ等）が優先される
+    measure = _Measure()
+    prime_measure_document(
+        measure, "x", source_doc=_Source(), font="candidate")
+    assert measure.font == "candidate"
