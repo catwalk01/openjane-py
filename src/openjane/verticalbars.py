@@ -432,8 +432,13 @@ class VerticalBarsMixin:
         self._sync_vertical_main_minimum_width(width)
         self._sync_vertical_toggle_labels()
         if not resize or dock.isHidden():
-            # 隠れている間は幅を当てたことにしない。次に
-            # 出すとき apply_vertical_bars が標準幅へ寄せる
+            if dock.isHidden():
+                # 隠れている間にアイコンサイズや開閉が変わったら、
+                # 前に当てた標準幅は古い。次に出すとき
+                # apply_vertical_bars が標準幅へ寄せ直す
+                # （隠れていない resize=False では手で広げた
+                # 幅を保つため印を落とさない）
+                self._vertical_width_applied = False
             return
         self._vertical_width_applied = True
 
@@ -551,7 +556,18 @@ class VerticalBarsMixin:
         return changed
 
     def ensure_vertical_panel_open(self, panel: str) -> None:
-        """検索フォーカス等から、閉じた欄を開いて使えるようにする。"""
+        """検索フォーカス等から、閉じた欄を開いて使えるようにする。
+
+        縦バーが板一覧等とタブ化して裏へ回っているときは、
+        欄を開くだけではフォーカス先が見えないため前面へ出す
+        （横バーを出し直すフォールバックにしない）。縦バー
+        自体がオフのときは勝手に出さない。
+        """
+        dock = getattr(self, "vertical_bars_dock", None)
+        if dock is not None and self._vertical_bars_enabled() \
+                and not dock.isVisible():
+            dock.show()
+            dock.raise_()
         address_open, search_open = self._vertical_panel_state()
         opened = address_open if panel == "address" else search_open
         if not opened:
@@ -573,11 +589,14 @@ class VerticalBarsMixin:
             try:
                 dock.setFloating(False)
                 dock.hide()
+                # 結合し直す移動でも、初期化した左右（左）を
+                # 結合先の側で上書きしない（addDockWidget の
+                # dockLocationChanged まで適用中として扱う）
+                self.addDockWidget(
+                    Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+                dock.hide()
             finally:
                 self._applying_vertical_bars = False
-            self.addDockWidget(
-                Qt.DockWidgetArea.LeftDockWidgetArea, dock)
-            dock.hide()
             self._sync_vertical_bars_width(resize=False)
         self._sync_vertical_bars_action()
 
@@ -729,9 +748,15 @@ class VerticalBarsMixin:
             query=self.vertical_find_edit.currentText().strip())
 
     def _vertical_find_available(self) -> bool:
-        """横を隠して縦バーでスレ内検索する状態か。"""
+        """横を隠して縦バーでスレ内検索する状態か。
+
+        タブ化して裏へ回っていても縦側を使う（前面化は
+        ensure_vertical_panel_open が行う）。見えていること
+        を条件にすると、Ctrl+F が横の検索バーを出し直して
+        「横を隠す」設定と食い違う。
+        """
         dock = getattr(self, "vertical_bars_dock", None)
-        return (dock is not None and dock.isVisible()
+        return (dock is not None
                 and self._vertical_bars_enabled()
                 and self._hide_horizontal_bars()
                 and getattr(self, "vertical_find_edit", None)
@@ -796,12 +821,25 @@ class VerticalBarsMixin:
         そこで隠すと設定オン・横バー非表示・チェック済みの
         まま操作手段だけ消え、逆にオフのまま出すことも
         できてしまう。縦バーの表示は表示メニュー／×閉じ
-        （設定と同期する経路）だけに絞る。
+        （設定と同期する経路）だけに絞る。横バーも同じで、
+        「縦使用中は横を隠す」設定中はここから横バーだけ
+        出せてしまうと設定と食い違い、無関係な設定保存で
+        また隠れる。横を出す経路は Alt+M 等（設定も追随
+        する経路）だけに絞る。併用・縦オフのときは個別の
+        表示切替として残す（window_state で保たれる）。
         """
         menu = super().createPopupMenu()
+        if menu is None:
+            return menu
         dock = getattr(self, "vertical_bars_dock", None)
-        if menu is not None and dock is not None:
+        if dock is not None:
             menu.removeAction(dock.toggleViewAction())
+        from .windowlayout import vertical_visibility_plan
+        if vertical_visibility_plan(
+                self._vertical_bars_enabled(),
+                self._hide_horizontal_bars()) == (True, False):
+            for bar in self._horizontal_bars():
+                menu.removeAction(bar.toggleViewAction())
         return menu
 
     def _horizontal_bars(self) -> list:
@@ -986,12 +1024,17 @@ class VerticalBarsMixin:
         if bar is None:
             return
         # Alt+A は縦使用中（横非表示）なら横バーを全部出し直さず、
-        # 開閉式の縦アドレス欄を開閉する
+        # 開閉式の縦アドレス欄を開閉する。縦バーがタブ化して
+        # 裏へ回っていても前面へ出して縦欄を使う（横バーを
+        # 出して「横を隠す」設定まで書き換えない）
         dock = getattr(self, "vertical_bars_dock", None)
         if name == "address" and self._vertical_bars_enabled() \
                 and self._hide_horizontal_bars() \
                 and not bar.isVisible() \
-                and dock is not None and dock.isVisible():
+                and dock is not None:
+            if not dock.isVisible():
+                dock.show()
+                dock.raise_()
             opened = not self._vertical_panel_state()[0]
             saved = self.set_vertical_panel_open("address", opened)
             if opened:
