@@ -181,6 +181,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "save_session_now": ("", "現在の状態を保存（次回起動復元用）"),
     "config_backup_now": ("", "設定を今すぐバックアップ"),
     "config_backup_restore": ("", "設定バックアップから復元"),
+    "profile_manage": ("", "プロファイルの管理"),
+    "profile_create": ("", "新しいプロファイル"),
 }
 
 # 専ブラでは戻る/進むよりタブ移動・更新・閉じるが使うのでそちらを既定に
