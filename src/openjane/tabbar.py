@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QPushButton,
                                QTabWidget, QVBoxLayout, QWidget)
+
+from .tabsize import (effective_multi_row_width,
+                      multi_row_text_width, pack_multi_row_rows)
 
 
 class MultiRowTabBar(QWidget):
@@ -208,15 +212,39 @@ class MultiRowTabBar(QWidget):
             text = "🔒 " + text
         return text
 
+    def _display_text(self, index: int) -> str:
+        """ボタン表示用テキスト。固定幅では末尾を省略する。
+
+        そのまま入れると中央寄せのまま両端が切れて、タイトルの
+        頭が読めず多段で見分けにくい。省略しても全文は
+        ツールチップ（タブのツールチップ／タイトル）で見られる。
+        自動幅では従来通り全文を出す。
+        """
+        text = self._button_text(index)
+        width = effective_multi_row_width(
+            self._button_width, self.width() - 4)
+        if not width:
+            return text
+        appearance = self._appearance(index)
+        has_mark = bool(appearance and appearance[1])
+        text_width = multi_row_text_width(width, has_mark)
+        if text_width <= 0:
+            return "…"
+        return QFontMetrics(self.font()).elidedText(
+            text, Qt.TextElideMode.ElideRight, text_width)
+
     def _make_button(self, index: int) -> QPushButton:
-        button = QPushButton(self._button_text(index), self)
+        button = QPushButton(self._display_text(index), self)
         button.setMouseTracking(True)
         # 後から作られたボタンへもバーの実効フォントを当てる
         # （親からの継承だけに頼らない）
         button.setFont(self.font())
         button.setCheckable(True)
         button.setChecked(index == self.tabs.currentIndex())
-        button.setToolTip(self.tabs.tabToolTip(index))
+        # 省略表示でも全文が分かるよう、ツールチップが空なら
+        # タブ名そのものを入れる
+        button.setToolTip(self.tabs.tabToolTip(index)
+                          or self._button_text(index))
         button.clicked.connect(
             lambda _c=False, i=index: self._on_button_clicked(i))
         # QPushButtonにダブルクリック用シグナルは無いので
@@ -452,10 +480,8 @@ class MultiRowTabBar(QWidget):
         if self._button_width:
             # バーより広い指定でも右が切れて押せなくならないよう、
             # バーの幅に収まる範囲で頭打ちにする
-            available = self.width() - 4
-            button.setFixedWidth(
-                min(self._button_width, available)
-                if available > 0 else self._button_width)
+            button.setFixedWidth(effective_multi_row_width(
+                self._button_width, self.width() - 4))
         elif button.maximumWidth() != 16777215:
             button.setMinimumWidth(0)
             button.setMaximumWidth(16777215)
@@ -499,10 +525,11 @@ class MultiRowTabBar(QWidget):
         # （タブがずれても位置のボタンが新しいタブを引き継ぐ）
         current = self.tabs.currentIndex()
         for index, button in enumerate(self.buttons):
-            text = self._button_text(index)
+            text = self._display_text(index)
             if button.text() != text:
                 button.setText(text)
-            tooltip = self.tabs.tabToolTip(index)
+            tooltip = (self.tabs.tabToolTip(index)
+                       or self._button_text(index))
             if button.toolTip() != tooltip:
                 button.setToolTip(tooltip)
             checked = index == current
@@ -523,12 +550,13 @@ class MultiRowTabBar(QWidget):
     def _relayout(self) -> None:
         # 幅に収まる分だけ1行に詰める（幅未確定の間は8個/行で仮置きし、
         # resizeEventで詰め直す）。詰め方が変わらない場合は
-        # レイアウトを触らない
+        # レイアウトを触らない。固定幅では全ボタン同じ幅なので
+        # 列がそろい、行末の間隔を数え過ぎて1個早く落ちない
         available = self.width() - 4
+        fixed = effective_multi_row_width(
+            self._button_width, available)
         widths = tuple(
-            min(self._button_width, available)
-            if self._button_width and available > 0
-            else self._button_width or button.sizeHint().width()
+            fixed or button.sizeHint().width()
             for button in self.buttons)
         key = (available, widths)
         if key == self._layout_key and self._layout.count():
@@ -542,24 +570,14 @@ class MultiRowTabBar(QWidget):
                 while row_layout.count():
                     row_layout.takeAt(0)
                 row_layout.deleteLater()
-        row = None
-        row_width = 0
-        for position, (button, button_width) in enumerate(
-                zip(self.buttons, widths)):
-            if row is None or (available > 0
-                               and row_width + button_width > available
-                               and row.count() > 0) or \
-                    (available <= 0 and position % 8 == 0):
-                row = QHBoxLayout()
-                row.setSpacing(2)
-                self._layout.addLayout(row)
-                row_width = 0
-            row.addWidget(button)
-            button.show()
-            row_width += button_width + 2
-        for i in range(self._layout.count()):
-            row_layout = self._layout.itemAt(i).layout()
-            if row_layout is not None:
-                row_layout.addStretch(1)
+        for positions in pack_multi_row_rows(widths, available):
+            row = QHBoxLayout()
+            row.setSpacing(2)
+            self._layout.addLayout(row)
+            for position in positions:
+                button = self.buttons[position]
+                row.addWidget(button)
+                button.show()
+            row.addStretch(1)
         if self.buttons:
             self._layout.addStretch(0)
