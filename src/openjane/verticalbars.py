@@ -313,6 +313,11 @@ class VerticalBarsMixin:
         # QDockWidget の実在シグナル
         dock.dockLocationChanged.connect(
             self._on_vertical_bars_moved)
+        # 分離・結合（タイトルバーのダブルクリック等）では
+        # dockLocationChanged が飛ばないことがあるため、
+        # 最小幅の解除・再適用と左右の取り込みをこちらでも受ける
+        dock.topLevelChanged.connect(
+            self._on_vertical_bars_moved)
         dock.visibilityChanged.connect(
             self._on_vertical_bars_visibility)
         dock.on_user_close = self._on_vertical_bars_closed
@@ -458,7 +463,8 @@ class VerticalBarsMixin:
         自分が当てた最小幅だけを覚え、オフ／分離中はその分
         だけ戻す（他の理由で付いた最小幅を消さない）。
         """
-        from .windowlayout import CENTRAL_MIN_WIDTH
+        from .windowlayout import (
+            CENTRAL_MIN_WIDTH, vertical_main_minimum_transition)
         dock = getattr(self, "vertical_bars_dock", None)
         if width is None:
             from .menuui import sanitize_toolbar_icon_size
@@ -474,22 +480,27 @@ class VerticalBarsMixin:
             required = width + CENTRAL_MIN_WIDTH + 24
         applied = getattr(
             self, "_vertical_main_min_width", 0) or 0
-        if required:
-            if self.minimumWidth() < required:
-                self.setMinimumWidth(required)
-            self._vertical_main_min_width = required
-        elif applied:
-            if self.minimumWidth() == applied:
-                self.setMinimumWidth(0)
-            self._vertical_main_min_width = 0
+        # 欄を閉じて要求が小さくなったときも、自分が当てた
+        # 最小幅だけを下げる（広いまま残ると窓を細くできない）
+        new_minimum, new_applied = \
+            vertical_main_minimum_transition(
+                self.minimumWidth(), applied, required)
+        if new_minimum != self.minimumWidth():
+            self.setMinimumWidth(new_minimum)
+        self._vertical_main_min_width = new_applied
 
     def set_vertical_panel_open(self, panel: str, open_: bool,
                                 save: bool = True,
-                                resize: bool = True) -> None:
-        """アドレス／検索欄を開閉し、設定と幅へ反映する。"""
+                                resize: bool = True) -> bool:
+        """アドレス／検索欄を開閉し、設定と幅へ反映する。
+
+        保存した／保存不要なら True。保存失敗時は理由を
+        表示済みなので、呼び出し側は成功メッセージで
+        上書きしないこと。
+        """
         from .windowlayout import VERTICAL_PANELS, vertical_panel_state
         if panel not in VERTICAL_PANELS:
-            return
+            return True
         toggle, panel_widget, attr, _label = \
             self._vertical_panel_widgets(panel)
         state = vertical_panel_state(
@@ -516,7 +527,8 @@ class VerticalBarsMixin:
             panel_widget.setVisible(opened)
         self._sync_vertical_bars_width(resize=resize)
         if save:
-            self._save_vertical_bars_settings()
+            return self._save_vertical_bars_settings()
+        return True
 
     def _sync_vertical_panels_from_settings(
             self, resize: bool = False) -> bool:
@@ -555,9 +567,11 @@ class VerticalBarsMixin:
         self._vertical_width_applied = False
         dock = getattr(self, "vertical_bars_dock", None)
         if dock is not None:
-            dock.setFloating(False)
+            # 結合し直す移動で、初期化した左右（左）を
+            # 結合先の側で上書きしないよう先に印を立てる
             self._applying_vertical_bars = True
             try:
+                dock.setFloating(False)
                 dock.hide()
             finally:
                 self._applying_vertical_bars = False
@@ -775,6 +789,21 @@ class VerticalBarsMixin:
             self._sync_vertical_bars_width(resize=False)
 
     # --- 表示・配置 ---
+    def createPopupMenu(self):
+        """ツールバー／ドック右クリックの既定メニュー。
+
+        Qt 既定では全ドックの表示トグルが並ぶが、縦バーを
+        そこで隠すと設定オン・横バー非表示・チェック済みの
+        まま操作手段だけ消え、逆にオフのまま出すことも
+        できてしまう。縦バーの表示は表示メニュー／×閉じ
+        （設定と同期する経路）だけに絞る。
+        """
+        menu = super().createPopupMenu()
+        dock = getattr(self, "vertical_bars_dock", None)
+        if menu is not None and dock is not None:
+            menu.removeAction(dock.toggleViewAction())
+        return menu
+
     def _horizontal_bars(self) -> list:
         return [bar for bar in (
             getattr(self, "menubar_toolbar", None),
@@ -921,7 +950,9 @@ class VerticalBarsMixin:
         self.settings.vertical_bars_enabled = \
             not self._vertical_bars_enabled()
         self.apply_vertical_bars()
-        self._save_vertical_bars_settings()
+        if not self._save_vertical_bars_settings():
+            # 保存失敗の理由を成功メッセージで上書きしない
+            return
         self.statusBar().showMessage(
             "縦バーを表示しました（横バーは"
             + ("隠しています" if self._hide_horizontal_bars()
@@ -929,13 +960,15 @@ class VerticalBarsMixin:
             if self._vertical_bars_enabled()
             else "縦バーを隠し、横バーを戻しました")
 
-    def _save_vertical_bars_settings(self) -> None:
+    def _save_vertical_bars_settings(self) -> bool:
         try:
             self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
                 f"縦バーの設定を保存できませんでした: {e}"
                 "（再起動で戻ります）")
+            return False
+        return True
 
     def toggle_horizontal_bar(self, name: str) -> None:
         """Alt+M 等。縦バー使用中は横バーの表示設定を切り替える。
@@ -960,10 +993,12 @@ class VerticalBarsMixin:
                 and not bar.isVisible() \
                 and dock is not None and dock.isVisible():
             opened = not self._vertical_panel_state()[0]
-            self.set_vertical_panel_open("address", opened)
+            saved = self.set_vertical_panel_open("address", opened)
             if opened:
                 self.vertical_url_edit.setFocus()
                 self.vertical_url_edit.selectAll()
+            if not saved:
+                return
             self.statusBar().showMessage(
                 "縦アドレスバーを"
                 + ("開きました" if opened else "閉じました"))
@@ -974,7 +1009,8 @@ class VerticalBarsMixin:
             self.settings.vertical_hide_horizontal = False
             for horizontal in self._horizontal_bars():
                 horizontal.show()
-            self._save_vertical_bars_settings()
+            if not self._save_vertical_bars_settings():
+                return
             self.statusBar().showMessage(
                 "横バーを表示しました"
                 "（縦バーと併用。設定で戻せます）")
@@ -1051,7 +1087,11 @@ class VerticalBarsMixin:
         self.settings.vertical_bars_enabled = False
         for bar in self._horizontal_bars():
             bar.show()
+        # メニュー／設定でオフにしたときと同じく、メイン窓の
+        # 最小幅要求も外す（×経路だけ広いまま残さない）
+        self._sync_vertical_main_minimum_width()
         self._sync_vertical_bars_action()
-        self._save_vertical_bars_settings()
+        if not self._save_vertical_bars_settings():
+            return
         self.statusBar().showMessage(
             "縦バーを閉じ、横バーを戻しました")
