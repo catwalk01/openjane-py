@@ -452,7 +452,7 @@ class MenuMixin:
         view_menu.addAction(self.multi_row_thread_action)
         # タブサイズもスレ一覧／スレ欄で別設定（右クリックと同じ）。
         # 以前は表示メニューからだとスレ欄側しか変えられなかった
-        tab_size_menu = view_menu.addMenu("タブサイズの設定")
+        tab_size_menu = view_menu.addMenu("タブ固定幅・サイズの設定")
         tab_size_menu.addAction(
             "スレ一覧タブ…", lambda: self.set_tab_size("board"))
         tab_size_menu.addAction(
