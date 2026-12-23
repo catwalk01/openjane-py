@@ -204,6 +204,8 @@ class MenuMixin:
             "config_backup_now": self.config_backup_now_action,
             "config_backup_restore":
                 self.config_backup_restore_action,
+            "profile_manage": self.manage_profiles_action,
+            "profile_create": self.create_profile_action,
         }
         self.actions: dict[str, QAction] = {}
         used_keys: set[str] = set()
@@ -493,7 +495,13 @@ class MenuMixin:
         self.link_action.triggered.connect(self.toggle_link)
         view_menu.addAction(self.link_action)
         view_menu.addAction("ID色分けの設定…", self.set_id_colors)
-        view_menu.addAction(self.list_search_bar.toggleViewAction())
+        # 生の toggleViewAction だと、縦バー使用中（横非表示）
+        # でも横のスレ一覧検索バーだけ出せて設定と食い違う。
+        # keyconf／ジェスチャと同じアクション（縦使用中は
+        # 縦検索欄へ寄せる経路）を使う。表示文字は従来の
+        # 項目名のままにして MenuConfig のラベル指定も効かせる
+        a["list_search_bar"].setText("スレ一覧検索バー")
+        view_menu.addAction(a["list_search_bar"])
         find_act = QAction("スレ内検索バー (Ctrl+F)", self)
         find_act.triggered.connect(self.toggle_find_bar)
         view_menu.addAction(find_act)
@@ -518,6 +526,12 @@ class MenuMixin:
         backup_menu.addAction(
             "バックアップフォルダを開く",
             self.open_backup_folder_action)
+        # プロファイル（設定・状態の分離）。表示直前に一覧を
+        # 作り直すので、作成・名前変更がすぐ反映される
+        self._profile_menu = tool_menu.addMenu("プロファイル")
+        self._profile_menu.aboutToShow.connect(
+            lambda: self.refresh_profile_menu(self._profile_menu))
+        self.refresh_profile_menu(self._profile_menu)
         for name in ("ng_add", "ng_manage", "settings", "keyconf_update"):
             tool_menu.addAction(a[name])
         tool_menu.addAction(a["menu_customize"])
