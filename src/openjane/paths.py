@@ -200,7 +200,7 @@ def is_non_log_path(path: str | Path, log_dir: str | Path,
         rel = None
     if rel is not None and rel.parts:
         legacy = {name.casefold() for name in CONFIG_DIRS} \
-            | {"skin", "vwcache"}
+            | {"skin", "vwcache", "profiles"}
         if rel.parts[0].casefold() in legacy:
             return True
     if config_dir:
@@ -425,11 +425,15 @@ def migrate_to_config(config_dir: str | Path,
 def prepare_paths(log_dir: str | Path,
                   config_dir: str | Path | None = None,
                   app_dir: str | Path | None = None,
-                  extra_old_log_dirs=()) -> AppPaths:
+                  extra_old_log_dirs=(),
+                  migrate_legacy: bool = True) -> AppPaths:
     """config/Log の場所を決め、旧配置から移行して返す。
 
     config フォルダを作れない場合は旧来どおり log_dir を
     設定置き場として使い、理由を errors に残す（起動は止めない）。
+    migrate_legacy=False は追加プロファイル用で、旧配置
+    （exe直下・Log直下）の設定・状態を一切引き継がない
+    （既定プロファイルの中身が漏れないため）。
     """
     app = (resolve_configured_path(app_dir)
            if app_dir else default_app_dir())
@@ -439,7 +443,15 @@ def prepare_paths(log_dir: str | Path,
               if config_dir else app / "config")
     old_logs = [log, *[resolve_configured_path(d, app)
                        for d in extra_old_log_dirs if d]]
-    migrated, errors = migrate_to_config(config, old_logs, app_dir=app)
+    if migrate_legacy:
+        migrated, errors = migrate_to_config(
+            config, old_logs, app_dir=app)
+    else:
+        migrated, errors = [], []
+        try:
+            config.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            errors = [f"configフォルダを作れませんでした: {e}"]
     if errors and not config.is_dir():
         # config が作れない環境では設定を失わないよう旧配置で動く
         return AppPaths(app_dir=app, config_dir=log, log_dir=log,
