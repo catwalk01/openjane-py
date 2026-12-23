@@ -36,7 +36,10 @@ _BOARD_FILES = {"subject.txt", "subject.idb", "head.txt", "head.idb",
                 "bbsmenu.dat", "bbsmenu.idx"}
 _LOG_SUFFIXES = {".dat", ".idx"}
 # Log 直下に残った旧配置の設定系フォルダ（中身はログではない）
-_LEGACY_DIRS = {name.casefold() for name in CONFIG_DIRS} | {"skin"}
+# profiles/ は他プロファイルの設定・分離ログ置き場。
+# log_dir が exe直下でも一括削除で巻き込まない
+_LEGACY_DIRS = {name.casefold() for name in CONFIG_DIRS} \
+    | {"skin", "profiles"}
 
 
 @dataclass
