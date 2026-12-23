@@ -442,10 +442,29 @@ class ThreadOpsMixin:
         return my_posts, reply_numbers(thread.res_list, my_posts), marked
 
     def _is_ng_res(self, thread: Thread, res) -> bool:
-        """NGで伏せるか。重要レスはあぼーん対象外。"""
-        if res.number in self._res_mark_numbers(thread)[2]:
+        """NGで伏せるか。重要レスはあぼーん対象外。
+
+        連鎖NGはスレ全体の返信関係で決まるので、単体判定
+        （ポップアップ・右クリック等）でも直接NGだけ見ると
+        連鎖分が漏れる。集合をスレへ控えて使い回す
+        （ポップアップで何度も呼ばれても O(n^2) にしない）。
+        """
+        marked = self._res_mark_numbers(thread)[2]
+        if res.number in marked:
             return False
-        return self.ng_filter.matches(res)
+        ng = getattr(self, "ng_filter", None)
+        if ng is None:
+            return False
+        key = (id(thread.res_list), len(thread.res_list),
+               thread.res_list[-1].number if thread.res_list else 0,
+               frozenset(marked),
+               tuple((r.kind, r.pattern) for r in ng.rules),
+               ng.chain_enabled, ng.chain_depth)
+        cache = getattr(thread, "_ng_numbers_cache", None)
+        if cache is None or cache[0] != key:
+            cache = (key, ng.ng_numbers(thread.res_list, marked))
+            thread._ng_numbers_cache = cache
+        return res.number in cache[1]
 
     def _resolve_pending_my_posts(self, thread: Thread,
                                   fresh: bool = True) -> None:

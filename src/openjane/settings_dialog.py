@@ -419,11 +419,34 @@ class SettingsDialog(QDialog):
         self.transparent_check = QCheckBox(
             "透明あぼーん（完全非表示）", self)
         self.transparent_check.setChecked(settings.ng_transparent)
+        self.ng_chain_check = QCheckBox(
+            "連鎖NG（NGレスへ返信したレスもあぼーん）", self)
+        self.ng_chain_check.setChecked(
+            settings.ng_chain_enabled is not False)
+        self.ng_chain_depth = QSpinBox(self)
+        self.ng_chain_depth.setRange(0, 10)
+        self.ng_chain_depth.setSpecialValueText("無制限")
+        self.ng_chain_depth.setSuffix(" 段まで")
+        from .ng import sanitize_chain_depth
+        self.ng_chain_depth.setValue(
+            sanitize_chain_depth(settings.ng_chain_depth))
+        self.ng_chain_depth.setEnabled(
+            self.ng_chain_check.isChecked())
+        self.ng_chain_check.toggled.connect(
+            self.ng_chain_depth.setEnabled)
         ng_button = QPushButton("NG管理を開く", self)
         ng_button.clicked.connect(
             lambda: window.manage_ng() if window else None)
         add_page("機能", "あぼーん", form_page([
-            ("", self.transparent_check), ("", ng_button)]))
+            ("", self.transparent_check),
+            ("", self.ng_chain_check),
+            ("連鎖の深さ", self.ng_chain_depth),
+            ("", QLabel(
+                "深さ1はNGレスへの直接の返信だけ、2以上は"
+                "その返信への返信まで連鎖します。重要レスは"
+                "連鎖でも伏せられず、連鎖はそこで止まります。",
+                self)),
+            ("", ng_button)]))
 
         # [機能] 接続
         self.proxy_url = QLineEdit(settings.proxy_url, self)
@@ -2188,6 +2211,10 @@ class SettingsDialog(QDialog):
         settings.be_confirm = self.be_confirm.isChecked()
         settings.be_checkout_minutes = self.be_checkout.value()
         settings.ng_transparent = self.transparent_check.isChecked()
+        settings.ng_chain_enabled = self.ng_chain_check.isChecked()
+        from .ng import sanitize_chain_depth
+        settings.ng_chain_depth = sanitize_chain_depth(
+            self.ng_chain_depth.value())
         settings.proxy_url = self.proxy_url.text().strip()
         settings.external_browser = self.external_browser.text().strip()
         settings.log_dir_path = self.log_dir_path.text().strip()

@@ -231,6 +231,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                              session_id=self.settings.session_id)
         self.ng_filter = NGFilter.load(self.config_dir / "ng.json")
         self.ng_filter.transparent = self.settings.ng_transparent
+        self.ng_filter.chain_enabled = \
+            self.settings.ng_chain_enabled is not False
+        self.ng_filter.chain_depth = self.settings.ng_chain_depth
         self.favorites = Favorites.load(self.config_dir / "favorites.json")
         self.read_state = ReadState.load(self.config_dir / "readstate.json")
         self.external_boards = ExternalBoards.load(
@@ -1051,6 +1054,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     f"設定を保存できませんでした: {e}"
                     "（再起動で戻ります）")
             self.ng_filter.transparent = self.settings.ng_transparent
+            self.ng_filter.chain_enabled = \
+                self.settings.ng_chain_enabled is not False
+            self.ng_filter.chain_depth = \
+                self.settings.ng_chain_depth
             self.poster.session_id = self.settings.session_id
             # 設定保存経路はこの後 reload_skin が再描画するので
             # テーマ切替側では再描画しない（二重描画回避）
