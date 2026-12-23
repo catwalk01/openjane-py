@@ -95,7 +95,7 @@ def test_separate_tab_settings_have_no_stale_state():
     # 広すぎるボタンは幅で頭打ち
     assert "restore_strip = count == 0" in tabbar
     assert "on_middle_click_restore is not None" in tabbar
-    assert "min(self._button_width, available)" in tabbar
+    assert "effective_multi_row_width(" in tabbar
 
 
 def test_locked_tab_not_counted_as_closed():
@@ -111,7 +111,7 @@ def test_multi_row_bar_packs_by_width_and_skips_hidden():
     tabbar = _src("tabbar.py")
     # 1行8個固定ではなく幅で詰める（タブ幅大・狭い窓で右が切れない）
     assert "available = self.width() - 4" in tabbar
-    assert "row_width + button_width > available" in tabbar
+    assert "pack_multi_row_rows(widths, available)" in tabbar
     assert "def resizeEvent" in tabbar
     # 非表示中は組み直さず、表示時にまとめて作る
     assert "if not self.isVisible():" in tabbar
