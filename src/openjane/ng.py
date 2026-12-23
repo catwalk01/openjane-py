@@ -106,10 +106,65 @@ class NGRule:
         return False
 
 
+CHAIN_DEPTH_MAX = 10
+
+
+def sanitize_chain_depth(value) -> int:
+    """連鎖の深さを 0（無制限）〜10 へ寄せる。壊れた値は0。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, min(CHAIN_DEPTH_MAX, value))
+
+
 @dataclass
 class NGFilter:
     rules: list[NGRule] = field(default_factory=list)
     transparent: bool = False  # True: 透明あぼーん（非表示）
+    # 連鎖NG（連鎖あぼーん）: NGレスへ >>N で返信したレスも
+    # あぼーんする。depth 1=直接の返信だけ、0=無制限
+    chain_enabled: bool = True
+    chain_depth: int = 0
+
+    def ng_numbers(self, res_list: list[Res],
+                   exempt_numbers=None) -> set[int]:
+        """直接NG＋連鎖NGで伏せるレス番号の集合。
+
+        重要レス（exempt）は直接NGでも連鎖でも伏せず、連鎖も
+        そこで止まる（表示されているレスへの返信まで巻き込ま
+        ない）。アンカーは存在する過去レスへのものだけ数え、
+        自分自身・未来・存在しない番号・巨大範囲の暴走は
+        tree.anchor_targets の数え方に揃える。複数のアンカー先
+        のうち1つでも連鎖対象なら対象になる。
+        """
+        exempt = set(exempt_numbers or ())
+        direct = {res.number for res in res_list
+                  if res.number not in exempt and self.matches(res)}
+        if not self.chain_enabled or not direct:
+            return direct
+        depth = sanitize_chain_depth(self.chain_depth)
+        from .tree import anchor_targets
+        numbers = {res.number for res in res_list}
+        # 返信先 → 返信したレス番号（重複アンカーは1回）
+        replies: dict[int, list[int]] = {}
+        for res in res_list:
+            if res.number in exempt or res.number in direct:
+                continue
+            for target in set(anchor_targets(res.body)):
+                if target in numbers and target < res.number:
+                    replies.setdefault(target, []).append(res.number)
+        chained = set(direct)
+        frontier = set(direct)
+        level = 0
+        while frontier and (depth == 0 or level < depth):
+            level += 1
+            nxt = set()
+            for target in frontier:
+                for number in replies.get(target, ()):
+                    if number not in chained:
+                        nxt.add(number)
+            chained |= nxt
+            frontier = nxt
+        return chained
 
     def matches(self, res: Res) -> bool:
         """NGに当たるかだけを見る（ヒット数は数えない）。
@@ -142,9 +197,11 @@ class NGFilter:
         （Jane の重要レスはあぼーん対象外）。
         """
         exempt = set(exempt_numbers or ())
+        # 連鎖判定はスレ全体の返信関係が要るので先に集合を作る
+        ng = self.ng_numbers(res_list, exempt)
         out: list[Res] = []
         for res in res_list:
-            if res.number in exempt or not self.matches(res):
+            if res.number not in ng:
                 out.append(res)
             elif self.transparent:
                 continue
