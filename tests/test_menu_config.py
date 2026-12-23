@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_normalize_label():
     assert normalize_label("このタブを閉じる(&C)") == "このタブを閉じる"
-    assert normalize_label("タブサイズの設定…") == "タブサイズの設定"
+    # 旧名称は新名称へ寄せる（保存済み MenuConfig の引き継ぎ）
+    assert normalize_label("タブサイズの設定…") == \
+        "タブ固定幅・サイズの設定"
     assert normalize_label(">>12 へレス") == ">>N へレス"
     assert "NGネームに追加" in label_candidates(
         "NGネームに追加「名無し」")
