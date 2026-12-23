@@ -316,9 +316,35 @@ class VerticalBarsMixin:
         dock.visibilityChanged.connect(
             self._on_vertical_bars_visibility)
         dock.on_user_close = self._on_vertical_bars_closed
+        # 表示は apply_vertical_bars が config を正として決める。
+        # 構築直後に見えていると、起動復元の途中で分離ドック
+        # としてウィンドウ外へ一瞬出て消えることがある
+        dock.hide()
         self._sync_vertical_fields_from_horizontal()
         self._connect_vertical_field_sync()
         self.apply_vertical_icon_size()
+
+    def detach_vertical_bars_for_restore(self) -> None:
+        """window_state.txt 復元から縦バーだけ外す。
+
+        縦バーの表示・左右・開閉は config が正で、復元側の
+        古い状態（小さい窓で保存した分離・タブ化・非表示）に
+        従わせない。復元に含めると、分離ドックとして
+        ウィンドウ外へ一瞬表示されて消えることがあるため、
+        復元前にメイン窓から外し、apply_vertical_bars で
+        設定の側へ結合し直す。
+        """
+        dock = getattr(self, "vertical_bars_dock", None)
+        if dock is None:
+            return
+        self._applying_vertical_bars = True
+        try:
+            dock.hide()
+            dock.setFloating(False)
+            self.removeDockWidget(dock)
+            dock.hide()
+        finally:
+            self._applying_vertical_bars = False
 
     def _vertical_bars_side(self) -> str:
         from .windowlayout import sanitize_vertical_side
@@ -398,6 +424,7 @@ class VerticalBarsMixin:
             content.setMinimumWidth(max(0, width - 16))
         dock.setMinimumWidth(width)
         dock.setMaximumWidth(max(320, width))
+        self._sync_vertical_main_minimum_width(width)
         self._sync_vertical_toggle_labels()
         if not resize or dock.isHidden():
             # 隠れている間は幅を当てたことにしない。次に
@@ -423,6 +450,38 @@ class VerticalBarsMixin:
         # 起動直後などレイアウト確定前は resizeDocks が
         # 効かないことがあるため、イベントループへ回して再適用
         QTimer.singleShot(0, _apply_width)
+
+    def _sync_vertical_main_minimum_width(
+            self, width: int | None = None) -> None:
+        """小さい窓で縦バーが潰れないようメイン窓の最小幅を保つ。
+
+        自分が当てた最小幅だけを覚え、オフ／分離中はその分
+        だけ戻す（他の理由で付いた最小幅を消さない）。
+        """
+        from .windowlayout import CENTRAL_MIN_WIDTH
+        dock = getattr(self, "vertical_bars_dock", None)
+        if width is None:
+            from .menuui import sanitize_toolbar_icon_size
+            from .windowlayout import vertical_bars_width
+            width = vertical_bars_width(
+                *self._vertical_panel_state(),
+                sanitize_toolbar_icon_size(
+                    getattr(self.settings,
+                            "toolbar_icon_size", 24)))
+        required = 0
+        if self._vertical_bars_enabled() and dock is not None \
+                and not dock.isFloating():
+            required = width + CENTRAL_MIN_WIDTH + 24
+        applied = getattr(
+            self, "_vertical_main_min_width", 0) or 0
+        if required:
+            if self.minimumWidth() < required:
+                self.setMinimumWidth(required)
+            self._vertical_main_min_width = required
+        elif applied:
+            if self.minimumWidth() == applied:
+                self.setMinimumWidth(0)
+            self._vertical_main_min_width = 0
 
     def set_vertical_panel_open(self, panel: str, open_: bool,
                                 save: bool = True,
@@ -488,9 +547,11 @@ class VerticalBarsMixin:
 
     def reset_vertical_bars(self) -> None:
         """配置初期化用。縦バーを隠し、開閉・幅も既定へ戻す。"""
+        self.settings.vertical_bars_enabled = False
         self.settings.vertical_address_open = False
         self.settings.vertical_search_open = False
         self._sync_vertical_panels_from_settings(resize=False)
+        self._sync_vertical_main_minimum_width()
         self._vertical_width_applied = False
         dock = getattr(self, "vertical_bars_dock", None)
         if dock is not None:
@@ -723,12 +784,15 @@ class VerticalBarsMixin:
             if bar is not None]
 
     def apply_vertical_bars(self, startup: bool = False,
-                            previous: dict | None = None) -> None:
+                            previous: dict | None = None,
+                            _from_rescue: bool = False) -> None:
         """設定どおり縦バーを出し、横バーを隠す／戻す。
 
         起動時は window_state.txt の復元後に呼ぶ。config を正と
         し、復元側の古い表示状態で縦バーを消したり横バーを
-        出したりしない。分離中（浮動）の縦バーは設定変更で
+        出したりしない。起動時に分離・タブ化していた縦バーは
+        設定の側へ結合し直す（ウィンドウ外へ一瞬出て消える／
+        板一覧の裏へ回るのを防ぐ）。起動後の分離は、設定変更で
         左右を選んだときだけ結合し直す。
         """
         dock = getattr(self, "vertical_bars_dock", None)
@@ -745,16 +809,29 @@ class VerticalBarsMixin:
                 side_changed = previous is None or \
                     previous.get("side") != side or \
                     previous.get("enabled") is not True
-                if not dock.isFloating() \
-                        and self.dockWidgetArea(dock) != area:
-                    self.addDockWidget(area, dock)
-                elif dock.isFloating() and not startup \
-                        and side_changed:
-                    # 左右を変えたときだけ結合し直す。無関係な
-                    # 設定保存で浮かせた縦バーを引き戻さない
+                from .windowlayout import \
+                    vertical_dock_rescue_plan
+                tabified = bool(
+                    self.tabifiedDockWidgets(dock)) \
+                    if not dock.isFloating() else False
+                plan = vertical_dock_rescue_plan(
+                    True, dock.isFloating(), tabified,
+                    dock.isVisible(), startup, side_changed)
+                if plan == "redock" or (
+                        not dock.isFloating()
+                        and self.dockWidgetArea(dock) != area):
+                    # 分離・タブ化・未配置・反対側のいずれでも、
+                    # 一度外して設定の側へ横並びで結合し直す。
+                    # 無関係な設定保存で意図的に分離した縦バーを
+                    # 引き戻さない判定は rescue_plan 側にある
+                    dock.hide()
                     dock.setFloating(False)
-                    self.addDockWidget(area, dock)
+                    self.removeDockWidget(dock)
+                    self.addDockWidget(
+                        area, dock, Qt.Orientation.Horizontal)
+                    self._vertical_width_applied = False
                 dock.show()
+                dock.raise_()
                 if self._hide_horizontal_bars():
                     for bar in self._horizontal_bars():
                         bar.hide()
@@ -780,6 +857,7 @@ class VerticalBarsMixin:
                         resize=False):
                     self._vertical_width_applied = False
                 dock.hide()
+                self._sync_vertical_main_minimum_width()
                 if not startup:
                     # 起動時は前回隠していた横バーを勝手に出さない
                     for bar in self._horizontal_bars():
@@ -788,6 +866,49 @@ class VerticalBarsMixin:
             self._applying_vertical_bars = False
         self._vertical_bars_applied = True
         self._sync_vertical_bars_action()
+        if enabled and not _from_rescue:
+            self._vertical_rescue_attempts = 0
+        if enabled and getattr(
+                self, "_vertical_rescue_attempts", 0) < 2:
+            # 表示直後に別の復元・タイマーが縦バーを隠したり
+            # 分離・タブ化へ戻したりしたら、イベントループで
+            # 一度だけ出し直す（×で閉じた場合は設定オフに
+            # なっているので復活しない）
+            QTimer.singleShot(
+                0, lambda: self._rescue_vertical_bars(startup))
+
+    def _rescue_vertical_bars(self, startup: bool = False) -> None:
+        """設定オンなのに見えていない縦バーを出し直す。
+
+        起動直後の復元順序や小さい窓でのドック圧縮で、分離・
+        タブ化・非表示へ戻された場合の最後の寄せ直し。終了中・
+        設定オフ（×閉じ含む）では何もしない。
+        """
+        if getattr(self, "_app_closing", False) \
+                or not self._vertical_bars_enabled():
+            return
+        dock = getattr(self, "vertical_bars_dock", None)
+        if dock is None:
+            return
+        from .windowlayout import vertical_dock_rescue_plan
+        tabified = bool(self.tabifiedDockWidgets(dock)) \
+            if not dock.isFloating() else False
+        plan = vertical_dock_rescue_plan(
+            True, dock.isFloating(), tabified,
+            dock.isVisible(), startup)
+        self._vertical_rescue_attempts = getattr(
+            self, "_vertical_rescue_attempts", 0) + 1
+        if plan == "redock":
+            # 小さい窓で Qt がタブ化へ戻し続けても無限に
+            # 結合し直さないよう、救済は2回まで
+            self.apply_vertical_bars(
+                startup=startup, _from_rescue=True)
+        elif not dock.isVisible():
+            # タブ化でも分離でもないのに隠れている場合だけ
+            # その場で出し直す（意図的な分離はそのまま）
+            dock.show()
+            dock.raise_()
+            self._sync_vertical_bars_width(resize=True)
 
     def _sync_vertical_bars_action(self) -> None:
         action = getattr(self, "vertical_bars_action", None)
@@ -891,6 +1012,9 @@ class VerticalBarsMixin:
             return
         if getattr(self, "_app_closing", False):
             return
+        # 分離したらメイン窓の最小幅要求を外し、結合したら
+        # 戻す（小さい窓で縦バーだけ潰れないように）
+        self._sync_vertical_main_minimum_width()
         # ドラッグで移した左右はその場で保存する。終了時の
         # 取り込みだけだと、異常終了で移す前の側へ戻る
         if self.capture_vertical_bars():
@@ -911,11 +1035,15 @@ class VerticalBarsMixin:
         # 閉じたのに設定だけオンで、横バーも隠れたまま
         # 操作手段が無くなる状態を作らない
         from .windowlayout import vertical_close_is_user_close
+        app = QApplication.instance()
+        closing_down = bool(
+            app is not None and app.closingDown())
         if not vertical_close_is_user_close(
                 self._vertical_bars_enabled(),
                 getattr(self, "_applying_vertical_bars", False),
                 getattr(self, "_vertical_bars_applied", False),
-                getattr(self, "_app_closing", False)):
+                getattr(self, "_app_closing", False)
+                or closing_down):
             # ソフト終了時はドックにも closeEvent が届く。
             # それを×閉じと誤判定して表示オンをオフで保存
             # し直すと、次回起動で縦バーが消えてしまう
