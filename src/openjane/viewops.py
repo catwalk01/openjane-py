@@ -712,8 +712,12 @@ class ViewOpsMixin:
                     and not self.list_search_bar.isVisible() \
                     and getattr(self, "vertical_bars_dock", None) \
                     is not None \
-                    and self.vertical_bars_dock.isVisible():
-                # 閉じた開閉式の欄は開いてからフォーカスする
+                    and getattr(
+                        self.settings, "vertical_bars_enabled",
+                        False) is True:
+                # 閉じた開閉式の欄は開いてからフォーカスする。
+                # 縦バーがタブ化して裏へ回っていても ensure が
+                # 前面へ出す（横バーを出し直さない）
                 self.ensure_vertical_panel_open("search")
                 vertical_list.setFocus()
                 vertical_list.lineEdit().selectAll()

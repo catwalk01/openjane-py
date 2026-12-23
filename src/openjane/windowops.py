@@ -887,9 +887,18 @@ class WindowOpsMixin:
         """分離したドックとスレッドウィンドウをすべて戻す。"""
         self._applying_pane_layout = True
         try:
+            # ビューアはペイン配置の対象外なので、結合し直す
+            # 前の表示状態を保つ（閉じていたビューアを
+            # 「すべて戻す」で勝手に開かない）
+            viewer_was_visible = self.viewer_dock.isVisible()
             for dock in (self.board_dock, self.list_dock,
                          self.viewer_dock):
                 dock.setFloating(False)
+            if viewer_was_visible:
+                # 動画が別窓にある等で中身が無いまま
+                # 空白のドックを表示しない
+                self._ensure_viewer_dock_content()
+                self.viewer_dock.show()
             vertical = getattr(self, "vertical_bars_dock", None)
             if vertical is not None:
                 # ×閉じ扱い（設定オフ＋横バー表示）を通さず、
@@ -909,11 +918,6 @@ class WindowOpsMixin:
                     vertical.hide()
                 finally:
                     self._applying_vertical_bars = False
-                if dock is self.viewer_dock:
-                    # 動画が別窓にある等で中身が無いまま
-                    # 空白のドックを表示しない
-                    self._ensure_viewer_dock_content()
-                dock.show()
         finally:
             self._applying_pane_layout = False
         # 戻した板一覧・スレ一覧は現在のペイン配置の並び・表示へ寄せる

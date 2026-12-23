@@ -468,8 +468,13 @@ class SettingsDialog(QDialog):
         # 開くボタン。手編集するファイル（MenuConfig.ini 等）の
         # 場所が分かるようにする
         config_dir = getattr(window, "config_dir", None)
+        profile_name = getattr(window, "profile_name", "")
+        profile_prefix = (
+            f"プロファイル「{profile_name}」: "
+            if profile_name else "")
         self.config_dir_label = QLabel(
-            str(config_dir) if config_dir else "config", self)
+            profile_prefix
+            + (str(config_dir) if config_dir else "config"), self)
         self.config_dir_label.setWordWrap(True)
         config_row = QWidget(self)
         config_layout = QHBoxLayout(config_row)
@@ -492,6 +497,9 @@ class SettingsDialog(QDialog):
         open_config.clicked.connect(_open_config_dir)
         config_layout.addWidget(open_config)
         portable_note = QLabel(
+            "プロファイルはツール→プロファイルで作成・切り替え"
+            "できます（既定=config/、追加分=profiles/<id>/config/、"
+            "ログは作成時に分けた場合を除き Log/ を共有）。"
             "既定では実行ファイル直下の config/ と Log/ だけを"
             "読みます。%APPDATA%・ホーム・作業フォルダからは"
             "自動移行・自動探索しません。exe直下以外にある旧"

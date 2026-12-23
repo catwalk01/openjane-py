@@ -832,7 +832,7 @@ def resolve_skin_dir(skin_path: str | Path | None = "",
                 child for child in exe_base.iterdir()
                 if child.is_dir()
                 and child.name.lower()
-                not in ("log", "_internal", "config"))
+                not in ("log", "_internal", "config", "profiles"))
         except OSError:
             children = []
         candidates = [child for child in children

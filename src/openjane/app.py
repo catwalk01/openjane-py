@@ -4,7 +4,8 @@
 スレッド表示は QTextBrowser でスキンHTMLを描画する。
 メニュー/板/窓/表示/右クリック/入力/ポップアップ/書き込み/スレは各ミックスインに分割。
 
-起動: python -m openjane.app [--log-dir DIR] [--config-dir DIR] [--skin DIR]
+起動: python -m openjane.app [--profile 名前] [--choose-profile]
+      [--log-dir DIR] [--config-dir DIR] [--skin DIR]
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ from .nextthreadops import NextThreadMixin
 from .pastlog import PastLogOpsMixin
 from .verticalbars import VerticalBarsMixin
 from .boardhoverops import BoardHoverMixin
+from .profileops import ProfileOpsMixin
 from .leftpane import LeftPaneMixin
 from .listcolumns import THREAD_COLUMNS
 from .tabcolorops import TabColorOpsMixin
@@ -80,7 +82,7 @@ from .dialogs import (
     SettingsDialog,
     ThreadView,
 )
-from .paths import (default_app_dir, default_config_dir,
+from .paths import (default_app_dir,
                     default_log_dir as _paths_default_log_dir,
                     is_non_log_path,
                     prepare_paths, resolve_configured_path)
@@ -183,18 +185,30 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
-                 CommandOpsMixin, BackupOpsMixin,
+                 CommandOpsMixin, BackupOpsMixin, ProfileOpsMixin,
                  VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
-                 config_dir: Path | None = None):
+                 config_dir: Path | None = None,
+                 profile_id: str = "default",
+                 profile_name: str = "既定",
+                 profile_managed: bool = True):
         super().__init__()
-        self.setWindowTitle("OpenJane-Py")
+        self.profile_id = profile_id
+        self.profile_name = profile_name
+        self.profile_managed = profile_managed
+        self._launch_skin = ""
+        self._update_profile_title()
         self.resize(1400, 900)
         # 設定・状態は config/、スレログ・キャッシュは Log/。
         # 直接構築された場合も exe直下の旧配置から移行して
         # から読む。相対パスは作業フォルダではなく exe直下
         # 基準（prepare_paths が解決する）。
-        paths = prepare_paths(log_dir, config_dir)
+        # 追加プロファイルへは旧配置（既定プロファイルの
+        # 中身）を移行しない。--config-dir 指定時は従来どおり
+        paths = prepare_paths(
+            log_dir, config_dir,
+            migrate_legacy=not profile_managed
+            or profile_id == "default")
         self.app_dir = paths.app_dir
         self.log_dir = paths.log_dir
         self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -1354,34 +1368,85 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="openjane")
+    parser.add_argument("--profile", default=None,
+                        help="使うプロファイル名（またはID）。"
+                             "既定は前回使ったプロファイル")
+    parser.add_argument("--choose-profile", action="store_true",
+                        help="起動時にプロファイルを選ぶ")
     parser.add_argument("--log-dir", default=None,
                         help="dat ログの保存先"
-                             "（既定: 実行ファイル直下の Log）")
+                             "（既定: 実行ファイル直下の Log。"
+                             "プロファイル間で共有）")
     parser.add_argument("--config-dir", default=None,
-                        help="設定・状態ファイルの保存先"
-                             "（既定: 実行ファイル直下の config）")
-    parser.add_argument("--skin", default=str(DEFAULT_SKIN),
+                        help="設定・状態ファイルの保存先を直接指定"
+                             "（プロファイル管理は使えません）")
+    parser.add_argument("--skin", default=None,
                         help="スキンフォルダ")
     args = parser.parse_args(argv)
+    if args.config_dir and (args.profile or args.choose_profile):
+        parser.error("--config-dir と --profile / "
+                     "--choose-profile は同時に指定できません")
     # ポータブル徹底: 既定では exe直下の config/ と Log/ だけを
     # 読む。%APPDATA%・ホーム・作業フォルダ（cwd）からは
     # 自動移行も自動探索もしない（さらの exe が旧ログを
     # 勝手に拾わない）。明示指定の相対パスも作業フォルダ
     # ではなく exe直下を基準に解決する。
-    config_dir = (resolve_configured_path(args.config_dir)
-                  if args.config_dir else default_config_dir())
+    from .profiles import ProfileError, ProfileStore
+    store = ProfileStore(default_app_dir())
+    registry = store.load()
+    profile = None
+    profile_managed = not args.config_dir
+    app = QApplication(sys.argv)
+    if profile_managed:
+        if args.profile:
+            profile = store.find(registry, args.profile)
+            if profile is None:
+                names = "、".join(
+                    p.name for p in registry.profiles)
+                parser.error(
+                    f"プロファイル「{args.profile}」は"
+                    f"ありません（あるのは: {names}）")
+        elif args.choose_profile or (
+                registry.ask_on_startup
+                and len(registry.profiles) > 1):
+            from .profileops import ProfilePickerDialog
+            picker = ProfilePickerDialog(store, registry)
+            if picker.exec() != QDialog.DialogCode.Accepted:
+                return 0
+            profile = store.find(registry, picker.profile_id)
+            try:
+                store.set_ask_on_startup(
+                    registry, picker.ask_check.isChecked())
+            except ProfileError:
+                pass
+        if profile is None:
+            profile = store.find(registry, registry.last_profile) \
+                or registry.profiles[0]
+        try:
+            store.ensure_config(profile)
+            store.remember(registry, profile.id)
+        except (ProfileError, OSError):
+            pass
+        config_dir = store.config_dir_for(profile)
+    else:
+        config_dir = resolve_configured_path(args.config_dir)
     log_dir = (resolve_configured_path(args.log_dir)
                if args.log_dir else default_log_dir())
     # カスタムログフォルダの指定は、状態を移行する前に読む。
     # 先に既定Logの古い状態を config へ移すと、カスタム側の
     # 新しい状態が「既にある」扱いで取り込まれず巻き戻る。
-    # 指定の置き場は config 側、無ければ既定Log直下の旧config
+    # 指定の置き場は config 側、無ければ既定Log直下の旧config。
+    # 追加プロファイルでは旧config（既定プロファイルの
+    # log_dir_path）を絶対に読まない
+    migrate_legacy = not profile_managed or profile.is_default
     extra_old: list[Path] = []
     if not args.log_dir:
         try:
             pointer = ""
-            for candidate in (config_dir / "config.json",
-                              log_dir / "config.json"):
+            candidates = [config_dir / "config.json"]
+            if migrate_legacy:
+                candidates.append(log_dir / "config.json")
+            for candidate in candidates:
                 if candidate.exists():
                     pointer = Settings.load(
                         candidate).log_dir_path.strip()
@@ -1397,13 +1462,14 @@ def main(argv: list[str] | None = None) -> int:
             pass
     # 旧配置（exe直下のbrd/BEIDList、exe直下Logの設定・状態）を
     # config へコピー移行してから設定を読む。元は消さない。
-    # カスタムログ側を先に見るので新しい状態が優先される
+    # カスタムログ側を先に見るので新しい状態が優先される。
+    # 追加プロファイルへは移行しない（中身が漏れるため）
     paths = prepare_paths(log_dir, config_dir,
-                          extra_old_log_dirs=extra_old)
+                          extra_old_log_dirs=extra_old,
+                          migrate_legacy=migrate_legacy)
     log_dir = paths.log_dir
     config_dir = paths.config_dir
     install_crash_log(log_dir)
-    app = QApplication(sys.argv)
     # スキン: 設定のパス＋スキン名 > 実行ファイル直下の
     # skin フォルダ > --skin（既定スキン）。解決は設定画面からの
     # 反映（reload_skin）と共通。使えない設定でも従来
@@ -1415,7 +1481,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001
         configured_skin = ""
         configured_name = "default"
-    default_skin = resolve_configured_path(args.skin)
+    default_skin = resolve_configured_path(
+        args.skin or str(DEFAULT_SKIN))
     resolved = resolve_skin_dir(
         configured_skin, configured_name, exe_dir=exe_base_dir(),
         default_skin=default_skin, config_dir=config_dir)
@@ -1424,9 +1491,16 @@ def main(argv: list[str] | None = None) -> int:
     if resolved.reason:
         skin_message = (f"スキンを反映できません: {resolved.reason}"
                         if resolved.fatal else resolved.reason)
-    window = MainWindow(log_dir, skin_dir, config_dir=config_dir)
+    window = MainWindow(
+        log_dir, skin_dir, config_dir=config_dir,
+        profile_id=profile.id if profile else "default",
+        profile_name=profile.name if profile else "既定",
+        profile_managed=profile_managed)
+    window._launch_skin = args.skin or ""
     window.show()
-    if paths.errors:
+    if registry.error and profile_managed:
+        window.statusBar().showMessage(registry.error)
+    elif paths.errors:
         window.statusBar().showMessage(
             "設定フォルダへの移行で問題がありました: "
             + "／".join(paths.errors))
@@ -1436,7 +1510,6 @@ def main(argv: list[str] | None = None) -> int:
         window.statusBar().showMessage(
             f"スキンを反映できません: {window.skin.load_error}")
     return app.exec()
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -1184,11 +1184,15 @@ class ContextMenuMixin:
             bar.hide()
             self.thread_table.setFocus()
         elif getattr(self, "vertical_bars_dock", None) is not None \
-                and self.vertical_bars_dock.isVisible() \
+                and getattr(
+                    self.settings, "vertical_bars_enabled", False) \
+                is True \
                 and getattr(
                     self.settings, "vertical_hide_horizontal", True) \
                 is not False:
-            # 横を隠す設定では横バーを出し直さず縦検索欄へ
+            # 横を隠す設定では横バーを出し直さず縦検索欄へ。
+            # 縦バーがタブ化して裏へ回っていても、ensure が
+            # 前面へ出すので横バーへフォールバックしない
             self.show_pane_right_side("list")
             self.ensure_vertical_panel_open("search")
             vertical = self.vertical_list_search
