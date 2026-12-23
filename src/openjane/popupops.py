@@ -39,6 +39,33 @@ _IMAGE_POPUP_STYLE = (
     "border-radius:10px;padding:6px;")
 
 
+def _make_measure_doc(widget, doc, text):
+    """測定用文書と「新しい文書で測れたか」を返す。
+
+    段ウィジェット再利用時は前回表示の狭いビューポート幅が
+    表示文書のレイアウトに残り、最大幅で測っても狭い幅基準の
+    高さが返って目標が緩み、極小幅の細長い窓になる経路が
+    あった（2026-12-23 実機スクショ、アンカー子段が約60px
+    幅で画面いっぱいの高さ。原因は推定）。測定は表示文書に
+    ぶら下がらない新しい文書で組み、フォント・余白・
+    スタイル・スキンのローカル画像は表示文書から引き継ぐ。
+    作れなければ表示文書で測る（その場合は短い内容の
+    最小幅例外を当てない）。
+    """
+    if not text:
+        return doc, False
+    try:
+        from PySide6.QtGui import QTextDocument
+
+        from .popupsize import prime_measure_document
+        fresh = QTextDocument()
+        prime_measure_document(fresh, text, source_doc=doc)
+        fresh.setHtml(text)
+        return fresh, True
+    except Exception:  # noqa: BLE001 - 従来測定へ
+        return doc, False
+
+
 class PopupOpsMixin:
     # --- 重ねポップアップの段管理 -----------------------------------
 
@@ -206,26 +233,8 @@ class PopupOpsMixin:
             # 窓だけ大きくなり中身の下に空きが残った
             import math as _math
             doc = document()
-            # 測定は表示ウィジェットにぶら下がった文書ではなく、
-            # 新しい文書で組んで測る。段ウィジェット再利用時は
-            # 前回表示の狭いビューポート幅が文書レイアウトに
-            # 残り、最大幅で測っても狭い幅基準の高さが返って
-            # 目標が緩み、極小幅の細長い窓になる経路があった
-            # （2026-12-23 実機スクショ、アンカー子段が約60px
-            # 幅で画面いっぱいの高さ。原因は推定）
-            measure_doc = doc
-            if text:
-                try:
-                    from PySide6.QtGui import QTextDocument
-                    fresh = QTextDocument()
-                    font_of = getattr(widget, "font", None)
-                    if callable(font_of):
-                        fresh.setDefaultFont(font_of())
-                    fresh.setDocumentMargin(doc.documentMargin())
-                    fresh.setHtml(text)
-                    measure_doc = fresh
-                except Exception:  # noqa: BLE001 - 従来測定へ
-                    measure_doc = doc
+            measure_doc, fresh_measured = _make_measure_doc(
+                widget, doc, text)
             margin = doc.documentMargin()
             frame = 2 * widget.frameWidth()
             # スタイルシートの border 左右1px も引く
@@ -271,12 +280,25 @@ class PopupOpsMixin:
                         break
                 width, desired = choose_measured_popup_width(
                     measurements, height_at_cap, height_limit)
-            from .popupsize import text_popup_min_width
+            from .popupsize import (short_popup_width,
+                                    text_popup_min_width)
             min_width = text_popup_min_width(cap)
             if width < min_width:
                 # 測定結果がどうであれ最小幅を下回らない
                 width = min_width
                 desired = measure_at(width)
+            if fresh_measured and not prefer_cap_width \
+                    and ideal < min_width:
+                # あぼーん・BE取得中／短い失敗理由等の短い
+                # 内容まで最小幅320へ広げない。理想幅で測った
+                # 高さ自体が小さいときだけ狭く保つ（測定が
+                # 表示文書フォールバックのときは当てない）
+                short = short_popup_width(
+                    cap, ideal, measure_at(ideal),
+                    height_at_cap, height_limit)
+                if short is not None:
+                    width = short
+                    desired = measure_at(width)
             if width < cap and (
                     (height_limit is not None
                      and desired > height_limit)
@@ -301,8 +323,11 @@ class PopupOpsMixin:
             shown = desired if height_limit is None \
                 else min(desired, height_limit)
             # 最小幅を窓自体にも当て、表示後の polish や
-            # adjustSize で極小幅へ縮まないようにする
-            widget.setMinimumSize(min_width, 0)
+            # adjustSize で極小幅へ縮まないようにする。
+            # 短い内容の例外で選んだ幅より大きい最小幅を
+            # 当てると窓が最小幅へ戻ってしまうので、選んだ
+            # 幅を上限にする
+            widget.setMinimumSize(min(min_width, width), 0)
             widget.resize(width, max(1, shown))
             return desired
         hint = widget.sizeHint()
@@ -340,10 +365,20 @@ class PopupOpsMixin:
             # 最大幅で測った高さが正（heightForWidth の再測定が
             # 0 を返しても、狭い幅基準の高い値で件数を減らさない）
             desired = height_at_cap
-        elif width != hint_width and callable(height_for_width):
-            measured = height_for_width(width)
-            if measured and measured > 0:
-                desired = measured
+        elif width != hint_width:
+            # 最小幅へ広げた／短い内容の下限へ寄せた幅では、
+            # 狭い幅基準の hint_height のままだと窓の下に
+            # 空きが残る。選んだ幅で測り直す（文書測定を正に
+            # し、heightForWidth が0を返す経路でも空きを
+            # 残さない）
+            doc_at_width = measure_popup_text_height(
+                widget, text, width, inset=14)
+            if doc_at_width is not None:
+                desired = doc_at_width
+            elif callable(height_for_width):
+                measured = height_for_width(width)
+                if measured and measured > 0:
+                    desired = measured
         if width < cap_width and height_at_cap < desired and (
                 (height_limit is not None
                  and desired > height_limit)
@@ -356,7 +391,10 @@ class PopupOpsMixin:
         from .popupsize import text_popup_min_width
         set_minimum = getattr(widget, "setMinimumSize", None)
         if callable(set_minimum):
-            set_minimum(text_popup_min_width(cap_width), 0)
+            # 短い内容の例外で選んだ幅より大きい最小幅を
+            # 当てると窓が最小幅320へ戻ってしまう
+            set_minimum(min(text_popup_min_width(cap_width),
+                            int(width)), 0)
         widget.resize(max(1, min(int(width), int(cap_width))),
                       max(1, shown))
         return desired
