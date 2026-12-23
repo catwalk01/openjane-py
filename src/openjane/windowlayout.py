@@ -109,6 +109,48 @@ def vertical_close_is_user_close(enabled, applying, applied,
             and not app_closing)
 
 
+def vertical_dock_rescue_plan(enabled, floating, tabified,
+                              visible, startup,
+                              side_changed=False) -> str:
+    """縦バードックをどう出し直すかの純粋判定。
+
+    小さいウィンドウで保存した window_state.txt を復元すると、
+    縦バーが分離ドックとしてウィンドウ外へ一瞬出たり、板一覧
+    とタブ化して裏へ回ったりし得る。起動時は分離・タブ化の
+    どちらでも設定の側へ結合し直す。起動後（設定保存等）は
+    意図的に分離／タブ化した状態を勝手に戻さない。ただし
+    左右を変えたときの分離と、タブの裏へ回って見えなくなった
+    状態は出し直す（設定オンなのに操作手段が無い状態を防ぐ）。
+    """
+    if enabled is not True:
+        return "hide"
+    if floating and (startup or side_changed):
+        return "redock"
+    if tabified and (startup or not visible):
+        return "redock"
+    return "show"
+
+
+# 中央（スレビュー）の最小幅（app.py の lower.setMinimumWidth）。
+# 縦バーを出したままウィンドウをこれ以下へ縮めると、縦バーが
+# 潰れて消えたように見えるため、メイン窓の最小幅へ含める
+CENTRAL_MIN_WIDTH = 240
+
+
+def vertical_main_minimum_width(enabled, address_open,
+                                search_open, icon_size=24) -> int:
+    """縦バー表示中にメイン窓へ要求する最小幅。
+
+    縦バー幅＋中央最小幅＋境界の余白。オフなら 0（要求なし）。
+    板一覧は左端ホバーで隠せるため含めない。
+    """
+    if enabled is not True:
+        return 0
+    return (vertical_bars_width(address_open, search_open,
+                                icon_size)
+            + CENTRAL_MIN_WIDTH + 24)
+
+
 def vertical_visibility_plan(enabled, hide_horizontal):
     """(縦バーを出すか, 横バーを出すか) の純粋判定。"""
     if enabled is True:
