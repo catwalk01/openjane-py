@@ -9,6 +9,7 @@ from openjane.windowlayout import (
     reset_layout_settings, sanitize_toolbar_area,
     sanitize_vertical_side, vertical_bars_width,
     vertical_close_is_user_close, vertical_dock_rescue_plan,
+    vertical_main_minimum_transition,
     vertical_main_minimum_width,
     vertical_icon_action_names, vertical_panel_state,
     vertical_visibility_plan)
@@ -199,6 +200,32 @@ def test_main_minimum_width_keeps_vertical_visible():
     assert vertical_main_minimum_width(None, False, False) == 0
 
 
+def test_main_minimum_transition_releases_excess():
+    collapsed = vertical_main_minimum_width(True, False, False)
+    expanded = vertical_main_minimum_width(True, True, False)
+    # 初回適用と、欄を開いたときの拡大
+    assert vertical_main_minimum_transition(
+        0, 0, collapsed) == (collapsed, collapsed)
+    assert vertical_main_minimum_transition(
+        collapsed, collapsed, expanded) == (expanded, expanded)
+    # 欄を閉じたら自分が当てた分だけ下げ、窓を細くできる
+    assert vertical_main_minimum_transition(
+        expanded, expanded, collapsed) == (collapsed, collapsed)
+    # オフ／分離（要求0）で解除
+    assert vertical_main_minimum_transition(
+        collapsed, collapsed, 0) == (0, 0)
+    # 他の理由で付いた大きい最小幅は消さない・下げない
+    assert vertical_main_minimum_transition(
+        900, collapsed, expanded) == (900, expanded)
+    assert vertical_main_minimum_transition(
+        900, expanded, 0) == (900, 0)
+    # 壊れた値は要求なしとして扱う
+    assert vertical_main_minimum_transition(
+        collapsed, collapsed, "壊れた値") == (0, 0)
+    assert vertical_main_minimum_transition(
+        None, None, collapsed) == (collapsed, collapsed)
+
+
 def test_reset_layout_turns_vertical_off():
     settings = Settings()
     settings.vertical_bars_enabled = True
@@ -292,6 +319,21 @@ def test_wiring():
     assert "_rescue_vertical_bars" in vertical
     assert "_vertical_rescue_attempts" in vertical
     assert "_sync_vertical_main_minimum_width" in vertical
+    # 分離・結合でも最小幅と左右を取り込む
+    assert "topLevelChanged.connect" in vertical
+    # Qt既定ポップアップの表示トグルで設定と食い違う
+    # 隠し方／出し方をさせない
+    assert "def createPopupMenu" in vertical
+    assert "removeAction(dock.toggleViewAction())" in vertical
+    # ×閉じでもメイン窓の最小幅要求を外す
+    closed = vertical[vertical.index(
+        "def _on_vertical_bars_closed"):]
+    assert "_sync_vertical_main_minimum_width()" in closed
+    # 保存失敗の理由を成功メッセージで上書きしない
+    assert "def _save_vertical_bars_settings(self) -> bool" \
+        in vertical
+    assert vertical.count(
+        "if not self._save_vertical_bars_settings():") >= 3
     assert app.index("detach_vertical_bars_for_restore()") < \
         app.index("self.restoreState(") < \
         app.index("apply_vertical_bars(startup=True)")
