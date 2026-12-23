@@ -636,30 +636,36 @@ class SettingsDialog(QDialog):
         self.font_size_thread_tab = QSpinBox(self)
         self.font_size_thread_tab.setRange(8, 32)
         self.font_size_thread_tab.setValue(settings.font_size_thread_tab)
-        # タブの幅・高さpx（板／スレ別、0=自動）。右クリック
-        # 「タブサイズの設定…」と同じ値を共有し、多段タブの
-        # ボタンにも同じ大きさで効く
+        # タブの固定幅・高さpx（板／スレ別、0=自動）。右クリック
+        # 「タブ固定幅・サイズの設定…」と同じ値を共有し、
+        # 固定幅では多段タブのボタンが同じ幅でそろう
         from .tabsize import (MAX_TAB_HEIGHT, MAX_TAB_WIDTH,
                               sanitize_tab_height,
                               sanitize_tab_width)
 
-        def tab_size_spin(value, maximum, sanitize):
+        def tab_size_spin(value, maximum, sanitize, step=1):
             spin = QSpinBox(self)
             spin.setRange(0, maximum)
+            spin.setSingleStep(step)
             spin.setSuffix(" px")
             spin.setSpecialValueText("自動")
             spin.setValue(sanitize(value))
+            # 下限未満（幅1〜39等）は実効値へ寄るので、
+            # 入力確定時に表示もそろえる（入力途中は寄せない）
+            def snap(spin=spin, sanitize=sanitize):
+                spin.setValue(sanitize(spin.value()))
+            spin.editingFinished.connect(snap)
             return spin
 
         self.board_tab_width = tab_size_spin(
             getattr(settings, "board_tab_width", 0),
-            MAX_TAB_WIDTH, sanitize_tab_width)
+            MAX_TAB_WIDTH, sanitize_tab_width, step=10)
         self.board_tab_height = tab_size_spin(
             getattr(settings, "board_tab_height", 0),
             MAX_TAB_HEIGHT, sanitize_tab_height)
         self.thread_tab_width = tab_size_spin(
             getattr(settings, "thread_tab_width", 0),
-            MAX_TAB_WIDTH, sanitize_tab_width)
+            MAX_TAB_WIDTH, sanitize_tab_width, step=10)
         self.thread_tab_height = tab_size_spin(
             getattr(settings, "thread_tab_height", 0),
             MAX_TAB_HEIGHT, sanitize_tab_height)
@@ -775,18 +781,21 @@ class SettingsDialog(QDialog):
             ("スレ一覧フォントサイズ", self.font_size_list),
             ("板タブフォントサイズ", self.font_size_board_tab),
             ("スレタブフォントサイズ", self.font_size_thread_tab),
-            ("板タブ幅（0=自動、指定は40〜400）",
+            ("板タブ固定幅（0=自動、指定は40〜400）",
              self.board_tab_width),
             ("板タブ高さ（0=自動、指定は18〜80）",
              self.board_tab_height),
-            ("スレタブ幅（0=自動、指定は40〜400）",
+            ("スレタブ固定幅（0=自動、指定は40〜400）",
              self.thread_tab_width),
             ("スレタブ高さ（0=自動、指定は18〜80）",
              self.thread_tab_height),
             ("", QLabel(
-                "タブの外形サイズです。多段タブのボタンにも"
-                "同じ大きさで効きます。タブ右クリックの"
-                "「タブサイズの設定…」とも共通です", self)),
+                "タブの外形サイズです。固定幅にすると多段タブが"
+                "同じ幅でそろい、長いタイトルは末尾が省略され"
+                "ます（全文はツールチップ）。タブ右クリックの"
+                "「タブ固定幅・サイズの設定…」とも共通で、"
+                "そちらには120／160／200／240pxのプリセットも"
+                "あります", self)),
             ("ホイールスクロール倍率（スレ欄・一覧）",
              self.wheel_scroll_multiplier),
             ("", QLabel(

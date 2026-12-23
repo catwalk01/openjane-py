@@ -326,31 +326,67 @@ class ViewOpsMixin:
         # 幅・高さを1画面で設定する（以前は2回続けて聞き、
         # 高さでキャンセルすると幅の変更も捨てられていた）。
         # 設定→外観→表示のスピンとも同じ値を共有する
-        from PySide6.QtWidgets import (QDialog, QDialogButtonBox,
-                                       QFormLayout, QLabel, QSpinBox,
-                                       QVBoxLayout)
+        from PySide6.QtWidgets import (QComboBox, QDialog,
+                                       QDialogButtonBox, QFormLayout,
+                                       QLabel, QSpinBox, QVBoxLayout)
         from .tabsize import (MAX_TAB_HEIGHT, MAX_TAB_WIDTH,
+                              TAB_WIDTH_PRESETS,
                               sanitize_tab_height,
                               sanitize_tab_width)
         label = "スレ一覧タブ" if kind == "board" else "スレ欄タブ"
         dialog = QDialog(self)
-        dialog.setWindowTitle(f"タブサイズ（{label}）")
+        dialog.setWindowTitle(f"タブ固定幅・サイズ（{label}）")
         from .dialogutil import make_dialog_resizable
         make_dialog_resizable(dialog, minimum=(320, 160))
         width_spin = QSpinBox(dialog)
         width_spin.setRange(0, MAX_TAB_WIDTH)
         width_spin.setSuffix(" px")
         width_spin.setSpecialValueText("自動")
+        width_spin.setSingleStep(10)
         width_spin.setValue(sanitize_tab_width(
             getattr(self.settings, f"{kind}_tab_width", 0)))
+        # 1〜39は指定として無効（40へ寄る）ので、入力確定時に
+        # 表示も実効値へそろえる。入力途中では寄せない
+        # （「40」と打つ途中の「4」で飛ばないように）
+        width_spin.editingFinished.connect(
+            lambda: width_spin.setValue(
+                sanitize_tab_width(width_spin.value())))
+        # 多段タブでそろえやすい固定幅プリセット。
+        # 数値欄と双方向に同期し、任意値では「カスタム」になる
+        width_preset = QComboBox(dialog)
+        for preset in TAB_WIDTH_PRESETS:
+            width_preset.addItem(
+                "自動（固定しない）" if not preset
+                else f"固定 {preset}px", preset)
+        width_preset.addItem("カスタム（下の数値）", -1)
+
+        def sync_preset(value):
+            index = width_preset.findData(
+                value if value in TAB_WIDTH_PRESETS else -1)
+            width_preset.blockSignals(True)
+            width_preset.setCurrentIndex(max(0, index))
+            width_preset.blockSignals(False)
+
+        def apply_preset(_index):
+            preset = width_preset.currentData()
+            if isinstance(preset, int) and preset >= 0:
+                width_spin.setValue(preset)
+
+        sync_preset(width_spin.value())
+        width_preset.currentIndexChanged.connect(apply_preset)
+        width_spin.valueChanged.connect(sync_preset)
         height_spin = QSpinBox(dialog)
         height_spin.setRange(0, MAX_TAB_HEIGHT)
         height_spin.setSuffix(" px")
         height_spin.setSpecialValueText("自動")
         height_spin.setValue(sanitize_tab_height(
             getattr(self.settings, f"{kind}_tab_height", 0)))
+        height_spin.editingFinished.connect(
+            lambda: height_spin.setValue(
+                sanitize_tab_height(height_spin.value())))
         form = QFormLayout()
-        form.addRow("幅（0=自動、指定は40〜400）", width_spin)
+        form.addRow("固定幅プリセット", width_preset)
+        form.addRow("固定幅（0=自動、指定は40〜400）", width_spin)
         form.addRow("高さ（0=自動、指定は18〜80）", height_spin)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -359,7 +395,10 @@ class ViewOpsMixin:
         buttons.rejected.connect(dialog.reject)
         layout = QVBoxLayout(dialog)
         layout.addWidget(QLabel(
-            "多段タブのボタンにも同じ大きさで効きます", dialog))
+            "固定幅にすると多段タブが同じ幅でそろい、"
+            "長いタイトルは末尾が省略されます（全文は"
+            "ツールチップ）。通常タブにも同じ外形で効きます",
+            dialog))
         layout.addLayout(form)
         layout.addWidget(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -383,7 +422,7 @@ class ViewOpsMixin:
             save_error = (f"／保存できませんでした: {e}"
                           "（再起動で戻ります）")
         self.statusBar().showMessage(
-            f"{label}のサイズ: 幅"
+            f"{label}のサイズ: 固定幅"
             + (f"{width}px" if width else "自動")
             + "／高さ"
             + (f"{height}px" if height else "自動")
@@ -523,8 +562,18 @@ class ViewOpsMixin:
         self.apply_multi_row_tabs()
         label = {"board": "多段タブ（スレ一覧）",
                  "thread": "多段タブ（スレ欄）"}.get(kind, "多段タブ")
-        self.statusBar().showMessage(
-            f"{label}: " + ("ON" if on else "OFF"))
+        message = f"{label}: " + ("ON" if on else "OFF")
+        if on:
+            # 固定幅の場所が分からないと多段の見やすさが
+            # 半分になるので、未設定のときだけ案内する
+            kinds = ("board", "thread") if kind == "both" \
+                else (kind,)
+            if any(not getattr(self.settings,
+                               f"{k}_tab_width", 0)
+                   for k in kinds):
+                message += ("（幅をそろえる固定幅はタブ右クリック"
+                            "「タブ固定幅・サイズの設定…」）")
+        self.statusBar().showMessage(message)
 
     def apply_multi_row_tabs(self) -> None:
         self.board_multi_bar.on_context_menu = \

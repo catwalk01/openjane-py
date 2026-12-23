@@ -103,7 +103,7 @@ class ContextMenuMixin:
         multi_act.setChecked(self.settings.multi_row_board_tabs)
         multi_act.triggered.connect(
             lambda on: self.set_multi_row_tabs(on, "board"))
-        menu.addAction("タブサイズの設定…",
+        menu.addAction("タブ固定幅・サイズの設定…",
                        lambda: self.set_tab_size("board"))
         others = menu.addMenu("複数のタブを閉じる(&N)")
         others.addAction("他のタブを全て閉じる",
@@ -235,7 +235,7 @@ class ContextMenuMixin:
         multi_act.setChecked(self.settings.multi_row_thread_tabs)
         multi_act.triggered.connect(
             lambda on: self.set_multi_row_tabs(on, "thread"))
-        menu.addAction("タブサイズの設定…",
+        menu.addAction("タブ固定幅・サイズの設定…",
                        lambda: self.set_tab_size("thread"))
         menu.addAction("未読として閉じる(&Q)",
                        lambda: self._close_tab_unread(index, group, thread))
