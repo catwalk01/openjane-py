@@ -151,6 +151,28 @@ def vertical_main_minimum_width(enabled, address_open,
             + CENTRAL_MIN_WIDTH + 24)
 
 
+def vertical_main_minimum_transition(current, applied, required):
+    """メイン窓の最小幅の遷移を (新しい最小幅, 覚える要求値) で返す。
+
+    自分が当てた最小幅（current == applied）だけを上げ下げし、
+    他の理由で付いた大きい最小幅は消さない。アドレス／検索欄を
+    閉じて要求が小さくなったときも下げる（下げないと、開いた
+    ときの広い最小幅のまま窓を細くできなくなる）。
+    """
+    def _num(value):
+        return value if isinstance(value, int) \
+            and not isinstance(value, bool) and value > 0 else 0
+    current, applied, required = \
+        _num(current), _num(applied), _num(required)
+    if required:
+        if current < required or current == applied:
+            return required, required
+        return current, required
+    if applied and current == applied:
+        return 0, 0
+    return current, 0
+
+
 def vertical_visibility_plan(enabled, hide_horizontal):
     """(縦バーを出すか, 横バーを出すか) の純粋判定。"""
     if enabled is True:
