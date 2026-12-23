@@ -628,6 +628,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # window_state 復元前に作り、復元後に config を正として
         # 表示・左右・横バーの非表示を当て直す
         self._build_vertical_bars()
+        # 縦バーは window_state.txt 復元から外す。小さい窓で
+        # 保存した分離・タブ化状態を復元すると、ウィンドウ外へ
+        # 一瞬出て消えたり板一覧の裏へ回ったりするため、表示・
+        # 左右は config を正として復元後に結合し直す
+        self.detach_vertical_bars_for_restore()
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
