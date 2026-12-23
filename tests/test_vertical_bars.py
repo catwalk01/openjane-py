@@ -8,7 +8,8 @@ from openjane.windowlayout import (
     VERTICAL_BARS_SIDES, migrate_vertical_bars,
     reset_layout_settings, sanitize_toolbar_area,
     sanitize_vertical_side, vertical_bars_width,
-    vertical_close_is_user_close,
+    vertical_close_is_user_close, vertical_dock_rescue_plan,
+    vertical_main_minimum_width,
     vertical_icon_action_names, vertical_panel_state,
     vertical_visibility_plan)
 
@@ -157,6 +158,47 @@ def test_close_at_shutdown_is_not_user_close():
         None, False, True, False) is False
 
 
+def test_startup_rescue_redocks_floating_or_tabified():
+    # 起動時: 分離（ウィンドウ外へ一瞬出る）でもタブ化
+    # （板一覧の裏へ回る）でも設定の側へ結合し直す
+    assert vertical_dock_rescue_plan(
+        True, True, False, True, True) == "redock"
+    assert vertical_dock_rescue_plan(
+        True, False, True, True, True) == "redock"
+    assert vertical_dock_rescue_plan(
+        True, False, True, False, True) == "redock"
+    # 起動後: 意図的な分離・前面タブは勝手に戻さない
+    assert vertical_dock_rescue_plan(
+        True, True, False, True, False) == "show"
+    assert vertical_dock_rescue_plan(
+        True, False, True, True, False) == "show"
+    # 左右を変えた分離と、裏へ回って見えないタブは出し直す
+    assert vertical_dock_rescue_plan(
+        True, True, False, True, False, True) == "redock"
+    assert vertical_dock_rescue_plan(
+        True, False, True, False, False) == "redock"
+    # 通常表示とオフ
+    assert vertical_dock_rescue_plan(
+        True, False, False, True, True) == "show"
+    assert vertical_dock_rescue_plan(
+        False, True, True, False, True) == "hide"
+    assert vertical_dock_rescue_plan(
+        None, True, False, True, True) == "hide"
+
+
+def test_main_minimum_width_keeps_vertical_visible():
+    # 小さい窓でも縦バー＋中央最小幅までは縮めさせない
+    assert vertical_main_minimum_width(True, False, False) == \
+        VERTICAL_BARS_COLLAPSED_WIDTH + 240 + 24
+    assert vertical_main_minimum_width(True, True, False) == \
+        VERTICAL_BARS_EXPANDED_WIDTH + 240 + 24
+    assert vertical_main_minimum_width(
+        True, False, False, 32) == \
+        VERTICAL_BARS_COLLAPSED_WIDTH + 8 + 240 + 24
+    assert vertical_main_minimum_width(False, True, True) == 0
+    assert vertical_main_minimum_width(None, False, False) == 0
+
+
 def test_reset_layout_turns_vertical_off():
     settings = Settings()
     settings.vertical_bars_enabled = True
@@ -238,6 +280,21 @@ def test_wiring():
         app.index("_backup_restored_pending")
     assert "vertical_close_is_user_close" in vertical
     assert "_app_closing" in vertical
+    # 終了処理中（closingDown）のドックcloseでもオフに倒さない
+    assert "closingDown()" in vertical
+    # 起動復元から縦バーを外し、configを正として結合し直す
+    # （分離ドックがウィンドウ外へ一瞬出て消えない）
+    assert "detach_vertical_bars_for_restore" in vertical
+    assert "removeDockWidget(dock)" in vertical
+    assert "vertical_dock_rescue_plan" in vertical
+    assert "tabifiedDockWidgets(dock)" in vertical
+    assert "Qt.Orientation.Horizontal" in vertical
+    assert "_rescue_vertical_bars" in vertical
+    assert "_vertical_rescue_attempts" in vertical
+    assert "_sync_vertical_main_minimum_width" in vertical
+    assert app.index("detach_vertical_bars_for_restore()") < \
+        app.index("self.restoreState(") < \
+        app.index("apply_vertical_bars(startup=True)")
     # ドラッグで移した左右はその場で保存し、起動復元中の
     # 移動では config の左右を上書きしない
     assert "if self.capture_vertical_bars():" in vertical
