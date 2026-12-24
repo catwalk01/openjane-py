@@ -370,9 +370,9 @@ class SettingsDialog(QDialog):
         self._imported_be_accounts = list(getattr(
             settings, "_session_be_accounts", []) or [])
         add_page("基本", "User", form_page([
-            ("●ユーザーID", self.account_id),
-            ("●パスワード", self.account_password),
-            ("セッションID (sid)", self.session_id),
+            ("UPLIFTメール", self.account_id),
+            ("UPLIFTパスワード", self.account_password),
+            ("UPLIFT sid（手動）", self.session_id),
             ("BEメール", self.be_mail),
             ("BEパスワード", self.be_password),
             ("認証情報の保存", self.credential_storage_combo),
@@ -382,8 +382,8 @@ class SettingsDialog(QDialog):
             ("", QLabel(
                 "既定では認証情報を保存しません（セッション中のみ）。"
                 "OS保護は同一Windowsユーザーだけが復号できます。"
-                "平文保存は非推奨です。"
-                "BEIDList.txt はインポート元として読み込みます。",
+                "平文保存は非推奨です。UPLIFTのsidは通常"
+                "自動取得します（手動sidは予備）。",
                 self))]))
 
         # [機能] あぼーん
@@ -2282,9 +2282,9 @@ self._selected_theme()]["MUTED"]
             sanitize_long_sentence_limit(
                 self.proofread_long_sentence_limit.value())
         settings.write_wait_adjust = self.wait_adjust.value()
-        settings.account_id = self.account_id.text()
+        settings.account_id = self.account_id.text().strip()
         settings.account_password = self.account_password.text()
-        settings.session_id = self.session_id.text()
+        settings.session_id = self.session_id.text().strip()
         settings.be_mail = self.be_mail.text()
         settings.be_password = self.be_password.text()
         settings.be_confirm = self.be_confirm.isChecked()

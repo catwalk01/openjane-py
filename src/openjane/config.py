@@ -302,11 +302,11 @@ class Settings:
     external_browser: str = ""          # 外部ブラウザのパス（空=既定）
     log_dir_path: str = ""              # ログフォルダ（空=既定、再起動後反映）
     image_cache_path: str = ""          # 画像キャッシュフォルダ（空=VwCache）
-    # アカウント（●/BE。既定ではディスクへ自動保存しない。
+    # アカウント（UPLIFT（旧●）/BE。既定ではディスクへ自動保存しない。
     # credential_storage の明示オプトイン時のみ永続化する）
     account_id: str = ""
     account_password: str = ""
-    session_id: str = ""                # ログインで得た sid
+    session_id: str = ""                # UPLIFTログインで得た sid
     be_mail: str = ""
     be_password: str = ""
     be_confirm: bool = False            # BE付き書き込み前に確認する

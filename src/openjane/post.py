@@ -196,7 +196,9 @@ class Poster:
             except (FileNotFoundError, http.cookiejar.LoadError):
                 pass
         self.cookie_file = cookie_file
-        self.session_id = session_id  # ●ログインの sid（あれば付与）
+        self._session_id = ""
+        # UPLIFT（旧●）の sid。Cookieとして板ホストへ送る
+        self.session_id = session_id
         handlers = [urllib.request.HTTPCookieProcessor(self.jar),
                     _NoRedirect()]
         if proxy:
@@ -204,13 +206,33 @@ class Poster:
                 {"http": proxy, "https": proxy}))
         self.opener = opener or urllib.request.build_opener(*handlers)
 
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    @session_id.setter
+    def session_id(self, value: str) -> None:
+        previous = self._session_id
+        self._session_id = (value or "").strip()
+        # 起動時に空で上書きすると cookies.txt 側のsidまで
+        # 消えてしまう。明示的に消した場合だけCookieも消す
+        if self._session_id or previous:
+            from .uplift import install_sid_cookie
+            install_sid_cookie(self.jar, self._session_id)
+
     def save_cookies(self) -> None:
         if self.cookie_file and isinstance(
                 self.jar, http.cookiejar.MozillaCookieJar):
             self.jar.save(ignore_discard=True)
 
     def _post(self, url: str, body: str, referer: str) -> PostResult:
-        if self.session_id:
+        # UPLIFTのsidはCookieで送るのが現行推奨。確認画面の
+        # 隠しフィールド等で本文にもある場合は重複させず、
+        # 外部板へはsidを漏らさない
+        from .uplift import uplift_applies_to_board
+        if self.session_id and uplift_applies_to_board(url) \
+                and not any(part.startswith("sid=")
+                            for part in body.split("&")):
             body = f"{body}&sid={_enc(self.session_id)}"
         req = urllib.request.Request(url, data=body.encode("ascii"),
                                      method="POST")

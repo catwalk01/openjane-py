@@ -735,6 +735,18 @@ class WriteDialog(QDialog):
             # サーバエラーにせず理由を返す
             self.status_label.setText("タイトルが空です")
             return
+        # UPLIFT（旧●）はメールとパスワードがそろったときだけ
+        # ログインする。片方だけならUPLIFTなしで黙って書かず止める
+        _settings = self.window.settings if self.window else None
+        from .uplift import uplift_applies_to_board
+        if _settings is not None \
+                and uplift_applies_to_board(self.board.url) \
+                and bool((_settings.account_id or "").strip()) \
+                != bool(_settings.account_password):
+            self.status_label.setText(
+                "UPLIFTのメールとパスワードを両方入力してください"
+                "（設定→基本→User。書き込みはしていません）")
+            return
         # Samba待ち中はボタンが無効でも Shift+Enter／直接投稿で
         # 迂回できないようにする（確認画面の再投稿は除く）
         if self.window is not None and self.confirm_fields is None:
@@ -860,6 +872,35 @@ class WriteDialog(QDialog):
         else:
             # 外部板への投稿で5chのBEセッションまで消さない
             job = inner_job
+        # UPLIFTログイン（メール／パスワード設定時のみ、5ch板だけ）。
+        # 失敗したらUPLIFTなしで書かず理由を返す。手動sidだけの
+        # 場合は Poster がCookie／本文で付けるのでここでは触らない
+        _uplift_mail = (_settings.account_id or "").strip() \
+            if _settings is not None else ""
+        _uplift_pass = _settings.account_password \
+            if _settings is not None else ""
+        if _uplift_mail and _uplift_pass \
+                and uplift_applies_to_board(self.board.url):
+            _inner = job
+            def job(_inner=_inner, _mail=_uplift_mail,
+                    _pass=_uplift_pass):
+                from .uplift import clear_uplift_cookies, uplift_login
+                clear_uplift_cookies(self.poster.jar)
+                sid = uplift_login(self.poster.opener, _mail, _pass,
+                                   jar=self.poster.jar)
+                if not sid:
+                    self.poster.save_cookies()
+                    return PostResult(
+                        PostStatus.ERROR,
+                        "UPLIFTログインに失敗しました"
+                        "（書き込みはしていません）")
+                # 取得したsidはセッション中保持（保存ポリシーは
+                # 認証情報の保存設定に従う。ここでは自動保存しない）
+                self.poster.session_id = sid
+                if _settings is not None:
+                    _settings.session_id = sid
+                self.poster.save_cookies()
+                return _inner()
         def on_error(message: str) -> None:
             # 例外で終わっても送信中状態を残さず再試行できるように
             self._posting = False
