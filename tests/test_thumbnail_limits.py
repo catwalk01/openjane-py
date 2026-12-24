@@ -125,3 +125,75 @@ def test_wiring_settings_and_fetch_paths():
     assert "generation=generation" in popup
     assert "_thumbnail_generation_current" in popup
     assert "generation=gen" in video
+
+
+def test_fetch_queue_bounds_concurrency_at_raised_limits():
+    # 上限を最大（画像1000＋BE1000）まで上げても、取得の
+    # 同時実行は枠内（スレッド・ソケットが際限なく増えない）
+    from openjane.thumblimits import (MAX_THUMBNAIL_FETCH_ACTIVE,
+                                      ThumbnailFetchQueue)
+    queue = ThumbnailFetchQueue()
+    for n in range(2000):
+        queue.enqueue(n)
+    started = queue.pump(lambda entry: True)
+    assert len(started) == MAX_THUMBNAIL_FETCH_ACTIVE
+    assert queue.active == MAX_THUMBNAIL_FETCH_ACTIVE
+    # 1件終わるごとに1件だけ次が始まる
+    for _ in range(10):
+        nxt = queue.finish(lambda entry: True)
+        assert len(nxt) == 1
+        assert queue.active == MAX_THUMBNAIL_FETCH_ACTIVE
+
+
+def test_fetch_queue_drops_stale_generation_waiting():
+    # 上限を下げた／0にした直後、旧世代の待ち分は開始せず
+    # 捨て、新世代分が枠を使える
+    from openjane.thumblimits import ThumbnailFetchQueue
+    queue = ThumbnailFetchQueue(max_active=2)
+    for entry in ("old1", "old2", "old3", "new1"):
+        queue.enqueue(entry)
+    started = queue.pump(lambda e: True)
+    assert started == ["old1", "old2"]  # 実行中は止めない
+    # 世代が進んだ（old3 は旧世代、new1 が現行）
+    nxt = queue.finish(lambda e: e.startswith("new"))
+    assert nxt == ["new1"]
+    assert len(queue) == 0
+
+
+def test_video_queue_prunes_only_fully_stale_entries():
+    from openjane.thumblimits import partition_video_queue
+    view_a, view_b = object(), object()
+    queue = [
+        (view_a, "stale.mp4", None, 0, 1),
+        (view_a, "waited.mp4", None, 0, 1),
+        (view_b, "current.mp4", None, 0, 2),
+    ]
+    waiters = {
+        "stale.mp4": [(view_a, 1)],
+        # 本体は旧世代でも現行世代のビューが待てば取得は要る
+        "waited.mp4": [(view_b, 2)],
+    }
+    current = {(id(view_b), 2)}
+    kept, dropped = partition_video_queue(
+        queue, waiters,
+        lambda v, g: (id(v), g) in current)
+    assert [e[1] for e in kept] == ["waited.mp4", "current.mp4"]
+    assert dropped == ["stale.mp4"]
+
+
+def test_fetch_paths_go_through_bounded_queue():
+    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    body = popup[popup.index("def _load_inline_thumbnails"):]
+    body = body[:body.index("def _thumbnail_pixmap_cache")]
+    # 通常取得は待ち行列経由（直接 run_async で一斉取得しない）
+    assert "_enqueue_thumbnail_fetch(" in body
+    assert "run_async(" not in body
+    # 壊れたキャッシュの取り直しも枠内
+    on_thumb = popup[popup.index("def _on_thumbnail"):]
+    assert "_enqueue_thumbnail_fetch(" in on_thumb
+    assert "run_async(" not in on_thumb
+    # 旧世代・閉じたタブ分は開始しない判定がある
+    assert "_thumbnail_fetch_current" in popup
+    video = (SRC / "videoops.py").read_text(encoding="utf-8")
+    # 動画待ち行列は上限判定の前と pump の両方で旧世代を捨てる
+    assert video.count("self._prune_stale_frame_captures()") == 2
