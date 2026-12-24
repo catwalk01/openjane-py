@@ -179,6 +179,8 @@ class MenuMixin:
             # triggered(bool) の bool を受け取らない
             "proofread_toggle": lambda: self.toggle_proofread(),
             "menu_customize": lambda: self.open_settings(),
+            "command_edit": lambda: self.open_settings(
+                page=("機能", "外部コマンド")),
             "menu_icons_toggle": lambda: self.toggle_menu_icons(),
             "post_submit": self.post_submit_action,
             "open_selected_images_spread":
