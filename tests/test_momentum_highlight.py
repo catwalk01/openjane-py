@@ -117,11 +117,11 @@ def test_row_color_wiring_and_priority():
 
 def test_settings_dialog_wiring():
     dialog = _src("settings_dialog.py")
-    assert "勢いが閾値以上のスレを着色する" in dialog
+    assert "勢いの大きいスレを着色する" in dialog
     assert "momentum_highlight_check" in dialog
     assert "momentum_highlight_threshold" in dialog
     assert "momentum_highlight_color_button" in dialog
-    assert "勢い着色の文字色を選択" in dialog
+    assert "着色の色を選択" in dialog
     # チェックのオン/オフで閾値・色選択を有効/無効にする
     assert "momentum_highlight_check.toggled.connect" in dialog
     assert "settings.momentum_highlight_enabled" in dialog
