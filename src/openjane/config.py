@@ -281,7 +281,7 @@ class Settings:
     momentum_highlight_threshold: int = 10000
     momentum_highlight_color: str = "#d32f2f"
     # 設定バックアップ（config/backups/ へ zip 世代管理。
-    # config.json の平文パスワードも含むのでポータブル範囲内）
+    # 認証情報は既定で除外する。ポータブル範囲内）
     backup_auto_enabled: bool = True    # 設定変更のたびに自動
     backup_periodic_enabled: bool = True  # 日次・週次・月次
     # 自動バックアップの間引き（分）。変更が続いてもこの間隔
@@ -292,12 +292,18 @@ class Settings:
     backup_keep_daily: int = 7
     backup_keep_weekly: int = 4
     backup_keep_monthly: int = 6
+    # 認証情報の保存先（session=保存しない既定 / os=DPAPI /
+    # plain=平文・非推奨）と、バックアップへの含め方
+    # （exclude=除外既定 / encrypted / plain=手動のみ）
+    credential_storage: str = "session"
+    backup_credential_policy: str = "exclude"
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
     external_browser: str = ""          # 外部ブラウザのパス（空=既定）
     log_dir_path: str = ""              # ログフォルダ（空=既定、再起動後反映）
     image_cache_path: str = ""          # 画像キャッシュフォルダ（空=VwCache）
-    # アカウント（●/BE。パスワードは平文保存になる点に注意）
+    # アカウント（●/BE。既定ではディスクへ自動保存しない。
+    # credential_storage の明示オプトイン時のみ永続化する）
     account_id: str = ""
     account_password: str = ""
     session_id: str = ""                # ログインで得た sid
@@ -316,8 +322,57 @@ class Settings:
             # バックアップ復元後・再起動前: メモリ上の旧設定で
             # 復元した config.json を上書きしない
             return
+        from .credentials import (CredentialError, delete_store,
+                                  extract_credentials,
+                                  mask_config_data, sanitize_storage,
+                                  save_store)
+        data = asdict(self)
+        storage = sanitize_storage(
+            getattr(self, "credential_storage", "session"))
+        data["credential_storage"] = storage
+        config_dir = Path(path).parent
+        self._credential_save_error = ""
+        if storage == "os":
+            payload = {"fields": extract_credentials(data),
+                       "be_accounts": list(getattr(
+                           self, "_session_be_accounts", []) or [])}
+            try:
+                save_store(config_dir, payload)
+            except (CredentialError, OSError) as e:
+                # 平文へ落とさずセッション保持へ縮退し理由を残す
+                self._credential_save_error = str(e)
+            data = mask_config_data(data)
+        elif storage == "plain":
+            delete_store(config_dir)
+        else:  # session: 認証情報をディスクへ残さない
+            delete_store(config_dir)
+            data = mask_config_data(data)
+        # 旧ファイルに平文が入っていた場合だけ .bak 世代を
+        # 消す（通常の世代バックアップは残す）
+        had_plaintext = False
+        if storage != "plain":
+            from .credentials import has_plaintext_credentials
+            for candidate in (Path(path),
+                              Path(f"{path}.bak"),
+                              Path(f"{path}.bak2"),
+                              Path(f"{path}.bak3")):
+                try:
+                    old = json.loads(candidate.read_text(
+                        encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(old, dict) and \
+                        has_plaintext_credentials(old):
+                    had_plaintext = True
+                    break
         save_with_backup(
-            path, json.dumps(asdict(self), ensure_ascii=False, indent=2))
+            path, json.dumps(data, ensure_ascii=False, indent=2))
+        if had_plaintext:
+            for suffix in (".bak", ".bak2", ".bak3"):
+                try:
+                    Path(f"{path}{suffix}").unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     @classmethod
     def load(cls, path: str | Path) -> "Settings":
@@ -633,6 +688,50 @@ class Settings:
                 ("backup_keep_monthly", "monthly")):
             setattr(obj, field_name, sanitize_keep(
                 getattr(obj, field_name), kind))
+        from .credentials import (CredentialError,
+                                  has_plaintext_credentials,
+                                  load_store, sanitize_backup_policy,
+                                  sanitize_storage)
+        obj.credential_storage = sanitize_storage(
+            getattr(obj, "credential_storage", "session"))
+        obj.backup_credential_policy = sanitize_backup_policy(
+            getattr(obj, "backup_credential_policy", "exclude"))
+        # 旧平文はこのセッションでは使えるが、次回保存で
+        # ポリシーに従って取り除かれる（移行警告用に覚える）
+        obj._legacy_plaintext_credentials = \
+            has_plaintext_credentials(data)
+        obj._credential_status = ""
+        obj._session_be_accounts = []
+        if obj.credential_storage == "os":
+            # config.json 側の平文は正にしない
+            for _name in ("account_id", "account_password",
+                          "session_id", "be_mail", "be_password",
+                          "be_last_mail"):
+                setattr(obj, _name, "")
+            obj.be_last_occurrence = 0
+            try:
+                payload = load_store(p.parent)
+            except CredentialError as e:
+                # 復号失敗: 非秘匿設定はそのまま、認証情報だけ
+                # 再入力待ちへ縮退する
+                obj._credential_status = f"decrypt_failed: {e}"
+                payload = None
+            if payload:
+                fields = payload.get("fields") or {}
+                for _name in ("account_id", "account_password",
+                              "session_id", "be_mail",
+                              "be_password", "be_last_mail"):
+                    value = fields.get(_name, "")
+                    setattr(obj, _name,
+                            value if isinstance(value, str) else "")
+                occ = fields.get("be_last_occurrence", 0)
+                obj.be_last_occurrence = occ if isinstance(
+                    occ, int) and not isinstance(occ, bool) else 0
+                accounts = payload.get("be_accounts") or []
+                obj._session_be_accounts = [
+                    a for a in accounts if isinstance(a, dict)
+                    and isinstance(a.get("mail"), str)
+                    and isinstance(a.get("password"), str)]
         obj.hidden_columns = [
             col for col in obj.hidden_columns
             if isinstance(col, str)] \
