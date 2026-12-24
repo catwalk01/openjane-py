@@ -111,8 +111,14 @@ def test_save_cache_blocked_for_fetch_started_before_delete(
 
 def test_delete_urls_counts_variants_and_invalidates(tmp_path):
     helpers = _cache_helpers()
+    from openjane.video import (classify_video_url,
+                                youtube_thumbnail_url)
     namespace = {
+        "__name__": "openjane.popupops",
+        "__package__": "openjane",
         "Path": Path,
+        "classify_video_url": classify_video_url,
+        "youtube_thumbnail_url": youtube_thumbnail_url,
         "delete_image_cache_files":
             helpers["delete_image_cache_files"],
         "selected_image_urls": lambda text, classifier=None: [
@@ -120,6 +126,7 @@ def test_delete_urls_counts_variants_and_invalidates(tmp_path):
     }
     _extract("popupops.py", "PopupOpsMixin",
              {"_image_cache_counter",
+              "_forced_thumbnail_urls",
               "delete_selected_image_cache",
               "delete_image_cache_urls"}, namespace)
     from openjane.perfcache import BoundedCache
@@ -154,6 +161,8 @@ def test_delete_urls_counts_variants_and_invalidates(tmp_path):
             showMessage=messages.append))
     fake._image_cache_counter = lambda: namespace[
         "_image_cache_counter"](fake)
+    fake._forced_thumbnail_urls = lambda: namespace[
+        "_forced_thumbnail_urls"](fake)
     namespace["delete_image_cache_urls"](
         fake, [original, missing, original])
     # 補正後キーで消えた分を対象1件として数える
