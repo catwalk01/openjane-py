@@ -87,9 +87,70 @@ def limits_from_settings(settings) -> ThumbnailLimits:
                     DEFAULT_VIDEO_LIMIT)))
 
 
-def select_thumbnails(icons, urls, limits: ThumbnailLimits):
-    """BEアイコン優先で、種類ごとの上限まで取得対象を選ぶ。"""
-    return list(icons[:limits.be_icon]) + list(urls[:limits.image])
+def _select_with_quota(urls, quota, cached, forced):
+    """上限枠で選ぶ。キャッシュ済みは枠を消費しない。
+
+    上限は「1回の表示で新たに取得する件数」。先頭分が
+    キャッシュ済みでも枠を食うと、後方の未取得分が何度
+    再描画・再取得しても上限表示のまま取りに行けない
+    （ログを削除して開き直しても先頭分で枠が埋まる）。
+    キャッシュ済みを表示しつつ未取得を上限まで進めることで、
+    再描画のたびに次の分が取得される。quota=0 はその種類を
+    出さない設定なのでキャッシュ済みも出さない。forced
+    （ユーザーが明示的にキャッシュ削除した分）は上限・0を
+    超えて必ず選ぶ。
+    """
+    selected = []
+    fetched = 0
+    for url in urls:
+        if url in forced:
+            selected.append(url)
+        elif quota <= 0:
+            continue
+        elif url in cached:
+            selected.append(url)
+        elif fetched < quota:
+            fetched += 1
+            selected.append(url)
+    return selected
+
+
+def select_thumbnails(icons, urls, limits: ThumbnailLimits,
+                      cached=(), forced=()):
+    """BEアイコン優先で、種類ごとの上限まで取得対象を選ぶ。
+
+    cached はキャッシュ済みURL集合（枠を消費しない）、
+    forced は明示削除で取り直すURL集合（上限を超えて選ぶ）。
+    """
+    cached = set(cached)
+    forced = set(forced)
+    return (_select_with_quota(icons, limits.be_icon,
+                               cached, forced)
+            + _select_with_quota(urls, limits.image,
+                                 cached, forced))
+
+
+def select_video_thumbnails(urls, limit, cached=(), forced=()):
+    """動画サムネイルの取得対象（画像側と同じ枠の数え方）。"""
+    return _select_with_quota(
+        list(urls), limit, set(cached), set(forced))
+
+
+# 明示削除で取り直す分を覚える上限（セッション中だけ。
+# 際限なく溜めると上限設定が形骸化するため古い分から捨てる）
+MAX_FORCED_THUMBNAILS = 2000
+
+
+def remember_forced_thumbnails(forced: dict, urls,
+                               cap: int = MAX_FORCED_THUMBNAILS):
+    """forced（順序付き辞書）へ urls を足し、上限で古い分を捨てる。"""
+    for url in urls:
+        if url:
+            forced.pop(url, None)
+            forced[url] = True
+    while len(forced) > cap:
+        forced.pop(next(iter(forced)))
+    return forced
 
 
 # 画像サムネイル取得の同時実行上限。上限設定は最大で
@@ -146,8 +207,8 @@ class ThumbnailFetchQueue:
 def partition_video_queue(queue, waiters, is_current):
     """動画フレーム取得の待ち行列を現行世代／旧世代に分ける。
 
-    queue の entry は (view, url, cache_dir, epoch, generation)、
-    waiters は url → [(view, generation)]。entry 自体か待ち手の
+    queue の entry は (view, url, cache_dir, epoch, generation, ...)、
+    waiters は url → [(view, generation, ...)]。entry 自体か待ち手の
     どちらかが現行世代なら取得は要るので残す。どちらも旧世代
     （上限変更・再描画で不要になった）分は捨て、その url を
     返す（呼び出し側が keys／waiters から消す）。
@@ -158,8 +219,8 @@ def partition_video_queue(queue, waiters, is_current):
     for entry in queue:
         view, url, generation = entry[0], entry[1], entry[4]
         if is_current(view, generation) or any(
-                is_current(v, g)
-                for v, g in waiters.get(url, ())):
+                is_current(w[0], w[1])
+                for w in waiters.get(url, ())):
             kept.append(entry)
         else:
             dropped.append(url)
