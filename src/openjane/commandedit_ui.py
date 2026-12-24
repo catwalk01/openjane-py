@@ -196,8 +196,11 @@ class CommandEditorPage(QWidget):
         if not self.dirty:
             return None
         data = self._doc.to_bytes()
-        # 編集を元に戻した（追加して消した等）なら書かない
-        if data == self._original_raw:
+        # 編集を元に戻した（追加して消した等）なら書かない。
+        # 元々ファイルが無く中身も空なら空ファイルを作らない
+        if data == self._original_raw or (
+                self._original_raw is None
+                and not data.strip()):
             return None
         return data
 
