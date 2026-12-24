@@ -53,7 +53,8 @@ COPY_FILES = (
 # 新プロファイルが共有してしまう。
 _SENSITIVE_KEYS = {
     "account_id", "account_password", "session_id",
-    "be_mail", "be_password", "proxy_url", "log_dir_path",
+    "be_mail", "be_password", "be_last_mail",
+    "proxy_url", "log_dir_path",
 }
 
 
