@@ -684,6 +684,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 縦バーは config を正として寄せる。window_state.txt が
         # 無い・古い場合に復元側の表示状態で上書きしない
         self.apply_vertical_bars(startup=True)
+        # メイン窓の位置・大きさ・最大化は config を正として
+        # 復元する（window_state.txt はドック配置だけ）
+        self._restore_main_window_geometry()
         # 手動のペイン表示/非表示（表示メニュー・ドックの×）を
         # 配置プリセットへ同期する。起動時の復元では発火させない
         self.board_dock.visibilityChanged.connect(
@@ -940,6 +943,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self, "capture_vertical_bars", None)
         if capture_areas is not None:
             capture_areas()
+        # メイン窓の位置・大きさ・最大化も取り込んでから保存する
+        self._capture_main_window_geometry()
         # 別ウィンドウの動画／画像ビューアも閉じる。移動直後の
         # 位置・サイズ保存デバウンス待ちを取り込み、音を止め、
         # メイン窓だけ消えてビューア窓が残る／終了を妨げる

@@ -9,10 +9,10 @@ from PySide6.QtWidgets import (QApplication, QMessageBox, QTabWidget,
 
 from .dialogs import DetachedThreadWindow
 from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
-                          layout_for_visibility, other_right_side,
-                          pane_visibility, sanitize_pane_layout,
-                          sanitize_pane_sizes, sanitize_right_side,
-                          toggle_two_three)
+                          effective_pane_visibility,
+                          manual_pane_state, other_right_side,
+                          sanitize_pane_layout, sanitize_pane_sizes,
+                          sanitize_right_side, toggle_two_three)
 
 
 
@@ -76,6 +76,51 @@ class WindowOpsMixin:
             self._ensure_viewer_dock_content()
         self.viewer_dock.setVisible(not self.viewer_dock.isVisible())
 
+    # --- メイン窓の位置・大きさ・最大化 ---
+    def _restore_main_window_geometry(self) -> None:
+        """保存したメイン窓の位置・大きさ・最大化を当てる。
+
+        window_state.txt（saveState）はドック・ツールバー配置
+        だけで窓自体の大きさを含まないため、config の値を
+        正として復元する。モニタ構成が変わっていても画面外へ
+        出ないよう、利用可能領域へ寄せてから当てる。
+        """
+        from .windowlayout import clamp_main_window_geometry
+        screens = []
+        for screen in QApplication.screens():
+            geo = screen.availableGeometry()
+            screens.append([geo.x(), geo.y(),
+                            geo.width(), geo.height()])
+        geometry = clamp_main_window_geometry(
+            getattr(self.settings, "main_window_geometry", []),
+            screens)
+        if geometry:
+            self.setGeometry(*geometry)
+        if getattr(self.settings, "main_window_maximized", False) \
+                is True:
+            self.setWindowState(
+                self.windowState()
+                | Qt.WindowState.WindowMaximized)
+
+    def _capture_main_window_geometry(self) -> None:
+        """終了時にメイン窓の位置・大きさ・最大化を設定へ取り込む。
+
+        最大化・最小化・全画面中は通常時の矩形（normalGeometry）
+        を覚える。最大化のまま終了したら次回も最大化で開き、
+        最大化を解くと終了時の通常サイズへ戻る。
+        """
+        state = self.windowState()
+        self.settings.main_window_maximized = bool(
+            state & Qt.WindowState.WindowMaximized)
+        rect = self.normalGeometry() \
+            if state & (Qt.WindowState.WindowMaximized
+                        | Qt.WindowState.WindowMinimized
+                        | Qt.WindowState.WindowFullScreen) \
+            else self.geometry()
+        if rect.width() > 0 and rect.height() > 0:
+            self.settings.main_window_geometry = [
+                rect.x(), rect.y(), rect.width(), rect.height()]
+
     # --- ペイン配置プリセット（Jane式 2⇔3ペイン切替・右側切替） ---
     def set_pane_layout(self, layout: str) -> None:
         """表示メニュー等から配置を切り替えて設定へ保存する。"""
@@ -86,6 +131,10 @@ class WindowOpsMixin:
         self.settings.pane_layout = layout
         self.settings.pane_right_side = sanitize_right_side(
             self.settings.pane_right_side)
+        # プリセットを明示的に選んだら、手動表示／非表示の
+        # 上書き（板一覧だけ隠す等）は消してプリセット通りにする
+        self.settings.pane_board_visible = None
+        self.settings.pane_list_visible = None
         note = self._apply_pane_layout()
         self._sync_pane_layout_menu()
         self.settings.save(self.config_dir / "config.json")
@@ -192,7 +241,12 @@ class WindowOpsMixin:
         self._board_hover_trigger_since = None
         self._board_hover_leave_since = None
         layout = sanitize_pane_layout(self.settings.pane_layout)
-        visible = pane_visibility(layout, self.settings.pane_right_side)
+        # 手動で隠した板一覧等は上書きとして保存されているので、
+        # 起動時・再適用時もプリセットへ上乗せして戻さない
+        visible = effective_pane_visibility(
+            layout, self.settings.pane_right_side,
+            getattr(self.settings, "pane_board_visible", None),
+            getattr(self.settings, "pane_list_visible", None))
         board, listing = self.board_dock, self.list_dock
         skipped = [d.windowTitle() for d in (board, listing)
                    if d.isFloating()]
@@ -261,7 +315,7 @@ class WindowOpsMixin:
             apply_pin = getattr(
                 self, "apply_board_pin_after_layout", None)
             if apply_pin is not None:
-                apply_pin()
+                apply_pin(from_layout=True)
         # ドックの再配置で幅が既定へ戻るため、保存した幅を当て直す。
         # 起動直後などレイアウト確定前は resizeDocks が効かないことが
         # あるので、イベントループへ回してからも当てる
@@ -308,41 +362,60 @@ class WindowOpsMixin:
         """表示メニューやドックの×で手動表示/非表示されたときの同期。
 
         結果がプリセットに一致すれば配置として保存し、一致しなければ
-        プリセット外であること（再起動・配置切替で戻る）を知らせる。
-        配置適用中・分離中・起動直後は対象外。
+        プリセットから外れた分を上書きとして保存する。どちらも
+        再起動後に戻らない。配置適用中・ホバーの一時表示・
+        分離中・起動直後・終了中は対象外。
         """
         if getattr(self, "_applying_pane_layout", False):
             return
         if getattr(self, "_board_hover_applying", False):
             # 左端ホバーの一時表示・ピン留めは配置自体を変えない
             return
-        if not self.isVisible():
+        if getattr(self, "_app_closing", False):
+            return  # 終了時のドック閉じ通知で保存し直さない
+        if not self.isVisible() or self.isMinimized():
             return  # 起動前・最小化等で全部隠れて見える状態は対象外
         board, listing = self.board_dock, self.list_dock
         if board.isFloating() or listing.isFloating():
             return
         review = getattr(self, "review_pane", None)
-        matched = layout_for_visibility(
-            board.isVisible(), listing.isVisible(),
-            review.isVisible() if review is not None else True,
-            self.settings.pane_layout, self.settings.pane_right_side)
-        if matched is None:
-            self.statusBar().showMessage(
-                "ペイン配置プリセット外の表示です"
-                "（配置切替や再起動でプリセットに戻ります）")
-            return
-        layout, side = matched
+        pinned = getattr(self.settings, "board_list_pinned", False) \
+            is True
+        layout, side, board_override, listing_override = \
+            manual_pane_state(
+                board.isVisible(), listing.isVisible(),
+                review.isVisible() if review is not None else True,
+                self.settings.pane_layout,
+                self.settings.pane_right_side,
+                board_pinned=pinned)
         if layout == self.settings.pane_layout and \
-                side == self.settings.pane_right_side:
+                side == self.settings.pane_right_side and \
+                board_override == getattr(
+                    self.settings, "pane_board_visible", None) and \
+                listing_override == getattr(
+                    self.settings, "pane_list_visible", None):
             return
         self.settings.pane_layout = layout
         self.settings.pane_right_side = side
+        self.settings.pane_board_visible = board_override
+        self.settings.pane_list_visible = listing_override
         self._sync_pane_layout_menu()
-        self.settings.save(self.config_dir / "config.json")
-        label = PANE_LAYOUTS[layout]
-        if layout == "two_pane":
-            label += f"（右側: {PANE_RIGHT_SIDES[side]}）"
-        self.statusBar().showMessage(f"ペイン配置: {label}")
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                "ペインの表示状態を保存できませんでした"
+                f"（再起動で戻ります）: {e}")
+            return
+        if board_override is None and listing_override is None:
+            label = PANE_LAYOUTS[layout]
+            if layout == "two_pane":
+                label += f"（右側: {PANE_RIGHT_SIDES[side]}）"
+            self.statusBar().showMessage(f"ペイン配置: {label}")
+        else:
+            self.statusBar().showMessage(
+                "ペインの表示状態を保存しました"
+                "（再起動後も保たれます）")
 
     def toggle_detach_pane(self, dock) -> None:
         """板一覧/スレ一覧ペインの分離⇔結合。
