@@ -187,6 +187,8 @@ class MenuMixin:
             "post_submit": self.post_submit_action,
             "open_selected_images_spread":
                 self.open_selected_images_spread_action,
+            "delete_selected_image_cache":
+                self.delete_selected_image_cache_action,
             "select_all_thread":
                 self.select_all_thread_body_action,
             "close_image_viewer": self.close_image_viewer_action,
@@ -304,6 +306,7 @@ class MenuMixin:
         thread_menu.addAction(a["check_new"])
         thread_menu.addAction(a["select_all_thread"])
         thread_menu.addAction(a["open_selected_images_spread"])
+        thread_menu.addAction(a["delete_selected_image_cache"])
         thread_menu.addSeparator()
         thread_menu.addAction(a["next_thread_search"])
         thread_menu.addAction(a["open_next_thread"])
