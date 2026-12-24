@@ -1199,13 +1199,14 @@ class ViewOpsMixin:
     def set_theme_action(self, theme: str) -> None:
         self.apply_theme(theme)
         self.settings.save(self.config_dir / "config.json")
+        from .theme import THEME_LABELS
         self.statusBar().showMessage(
-            "テーマ: " + ("ダーク" if self.settings.theme == "dark"
-                          else "ライト"))
+            "テーマ: " + THEME_LABELS.get(
+                self.settings.theme, "ライト"))
 
     def toggle_theme_action(self) -> None:
-        self.set_theme_action(
-            "light" if self.settings.theme == "dark" else "dark")
+        from .theme import next_theme
+        self.set_theme_action(next_theme(self.settings.theme))
 
     def toggle_always_on_top_action(self) -> None:
         from PySide6.QtCore import Qt

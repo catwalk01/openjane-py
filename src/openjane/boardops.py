@@ -1287,10 +1287,14 @@ class BoardOpsMixin:
         # 取得済み新着ありは ChMate 式にタイトル太字＋新着列を
         # アクセント色にして、上位グループでなくても一目で分かる
         # ようにする。行背景・絞り込みハイライト・選択色は従来通り
-        dark = getattr(self.settings, "theme", "light") == "dark"
-        unread_fg = QBrush(QColor("#ff8a80" if dark else "#c62828"))
+        theme_name = getattr(self.settings, "theme", "light")
+        unread_fg = QBrush(QColor(
+            "#f2b8c6" if theme_name == "blackboard"
+            else "#ff8a80" if theme_name == "dark" else "#c62828"))
         # 過去ログ行は灰色で現行スレと見分ける
-        past_fg = QBrush(QColor("#9e9e9e" if dark else "#757575"))
+        past_fg = QBrush(QColor(
+            "#8fa493" if theme_name == "blackboard"
+            else "#9e9e9e" if theme_name == "dark" else "#757575"))
         # 勢い着色（既定オン・10000以上・赤）。判定は表示用の
         # 丸め値でなくセルの比較値（生の勢い）で行う
         momentum_enabled = getattr(

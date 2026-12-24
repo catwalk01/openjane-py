@@ -54,8 +54,8 @@ _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
 # トークンで書く。QTextBrowser のリッチテキストは CSS 変数
 # var(--x) も @media (prefers-color-scheme) も解釈しないため、
 # そのままでは色指定が無効になって無骨な表示になる。描画時に
-# アプリのテーマ（ライト/ダーク）の実色へ置換することで、
-# Qt が解釈できる CSS の範囲で両テーマに対応させる。
+# アプリのテーマ（ライト/ダーク/黒板）の実色へ置換することで、
+# Qt が解釈できる CSS の範囲で各テーマに対応させる。
 # トークンの無い Jane 系スキンは一切書き換えない。
 THEME_CSS_PALETTES = {
     "light": {
@@ -86,6 +86,21 @@ THEME_CSS_PALETTES = {
         "REPLY_BG": "#472336", "REPLY_FG": "#ffb3cd",
         "MARKED_BG": "#45351a", "MARKED_FG": "#ffd28a",
         "BOOKMARK_BG": "#232d42", "BOOKMARK_FG": "#b9c8e8",
+    },
+    # 黒板: 深い緑地にチョーク色（白・黄・桃・水色）
+    "blackboard": {
+        "BG": "#1d3329", "SURFACE": "#264237",
+        "TEXT": "#f0ecd9", "MUTED": "#b7c2ae",
+        "FAINT": "#8fa493", "ACCENT": "#a8c8e8",
+        "ACCENT_SOFT": "#2f4d3e", "LINK": ID_SECOND_COLOR,
+        "ANCHOR": "#f2b8c6", "NAME": "#b5d99a",
+        "BORDER": "#3d5c4c", "BORDER_SOFT": "#335343",
+        "NEW_BG": "#3d4a2e", "NEW_BORDER": "#8a7a3a",
+        "NEW_FG": "#f2d492",
+        "MY_BG": "#2e4a5c", "MY_FG": "#bcd8f0",
+        "REPLY_BG": "#4d3340", "REPLY_FG": "#f2c4d4",
+        "MARKED_BG": "#4a4028", "MARKED_FG": "#f2d492",
+        "BOOKMARK_BG": "#2f4d3e", "BOOKMARK_FG": "#c9d8c0",
     },
 }
 _THEME_TOKEN_RE = re.compile(r"__OJ_([A-Z_]+)__")

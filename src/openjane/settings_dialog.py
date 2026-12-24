@@ -150,9 +150,13 @@ class SettingsDialog(QDialog):
             getattr(settings, "log_clean_confirm", True)
             is not False)
         self.theme_combo = QComboBox(self)
-        self.theme_combo.addItems(["ライト", "ダーク"])
+        from .theme import THEME_LABELS as _THEME_LABELS
+        from .theme import THEME_ORDER as _THEME_ORDER
+        self.theme_combo.addItems(
+            [_THEME_LABELS[name] for name in _THEME_ORDER])
         self.theme_combo.setCurrentIndex(
-            1 if settings.theme == "dark" else 0)
+            _THEME_ORDER.index(settings.theme)
+            if settings.theme in _THEME_ORDER else 0)
         add_page("基本", "一般", form_page([
             ("", self.restore_check),
             ("", self.restore_position_check),
@@ -895,8 +899,12 @@ class SettingsDialog(QDialog):
     def _selected_theme(self) -> str:
         """この画面で選択中のテーマ（保存前でもプレビューに使う）。"""
         combo = getattr(self, "theme_combo", None)
-        return "dark" if combo is not None \
-            and combo.currentIndex() else "light"
+        from .theme import THEME_ORDER
+        if combo is None:
+            return "light"
+        index = combo.currentIndex()
+        return THEME_ORDER[index] \
+            if 0 <= index < len(THEME_ORDER) else "light"
 
     def _refresh_theme_previews(self) -> None:
         for name in ("_refresh_area_previews",
@@ -1374,8 +1382,7 @@ class SettingsDialog(QDialog):
             from .skin import THEME_CSS_PALETTES as _PALETTES
             anchor_color = self._anchor_link_color \
                 or self._link_color or _PALETTES[
-                    "dark" if self._selected_theme() == "dark"
-                    else "light"]["ANCHOR"]
+self._selected_theme()]["ANCHOR"]
             self._anchor_link_preview.setStyleSheet(
                 f"color:{anchor_color};font-weight:bold")
             self._anchor_link_preview.setText(
@@ -1396,8 +1403,7 @@ class SettingsDialog(QDialog):
             single_color = ID_SINGLE_COLOR
             # ID本体・回数表示は本表示と同じく日時の銀色グレー
             date_color = THEME_CSS_PALETTES[
-                "dark" if self._selected_theme() == "dark"
-                else "light"]["MUTED"]
+self._selected_theme()]["MUTED"]
             single = (f'<span style="color:{single_color}">'
                       "ID:</span>"
                       f'<span style="color:{date_color}">'
@@ -2071,7 +2077,7 @@ class SettingsDialog(QDialog):
             self.backup_interval_spin.value()
         for _attr, _spin in self.backup_keep_spins.items():
             setattr(settings, _attr, _spin.value())
-        settings.theme = "dark" if self.theme_combo.currentIndex() else "light"
+        settings.theme = self._selected_theme()
         from .write_identity import (global_fixed_set_after_settings,
                                      normalize_mail, normalize_name)
         settings.default_name = normalize_name(self.default_name.text())
