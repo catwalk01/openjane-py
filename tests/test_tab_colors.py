@@ -151,7 +151,8 @@ def test_thread_flags_set_and_cleared():
     assert "dat_dropped: bool = False" in model
     assert "log_broken: bool = False" in model
     # 重複タブにもフラグを引き継ぐ
-    assert "dat_dropped=source.dat_dropped" in _src("contextmenus.py")
+    assert "dat_dropped=False if lazy else source.dat_dropped" \
+        in _src("contextmenus.py")
 
 
 def test_subject_sync_for_unfetched_and_board_new():
