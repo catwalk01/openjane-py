@@ -224,3 +224,65 @@ def test_columns3_drag_wiring_static():
     # ドック境界・スプリッタの掴み代を確保する（1pxだと掴めない）
     assert theme.count("QMainWindow::separator") >= 2
     assert "width: 6px" in theme
+
+
+def test_manual_board_hide_persists_as_override(tmp_path):
+    """板一覧だけ隠す組み合わせはプリセットに無いが保存される。"""
+    from openjane.pane_layout import (effective_pane_visibility,
+                                      manual_pane_state,
+                                      sanitize_pane_visible_override)
+    # 通常配置で板一覧だけ非表示 → 配置は変えず上書き False
+    assert manual_pane_state(False, True, True) == \
+        ("normal", "list", False, None)
+    assert effective_pane_visibility(
+        "normal", "list", False, None) == \
+        {"board": False, "list": True, "review": True}
+    # 縦3列・2ペインでも同じ
+    assert manual_pane_state(False, True, True, "columns3") == \
+        ("columns3", "list", False, None)
+    assert manual_pane_state(False, True, False, "two_pane") == \
+        ("two_pane", "list", False, None)
+    # プリセットに一致する組み合わせは従来どおり配置として保存
+    assert manual_pane_state(False, False, True) == \
+        ("review_only", "list", None, None)
+    assert manual_pane_state(True, True, True) == \
+        ("normal", "list", None, None)
+    # ピン留めで出ている板一覧は手動表示として上書きしない
+    assert manual_pane_state(
+        True, True, True, "review_only", board_pinned=True)[2] is None
+    # 全部隠れる組み合わせでもスレビューは出る
+    assert effective_pane_visibility(
+        "two_pane", "list", False, False)["review"] is True
+    # 壊れた上書き値は「上書きなし」
+    for broken in ("yes", 1, 0, [], {}):
+        assert sanitize_pane_visible_override(broken) is None
+    assert sanitize_pane_visible_override(True) is True
+    assert sanitize_pane_visible_override(False) is False
+    # config 往復（再起動相当）
+    path = tmp_path / "config.json"
+    Settings(pane_board_visible=False).save(path)
+    loaded = Settings.load(path)
+    assert loaded.pane_board_visible is False
+    assert loaded.pane_list_visible is None
+    path.write_text('{"pane_board_visible": "yes",'
+                    ' "pane_list_visible": 0}', encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.pane_board_visible is None
+    assert loaded.pane_list_visible is None
+
+
+def test_manual_hide_wiring_static():
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    # 起動・再適用では上書きを当て、手動切替では保存する
+    assert "effective_pane_visibility(" in windowops
+    assert "manual_pane_state(" in windowops
+    assert "再起動後も保たれます" in windowops
+    # 明示的なプリセット切替では上書きを消す
+    assert windowops.count("pane_board_visible = None") >= 1
+    # 終了時の閉じ通知で保存し直さない
+    assert "_app_closing" in windowops
+    hover = (ROOT / "src/openjane/boardhoverops.py").read_text(
+        encoding="utf-8")
+    assert "_app_closing" in hover
+    assert "from_layout" in hover
