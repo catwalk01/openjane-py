@@ -474,7 +474,9 @@ def delete_scanned(scan: LogCleanScan, log_dir: str | Path,
 def delete_legacy_state_copies(names, log_dir: str | Path,
                                config_dir: str | Path,
                                app_dir: str | Path | None = None,
-                               extra_bases=()) -> list[str]:
+                               extra_bases=(),
+                               include_legacy_bases: bool = True
+                               ) -> list[str]:
     """旧配置に残った状態ファイルのコピーを消す。エラー文字列を返す。
 
     config 側を空にしても、旧配置（Log直下・exe直下）
@@ -482,14 +484,22 @@ def delete_legacy_state_copies(names, log_dir: str | Path,
     ファイルを消したときに移行で復活する。config 側の本体
     （空にしたファイル）は消さず、世代バックアップ（.bak等）
     だけ一緒に消す。
+
+    include_legacy_bases=False は追加プロファイル用。旧配置
+    （Log直下・exe直下）は既定プロファイルの移行元なので、
+    追加プロファイルのまっさら化で消してはいけない（追加分
+    へは移行しない作りなので、残っても復活はしない）。
+    その場合も config 側の世代バックアップだけは消す。
     """
     errors: list[str] = []
     config = Path(config_dir)
     # 作業フォルダ（cwd）の同名ファイルは消さない
-    bases = [Path(log_dir)]
-    if app_dir:
-        bases.append(Path(app_dir))
-    bases += [Path(b) for b in extra_bases if b]
+    bases: list[Path] = []
+    if include_legacy_bases:
+        bases.append(Path(log_dir))
+        if app_dir:
+            bases.append(Path(app_dir))
+        bases += [Path(b) for b in extra_bases if b]
     seen: set[Path] = set()
     for name in names:
         variants = [name] + [f"{name}.bak{suffix}"
