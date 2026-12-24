@@ -178,6 +178,23 @@ def sanitize_theme_name(theme) -> str:
     return theme if theme in THEMES else "light"
 
 
+# 画像ポップアップ（読み込み中・失敗文を含む）の地色・文字色・枠。
+# 白地固定だとダーク／黒板の明るい文字色が白地に乗って読めない
+_IMAGE_POPUP_COLORS = {
+    "light": ("#ffffff", "#1c1e21", "#d8dce3"),
+    "dark": ("#23262c", "#e6e8eb", "#33373f"),
+    "blackboard": ("#264237", "#f0ecd9", "#3d5c4c"),
+}
+
+
+def image_popup_style(theme) -> str:
+    background, foreground, border = _IMAGE_POPUP_COLORS[
+        sanitize_theme_name(theme)]
+    return (f"background:{background};color:{foreground};"
+            f"border:1px solid {border};"
+            "border-radius:10px;padding:6px;")
+
+
 def next_theme(theme) -> str:
     """テーマ切替の巡回（ライト→ダーク→黒板→ライト）。"""
     current = sanitize_theme_name(theme)
