@@ -7,7 +7,7 @@
      "inactive": {状態キー: "#rrggbb", ...}}   # 非アクティブタブ
 
 おまかせではテーマ既定の色（スクリーンショットの配色を
-ライト/ダークで読みやすくしたもの）、カスタムでは指定色を使う。
+ライト/ダーク/黒板で読みやすくしたもの）、カスタムでは指定色を使う。
 文字色(Style型)はタブ文字色そのものを状態色にし、
 マーク(View型)は文字色を既定のままにして色付き●マークを付ける。
 
@@ -65,6 +65,20 @@ _THEME_DEFAULTS = {
             "log_broken": "#ef5350", "write_ng": "#757575",
             "unfetched": "#4dd0e1", "new": "#64b5f6",
             "important": "#f062c0", "auto_reload": "#4dd0e1",
+        },
+    },
+    "blackboard": {
+        "active": {
+            "default": "#f5f2e2", "loading": "#f2d492",
+            "log_broken": "#ffa198", "write_ng": "#9db3a4",
+            "unfetched": "#9fd8d2", "new": "#a8c8e8",
+            "important": "#f2b8c6", "auto_reload": "#9fd8d2",
+        },
+        "inactive": {
+            "default": "#b7c2ae", "loading": "#f2d492",
+            "log_broken": "#ffa198", "write_ng": "#7d9184",
+            "unfetched": "#9fd8d2", "new": "#a8c8e8",
+            "important": "#f2b8c6", "auto_reload": "#9fd8d2",
         },
     },
 }
