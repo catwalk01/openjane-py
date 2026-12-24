@@ -103,7 +103,7 @@ def test_config_roundtrip_and_sanitize(tmp_path):
 def test_wiring_settings_and_popup():
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
-    assert "連鎖NG（NGレスへ返信したレスもあぼーん）" in settings
+    assert "連鎖NG（返信したレスもあぼーん）" in settings
     assert "settings.ng_chain_depth = sanitize_chain_depth(" in settings
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
     assert app.count("self.ng_filter.chain_enabled") == 2
