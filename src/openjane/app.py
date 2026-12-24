@@ -645,6 +645,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # window_state 復元前に作り、復元後に config を正として
         # 表示・左右・横バーの非表示を当て直す
         self._build_vertical_bars()
+        # Ctrl+F を最後に触った面で振り分けるための記録
+        self._install_search_surface_tracking()
         # 縦バーは window_state.txt 復元から外す。小さい窓で
         # 保存した分離・タブ化状態を復元すると、ウィンドウ外へ
         # 一瞬出て消えたり板一覧の裏へ回ったりするため、表示・

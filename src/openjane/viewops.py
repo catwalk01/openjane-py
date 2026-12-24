@@ -721,75 +721,212 @@ class ViewOpsMixin:
                  "tree": "ツリー表示（返信関係・折りたたみ）"}[mode]
         self.statusBar().showMessage(f"レス表示: {label}")
 
-    def toggle_search_bar(self) -> None:
-        """Ctrl+F: フォーカス位置でスレ一覧/スレ内検索を開閉する。"""
-        focus = QApplication.focusWidget()
-        # 板一覧／お気に入り側にいるなら、その検索窓へ移る
-        left_widgets = tuple(
-            w for w in (getattr(self, "board_tree", None),
-                        getattr(self, "fav_tree", None),
-                        getattr(self, "board_search_edit", None),
-                        getattr(self, "fav_search_edit", None))
-            if w is not None)
-        left_tabs = getattr(self, "left_tabs", None)
-        in_left = focus in left_widgets or (
-            focus is not None and left_tabs is not None and (
-                focus is left_tabs or focus is left_tabs.tabBar()
-                or left_tabs.isAncestorOf(focus)))
-        if in_left:
-            # タブバー等にフォーカスがある場合は表示中のタブ側
-            which = ("fav" if focus in (getattr(self, "fav_tree", None),
-                                        getattr(self, "fav_search_edit",
-                                                None))
-                     or (focus not in left_widgets
-                         and left_tabs is not None
-                         and left_tabs.currentIndex() == 1)
-                     else "board")
-            edit = getattr(self, f"{which}_search_edit", None)
-            if edit is not None:
-                edit.setFocus()
-                edit.selectAll()
-                return
-        vertical_find = getattr(
-            self, "vertical_find_edit", None)
-        if vertical_find is not None and focus is not None and (
-                focus is vertical_find
-                or vertical_find.isAncestorOf(focus)):
-            # 縦スレ内検索にいる間のCtrl+Fは横バー閉じと
-            # 同じ解除・フォーカス戻し（toggle_find_bar側）
-            self.toggle_find_bar()
+    def _search_surface_groups(self):
+        """Ctrl+F の面判定用ルート。具体的な部品を先に置く。
+
+        スレタブバー・多段タブはスレビュー側の入れ物の中に
+        あるが、タブを触ったときは一覧検索を開くため一覧側
+        として先に判定する。スレ表示本体はタブ群のページ
+        なので、タブ群自体はルートにしない。
+        """
+        def tab_bar(tabs):
+            return tabs.tabBar() if tabs is not None else None
+
+        views = [view for _thread, view in
+                 getattr(self, "tabs", {}).values()]
+        return (
+            ("vertical_list",
+             (getattr(self, "vertical_list_search", None),)),
+            ("past",
+             (getattr(self, "vertical_search_edit", None),
+              getattr(self, "search_edit", None))),
+            ("vertical_find",
+             (getattr(self, "vertical_find_edit", None),
+              getattr(self, "vertical_find_prev_button", None),
+              getattr(self, "vertical_find_next_button", None),
+              getattr(self, "vertical_find_extract_button", None),
+              getattr(self, "vertical_find_extract_tree_button",
+                      None),
+              # 残りの縦検索パネル内はスレ内検索の
+              # オプション部品だけ
+              getattr(self, "vertical_search_panel", None))),
+            ("find", (getattr(self, "find_bar", None),)),
+            ("address",
+             (getattr(self, "url_edit", None),
+              getattr(self, "vertical_url_edit", None),
+              getattr(self, "vertical_address_panel", None))),
+            ("editor", (getattr(self, "memo_dock", None),)),
+            ("board_search",
+             (getattr(self, "board_search_edit", None),)),
+            ("fav_search",
+             (getattr(self, "fav_search_edit", None),)),
+            ("list",
+             (getattr(self, "list_search_bar", None),
+              tab_bar(getattr(self, "board_tabs", None)),
+              getattr(self, "board_multi_bar", None),
+              tab_bar(getattr(self, "thread_tabs", None)),
+              tab_bar(getattr(self, "thread_tabs_b", None)),
+              getattr(self, "thread_multi_bar", None),
+              getattr(self, "thread_multi_bar_b", None),
+              getattr(self, "list_dock", None),
+              getattr(self, "list_pane", None),
+              getattr(self, "thread_table", None))),
+            ("board", (getattr(self, "board_tree", None),)),
+            ("fav", (getattr(self, "fav_tree", None),)),
+            ("left",
+             (getattr(self, "left_tabs", None),
+              getattr(self, "board_dock", None))),
+            ("vertical",
+             (getattr(self, "vertical_bars_dock", None),)),
+            ("review",
+             (getattr(self, "review_pane", None),
+              getattr(self, "thread_splitter", None),
+              *views)),
+        )
+
+    def _classify_search_surface(self, widget):
+        from .searchfocus import classify_widget
+        surface = classify_widget(
+            widget, self._search_surface_groups())
+        if surface == "left":
+            # 左タブバー・ドックの見出し等は表示中のタブ側
+            left_tabs = getattr(self, "left_tabs", None)
+            surface = "fav" if left_tabs is not None and \
+                left_tabs.currentIndex() == 1 else "board"
+        return surface
+
+    def _install_search_surface_tracking(self) -> None:
+        """最後に触った面の記録を始める（Ctrl+F の振り分け用）。"""
+        if getattr(self, "_search_surface_filter", None) is not None:
             return
+        app = QApplication.instance()
+        if app is None:
+            return
+        from .searchfocus import SearchSurfaceFilter
+        surface_filter = SearchSurfaceFilter(
+            self._note_search_surface_event, self)
+        app.installEventFilter(surface_filter)
+        self._search_surface_filter = surface_filter
+        self._last_search_surface = None
+
+    def _note_search_surface_event(self, obj, event) -> None:
+        from PySide6.QtCore import QEvent
+        if event.type() == QEvent.Type.KeyPress:
+            # キーボードで面を移った場合はフォーカス面を
+            # 最後に触った面にする（修飾キー付きはフィルタ側で
+            # 除外済みなので Ctrl+F 自体では上書きしない）
+            self._last_search_surface = \
+                self._classify_search_surface(
+                    QApplication.focusWidget())
+        else:
+            self._last_search_surface = \
+                self._classify_search_surface(obj)
+
+    def _toggle_list_search_surface(self) -> None:
+        """スレ一覧検索を開閉する（縦バー使用中は縦欄へ）。"""
         vertical_list = getattr(
             self, "vertical_list_search", None)
-        if focus is vertical_list or (
-                vertical_list is not None and focus is not None
-                and vertical_list.isAncestorOf(focus)):
+        use_vertical = vertical_list is not None \
+            and not self.list_search_bar.isVisible() \
+            and getattr(self, "vertical_bars_dock", None) \
+            is not None \
+            and getattr(
+                self.settings, "vertical_bars_enabled",
+                False) is True \
+            and getattr(
+                self.settings, "vertical_hide_horizontal",
+                True) is not False
+        # 2ペインでスレビュー側表示中でも、開いた検索欄が
+        # 見えるよう一覧側へ寄せる
+        self.show_pane_right_side("list")
+        if use_vertical:
+            # 閉じた開閉式の欄は開いてからフォーカスする。
+            # 縦バーがタブ化して裏へ回っていても ensure が
+            # 前面へ出す（横バーを出し直さない）
+            self.ensure_vertical_panel_open("search")
+            vertical_list.setFocus()
+            vertical_list.lineEdit().selectAll()
+            return
+        list_dock = getattr(self, "list_dock", None)
+        if list_dock is not None and not list_dock.isVisible():
+            # 手動で隠した一覧でも、明示的な Ctrl+F では
+            # 検索欄が見えるよう一覧を出す
+            list_dock.show()
+            list_dock.raise_()
+        if self.list_search_bar.isVisible():
+            self.list_search_bar.hide()
+            self.thread_table.setFocus()
+        else:
+            self.list_search_bar.show()
+            self.list_search.setFocus()
+            self.list_search.lineEdit().selectAll()
+
+    def toggle_search_bar(self) -> None:
+        """Ctrl+F: フォーカス面・最後に触った面で検索を開閉する。
+
+        スレ一覧の見出し・空き領域やタブバーはフォーカスを
+        受け取らず、クリック後もフォーカスがスレビューに
+        残ることがあるため、最後に押した面も判定に使う。
+        """
+        from .searchfocus import choose_search_surface
+        focus = QApplication.focusWidget()
+        focus_surface = self._classify_search_surface(focus)
+        cursor_surface = None
+        if focus_surface is None:
+            from PySide6.QtGui import QCursor
+            cursor_surface = self._classify_search_surface(
+                QApplication.widgetAt(QCursor.pos()))
+        surface = choose_search_surface(
+            focus_surface,
+            getattr(self, "_last_search_surface", None),
+            cursor_surface)
+        if surface in ("board", "fav", "board_search",
+                       "fav_search"):
+            which = "fav" if surface.startswith("fav") else "board"
+            edit = getattr(self, f"{which}_search_edit", None)
+            if edit is None:
+                self.toggle_find_bar()
+                return
+            board_dock = getattr(self, "board_dock", None)
+            if board_dock is not None \
+                    and not board_dock.isVisible():
+                # 左端ホバーで閉じた後等でも、明示的な Ctrl+F
+                # では検索窓が見えるよう板一覧を出す
+                board_dock.show()
+                board_dock.raise_()
+            left_tabs = getattr(self, "left_tabs", None)
+            if left_tabs is not None:
+                left_tabs.setCurrentIndex(
+                    1 if which == "fav" else 0)
+            edit.setFocus()
+            edit.selectAll()
+            return
+        if surface == "vertical_list":
+            # 縦一覧検索にいる間の Ctrl+F は一覧へ戻る
+            self.show_pane_right_side("list")
+            list_dock = getattr(self, "list_dock", None)
+            if list_dock is not None \
+                    and not list_dock.isVisible():
+                list_dock.show()
+                list_dock.raise_()
             self.thread_table.setFocus()
             return
-        if focus is self.thread_table or focus is self.list_search \
-                or (focus is not None and self.list_pane.isAncestorOf(focus)):
-            if vertical_list is not None \
-                    and not self.list_search_bar.isVisible() \
-                    and getattr(self, "vertical_bars_dock", None) \
-                    is not None \
-                    and getattr(
-                        self.settings, "vertical_bars_enabled",
-                        False) is True:
-                # 閉じた開閉式の欄は開いてからフォーカスする。
-                # 縦バーがタブ化して裏へ回っていても ensure が
-                # 前面へ出す（横バーを出し直さない）
-                self.ensure_vertical_panel_open("search")
-                vertical_list.setFocus()
-                vertical_list.lineEdit().selectAll()
+        if surface == "past":
+            # 過去ログ検索欄にいる間はその欄のまま選び直す
+            edit = focus
+            while edit is not None and not hasattr(
+                    edit, "lineEdit"):
+                edit = edit.parentWidget()
+            if edit is not None:
+                edit.setFocus()
+                edit.lineEdit().selectAll()
                 return
-            if self.list_search_bar.isVisible():
-                self.list_search_bar.hide()
-                self.thread_table.setFocus()
-            else:
-                self.list_search_bar.show()
-                self.list_search.setFocus()
-                self.list_search.lineEdit().selectAll()
+        if surface == "list":
+            self._toggle_list_search_surface()
             return
+        # スレビュー・縦スレ内検索・検索バー内・その他は
+        # スレ内検索の開閉（縦バー使用中は toggle_find_bar
+        # 側で縦欄へ寄せる）
         self.toggle_find_bar()
 
     def focus_search(self) -> None:
