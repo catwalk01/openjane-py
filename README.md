@@ -10,6 +10,8 @@ Project Open Jane、Jane Style、Jane Xeno、5ch とは無関係です。
 クイックスタートに絞り、詳しい仕様は
 [仕様](docs/spec.md)、困ったときの対処は
 [トラブルシュート](docs/troubleshooting.md) に分けています。
+認証情報の保存とバックアップの安全性は
+[認証情報・バックアップ設計](docs/credentials-backup.md) を参照。
 調整中の挙動には [調整中] と添えます。
 
 ## クイックスタート
