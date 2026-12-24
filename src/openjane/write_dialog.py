@@ -31,6 +31,52 @@ from .post import Poster, PostResult, PostStatus
 
 
 
+class BEWheelComboBox(QComboBox):
+    """BEアカウント欄。カーソルを乗せてホイールで切り替える。
+
+    guard_wheel_focus で StrongFocus になる他のコンボと違い、
+    フォーカスが無くてもホイールで切り替わる（それがこの欄の
+    使い方）。下向きで次、上向きで前、端では反対側へ回る。
+    ドロップダウンを開いている間は一覧のスクロールを優先し、
+    Ctrl/Alt/Shift 付き・横ホイールでは切り替えない
+    （文字サイズ変更等の修飾ホイールを奪わない）。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._wheel_remainder = 0
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        from PySide6.QtCore import Qt
+        if self.view() is not None and self.view().isVisible():
+            super().wheelEvent(event)
+            return
+        modifiers = event.modifiers()
+        if modifiers & (Qt.KeyboardModifier.ControlModifier
+                        | Qt.KeyboardModifier.AltModifier
+                        | Qt.KeyboardModifier.ShiftModifier
+                        | Qt.KeyboardModifier.MetaModifier):
+            event.ignore()
+            return
+        from .bewheel import (accumulate_steps, cycled_index,
+                              wheel_units)
+        units = wheel_units(event.angleDelta().y(),
+                            event.pixelDelta().y())
+        if not units:
+            event.ignore()
+            return
+        # BE欄の上でのホイールは本文スクロールへ流さない
+        event.accept()
+        if self.count() <= 1:
+            self._wheel_remainder = 0
+            return
+        steps, self._wheel_remainder = accumulate_steps(
+            units, self._wheel_remainder)
+        if steps:
+            self.setCurrentIndex(cycled_index(
+                self.currentIndex(), self.count(), steps))
+
+
 class WriteDialog(QDialog):
     """書き込み画面（旧 UWriteForm 相当）。
 
@@ -218,7 +264,10 @@ class WriteDialog(QDialog):
         # 経過時間でBE自動チェックアウト。最終使用時刻は設定に保存するので
         # 再起動後も効く。ここで時刻を消すと次に開いたとき復活するので消さない。
         self._be_touched = False
-        self._be_confirmed_label: str | None = None
+        # 確認済みアカウントはメアド+パスワードで覚える
+        # （同じメアドでパスワード違いの行へ切り替えたら
+        # 再確認する。表示ラベルだけでは区別できない）
+        self._be_confirmed_key: tuple | None = None
         self._posted_with_be = False
         # 誤爆防止確認を済ませた投稿先（BE確認キャンセル後の
         # 再試行や確認画面の再投稿で二重に聞かない）
@@ -241,15 +290,43 @@ class WriteDialog(QDialog):
             self.be_check.setToolTip(
                 "BEアカウントがありません（BEIDList.txt または"
                 "設定のBEメール）")
-        self.be_combo = QComboBox(self)
+        self.be_combo = BEWheelComboBox(self)
+        # 表示はメアドだけ（パスワードは出さない）
         self.be_combo.addItems([a.label for a in self.be_accounts])
-        self.be_combo.setEnabled(self.be_check.isChecked())
-        self.be_check.toggled.connect(self.be_combo.setEnabled)
+        if not self.be_accounts:
+            # 空欄のまま理由が分からない状態にしない
+            self.be_combo.setPlaceholderText("BEアカウントなし")
+        # 前回選んだアカウントから始める（初期選択で
+        # _be_touched を立てないよう接続前に選ぶ）
+        from .bewheel import initial_index
+        self.be_combo.setCurrentIndex(initial_index(
+            [a.mail for a in self.be_accounts],
+            getattr(settings, "be_last_mail", "")))
+        # チェックが外れていてもアカウントは選べる（ホイール
+        # 切替も含む）。使うかどうかはチェック側で決まる。
+        # アカウントが無い／外部板では欄自体を無効にして理由を出す
+        self.be_combo.setEnabled(
+            bool(self.be_accounts) and self._be_applies)
+        if not self._be_applies:
+            self.be_combo.setToolTip(
+                "BEは5ch.ioの板にだけ使えます"
+                f"（この板: {board.url}）")
+        elif not self.be_accounts:
+            self.be_combo.setToolTip(
+                "BEアカウントがありません（configフォルダの"
+                "BEIDList.txt に メアド:パスワード を1行ずつ、"
+                "または設定のBEメール）")
+        elif len(self.be_accounts) > 1:
+            self.be_combo.setToolTip(
+                "ホイールでBEアカウントを切り替えられます"
+                "（BEIDList.txt の順、下向きで次・上向きで前）")
+        else:
+            self.be_combo.setToolTip("BEアカウントは1件だけです")
         # 自分で触ったBE指定は自動チェックアウトで勝手に外さない
         self.be_check.toggled.connect(
             lambda _on: setattr(self, "_be_touched", True))
         self.be_combo.currentIndexChanged.connect(
-            lambda _i: setattr(self, "_be_touched", True))
+            self._on_be_index_changed)
         be_row = QWidget(self)
         be_layout = QHBoxLayout(be_row)
         be_layout.setContentsMargins(0, 0, 0, 0)
@@ -493,6 +570,45 @@ class WriteDialog(QDialog):
         list_widget.itemDoubleClicked.connect(choose)
         dialog.exec()
 
+    def _set_be_controls_posting(self, posting: bool) -> None:
+        """送信中はBE欄を触れないようにする。
+
+        ホイール／ドロップダウンで送信中に切り替えると、
+        実際にログインしたアカウントと「最後に選んだ」
+        記憶が食い違うため。結果が出たら元の有効状態へ戻す。
+        """
+        usable = bool(self.be_accounts) and self._be_applies
+        self.be_check.setEnabled(usable and not posting)
+        self.be_combo.setEnabled(usable and not posting)
+
+    def _on_be_index_changed(self, index: int) -> None:
+        """BEアカウント切替（ホイール／ドロップダウン共通）。
+
+        自分で触った指定として自動チェックアウト対象から外し、
+        選んだメアドを覚えて次回・再起動後も同じアカウント
+        から始める。Cookie は投稿時に消してからログイン
+        し直す既存経路で切り替わるので、ここでは触らない。
+        """
+        self._be_touched = True
+        if 0 <= index < len(self.be_accounts):
+            self._remember_be_selection(
+                self.be_accounts[index].mail)
+
+    def _remember_be_selection(self, mail: str) -> None:
+        if self.window is None:
+            return
+        settings = self.window.settings
+        if getattr(settings, "be_last_mail", "") == mail:
+            return
+        settings.be_last_mail = mail
+        try:
+            settings.save(self.window.config_dir / "config.json")
+        except Exception as exc:  # noqa: BLE001
+            # 保存できなくても今回の切替自体は効く。無言で
+            # 次回戻るのではなく理由を出す
+            self.status_label.setText(
+                f"BEアカウントの記憶に失敗しました: {exc}")
+
     def _be_checkout_due(self, settings) -> bool:
         import time as _time
         from .be import be_checkout_due
@@ -508,6 +624,12 @@ class WriteDialog(QDialog):
         if self.window is not None:
             self.window.be_last_used = now
             self.window.settings.be_last_used = now
+            # 実際に書いたアカウントも覚える（切替時の保存が
+            # 失敗していた場合の取り直し）
+            index = self.be_combo.currentIndex()
+            if 0 <= index < len(self.be_accounts):
+                self.window.settings.be_last_mail = \
+                    self.be_accounts[index].mail
             self.window.settings.save(
                 self.window.config_dir / "config.json")
 
@@ -638,7 +760,8 @@ class WriteDialog(QDialog):
                 return
             # 確認画面のあとでアカウントを変えたらもう一度確認する
             if settings is not None and settings.be_confirm \
-                    and self._be_confirmed_label != be_account.label:
+                    and self._be_confirmed_key != (
+                        be_account.mail, be_account.password):
                 from PySide6.QtWidgets import QMessageBox
                 # 直接投稿中はこの画面が非表示なので、確認は
                 # メインウィンドウ側に出す（隠れた親だと
@@ -651,7 +774,8 @@ class WriteDialog(QDialog):
                     self.post_button.setEnabled(True)
                     self.status_label.setText("キャンセルしました")
                     return
-                self._be_confirmed_label = be_account.label
+                self._be_confirmed_key = (
+                    be_account.mail, be_account.password)
         self._posted_with_be = be_account is not None
         # 成功時の固定・前回値・履歴保存は、送信中に画面を
         # 編集しても実際に書いた内容と一致させる
@@ -661,6 +785,7 @@ class WriteDialog(QDialog):
             "board_fixed": self.board_fixed_check.isChecked(),
             "global_fixed": self.global_fixed_check.isChecked()}
         self._posting = True
+        self._set_be_controls_posting(True)
         if self.confirm_fields is not None:
             job = lambda: self.poster.confirm(
                 self.board.url, self.confirm_fields, name=name, mail=mail,
@@ -703,6 +828,7 @@ class WriteDialog(QDialog):
             # 例外で終わっても送信中状態を残さず再試行できるように
             self._posting = False
             self.post_button.setEnabled(True)
+            self._set_be_controls_posting(False)
             self.status_label.setText(f"エラー: {message}")
             self._tick_countdown()
             if self._direct_callback is not None \
@@ -716,6 +842,7 @@ class WriteDialog(QDialog):
     def on_posted(self, result: PostResult) -> None:
         self._posting = False
         self.post_button.setEnabled(True)
+        self._set_be_controls_posting(False)
         if self._posted_with_be and result.status in (
                 PostStatus.SUCCESS, PostStatus.CONFIRM):
             try:
