@@ -58,7 +58,7 @@ _ACTION_ICONS: dict[str, str] = {
     "auto_reload_toggle": "refresh",
     "follow_latest_toggle": "down",
     "theme_light": "sun", "theme_dark": "moon",
-    "theme_toggle": "sun",
+    "theme_blackboard": "moon", "theme_toggle": "sun",
     "always_on_top_toggle": "pin",
     "toggle_board_pin": "pin",
     "toggle_board_edge_hover": "window",
