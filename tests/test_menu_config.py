@@ -226,7 +226,7 @@ def test_label_wiring():
         encoding="utf-8")
     assert "ItemIsEditable" in settings
     assert "選択項目の文字を既定に戻す" in settings
-    assert "ダブルクリックすると表示文字も編集できます" in settings
+    assert "項目のダブルクリックで表示文字も編集できます" in settings
 
 
 def test_custom_label_paren_not_duplicated_for_action_name():
