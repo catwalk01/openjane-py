@@ -54,6 +54,7 @@ COPY_FILES = (
 _SENSITIVE_KEYS = {
     "account_id", "account_password", "session_id",
     "be_mail", "be_password", "be_last_mail",
+    "be_last_occurrence",
     "proxy_url", "log_dir_path",
 }
 
