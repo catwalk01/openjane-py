@@ -44,7 +44,7 @@ class SettingsDialog(QDialog):
     """設定ダイアログ（Jane Style式: 左ツリー＋右ページ）。
 
     [基本] 一般/書き込み/User
-    [機能] あぼーん/接続
+    [機能] あぼーん/接続/外部コマンド
     [外観] スレ覧項目/表示/色・フォント/タブ色
     [ビューア] キャッシュ
     """
@@ -451,6 +451,12 @@ class SettingsDialog(QDialog):
              with_browse(self.skin_path, directory=True)),
             ("画像キャッシュフォルダ",
              with_browse(self.image_cache_path, directory=True))]))
+
+        # [機能] 外部コマンド（command.dat 編集）
+        from .commandedit_ui import CommandEditorPage
+        self.command_editor = CommandEditorPage(
+            self, getattr(window, "config_dir", None))
+        add_page("機能", "外部コマンド", self.command_editor)
 
         # [外観] スレ覧項目
         self.column_checks: dict[str, QCheckBox] = {}
@@ -1977,6 +1983,54 @@ class SettingsDialog(QDialog):
         self._menu_store_current = store_current
         show_kind(self.menu_kind_combo.currentData())
         return page
+
+    def show_page(self, category: str, name: str) -> bool:
+        """指定ページを開いた状態にする（外部コマンド編集への直行用）。"""
+        index = self._page_index.get(f"{category}/{name}")
+        if index is None:
+            return False
+        self.pages.setCurrentIndex(index)
+        for i in range(self.tree.topLevelItemCount()):
+            cat_item = self.tree.topLevelItem(i)
+            if cat_item.text(0) != category:
+                continue
+            for j in range(cat_item.childCount()):
+                item = cat_item.child(j)
+                if item.data(0, 0x0100) == index:
+                    self.tree.setCurrentItem(item)
+                    return True
+        return True
+
+    def command_result(self) -> bytes | None:
+        """command.dat の保存内容（未編集なら None）。"""
+        editor = getattr(self, "command_editor", None)
+        return editor.result_bytes() if editor is not None else None
+
+    def accept(self) -> None:
+        # 外部コマンドの不正入力・外部変更の上書きは、閉じる前に
+        # 理由を出して止める（黙って壊れた command.dat を書かない）
+        editor = getattr(self, "command_editor", None)
+        if editor is not None and editor.dirty:
+            problems = editor.validation_errors()
+            if problems:
+                self.show_page("機能", "外部コマンド")
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(
+                    self, "外部コマンド",
+                    "command.dat を保存できません:\n"
+                    + "\n".join(problems))
+                return
+            if editor.disk_changed():
+                self.show_page("機能", "外部コマンド")
+                from PySide6.QtWidgets import QMessageBox
+                answer = QMessageBox.question(
+                    self, "外部コマンド",
+                    "command.dat が設定画面を開いている間に"
+                    "外部で変更されています。"
+                    "編集内容で上書きしますか？")
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+        super().accept()
 
     def menu_config_result(self):
         """編集結果の MenuConfig（カタログ無しなら None）。"""

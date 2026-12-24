@@ -983,7 +983,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         except ImportError:
             pass  # Windows 以外では鳴らさない
 
-    def open_settings(self) -> None:
+    def open_settings(self, page=None) -> None:
         # 最前面ポップアップがモーダルを覆わないよう閉じる
         self.close_popups()
         # ドラッグで移した縦バーの左右を設定画面へ合わせる
@@ -999,6 +999,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             try:
                 dialog = SettingsDialog(
                     self, self.settings, window=self)
+                if page is not None:
+                    dialog.show_page(*page)
                 accepted = dialog.exec() == \
                     QDialog.DialogCode.Accepted
                 break
@@ -1095,6 +1097,35 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     menu_error = (
                         f"MenuConfig.ini を保存できませんでした: {e}"
                         "（再起動でメニュー編集が戻ります）")
+            # 外部コマンド（command.dat）編集の保存。未編集なら
+            # ファイルを触らない。失敗しても他の設定は保存済み
+            # なので理由を最終メッセージへ添える
+            command_error = ""
+            command_bytes = dialog.command_result()
+            if command_bytes is not None:
+                try:
+                    import os as _os
+                    import tempfile as _tempfile
+                    self.config_dir.mkdir(
+                        parents=True, exist_ok=True)
+                    fd, tmp = _tempfile.mkstemp(
+                        dir=self.config_dir,
+                        prefix=".command-", suffix=".tmp")
+                    try:
+                        with _os.fdopen(fd, "wb") as fh:
+                            fh.write(command_bytes)
+                        _os.replace(
+                            tmp, self.config_dir / "command.dat")
+                    except BaseException:
+                        try:
+                            _os.unlink(tmp)
+                        except OSError:
+                            pass
+                        raise
+                except OSError as e:
+                    command_error = (
+                        f"command.dat を保存できませんでした: {e}"
+                        "（外部コマンドの編集は反映されません）")
             self.apply_menu_customization()
             self.apply_vertical_bars(
                 previous=previous_vertical_bars)
@@ -1136,6 +1167,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 else "設定を保存しました")
             if menu_error:
                 message = f"{menu_error}／{message}"
+            if command_error:
+                message = f"{command_error}／{message}"
             if settings_error:
                 message = f"{settings_error}／{message}"
             self.statusBar().showMessage(message)
