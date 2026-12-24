@@ -127,7 +127,7 @@ def test_wiring():
     # 設定画面（外観→表示）と保存経路
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
-    assert "ホイールスクロール倍率（スレ欄・一覧）" in settings
+    assert "ホイールスクロールの倍率" in settings
     assert "settings.wheel_scroll_multiplier" in settings
     # ポップアップ・画像／動画ビューアには適用しない
     for name in ("popupops.py", "popup_widget.py",
