@@ -226,13 +226,29 @@ class SettingsDialog(QDialog):
                 getattr(settings, _attr, None), _kind))
             self.backup_keep_spins[_attr] = _spin
             _keep_rows.append((_label, _spin))
+        from .credentials import (BACKUP_LABELS, BACKUP_VALUES,
+                                  sanitize_backup_policy)
+        self.backup_credential_combo = QComboBox(self)
+        for _value in BACKUP_VALUES:
+            self.backup_credential_combo.addItem(
+                BACKUP_LABELS[_value], _value)
+        self.backup_credential_combo.setCurrentIndex(
+            BACKUP_VALUES.index(sanitize_backup_policy(
+                getattr(settings, "backup_credential_policy",
+                        "exclude"))))
+        self.backup_legacy_button = QPushButton(
+            "平文入りの可能性がある旧バックアップを整理…", self)
+        self.backup_legacy_button.clicked.connect(
+            self._cleanup_legacy_backups)
         add_page("基本", "バックアップ", form_page([
             ("", self.backup_auto_check),
             ("", self.backup_periodic_check),
             ("自動バックアップの最短間隔", self.backup_interval_spin),
+            ("認証情報の含め方", self.backup_credential_combo),
             *_keep_rows,
+            ("", self.backup_legacy_button),
             ("", QLabel(
-                "設定フォルダ一式を config/backups/ に保存します（ログは含みません）。パスワードも平文のまま含むため、他人へ渡さないでください。手動の保存と復元は「ツール→設定バックアップ」から。復元後は再起動が必要です。", self))]))
+                "設定フォルダ一式を config/backups/ に保存します（ログは含みません）。既定では認証情報を除外します。平文入りは手動作成時の警告確認後だけです。復元後は再起動が必要です。", self))]))
 
         # [基本] 書き込み
         self.default_name = QLineEdit(settings.default_name, self)
@@ -338,16 +354,37 @@ class SettingsDialog(QDialog):
         self.be_checkout.setSuffix(" 分（0=無効）")
         self.be_checkout.setValue(settings.be_checkout_minutes)
         self.be_password.setEchoMode(QLineEdit.EchoMode.Password)
+        from .credentials import (STORAGE_LABELS, STORAGE_VALUES,
+                                  sanitize_storage)
+        self.credential_storage_combo = QComboBox(self)
+        for _value in STORAGE_VALUES:
+            self.credential_storage_combo.addItem(
+                STORAGE_LABELS[_value], _value)
+        self.credential_storage_combo.setCurrentIndex(
+            STORAGE_VALUES.index(sanitize_storage(
+                getattr(settings, "credential_storage", "session"))))
+        self.be_import_button = QPushButton(
+            "BEIDList.txt をインポート…", self)
+        self.be_import_button.clicked.connect(
+            self._import_be_list)
+        self._imported_be_accounts = list(getattr(
+            settings, "_session_be_accounts", []) or [])
         add_page("基本", "User", form_page([
             ("●ユーザーID", self.account_id),
             ("●パスワード", self.account_password),
             ("セッションID (sid)", self.session_id),
             ("BEメール", self.be_mail),
             ("BEパスワード", self.be_password),
+            ("認証情報の保存", self.credential_storage_combo),
+            ("", self.be_import_button),
             ("書き込み前の確認", self.be_confirm),
             ("自動チェックアウト", self.be_checkout),
-            ("", QLabel("※パスワードは設定ファイルに平文で保存されます",
-                        self))]))
+            ("", QLabel(
+                "既定では認証情報を保存しません（セッション中のみ）。"
+                "OS保護は同一Windowsユーザーだけが復号できます。"
+                "平文保存は非推奨です。"
+                "BEIDList.txt はインポート元として読み込みます。",
+                self))]))
 
         # [機能] あぼーん
         self.transparent_check = QCheckBox(
@@ -2089,6 +2126,73 @@ self._selected_theme()]["MUTED"]
             getattr(self, "_menu_edit_state", {}),
             getattr(self, "_menu_reset_kinds", set()))
 
+    def _cleanup_legacy_backups(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        window = self._owner_window
+        config_dir = getattr(window, "config_dir", None)
+        if config_dir is None:
+            QMessageBox.information(
+                self, "旧バックアップの整理",
+                "設定フォルダを特定できませんでした")
+            return
+        from .backup import legacy_plaintext_backups
+        legacy = legacy_plaintext_backups(config_dir)
+        if not legacy:
+            QMessageBox.information(
+                self, "旧バックアップの整理",
+                "平文入りの可能性がある旧バックアップは"
+                "ありません")
+            return
+        confirm = QMessageBox(self)
+        confirm.setWindowTitle("旧バックアップの整理")
+        confirm.setText(
+            f"平文の認証情報を含む可能性がある旧世代が"
+            f"{len(legacy)}件あります。削除しますか？\n"
+            "削除後は、認証情報除外の新しい世代を手動で"
+            "作り直してください。")
+        confirm.setStandardButtons(
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No)
+        confirm.setDefaultButton(QMessageBox.StandardButton.No)
+        if confirm.exec() != QMessageBox.StandardButton.Yes:
+            return
+        removed = 0
+        for info in legacy:
+            try:
+                info.path.unlink()
+                removed += 1
+            except OSError:
+                pass
+        QMessageBox.information(
+            self, "旧バックアップの整理",
+            f"{removed}件を削除しました。必要ならツール→"
+            "設定バックアップ→今すぐバックアップで作り直して"
+            "ください")
+
+    def _import_be_list(self) -> None:
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        path, _ = QFileDialog.getOpenFileName(
+            self, "BEIDList.txt をインポート", "",
+            "BEIDList (BEIDList.txt *.txt);;すべてのファイル (*)")
+        if not path:
+            return
+        from .be import load_be_list
+        accounts = load_be_list(path)
+        if not accounts:
+            QMessageBox.warning(
+                self, "BEIDList.txt をインポート",
+                "読み込めるアカウントがありませんでした"
+                "（メアド:パスワード を1行ずつ）")
+            return
+        self._imported_be_accounts = [
+            {"mail": a.mail, "password": a.password}
+            for a in accounts]
+        QMessageBox.information(
+            self, "BEIDList.txt をインポート",
+            f"{len(accounts)}件を読み込みました。設定を保存すると"
+            "選択中の保存方法（既定はセッション中のみ）で"
+            "扱われます。元のファイルは変更しません")
+
     def apply_to(self, settings: Settings) -> None:
         size, tree_width = self.capture_geometry()
         settings.settings_dialog_size = size
@@ -2117,6 +2221,14 @@ self._selected_theme()]["MUTED"]
             self.backup_interval_spin.value()
         for _attr, _spin in self.backup_keep_spins.items():
             setattr(settings, _attr, _spin.value())
+        from .credentials import (sanitize_backup_policy,
+                                  sanitize_storage)
+        settings.backup_credential_policy = sanitize_backup_policy(
+            self.backup_credential_combo.currentData())
+        settings.credential_storage = sanitize_storage(
+            self.credential_storage_combo.currentData())
+        settings._session_be_accounts = list(
+            getattr(self, "_imported_be_accounts", []) or [])
         settings.theme = self._selected_theme()
         from .write_identity import (global_fixed_set_after_settings,
                                      normalize_mail, normalize_name)

@@ -226,7 +226,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # スレッドタブ: key=(board_url, dat_name) → (Thread, QWebEngineView)
         self.tabs: dict[tuple[str, str], tuple[Thread, "ThreadView"]] = {}
         # 各種ストア（Jane Style の設定ファイル群に対応）
-        self.poster = Poster(cookie_file=str(self.config_dir / "cookies.txt"),
+        # Cookieも認証情報。既定（セッションのみ）では
+        # ディスクへ保存せず、明示オプトイン時だけ永続化する
+        _cookie_file = str(self.config_dir / "cookies.txt") \
+            if getattr(self.settings, "credential_storage",
+                       "session") in ("os", "plain") else None
+        self.poster = Poster(cookie_file=_cookie_file,
                              proxy=self.settings.proxy_url,
                              session_id=self.settings.session_id)
         self.ng_filter = NGFilter.load(self.config_dir / "ng.json")
@@ -1062,6 +1067,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 settings_error = (
                     f"設定を保存できませんでした: {e}"
                     "（再起動で戻ります）")
+            credential_error = getattr(
+                self.settings, "_credential_save_error", "")
+            if credential_error and not settings_error:
+                settings_error = (
+                    "認証情報をOS保護で保存できませんでした"
+                    f"（セッション中のみ保持）: {credential_error}")
             self.ng_filter.transparent = self.settings.ng_transparent
             self.ng_filter.chain_enabled = \
                 self.settings.ng_chain_enabled is not False
