@@ -22,6 +22,56 @@ TOOLBAR_AREAS: dict[str, str] = {
 
 DEFAULT_WINDOW_SIZE = (1400, 900)
 DEFAULT_PANE_SIZES = [260, 420]
+# メイン窓として復元してよい最小の大きさ。これより小さい
+# 保存値は壊れたものとして寄せる（小さい窓自体は許す）
+MAIN_WINDOW_MIN_SIZE = (320, 240)
+
+
+def clamp_main_window_geometry(geometry, screens) -> list:
+    """保存したメイン窓 [x, y, w, h] を画面内へ寄せて返す。
+
+    screens は各画面の利用可能領域 [x, y, w, h] の列。
+    保存時とモニタ構成が変わっていても、窓が画面外へ
+    出たまま戻れなくならないよう、最も重なる画面（重なり
+    が無ければ先頭の画面）の中へ大きさ・位置を収める。
+    壊れた値・画面が取れない場合は []（既定サイズで開く）。
+    """
+    if not isinstance(geometry, (list, tuple)) \
+            or len(geometry) != 4:
+        return []
+    values = []
+    for value in geometry:
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)) \
+                or value != value or value in (float("inf"),
+                                               float("-inf")):
+            return []
+        values.append(int(value))
+    x, y, width, height = values
+    usable = []
+    for screen in screens or []:
+        if isinstance(screen, (list, tuple)) and len(screen) == 4 \
+                and all(isinstance(v, (int, float))
+                        and not isinstance(v, bool) for v in screen) \
+                and screen[2] > 0 and screen[3] > 0:
+            usable.append([int(v) for v in screen])
+    if not usable:
+        return []
+
+    def overlap(screen):
+        ox = max(0, min(x + width, screen[0] + screen[2])
+                 - max(x, screen[0]))
+        oy = max(0, min(y + height, screen[1] + screen[3])
+                 - max(y, screen[1]))
+        return ox * oy
+
+    screen = max(usable, key=overlap)
+    sx, sy, sw, sh = screen
+    width = max(min(MAIN_WINDOW_MIN_SIZE[0], sw), min(width, sw))
+    height = max(min(MAIN_WINDOW_MIN_SIZE[1], sh), min(height, sh))
+    x = max(sx, min(x, sx + sw - width))
+    y = max(sy, min(y, sy + sh - height))
+    return [x, y, width, height]
 
 # 縦バーはメニュー列とアイコン列を横並びにし、アドレス／
 # 検索欄は開閉式にする。閉じている間はこの幅まで細くし、
@@ -216,6 +266,10 @@ def reset_layout_settings(settings) -> None:
     """配置に関わる設定値だけを既定へ戻す（他の設定は触らない）。"""
     settings.pane_layout = "normal"
     settings.pane_right_side = "list"
+    settings.pane_board_visible = None
+    settings.pane_list_visible = None
+    settings.main_window_geometry = []
+    settings.main_window_maximized = False
     settings.pane_normal_sizes = list(DEFAULT_PANE_SIZES)
     settings.pane_columns3_widths = list(DEFAULT_PANE_SIZES)
     settings.split_ratio = 0.5
