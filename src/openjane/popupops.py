@@ -17,7 +17,9 @@ from PySide6.QtGui import QCursor, QPixmap
 
 from .asyncutil import _fail_reason, run_async
 from .dialogs import ImageViewerDialog, ImageViewerWidget, ThreadView
-from .image_viewer import clamp_geometry, image_cache_path
+from .image_viewer import (clamp_geometry,
+                           delete_image_cache_files,
+                           image_cache_path)
 from .model import Thread
 from .net import FetchResult, fetch
 from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
@@ -1163,6 +1165,20 @@ class PopupOpsMixin:
                     "画像／動画を開く",
                     lambda _checked=False, lv=level:
                     self._popup_plain_clicked(lv))
+            # 画像ポップアップではクリック先（YouTube動画URL等）
+            # ではなく表示している画像URLのキャッシュが対象
+            cache_url = entry.get("url") \
+                if entry.get("kind") == "image" else link_url
+            if cache_url and cache_url.lower().startswith(
+                    ("http://", "https://")) and (
+                    entry.get("kind") == "image"
+                    or selected_image_urls(
+                        cache_url,
+                        classifier=self.image_classifier)):
+                menu.addAction(
+                    "この画像のキャッシュを削除",
+                    lambda _checked=False, u=cache_url:
+                    self.delete_image_cache_urls([u]))
             menu.addSeparator()
         if thread is not None and copy_text is not None:
             copy_menu = menu.addMenu("コピー(&L)")
@@ -1568,6 +1584,7 @@ class PopupOpsMixin:
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         epoch = getattr(self, "_log_clean_epoch", 0)
+        cache_counter = self._image_cache_counter()
         run_async(
             self,
             lambda: self.fetch_image_target(target, cache_dir, proxy)
@@ -1575,7 +1592,7 @@ class PopupOpsMixin:
             self._fetch_image_cached(url, cache_dir, proxy),
             lambda r: self._on_popup_image(
                 url, r, cache_dir, widget, level, generation,
-                epoch=epoch),
+                epoch=epoch, cache_counter=cache_counter),
             on_error=lambda m: self._on_popup_image_error(
                 url, m, widget, level, generation))
 
@@ -1600,7 +1617,8 @@ class PopupOpsMixin:
     def _on_popup_image(self, url: str, packed,
                         cache_dir=None, widget=None,
                         level: int = 0, generation=None,
-                        epoch: int | None = None) -> None:
+                        epoch: int | None = None,
+                        cache_counter: int | None = None) -> None:
         stack = self._popup_stack_list()
         if widget is None:
             widget = self.image_popup
@@ -1631,7 +1649,8 @@ class PopupOpsMixin:
                     self._fetch_image_cached(url, None, proxy),
                     lambda r: self._on_popup_image(
                         url, r, cache_dir, widget, level,
-                        generation, epoch=epoch),
+                        generation, epoch=epoch,
+                        cache_counter=self._image_cache_counter()),
                     on_error=lambda m: self._on_popup_image_error(
                         url, m, widget, level, generation))
                 return
@@ -1648,17 +1667,19 @@ class PopupOpsMixin:
                 if final is not None and final.url != url:
                     self._save_image_cache(
                         final.url, result.body, cache_dir,
-                        epoch=epoch)
+                        epoch=epoch, cache_counter=cache_counter)
                     # 元URLキーへ書くのは $EXTRACT の
                     # ページ取得省略用だけ。通常の補正で両方へ
                     # 書くと別ルールの直リンクと衝突する
                     if getattr(final, "via_extract", False):
                         self._save_image_cache(
                             url, result.body, cache_dir,
-                            epoch=epoch)
+                            epoch=epoch,
+                            cache_counter=cache_counter)
                 else:
                     self._save_image_cache(
-                        url, result.body, cache_dir, epoch=epoch)
+                        url, result.body, cache_dir, epoch=epoch,
+                        cache_counter=cache_counter)
             scaled = pixmap.scaled(
                 480, 360, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
@@ -1702,7 +1723,15 @@ class PopupOpsMixin:
                 fit=self.settings.image_fit,
                 on_settings_changed=self._save_image_viewer_settings,
                 replacer_provider=self.ensure_image_replacer,
-                tab_wheel_provider=self.tab_wheel_provider)
+                tab_wheel_provider=self.tab_wheel_provider,
+                delete_cache_handler=self.delete_image_cache_urls)
+        else:
+            # 設定でキャッシュ先・プロキシを変えた後も旧い
+            # フォルダへ読み書きしない
+            self._image_viewer.cache_dir = self._image_cache_dir()
+            self._image_viewer.proxy = self.settings.proxy_url
+            self._image_viewer._delete_cache_handler = \
+                self.delete_image_cache_urls
         return self._image_viewer
 
     def _save_image_viewer_settings(self, two_page: bool,
@@ -1744,6 +1773,122 @@ class PopupOpsMixin:
                 f"選択した画像を見開きで開く（{len(urls)}件）",
                 lambda _checked=False, t=selected:
                 self.open_selected_images_spread(t))
+        if urls:
+            menu.addAction(
+                f"選択した画像のキャッシュを削除（{len(urls)}件）",
+                lambda _checked=False, t=selected:
+                self.delete_selected_image_cache(t))
+        else:
+            act = menu.addAction(
+                "選択した画像のキャッシュを削除（画像URLなし）")
+            act.setEnabled(False)
+
+    def _image_cache_counter(self) -> int:
+        return getattr(self, "_image_cache_delete_counter", 0)
+
+    def delete_selected_image_cache(self, selected: str) -> None:
+        """選択テキスト中の画像URLのキャッシュを削除する。"""
+        if not (selected or "").strip():
+            self.statusBar().showMessage(
+                "画像URLを含む範囲が選択されていません")
+            return
+        urls = selected_image_urls(
+            selected, classifier=self.image_classifier)
+        if not urls:
+            self.statusBar().showMessage(
+                "選択範囲に画像URLがありません"
+                "（画像直リンクと ImageViewURLReplace.dat で"
+                "画像扱いになるURLが対象）")
+            return
+        self.delete_image_cache_urls(urls)
+
+    def delete_image_cache_urls(self, urls) -> None:
+        """指定画像URLの VwCache を削除し、再取得できる状態へ。
+
+        補正後URL・元URLの両キー、デコード済みサムネイル、
+        ビューア保持画像まで一緒に捨てる。取得中の旧結果が
+        完了時に書き戻さないよう削除世代も進める。
+        """
+        targets: list[str] = []
+        for url in urls or []:
+            if isinstance(url, str) and url.strip() \
+                    and url.strip() not in targets:
+                targets.append(url.strip())
+        if not targets:
+            self.statusBar().showMessage(
+                "キャッシュを削除する画像URLがありません")
+            return
+        cache_dir = self._image_cache_dir()
+        if cache_dir is None:
+            self.statusBar().showMessage(
+                "画像キャッシュが無効のため、削除する"
+                "キャッシュがありません"
+                "（設定→ビューア→キャッシュ）")
+            return
+        # 元URL→キャッシュキー候補（補正後・元）と
+        # $EXTRACACHE（消すと再取得できない）判定
+        variants: dict[str, list[str]] = {}
+        extracache = 0
+        for url in targets:
+            keys = [url]
+            try:
+                target = self.resolve_image_target(url, "open")
+            except Exception:  # noqa: BLE001
+                target = None
+            if target is not None:
+                for key in (target.url, target.original_url):
+                    if key and key not in keys:
+                        keys.append(key)
+                if target.extracache:
+                    extracache += 1
+            variants[url] = keys
+        all_keys = [key for keys in variants.values()
+                    for key in keys]
+        deleted_keys, _missing_keys, errors = \
+            delete_image_cache_files(cache_dir, all_keys)
+        deleted = sum(1 for keys in variants.values()
+                      if any(k in deleted_keys for k in keys))
+        missing = len(targets) - deleted
+        # 取得中分が完了時に書き戻さないよう世代を刻む
+        counter = self._image_cache_counter() + 1
+        self._image_cache_delete_counter = counter
+        deleted_at = getattr(
+            self, "_image_cache_deleted_at", None)
+        if deleted_at is None:
+            deleted_at = self._image_cache_deleted_at = {}
+        for key in all_keys:
+            deleted_at[key] = counter
+        # メモリ上のデコード済みサムネイルも捨てる
+        thumbs = getattr(self, "_thumb_pixmap_cache", None)
+        if thumbs is not None:
+            for key in all_keys:
+                thumbs.discard(key)
+        # ビューア保持画像を捨てて表示分を取り直す
+        # （ビューアが無ければ作らない）
+        viewer = getattr(self, "_image_viewer", None)
+        if viewer is not None:
+            viewer.cache_dir = cache_dir
+            viewer.forget_pages(all_keys)
+        # ポップアップの古い画像が残らないよう閉じ、
+        # スレ表示のサムネイルは再描画で取り直す
+        close_popups = getattr(self, "close_popups", None)
+        if close_popups is not None:
+            close_popups()
+        rerender = getattr(self, "_rerender_all_tabs", None)
+        if rerender is not None:
+            rerender()
+        notes = ""
+        if missing:
+            notes += f"（キャッシュが無かった{missing}件）"
+        if extracache:
+            notes += (f"（$EXTRACACHE の{extracache}件は"
+                      "サーバーへアクセスしないため"
+                      "再取得できません）")
+        if errors:
+            notes += "（削除失敗: " + "／".join(errors[:3]) + "）"
+        self.statusBar().showMessage(
+            f"画像キャッシュを削除しました: {deleted}件"
+            f"（対象{len(targets)}件）{notes}")
 
     def open_selected_images_spread(self, selected: str) -> None:
         """選択テキスト中の画像URLをまとめて見開きで開く。
@@ -1920,9 +2065,15 @@ class PopupOpsMixin:
 
     def _save_image_cache(self, url: str, body: bytes,
                           cache_dir: Path | None,
-                          epoch: int | None = None) -> None:
+                          epoch: int | None = None,
+                          cache_counter: int | None = None) -> None:
         if cache_dir is None or not body:
             return
+        if cache_counter is not None:
+            deleted_at = getattr(
+                self, "_image_cache_deleted_at", {})
+            if deleted_at.get(url, 0) > cache_counter:
+                return  # 取得中に削除された分を書き戻さない
         if epoch is not None and epoch != getattr(
                 self, "_log_clean_epoch", 0):
             return  # 一括削除前に始めた取得でキャッシュを戻さない
@@ -2097,7 +2248,10 @@ class PopupOpsMixin:
 
     def _start_thumbnail_fetch(self, entry) -> None:
         (_view, url, target, _save_dir, fetch_cache_dir, proxy,
-         _epoch, _generation) = entry
+         _epoch, _generation) = entry[:8]
+        # 削除世代は取得開始時点で刻む（待ち行列で待つ間に
+        # 削除された分は、開始後に読んだ新しい取得として扱う）
+        entry = entry[:8] + (self._image_cache_counter(),)
         run_async(
             self,
             lambda u=url, t=target, d=fetch_cache_dir, p=proxy:
@@ -2112,10 +2266,12 @@ class PopupOpsMixin:
         view, url = entry[0], entry[1]
         save_cache_dir, epoch, generation = \
             entry[3], entry[6], entry[7]
+        cache_counter = entry[8] if len(entry) > 8 else None
         try:
             self._on_thumbnail(
                 view, url, packed, save_cache_dir, epoch=epoch,
-                generation=generation)
+                generation=generation,
+                cache_counter=cache_counter)
         finally:
             # 壊れたキャッシュの取り直しを _on_thumbnail が
             # 待ち行列へ入れた場合も、ここで枠が空いて進む
@@ -2230,7 +2386,8 @@ class PopupOpsMixin:
     def _on_thumbnail(self, view, url: str, packed,
                       cache_dir: Path | None = None,
                       epoch: int | None = None,
-                      generation=None) -> None:
+                      generation=None,
+                      cache_counter: int | None = None) -> None:
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
 
@@ -2272,13 +2429,16 @@ class PopupOpsMixin:
         if not from_cache:
             if final is not None and final.url != url:
                 self._save_image_cache(
-                    final.url, result.body, cache_dir, epoch=epoch)
+                    final.url, result.body, cache_dir, epoch=epoch,
+                    cache_counter=cache_counter)
                 if getattr(final, "via_extract", False):
                     self._save_image_cache(
-                        url, result.body, cache_dir, epoch=epoch)
+                        url, result.body, cache_dir, epoch=epoch,
+                        cache_counter=cache_counter)
             else:
-                self._save_image_cache(url, result.body, cache_dir,
-                                       epoch=epoch)
+                self._save_image_cache(
+                    url, result.body, cache_dir, epoch=epoch,
+                    cache_counter=cache_counter)
         if pixmap.width() > 320 or pixmap.height() > 720:
             # 縦長画像を幅320のまま保持するとキャッシュ180枚で
             # メモリが膨らむので、高さも720で頭打ちにする

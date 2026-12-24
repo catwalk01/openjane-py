@@ -1376,6 +1376,27 @@ class ContextMenuMixin:
             return
         self.open_selected_images_spread(selected)
 
+    def delete_selected_image_cache_action(self) -> None:
+        """選択範囲の画像URLのキャッシュ削除（キー／ジェスチャ）。"""
+        if not self._action_context():
+            kind = self._action_focus_kind()
+            if kind is not None:
+                self.statusBar().showMessage(
+                    "ビューアにフォーカスがある間は選択した"
+                    "画像のキャッシュを削除しません"
+                    "（スレ表示で選択してから実行してください）"
+                    if kind == "viewer" else
+                    "入力欄にフォーカスがある間は選択した"
+                    "画像のキャッシュを削除しません"
+                    "（スレ表示で選択してから実行してください）")
+                return
+        selected = self._selected_thread_text()
+        if not selected.strip():
+            self.statusBar().showMessage(
+                "画像URLを含む範囲が選択されていません")
+            return
+        self.delete_selected_image_cache(selected)
+
     def close_image_viewer_action(self) -> None:
         dialog = getattr(self, "_image_dialog", None)
         viewer = getattr(self, "_image_viewer", None)
@@ -2109,6 +2130,15 @@ class ContextMenuMixin:
             if ng_selected:
                 self._add_selected_images_menu_item(
                     menu, ng_selected)
+        # 画像リンク上では選択しなくてもその1件を消せる
+        if anchor.lower().startswith(("http://", "https://")):
+            from .render import selected_image_urls
+            if selected_image_urls(
+                    anchor, classifier=self.image_classifier):
+                menu.addAction(
+                    "この画像のキャッシュを削除",
+                    lambda _checked=False, u=anchor:
+                    self.delete_image_cache_urls([u]))
         # このレスを全部選択: レス番号上では _ng_menu_items
         # 側で出したので、ここでは本文上（番号以外）の
         # 右クリックで、その位置のレスを対象に出す。
