@@ -627,15 +627,24 @@ class ImageViewerWidget(QWidget):
 
     def delete_cache_for_pages(self, pages) -> None:
         """ページ群のキャッシュ削除（右クリックメニュー用）。"""
-        urls: list[str] = []
-        for page in pages or []:
+        pages = list(pages or [])
+        if self._delete_cache_handler is not None:
+            # 本体側は元URLから補正後・抽出最終キーまで広げる。
+            # 元と補正後を別対象として渡すと件数が膨らみ、
+            # 補正後URLを再補正して別キーを消す恐れもある
+            urls = []
+            for page in pages:
+                if page.url and page.url not in urls:
+                    urls.append(page.url)
+            if urls:
+                self._delete_cache_handler(urls)
+            return
+        urls = []
+        for page in pages:
             for url in (page.url, page.fetch_url):
                 if url and url not in urls:
                     urls.append(url)
         if not urls:
-            return
-        if self._delete_cache_handler is not None:
-            self._delete_cache_handler(urls)
             return
         # 本体なしの単独利用: ファイルと保持画像だけ消して
         # 表示分を取り直す
