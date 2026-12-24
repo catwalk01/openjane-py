@@ -188,7 +188,7 @@ def test_wiring_settings_and_rerender():
     assert "被アンカー色分け" in dialog
     assert "settings.popular_threshold = self._anchor_thresholds[1]" \
         in dialog
-    assert "被アンカー・リンク・ID色を既定に戻す" in dialog
+    assert "色と人気レスの段階を既定に戻す" in dialog
     popupops = (ROOT / "src/openjane/popupops.py").read_text(
         encoding="utf-8")
     assert "_res_color_kwargs(thread)" in popupops
