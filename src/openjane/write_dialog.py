@@ -243,8 +243,19 @@ class WriteDialog(QDialog):
             log_dir=window.log_dir if window else None,
             app_dir=getattr(window, "app_dir", None)
             if window else None)
+        # インポート済み／OS保護ストアのアカウントを先に置く。
+        # BEIDList.txt は手動配置・インポート元として読む
+        for _item in getattr(settings, "_session_be_accounts",
+                             []) or []:
+            if isinstance(_item, dict) and _item.get("mail"):
+                self.be_accounts.append(BEAccount(
+                    _item["mail"], _item.get("password", "")))
         if be_path is not None:
-            self.be_accounts = load_be_list(be_path)
+            for _account in load_be_list(be_path):
+                if all(a.mail != _account.mail
+                       or a.password != _account.password
+                       for a in self.be_accounts):
+                    self.be_accounts.append(_account)
         if settings.be_mail and all(
                 a.mail != settings.be_mail for a in self.be_accounts):
             self.be_accounts.insert(
