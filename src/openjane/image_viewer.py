@@ -46,6 +46,39 @@ def image_cache_path(cache_dir: Path, url: str) -> Path:
     digest = hashlib.sha256(url.encode()).hexdigest()
     return cache_dir / f"{digest}.vch"
 
+
+def delete_image_cache_files(cache_dir, urls):
+    """指定URLの VwCache ファイルだけを消す。
+
+    戻り値 (消えたURLの集合, 無かったURLの集合, エラー文の列)。
+    URLは重複除去し、空・非文字列は無視する。消すのは
+    image_cache_path が指す .vch だけで、フォルダ内の
+    他のファイルには触らない。
+    """
+    deleted: set[str] = set()
+    missing: set[str] = set()
+    errors: list[str] = []
+    if cache_dir is None:
+        return deleted, missing, errors
+    seen: set[str] = set()
+    for url in urls or []:
+        if not isinstance(url, str):
+            continue
+        url = url.strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        path = image_cache_path(Path(cache_dir), url)
+        try:
+            if path.is_file():
+                path.unlink()
+                deleted.add(url)
+            else:
+                missing.add(url)
+        except OSError as e:
+            errors.append(f"{url}: {e}")
+    return deleted, missing, errors
+
 def spread_indices(current: int, count: int, two_page: bool,
                    right_to_left: bool) -> tuple[int, int | None]:
     """見開きで左右に置くタブ番号 (左, 右) を返す。
@@ -190,6 +223,10 @@ class _ImagePage:
         self.status = "読み込み中…"
         self.cache_path: Path | None = None
         self.load_started = False
+        # キャッシュ削除で進める世代。取得中に削除された
+        # 旧取得の完了が、消したキャッシュを書き戻したり
+        # 古い画像を表示したりしないため
+        self.load_generation = 0
 
     @property
     def key(self) -> str:
@@ -212,7 +249,8 @@ class ImageViewerWidget(QWidget):
                  proxy: str = "", decode=None, open_external=None,
                  two_page: bool = False, right_to_left: bool = True,
                  fit: bool = True, on_settings_changed=None,
-                 replacer_provider=None, tab_wheel_provider=None):
+                 replacer_provider=None, tab_wheel_provider=None,
+                 delete_cache_handler=None):
         super().__init__(parent)
         self.cache_dir = cache_dir
         self.proxy = proxy
@@ -228,6 +266,9 @@ class ImageViewerWidget(QWidget):
         # タブホイール設定（切替・方向反転・中クリック閉じ）。
         # 未指定なら既定（オン・下回しで次・中クリックで閉じる）
         self._tab_wheel_provider = tab_wheel_provider
+        # キャッシュ削除は本体側（サムネイル・ステータス表示と
+        # 一緒に処理する）。無ければビューア単独で消す
+        self._delete_cache_handler = delete_cache_handler
         self._tab_wheel_remainder = 0.0
         self._tab_middle_candidate = None
         self.pages: list[_ImagePage] = []
@@ -407,6 +448,7 @@ class ImageViewerWidget(QWidget):
         if page.pixmap is not None or page.load_started:
             return
         page.load_started = True
+        generation = page.load_generation
         target = page.target
         if target is not None and (target.blocked or target.flash):
             page.status = target.reason or \
@@ -459,20 +501,25 @@ class ImageViewerWidget(QWidget):
                     t, self.cache_dir, self.proxy, fetch,
                     image_cache_path, replacer=replacer,
                     allow_cache_write=False),
-                lambda packed, p=page:
-                self._on_target_loaded(p, packed))
+                lambda packed, p=page, g=generation:
+                self._on_target_loaded(p, packed, generation=g))
             return
         run_async(self, lambda u=page.url: fetch(u, proxy=self.proxy),
-                  lambda r, p=page: self._on_loaded(p, r))
+                  lambda r, p=page, g=generation:
+                  self._on_loaded(p, r, generation=g))
 
-    def _on_target_loaded(self, page: _ImagePage, packed) -> None:
+    def _on_target_loaded(self, page: _ImagePage, packed,
+                          generation=None) -> None:
+        if generation is not None and \
+                generation != page.load_generation:
+            return  # 取得中にキャッシュ削除で無効化された
         result, _from_cache, final = packed
         page.target = final
         page.fetch_url = final.url
         if self.cache_dir is not None:
             page.cache_path = image_cache_path(
                 self.cache_dir, final.url)
-        self._on_loaded(page, result)
+        self._on_loaded(page, result, generation=generation)
 
     def _on_tab_moved(self, from_index: int, to_index: int) -> None:
         self.pages = reorder(self.pages, from_index, to_index)
@@ -503,9 +550,13 @@ class ImageViewerWidget(QWidget):
 
     # --- 取得 ---------------------------------------------------------
 
-    def _on_loaded(self, page: _ImagePage, result) -> None:
+    def _on_loaded(self, page: _ImagePage, result,
+                   generation=None) -> None:
         if page not in self.pages:
             return  # 取得中にタブが閉じられた
+        if generation is not None and \
+                generation != page.load_generation:
+            return  # 取得中にキャッシュ削除で無効化された
         if result.status != 200:
             page.status = f"取得に失敗（{_fail_reason(result)}）"
             self._refresh()
@@ -548,6 +599,48 @@ class ImageViewerWidget(QWidget):
         if refresh:
             self._refresh()
         return True
+
+    def forget_pages(self, urls) -> int:
+        """指定URLの保持画像を捨て、表示分は取り直す。
+
+        キャッシュ削除後に古い画像が残って再取得できない
+        状態にしない。取得中の旧結果は世代で捨てる。
+        戻り値は対象ページ数。
+        """
+        targets = {u.strip() for u in urls or []
+                   if isinstance(u, str) and u.strip()}
+        if not targets:
+            return 0
+        count = 0
+        for page in self.pages:
+            if targets & {page.url, page.fetch_url, page.key}:
+                page.load_generation += 1
+                page.pixmap = None
+                page.body = None
+                page.load_started = False
+                page.cache_path = None
+                page.status = "読み込み中…"
+                count += 1
+        if count:
+            self._refresh()
+        return count
+
+    def delete_cache_for_pages(self, pages) -> None:
+        """ページ群のキャッシュ削除（右クリックメニュー用）。"""
+        urls: list[str] = []
+        for page in pages or []:
+            for url in (page.url, page.fetch_url):
+                if url and url not in urls:
+                    urls.append(url)
+        if not urls:
+            return
+        if self._delete_cache_handler is not None:
+            self._delete_cache_handler(urls)
+            return
+        # 本体なしの単独利用: ファイルと保持画像だけ消して
+        # 表示分を取り直す
+        delete_image_cache_files(self.cache_dir, urls)
+        self.forget_pages(urls)
 
     # --- 表示 ---------------------------------------------------------
 
@@ -808,6 +901,16 @@ class ImageViewerWidget(QWidget):
                            lambda _checked=False, p=page: self._copy_image(p))
             menu.addAction("画像を保存…",
                            lambda _checked=False, p=page: self._save_image(p))
+            menu.addAction(
+                "この画像のキャッシュを削除",
+                lambda _checked=False, p=page:
+                self.delete_cache_for_pages([p]))
+            if len(self.pages) > 1:
+                menu.addAction(
+                    f"開いている全画像のキャッシュを削除"
+                    f"（{len(self.pages)}件）",
+                    lambda _checked=False:
+                    self.delete_cache_for_pages(list(self.pages)))
             menu.addSeparator()
         menu.addAction("次の画像", lambda: self.move_tab(1))
         menu.addAction("前の画像", lambda: self.move_tab(-1))
