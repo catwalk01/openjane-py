@@ -372,6 +372,10 @@ class TabColorOpsMixin:
         """
         if getattr(self, "thread_tabs", None) is None:
             return
+        if getattr(self, "_restoring_session", False):
+            # 復元でタブ枠を作るたびに全タブ色を再判定すると
+            # タブ数の二乗になる。復元完了後に1回だけ当てる
+            return
         # 板タブの新着は古い dict を使い回さず、材料から当て直す
         # （材料が変わっていなければ内部で走査を省く）
         self._sync_board_unread()
