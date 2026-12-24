@@ -295,6 +295,7 @@ class Settings:
     be_checkout_minutes: int = 0        # 経過でBE自動チェックアウト（0=無効）
     be_last_used: float = 0.0           # 最後にBEで書いた時刻（epoch秒、再起動後も有効）
     be_last_mail: str = ""              # 最後に選んだBEアカウント（メアドのみ。パスワードは持たない）
+    be_last_occurrence: int = 0         # 同じメアドの行が複数あるとき何番目か（パスワードは持たない）
     # その他
     extra: dict = field(default_factory=dict)
 
@@ -589,6 +590,8 @@ class Settings:
             obj.thumbnail_be_icon_limit)
         obj.thumbnail_video_limit = sanitize_video_limit(
             obj.thumbnail_video_limit)
+        obj.be_last_occurrence = sanitize_int(
+            obj.be_last_occurrence, 0, 0, 10000)
         # 設定バックアップは既定オン。明示的に False のとき
         # だけオフ（手編集の文字列等で勝手に切れない）
         obj.backup_auto_enabled = obj.backup_auto_enabled is not False
