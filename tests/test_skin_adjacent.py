@@ -396,7 +396,7 @@ def test_app_and_dialogs_wiring():
     assert '(folder / "Res.html")' not in menus
     dialog = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
-    assert "同名フォルダを探す" in dialog
+    assert "default で既定のスキン" in dialog
 
 
 # --- 6. 背景色が実際に見える経路 ----------------------------------
