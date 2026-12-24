@@ -234,10 +234,18 @@ class Settings:
     settings_dialog_tree_width: int = 180
     pane_layout: str = "normal"  # normal/two_pane/columns3/review_only
     pane_right_side: str = "list"  # 2ペイン時の右側 list/review
+    # 手動表示／非表示がプリセットから外れた分の上書き
+    # （None=プリセット通り。板一覧だけ隠す等を再起動後も保つ）
+    pane_board_visible: bool | None = None
+    pane_list_visible: bool | None = None
     # 縦3列の [板一覧幅, スレ一覧幅] と通常配置の [板一覧幅, スレ一覧高さ]
     # （境界ドラッグで変えた大きさを再起動・配置切替後も保つ）
     pane_columns3_widths: list = field(default_factory=lambda: [260, 420])
     pane_normal_sizes: list = field(default_factory=lambda: [260, 420])
+    # メイン窓の位置・大きさ [x, y, w, h] と最大化状態。
+    # 最大化中は通常時の矩形を覚え、次回は最大化で開く
+    main_window_geometry: list = field(default_factory=list)
+    main_window_maximized: bool = False
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
     show_past_logs_in_list: bool = False  # dat落ち過去ログもスレ一覧へ
     # スレタブ分割・ドラッグ移動
@@ -329,12 +337,21 @@ class Settings:
         obj._sanitize_res_colors(
             anchor_present="anchor_color_thresholds" in data)
         from .pane_layout import (sanitize_pane_layout, sanitize_pane_sizes,
+                                  sanitize_pane_visible_override,
                                   sanitize_right_side)
         obj.pane_layout = sanitize_pane_layout(obj.pane_layout)
         obj.pane_right_side = sanitize_right_side(obj.pane_right_side)
+        obj.pane_board_visible = sanitize_pane_visible_override(
+            obj.pane_board_visible)
+        obj.pane_list_visible = sanitize_pane_visible_override(
+            obj.pane_list_visible)
         obj.pane_columns3_widths = sanitize_pane_sizes(
             obj.pane_columns3_widths)
         obj.pane_normal_sizes = sanitize_pane_sizes(obj.pane_normal_sizes)
+        obj.main_window_geometry = _sanitize_geometry(
+            obj.main_window_geometry)
+        obj.main_window_maximized = \
+            obj.main_window_maximized is True
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
         obj.show_past_logs_in_list = \
