@@ -301,7 +301,8 @@ class WriteDialog(QDialog):
         from .bewheel import initial_index
         self.be_combo.setCurrentIndex(initial_index(
             [a.mail for a in self.be_accounts],
-            getattr(settings, "be_last_mail", "")))
+            getattr(settings, "be_last_mail", ""),
+            getattr(settings, "be_last_occurrence", 0)))
         # チェックが外れていてもアカウントは選べる（ホイール
         # 切替も含む）。使うかどうかはチェック側で決まる。
         # アカウントが無い／外部板では欄自体を無効にして理由を出す
@@ -591,16 +592,25 @@ class WriteDialog(QDialog):
         """
         self._be_touched = True
         if 0 <= index < len(self.be_accounts):
-            self._remember_be_selection(
-                self.be_accounts[index].mail)
+            self._remember_be_selection(index)
 
-    def _remember_be_selection(self, mail: str) -> None:
+    def _remember_be_selection(self, index: int) -> None:
         if self.window is None:
             return
+        from .bewheel import occurrence_of
+        mail = self.be_accounts[index].mail
+        # 同じメアドの行が複数あるときは行の順番も覚える
+        # （メアドだけだと次回先頭の同名行へ戻ってしまう。
+        # パスワードは覚えない）
+        occurrence = occurrence_of(
+            [a.mail for a in self.be_accounts], index)
         settings = self.window.settings
-        if getattr(settings, "be_last_mail", "") == mail:
+        if getattr(settings, "be_last_mail", "") == mail \
+                and getattr(settings, "be_last_occurrence",
+                            0) == occurrence:
             return
         settings.be_last_mail = mail
+        settings.be_last_occurrence = occurrence
         try:
             settings.save(self.window.config_dir / "config.json")
         except Exception as exc:  # noqa: BLE001
@@ -628,8 +638,12 @@ class WriteDialog(QDialog):
             # 失敗していた場合の取り直し）
             index = self.be_combo.currentIndex()
             if 0 <= index < len(self.be_accounts):
+                from .bewheel import occurrence_of
                 self.window.settings.be_last_mail = \
                     self.be_accounts[index].mail
+                self.window.settings.be_last_occurrence = \
+                    occurrence_of(
+                        [a.mail for a in self.be_accounts], index)
             self.window.settings.save(
                 self.window.config_dir / "config.json")
 
