@@ -45,6 +45,10 @@ class BoundedCache:
     def clear(self) -> None:
         self._items.clear()
 
+    def discard(self, key) -> bool:
+        """1件だけ捨てる。捨てたら True。"""
+        return self._items.pop(key, None) is not None
+
     def __len__(self) -> int:
         return len(self._items)
 
