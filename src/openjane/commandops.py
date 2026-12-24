@@ -220,6 +220,18 @@ class CommandOpsMixin:
             act = menu.addAction(
                 "（command.dat に該当項目がありません）")
             act.setEnabled(False)
+        # 編集画面（設定→機能→外部コマンド）への入口。
+        # command.dat の項目とは区切って末尾に置く
+        menu.addSeparator()
+        edit_action = getattr(self, "actions", {}).get(
+            "command_edit")
+        if edit_action is not None:
+            menu.addAction(edit_action)
+        else:
+            menu.addAction(
+                "外部コマンドの編集…",
+                lambda _checked=False: self.open_settings(
+                    page=("機能", "外部コマンド")))
 
     def _current_selection_text(self) -> str:
         """現在のスレビューの選択文字列（ツールメニュー用）。"""
