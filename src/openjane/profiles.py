@@ -175,6 +175,17 @@ class ProfileStore:
         return registry
 
     def save(self, registry: ProfileRegistry) -> None:
+        if registry.error:
+            # 壊れた一覧を「既定だけ」の内容で上書きすると、
+            # 実フォルダが残っている追加プロファイルが一覧
+            # から消えて孤児になる。作成・名前変更・切替記憶
+            # 等の保存は止め、理由を伝える（起動自体は既定で
+            # 開く従来通り。直すか退避すれば再び使える）
+            raise ProfileError(
+                "プロファイル一覧が壊れているため保存を"
+                f"止めました（{registry.error}）。"
+                "profiles/profiles.json を直すか退避してから"
+                "再起動してください")
         self.profiles_dir.mkdir(parents=True, exist_ok=True)
         default = next(
             (p for p in registry.profiles if p.is_default), None)
