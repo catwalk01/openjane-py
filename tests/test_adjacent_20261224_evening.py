@@ -233,8 +233,8 @@ def test_viewer_delete_passes_original_url_once():
 
 def test_settings_safety_notes_survive_wording_review():
     dialog = _src("settings_dialog.py")
-    assert "パスワードは設定ファイルに平文で保存されます" in dialog
-    assert "パスワードも平文のまま含むため、他人へ渡さないで" \
+    assert "既定では認証情報を保存しません" in dialog
+    assert "既定では認証情報を除外します" \
         in dialog
     assert "復元後は再起動が必要です" in dialog
 
