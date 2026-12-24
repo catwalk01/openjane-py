@@ -202,6 +202,42 @@ _SELECTED_IMAGE_URL_RE = re.compile(
     re.IGNORECASE)
 
 
+def selected_media_urls(text: str, classifier=None) -> list[str]:
+    """選択テキスト中の画像・動画URL（キャッシュ削除用）。
+
+    画像直リンクに加え、動画ファイルと YouTube も含める。
+    選択画像のキャッシュ削除が画像だけだと、動画サムネイル
+    （「上限のため省略」表示）のキャッシュは全選択しても
+    消せず取り直せなかった。見開き表示は従来どおり
+    selected_image_urls（画像だけ）を使う。
+    """
+    urls = selected_image_urls(text, classifier=classifier)
+    seen = set(urls)
+    plain = (text or "").replace("\u2029", "\n").replace(
+        "\u2028", "\n")
+    for token in _SELECTED_IMAGE_URL_RE.findall(plain):
+        core, _suffix = split_url_trailing_punct(token)
+        lower = core.lower()
+        if lower.startswith("sssp://"):
+            continue
+        if lower.startswith("ttps://"):
+            core = "https://" + core[len("ttps://"):]
+        elif lower.startswith("ttp://"):
+            core = "http://" + core[len("ttp://"):]
+        elif core.startswith("//"):
+            core = "https:" + core
+        kind, _vid = classify_video_url(core)
+        if not kind:
+            continue
+        if classifier is not None and _video_suppressed(
+                classifier, core):
+            continue
+        if core not in seen:
+            seen.add(core)
+            urls.append(core)
+    return urls
+
+
 def selected_image_urls(text: str, classifier=None) -> list[str]:
     """選択テキスト中の画像直リンクを順序保持・重複除去で返す。
 
