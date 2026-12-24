@@ -60,3 +60,66 @@ def test_wiring():
     keyconf = (ROOT / "src/openjane/keyconf.py").read_text(
         encoding="utf-8")
     assert '"reset_window_layout": ("",' in keyconf  # 既定未割り当て
+
+
+def test_main_window_geometry_clamp_and_roundtrip(tmp_path):
+    from openjane.windowlayout import clamp_main_window_geometry
+    screens = [[0, 0, 1920, 1040], [1920, 0, 1280, 1024]]
+    # そのまま収まる値はそのまま
+    assert clamp_main_window_geometry(
+        [100, 50, 1200, 800], screens) == [100, 50, 1200, 800]
+    # 2台目モニタ上の窓は2台目へ寄る
+    assert clamp_main_window_geometry(
+        [2000, 100, 1000, 700], screens) == [2000, 100, 1000, 700]
+    # 画面外・大きすぎは画面内へ収める（戻れなくならない）
+    assert clamp_main_window_geometry(
+        [5000, 5000, 3000, 2000], screens) == [0, 0, 1920, 1040]
+    assert clamp_main_window_geometry(
+        [-500, -500, 800, 600], screens) == [0, 0, 800, 600]
+    # 小さすぎは最小へ、壊れた値は既定（[]）
+    assert clamp_main_window_geometry(
+        [0, 0, 10, 10], screens) == [0, 0, 320, 240]
+    for broken in (None, [], [1, 2, 3], ["x", 0, 800, 600],
+                   [0, 0, float("inf"), 600], [True, 0, 800, 600]):
+        assert clamp_main_window_geometry(broken, screens) == []
+    assert clamp_main_window_geometry([0, 0, 800, 600], []) == []
+    # config 往復と壊れた値
+    path = tmp_path / "config.json"
+    Settings(main_window_geometry=[10, 20, 1000, 700],
+             main_window_maximized=True).save(path)
+    loaded = Settings.load(path)
+    assert loaded.main_window_geometry == [10, 20, 1000, 700]
+    assert loaded.main_window_maximized is True
+    path.write_text('{"main_window_geometry": "big",'
+                    ' "main_window_maximized": 1}', encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.main_window_geometry == []
+    assert loaded.main_window_maximized is False
+
+
+def test_reset_clears_pane_override_and_main_geometry():
+    settings = Settings()
+    settings.pane_board_visible = False
+    settings.pane_list_visible = True
+    settings.main_window_geometry = [10, 20, 1000, 700]
+    settings.main_window_maximized = True
+    reset_layout_settings(settings)
+    assert settings.pane_board_visible is None
+    assert settings.pane_list_visible is None
+    assert settings.main_window_geometry == []
+    assert settings.main_window_maximized is False
+
+
+def test_main_window_geometry_wiring_static():
+    app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
+    # 起動時に復元し、終了時に取り込んでから設定を保存する
+    assert "_restore_main_window_geometry()" in app
+    close = app.index("def closeEvent")
+    assert app.index("_capture_main_window_geometry()", close) < \
+        app.index('self.settings.save(self.config_dir / "config.json")',
+                  close)
+    windowops = (ROOT / "src/openjane/windowops.py").read_text(
+        encoding="utf-8")
+    assert "clamp_main_window_geometry(" in windowops
+    assert "normalGeometry()" in windowops
+    assert "WindowMaximized" in windowops
