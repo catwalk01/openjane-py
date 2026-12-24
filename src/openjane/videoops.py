@@ -22,12 +22,17 @@ from .video import video_thumbnail_resource, video_title
 from .video_player import (VideoPlayerDialog, VideoPlayerWidget,
                            apply_media_proxy)
 
-# 1回の描画でフレーム取得を試みる動画ファイル数の上限
-MAX_VIDEO_THUMBS = 8
+# 動画サムネイル上限の既定（設定 thumbnail_video_limit で変更可）
+from .thumblimits import DEFAULT_VIDEO_LIMIT
+
+MAX_VIDEO_THUMBS = DEFAULT_VIDEO_LIMIT
 # 同時に走らせるフレーム取得（プレイヤー生成）の上限
 MAX_CAPTURE_ACTIVE = 2
-# 待ち行列の上限（超えた分はプレースホルダ表示）
-MAX_CAPTURE_QUEUE = 24
+# 待ち行列の上限の下限（動画上限が大きいときはそちらへ追随。
+# 超えた分はプレースホルダ表示）
+from .thumblimits import MIN_VIDEO_QUEUE
+
+MAX_CAPTURE_QUEUE = MIN_VIDEO_QUEUE
 CAPTURE_TIMEOUT_MS = 10000
 
 
@@ -383,12 +388,18 @@ class VideoOpsMixin:
 
     def _video_thumb_cache(self):
         cache = getattr(self, "_video_pixmap_cache", None)
+        from .thumblimits import limits_from_settings
+        capacity = limits_from_settings(self.settings).video_cache
         if cache is None:
             from .perfcache import BoundedCache
-            cache = self._video_pixmap_cache = BoundedCache(60)
+            cache = self._video_pixmap_cache = \
+                BoundedCache(capacity)
+        elif cache.limit != capacity:
+            cache.resize(capacity)
         return cache
 
-    def _load_video_thumbnails(self, view, urls: list[str]) -> None:
+    def _load_video_thumbnails(self, view, urls: list[str],
+                               generation=None) -> None:
         """表示中レスの動画ファイル分、フレーム取得を仕込む。
 
         まずプレースホルダ（またはキャッシュ済みフレーム）を
@@ -396,11 +407,22 @@ class VideoOpsMixin:
         プレースホルダのまま理由を出す。
         """
         cache_dir = self._image_cache_dir()
+        from .thumblimits import limits_from_settings
+        video_limit = limits_from_settings(self.settings).video
         for i, url in enumerate(urls):
             key = video_thumbnail_resource(url)
+            # 上限はキャッシュ済みでも当てる（画像側の選択と
+            # 揃える。0=動画サムネイルを出さない）
+            if i >= video_limit:
+                self._queue_thumbnail(
+                    view, key, self._video_placeholder_pixmap(
+                        url, "上限のため省略"),
+                    generation=generation)
+                continue
             pixmap = self._video_thumb_cache().get(url)
             if pixmap is not None:
-                self._queue_thumbnail(view, key, pixmap)
+                self._queue_thumbnail(
+                    view, key, pixmap, generation=generation)
                 continue
             if cache_dir is not None:
                 cached = QPixmap(str(image_cache_path(
@@ -408,19 +430,18 @@ class VideoOpsMixin:
                 if not cached.isNull():
                     cached = draw_play_badge(cached)
                     self._video_thumb_cache().put(url, cached)
-                    self._queue_thumbnail(view, key, cached)
+                    self._queue_thumbnail(
+                        view, key, cached, generation=generation)
                     continue
-            if i >= MAX_VIDEO_THUMBS:
-                self._queue_thumbnail(
-                    view, key, self._video_placeholder_pixmap(
-                        url, "上限のため省略"))
-                continue
             self._queue_thumbnail(
-                view, key, self._video_placeholder_pixmap(url))
-            self._enqueue_frame_capture(view, url, cache_dir)
+                view, key, self._video_placeholder_pixmap(url),
+                generation=generation)
+            self._enqueue_frame_capture(
+                view, url, cache_dir, generation=generation)
 
     def _enqueue_frame_capture(self, view, url: str,
-                               cache_dir: Path | None) -> None:
+                               cache_dir: Path | None,
+                               generation=None) -> None:
         queue = getattr(self, "_video_capture_queue", None)
         if queue is None:
             queue = self._video_capture_queue = []
@@ -431,22 +452,26 @@ class VideoOpsMixin:
             waiters = getattr(self, "_video_capture_waiters", None)
             if waiters is None:
                 waiters = self._video_capture_waiters = {}
-            waiters.setdefault(url, []).append(view)
+            waiters.setdefault(url, []).append((view, generation))
             return
-        if len(queue) >= MAX_CAPTURE_QUEUE:
+        from .thumblimits import limits_from_settings
+        if len(queue) >= limits_from_settings(
+                self.settings).video_queue:
             self._queue_thumbnail(
                 view, video_thumbnail_resource(url),
-                self._video_placeholder_pixmap(url, "待ち行列上限"))
+                self._video_placeholder_pixmap(url, "待ち行列上限"),
+                generation=generation)
             return
         self._video_capture_keys.add(url)
         queue.append((view, url, cache_dir,
-                          getattr(self, "_log_clean_epoch", 0)))
+                      getattr(self, "_log_clean_epoch", 0),
+                      generation))
         self._pump_frame_captures()
 
     def _pump_frame_captures(self) -> None:
         queue = getattr(self, "_video_capture_queue", None) or []
         while queue and self._video_capture_active < MAX_CAPTURE_ACTIVE:
-            view, url, cache_dir, epoch = queue.pop(0)
+            view, url, cache_dir, epoch, generation = queue.pop(0)
             # 待ちの間にタブを閉じていたら取得しない
             tabs = getattr(self, "tabs", None)
             if tabs is not None and not any(
@@ -454,21 +479,24 @@ class VideoOpsMixin:
                 # 同じ動画を待つ別ビューがいればそちらで取る
                 waiters = getattr(
                     self, "_video_capture_waiters", {}).get(url, [])
-                alive = [v for v in waiters if any(
+                alive = [(v, g) for v, g in waiters if any(
                     v is t for _th, t in list(tabs.values()))]
                 if not alive:
                     self._finish_frame_capture(
                         view, url, None, "タブを閉じたため省略",
-                        cache_dir, announce=False)
+                        cache_dir, announce=False,
+                        generation=generation)
                     continue
-                view = alive[0]
+                view, generation = alive[0]
             self._video_capture_active += 1
             self._capture_video_frame(view, url, cache_dir,
-                                      epoch=epoch)
+                                      epoch=epoch,
+                                      generation=generation)
 
     def _capture_video_frame(self, view, url: str,
                              cache_dir: Path | None,
-                             epoch: int | None = None) -> None:
+                             epoch: int | None = None,
+                             generation=None) -> None:
         """ミュートで最初のフレームだけ取って止める。"""
         try:
             from PySide6.QtMultimedia import (QAudioOutput,
@@ -476,7 +504,8 @@ class VideoOpsMixin:
                                               QVideoSink)
         except Exception as e:  # noqa: BLE001
             self._finish_frame_capture(
-                view, url, None, f"QtMultimedia不可: {e}")
+                view, url, None, f"QtMultimedia不可: {e}",
+                generation=generation)
             return
         apply_media_proxy(self.settings.proxy_url)
         player = QMediaPlayer(self)
@@ -499,7 +528,8 @@ class VideoOpsMixin:
                 pass
             player.deleteLater()
             self._finish_frame_capture(view, url, pixmap, reason,
-                                       cache_dir, epoch=epoch)
+                                       cache_dir, epoch=epoch,
+                                       generation=generation)
 
         def on_frame(frame):
             try:
@@ -540,7 +570,8 @@ class VideoOpsMixin:
                               reason: str = "",
                               cache_dir: Path | None = None,
                               announce: bool = True,
-                              epoch: int | None = None) -> None:
+                              epoch: int | None = None,
+                              generation=None) -> None:
         # pump 側で省略した分は active に数えていない
         if announce:
             self._video_capture_active = max(
@@ -550,7 +581,9 @@ class VideoOpsMixin:
             keys.discard(url)
         waiters = getattr(self, "_video_capture_waiters", {}) \
             .pop(url, [])
-        views = [view] + [v for v in waiters if v is not view]
+        # 同じビューが新世代で待ち直している場合も配る
+        # （旧世代分は _queue_thumbnail 側で捨てられる）
+        views = [(view, generation)] + list(waiters)
         key = video_thumbnail_resource(url)
         if pixmap is not None and not pixmap.isNull():
             if cache_dir is not None and (epoch is None or epoch
@@ -563,13 +596,15 @@ class VideoOpsMixin:
                     pass
             badged = draw_play_badge(pixmap)
             self._video_thumb_cache().put(url, badged)
-            for target in views:
-                self._queue_thumbnail(target, key, badged)
+            for target, gen in views:
+                self._queue_thumbnail(
+                    target, key, badged, generation=gen)
         else:
-            for target in views:
+            for target, gen in views:
                 self._queue_thumbnail(
                     target, key,
-                    self._video_placeholder_pixmap(url, reason))
+                    self._video_placeholder_pixmap(url, reason),
+                    generation=gen)
             if announce:
                 self.statusBar().showMessage(
                     f"動画サムネイルを取得できません（{reason}）: {url}")

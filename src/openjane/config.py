@@ -94,6 +94,11 @@ class Settings:
     log_clean_close_tabs: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像・動画サムネイル埋め込み
+    # 表示中レス分から取るサムネイル上限（種類ごとに別枠。
+    # 0=その種類は取らない。既定は従来値）
+    thumbnail_image_limit: int = 30     # 通常画像・YouTube
+    thumbnail_be_icon_limit: int = 60   # BEアイコン
+    thumbnail_video_limit: int = 8      # 動画ファイルのフレーム
     # レス番付きスレURL（…/read.cgi/板/キー/841）のホバーで、
     # 未取得のスレを先読み取得してポップアップする（既定オン。
     # オフでは取得済みログがあるときだけポップアップし、
@@ -574,6 +579,15 @@ class Settings:
             obj.momentum_highlight_color)
         from .ng import sanitize_chain_depth
         obj.ng_chain_depth = sanitize_chain_depth(obj.ng_chain_depth)
+        from .thumblimits import (sanitize_be_icon_limit,
+                                  sanitize_image_limit,
+                                  sanitize_video_limit)
+        obj.thumbnail_image_limit = sanitize_image_limit(
+            obj.thumbnail_image_limit)
+        obj.thumbnail_be_icon_limit = sanitize_be_icon_limit(
+            obj.thumbnail_be_icon_limit)
+        obj.thumbnail_video_limit = sanitize_video_limit(
+            obj.thumbnail_video_limit)
         # 設定バックアップは既定オン。明示的に False のとき
         # だけオフ（手編集の文字列等で勝手に切れない）
         obj.backup_auto_enabled = obj.backup_auto_enabled is not False

@@ -36,6 +36,12 @@ class BoundedCache:
         while len(self._items) > self.limit:
             self._items.pop(next(iter(self._items)))
 
+    def resize(self, limit: int) -> None:
+        """容量を変更し、超えた分は古い順に捨てる。"""
+        self.limit = max(1, limit)
+        while len(self._items) > self.limit:
+            self._items.pop(next(iter(self._items)))
+
     def clear(self) -> None:
         self._items.clear()
 

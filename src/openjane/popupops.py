@@ -1959,6 +1959,10 @@ class PopupOpsMixin:
         YouTube は公式サムネイル画像を通常画像と同じ経路で、
         動画ファイルはフレーム取得（videoops）で取る。
         """
+        # 再描画・上限変更のたびに世代を進める。旧世代の
+        # 非同期結果が後から届いて、新しい上限を超えた分まで
+        # 表示してしまわないため（キャッシュ保存は続ける）
+        generation = self._next_thumbnail_generation(view)
         icons: list[str] = []
         urls: list[str] = []
         videos: list[str] = []
@@ -2001,17 +2005,22 @@ class PopupOpsMixin:
                 elif kind == "file":
                     videos.append(url)
         if videos:
-            self._load_video_thumbnails(view, videos)
+            self._load_video_thumbnails(
+                view, videos, generation=generation)
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         epoch = getattr(self, "_log_clean_epoch", 0)
         icon_set = set(icons)
-        for url in icons[:60] + urls[:30]:
+        from .thumblimits import (limits_from_settings,
+                                  select_thumbnails)
+        limits = limits_from_settings(self.settings)
+        for url in select_thumbnails(icons, urls, limits):
             # デコード済みがあれば取得もデコードもやり直さない
-            # （リロード・再描画のたびに最大90枚を読み直していた）
+            # （リロード・再描画のたびに上限分を読み直していた）
             pixmap = self._thumbnail_pixmap_cache().get(url)
             if pixmap is not None:
-                self._queue_thumbnail(view, url, pixmap)
+                self._queue_thumbnail(
+                    view, url, pixmap, generation=generation)
                 continue
             # BEアイコンと生成YouTubeサムネイルは補正対象外
             # （直貼り ytimg は補正に当てる）
@@ -2026,22 +2035,57 @@ class PopupOpsMixin:
                 if t is not None else
                 self._fetch_image_cached(u, cache_dir, proxy),
                 lambda r, u=url: self._on_thumbnail(
-                    view, u, r, cache_dir, epoch=epoch))
+                    view, u, r, cache_dir, epoch=epoch,
+                    generation=generation))
 
     def _thumbnail_pixmap_cache(self):
         cache = getattr(self, "_thumb_pixmap_cache", None)
+        from .thumblimits import limits_from_settings
+        capacity = limits_from_settings(self.settings).image_cache
         if cache is None:
             from .perfcache import BoundedCache
-            cache = self._thumb_pixmap_cache = BoundedCache(180)
+            cache = self._thumb_pixmap_cache = \
+                BoundedCache(capacity)
+        elif cache.limit != capacity:
+            # 上限設定の変更へ追随（下げたら古い分から捨てる）
+            cache.resize(capacity)
         return cache
 
-    def _queue_thumbnail(self, view, url: str, pixmap) -> None:
+    def _next_thumbnail_generation(self, view) -> int:
+        generations = getattr(self, "_thumb_generations", None)
+        if generations is None:
+            generations = self._thumb_generations = {}
+        entry = generations.get(id(view))
+        generation = entry[1] + 1 if entry is not None \
+            and entry[0] is view else 1
+        generations[id(view)] = (view, generation)
+        # 旧世代の溜め込みが新しい文書へ当たらないよう捨てる
+        pending = getattr(self, "_pending_thumbnails", None)
+        if pending is not None:
+            pending.pop(id(view), None)
+        return generation
+
+    def _thumbnail_generation_current(self, view,
+                                      generation) -> bool:
+        if generation is None:
+            return True
+        entry = getattr(self, "_thumb_generations", {}).get(
+            id(view))
+        return entry is not None and entry[0] is view \
+            and entry[1] == generation
+
+    def _queue_thumbnail(self, view, url: str, pixmap,
+                         generation=None) -> None:
         """サムネイル表示を少し溜めてまとめて当てる。
 
         1枚ごとに文書全体を markContentsDirty して位置を
-        戻すと、最大90枚で全再レイアウトが90回走り固まる。
+        戻すと、上限分だけ全再レイアウトが走り固まる。
         60ms 溜めて、位置保持も再レイアウトも1回で済ませる。
+        旧世代（再描画・上限変更前）の結果は当てない。
         """
+        if not self._thumbnail_generation_current(
+                view, generation):
+            return
         pending = getattr(self, "_pending_thumbnails", None)
         if pending is None:
             pending = self._pending_thumbnails = {}
@@ -2105,12 +2149,14 @@ class PopupOpsMixin:
 
     def _on_thumbnail(self, view, url: str, packed,
                       cache_dir: Path | None = None,
-                      epoch: int | None = None) -> None:
+                      epoch: int | None = None,
+                      generation=None) -> None:
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
 
         def show(pixmap) -> None:
-            self._queue_thumbnail(view, url, pixmap)
+            self._queue_thumbnail(
+                view, url, pixmap, generation=generation)
 
         if result.status != 200:
             reason = _fail_reason(result)
@@ -2138,7 +2184,8 @@ class PopupOpsMixin:
                     if final is not None else
                     self._fetch_image_cached(url, None, proxy),
                     lambda r: self._on_thumbnail(
-                        view, url, r, cache_dir, epoch=epoch))
+                        view, url, r, cache_dir, epoch=epoch,
+                        generation=generation))
                 return
             show(self._thumbnail_failure_pixmap(
                 "画像として読めません"))

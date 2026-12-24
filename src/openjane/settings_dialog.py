@@ -924,6 +924,32 @@ class SettingsDialog(QDialog):
         self.video_gif_width_combo.setCurrentIndex(
             GIF_WIDTH_CHOICES.index(
                 sanitize_gif_width(settings.video_gif_width)))
+        from .thumblimits import (MAX_BE_ICON_LIMIT,
+                                  MAX_IMAGE_LIMIT,
+                                  MAX_VIDEO_LIMIT,
+                                  limits_from_settings)
+        _thumb_limits = limits_from_settings(settings)
+        self.thumbnail_image_limit_spin = QSpinBox(self)
+        self.thumbnail_image_limit_spin.setRange(
+            0, MAX_IMAGE_LIMIT)
+        self.thumbnail_image_limit_spin.setSuffix(
+            " 件（既定30、0=なし）")
+        self.thumbnail_image_limit_spin.setValue(
+            _thumb_limits.image)
+        self.thumbnail_be_icon_limit_spin = QSpinBox(self)
+        self.thumbnail_be_icon_limit_spin.setRange(
+            0, MAX_BE_ICON_LIMIT)
+        self.thumbnail_be_icon_limit_spin.setSuffix(
+            " 件（既定60、0=なし）")
+        self.thumbnail_be_icon_limit_spin.setValue(
+            _thumb_limits.be_icon)
+        self.thumbnail_video_limit_spin = QSpinBox(self)
+        self.thumbnail_video_limit_spin.setRange(
+            0, MAX_VIDEO_LIMIT)
+        self.thumbnail_video_limit_spin.setSuffix(
+            " 件（既定8、0=なし）")
+        self.thumbnail_video_limit_spin.setValue(
+            _thumb_limits.video)
         add_page("ビューア", "キャッシュ", form_page([
             ("URL補正", QLabel(
                 "config/ImageViewURLReplace.dat でビューアへ"
@@ -938,7 +964,21 @@ class SettingsDialog(QDialog):
             ("", self.video_in_window_check),
             ("", self.video_repeat_check),
             ("GIF切り出し fps", self.video_gif_fps_combo),
-            ("GIF切り出し 幅", self.video_gif_width_combo)]))
+            ("GIF切り出し 幅", self.video_gif_width_combo),
+            ("サムネイル上限（画像・YouTube）",
+             self.thumbnail_image_limit_spin),
+            ("サムネイル上限（BEアイコン）",
+             self.thumbnail_be_icon_limit_spin),
+            ("サムネイル上限（動画）",
+             self.thumbnail_video_limit_spin),
+            ("", QLabel(
+                "表示中レス分から取るサムネイルの上限です"
+                "（種類ごとに別枠。基本→一般の埋め込みが"
+                "オフならどれも取りません）。上限を超えた"
+                "画像はリンクだけ、動画は理由付き"
+                "プレースホルダになります。大きくすると"
+                "取得・描画が重くなることがあります。"
+                "設定OKで表示中スレへ即反映します。", self))]))
 
         # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
         # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
@@ -2299,6 +2339,16 @@ class SettingsDialog(QDialog):
             self.video_gif_fps_combo.currentData()
         settings.video_gif_width = \
             self.video_gif_width_combo.currentData()
+        from .thumblimits import (sanitize_be_icon_limit,
+                                  sanitize_image_limit,
+                                  sanitize_video_limit)
+        settings.thumbnail_image_limit = sanitize_image_limit(
+            self.thumbnail_image_limit_spin.value())
+        settings.thumbnail_be_icon_limit = \
+            sanitize_be_icon_limit(
+                self.thumbnail_be_icon_limit_spin.value())
+        settings.thumbnail_video_limit = sanitize_video_limit(
+            self.thumbnail_video_limit_spin.value())
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
         # 表示サイズと領域サイズが同値だった領域は、表示サイズの
