@@ -222,7 +222,7 @@ class Settings:
     # スレタブバーの空き領域を中クリックして閉じたタブを開く
     # （繰り返すと履歴を古い順にさかのぼる）
     tab_middle_click_restore_closed: bool = True
-    theme: str = "light"  # light / dark
+    theme: str = "light"  # light / dark / blackboard
     # 設定ダイアログの大きさと左ツリー幅（リサイズして閉じたら
     # 次回もその大きさで開く。キャンセルでも大きさだけは覚える）
     settings_dialog_size: list = field(
@@ -429,7 +429,7 @@ class Settings:
         obj.last_identity_set = truthy_flag(
             obj.last_identity_set) or bool(
             obj.last_name or obj.last_mail)
-        if obj.theme not in ("light", "dark"):
+        if obj.theme not in ("light", "dark", "blackboard"):
             obj.theme = "light"
         from .colors import sanitize_area_styles
         obj.area_styles = sanitize_area_styles(obj.area_styles)
