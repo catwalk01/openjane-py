@@ -62,7 +62,9 @@ def test_hidden_setting_persists_and_is_separate(tmp_path):
 def test_hidden_single_delete_needs_no_dialog(tmp_path):
     window = _Window(tmp_path, Settings(log_delete_confirm=False))
     # QMessageBox を開かずに実行可になる（開けばGUI無しで落ちる）
-    assert window._confirm_log_delete("消しますか？") == (True, "")
+    # 画像キャッシュ同時削除は既定オフ（安全側）
+    assert window._confirm_log_delete("消しますか？") == \
+        (True, "", False)
 
 
 def test_remember_bulk_choices_and_dont_show(tmp_path):
