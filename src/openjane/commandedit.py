@@ -96,11 +96,16 @@ def _detect_encoding(raw: bytes) -> tuple[str, str]:
         try:
             return raw.decode("utf-8-sig"), "utf-8-sig"
         except UnicodeDecodeError:
-            pass
+            # 壊れたバイトは置換文字へ潰さず、書き戻しで
+            # 元のバイト列へ戻せる形で保持する
+            return (raw.decode("utf-8-sig",
+                               errors="surrogateescape"),
+                    "utf-8-sig")
     try:
         return raw.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
-        return raw.decode("cp932", errors="replace"), "cp932"
+        return (raw.decode("cp932", errors="surrogateescape"),
+                "cp932")
 
 
 @dataclass
@@ -111,6 +116,11 @@ class CommandDocument:
     encoding: str = "utf-8"
     existed: bool = False
     newline: str = "\n"
+    final_newline: bool = True
+    # 元からあった「コマンド空・子なし」項目（区切り等の手編集を
+    # 無関係な編集の保存で止めないため id で覚える）
+    _preexisting_empty: set = field(
+        default_factory=set, repr=False, compare=False)
 
     @classmethod
     def from_bytes(cls, raw: bytes | None) -> "CommandDocument":
@@ -127,6 +137,7 @@ class CommandDocument:
     def parse(cls, text: str) -> "CommandDocument":
         """commands.parse_command_dat と同じ判定で、行を保持して読む。"""
         doc = cls()
+        doc.final_newline = text.endswith(("\n", "\r"))
         parent: EditNode | None = None
         for lineno, raw_line in enumerate(text.splitlines(), 1):
             line = raw_line.rstrip("\r")
@@ -180,6 +191,9 @@ class CommandDocument:
             if not is_child:
                 parent = node
         for node in doc.items():
+            if not node.command.strip() \
+                    and not doc.children_of(node):
+                doc._preexisting_empty.add(id(node))
             if not node.is_child and node.command.strip() \
                     and doc.children_of(node):
                 doc.errors.append(
@@ -235,6 +249,7 @@ class CommandDocument:
     # --- 編集 -------------------------------------------------------
     def add_item(self, after: EditNode | None = None) -> EditNode:
         """通常項目を追加する。after のブロックの後、無ければ末尾。"""
+        self.final_newline = True
         node = EditNode("item", name="新しいコマンド",
                         command="", prefix="", modified=True)
         if after is not None:
@@ -254,6 +269,7 @@ class CommandDocument:
             else self.parent_of(parent)
         if anchor is None:
             return self.add_item(parent)
+        self.final_newline = True
         node = EditNode("item", name="新しい子項目", command="",
                         prefix=None, is_child=True, modified=True)
         _start, end = self._block_span(anchor)
@@ -322,6 +338,15 @@ class CommandDocument:
             if node.is_child and self.parent_of(node) is None:
                 problems.append(
                     f"「{node.name}」: 親項目がありません")
+            if not node.command.strip() \
+                    and not self.children_of(node) \
+                    and id(node) not in self._preexisting_empty:
+                # 追加したまま未入力・子を全部消して親だけ残った
+                # 等。メニューに出ても実行できない項目を保存しない
+                problems.append(
+                    f"「{node.name.strip() or '(名前なし)'}」: "
+                    "コマンドが未入力です（サブメニューにする"
+                    "場合は子項目を追加してください）")
             if not node.modified:
                 continue
             name = node.name.strip()
@@ -330,6 +355,14 @@ class CommandDocument:
             elif "=" in name or "\t" in name or "\n" in name:
                 problems.append(
                     f"「{name}」: 名前に = やタブは使えません")
+            elif name.startswith("//"):
+                problems.append(
+                    f"「{name}」: // で始まる名前はコメント行に"
+                    "なってしまうため使えません")
+            elif name[:5].lower() == "[tab]":
+                problems.append(
+                    f"「{name}」: [TAB] で始まる名前は子項目の"
+                    "印と重なるため使えません")
             elif name[:1] in _PREFIX_PLACES:
                 problems.append(
                     f"「{name}」: 名前の頭文字は表示場所で"
@@ -351,13 +384,11 @@ class CommandDocument:
         return problems
 
     def serialize(self) -> str:
+        # 末尾の空行・最終改行の有無も元のまま残す
+        # （無関係な編集でファイル末尾を書き換えない）
         lines = [node.render() for node in self.nodes]
-        # 末尾の空行は1つに寄せる（編集のたびに増やさない）
-        while len(lines) > 1 and not lines[-1].strip() \
-                and not lines[-2].strip():
-            lines.pop()
         text = self.newline.join(lines)
-        if text and not text.endswith("\n"):
+        if lines and self.final_newline:
             text += self.newline
         return text
 
@@ -365,8 +396,12 @@ class CommandDocument:
         text = self.serialize()
         if self.encoding == "cp932":
             try:
-                return text.encode("cp932")
+                return text.encode(
+                    "cp932", errors="surrogateescape")
             except UnicodeEncodeError:
                 # Shift_JIS で書けない文字が入ったら UTF-8 へ
-                return text.encode("utf-8")
-        return text.encode(self.encoding)
+                # （壊れた元のバイトはそのまま残す）
+                return text.encode(
+                    "utf-8", errors="surrogateescape")
+        return text.encode(
+            self.encoding, errors="surrogateescape")
