@@ -69,6 +69,63 @@ def pane_visibility(layout: str, right_side: str = "list") -> dict[str, bool]:
     return {"board": True, "list": True, "review": True}
 
 
+def sanitize_pane_visible_override(value: object) -> bool | None:
+    """手動表示／非表示の上書き。True/False 以外は「上書きなし」。"""
+    return value if value is True or value is False else None
+
+
+def effective_pane_visibility(
+        layout: str, right_side: str = "list",
+        board_override: object = None,
+        listing_override: object = None) -> dict[str, bool]:
+    """配置プリセットへ手動表示／非表示の上書きを当てた表示可否。
+
+    板一覧だけ手動で隠す等、プリセットに無い組み合わせも
+    再起動後に戻らないよう、上書きを config に保存して
+    起動時にここで当てる。全部隠れる組み合わせだけは
+    スレビューを出して、戻れなくならないようにする。
+    """
+    visible = pane_visibility(layout, right_side)
+    board = sanitize_pane_visible_override(board_override)
+    listing = sanitize_pane_visible_override(listing_override)
+    if board is not None:
+        visible["board"] = board
+    if listing is not None:
+        visible["list"] = listing
+    if not any(visible.values()):
+        visible["review"] = True
+    return visible
+
+
+def manual_pane_state(board: bool, listing: bool, review: bool,
+                      current: str = "normal",
+                      right_side: str = "list",
+                      board_pinned: bool = False):
+    """手動表示／非表示の結果を保存すべき状態へ変換する。
+
+    戻り値は (配置, 右側, 板一覧上書き, スレ一覧上書き)。
+    結果がプリセットに一致すれば従来どおり配置として保存し
+    上書きは消す。一致しなければ配置は変えず、プリセット
+    から外れた分だけを上書きとして保存する（板一覧だけ
+    隠した状態が再起動で戻らない）。
+    ピン留めで出ている板一覧は手動表示ではないので、
+    上書き True にはしない（解除したら元の表示へ戻る）。
+    """
+    matched = layout_for_visibility(
+        board, listing, review, current, right_side)
+    if matched is not None:
+        layout, side = matched
+        return layout, side, None, None
+    layout = sanitize_pane_layout(current)
+    side = sanitize_right_side(right_side)
+    base = pane_visibility(layout, side)
+    board_override = None if bool(board) == base["board"] \
+        or (board_pinned and board) else bool(board)
+    listing_override = None if bool(listing) == base["list"] \
+        else bool(listing)
+    return layout, side, board_override, listing_override
+
+
 def layout_for_visibility(board: bool, listing: bool, review: bool,
                           current: str = "normal",
                           right_side: str = "list"):
