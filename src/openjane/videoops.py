@@ -454,6 +454,10 @@ class VideoOpsMixin:
                 waiters = self._video_capture_waiters = {}
             waiters.setdefault(url, []).append((view, generation))
             return
+        # 上限変更・再描画で旧世代になった待ち分は先に捨てる
+        # （残すと新しい上限分の取得が「待ち行列上限」で
+        # 弾かれ、不要な取得が枠を占め続ける）
+        self._prune_stale_frame_captures()
         from .thumblimits import limits_from_settings
         if len(queue) >= limits_from_settings(
                 self.settings).video_queue:
@@ -468,7 +472,35 @@ class VideoOpsMixin:
                       generation))
         self._pump_frame_captures()
 
+    def _prune_stale_frame_captures(self) -> None:
+        """旧世代だけが待つ動画取得を待ち行列から捨てる。
+
+        同じ動画を現行世代のビューが待っていれば残す
+        （partition_video_queue）。捨てた分は keys／waiters
+        からも消し、後から同じ動画を新規に並べ直せるように
+        する。取得中（active）の分は対象外で、結果は
+        世代判定で表示側が捨てる。
+        """
+        queue = getattr(self, "_video_capture_queue", None)
+        if not queue:
+            return
+        waiters = getattr(self, "_video_capture_waiters", None) \
+            or {}
+        from .thumblimits import partition_video_queue
+        kept, dropped = partition_video_queue(
+            queue, waiters,
+            lambda v, g: self._thumbnail_generation_current(v, g))
+        if not dropped:
+            return
+        queue[:] = kept
+        keys = getattr(self, "_video_capture_keys", None)
+        for url in dropped:
+            if keys is not None:
+                keys.discard(url)
+            waiters.pop(url, None)
+
     def _pump_frame_captures(self) -> None:
+        self._prune_stale_frame_captures()
         queue = getattr(self, "_video_capture_queue", None) or []
         while queue and self._video_capture_active < MAX_CAPTURE_ACTIVE:
             view, url, cache_dir, epoch, generation = queue.pop(0)
