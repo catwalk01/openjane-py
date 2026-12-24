@@ -108,15 +108,19 @@ def test_wiring_settings_and_fetch_paths():
         assert name in dialog
     assert "settings.thumbnail_image_limit" in dialog
     popup = (SRC / "popupops.py").read_text(encoding="utf-8")
-    assert "select_thumbnails(icons, urls, limits)" in popup
+    assert "select_thumbnails(" in popup
+    assert "cached=cached" in popup
+    assert "forced=forced" in popup
     assert "icons[:60] + urls[:30]" not in popup
     video = (SRC / "videoops.py").read_text(encoding="utf-8")
     assert "video_limit = limits_from_settings" in video
     assert "if i >= MAX_VIDEO_THUMBS" not in video
-    # 上限判定はキャッシュ参照より前（0でキャッシュ分も出ない）
+    # キャッシュ済みは枠を消費せず、明示削除分は上限超えで
+    # 取り直す（0では明示削除分以外出ない）
     body = video[video.index("def _load_video_thumbnails"):]
-    assert body.index("i >= video_limit") < \
-        body.index("_video_thumb_cache().get")
+    assert "select_video_thumbnails(" in body
+    assert "cached=cached" in body
+    assert "上限のため省略" in body
     # 待ち行列も設定上限へ追随
     assert ").video_queue" in video
     # 上限を下げた直後に旧世代の非同期結果が届いても
