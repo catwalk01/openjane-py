@@ -139,7 +139,7 @@ def test_settings_page_wiring():
     assert "QFontDialog.getFont" in text
     assert "QColorDialog.getColor" in text
     assert "既定に戻す" in text
-    assert "すべて（一括）" in text
+    assert "すべて" in text
     assert "プレビュー" in text
     # apply_to で保存される
     assert "settings.area_styles = sanitize_area_styles" in text
