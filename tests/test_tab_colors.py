@@ -167,8 +167,8 @@ def test_subject_sync_for_unfetched_and_board_new():
 def test_settings_page_and_immediate_apply():
     dialog = _src("settings_dialog.py")
     assert 'add_page("外観", "タブ色"' in dialog
-    for label in ("タブの背景色のモード", "おまかせ", "カスタム",
-                  "状態の表示", "マーク(View型)", "文字色(Style型)",
+    for label in ("タブ色の決め方", "おまかせ", "カスタム",
+                  "色の付け方", "●マーク", "文字色",
                   "アクティブタブ", "非アクティブタブ",
                   "タブ色を既定に戻す"):
         assert label in dialog, label
