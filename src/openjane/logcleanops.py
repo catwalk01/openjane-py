@@ -393,9 +393,19 @@ class LogCleanOpsMixin:
             legacy_names += ["external_boards.json", "jane2ch.brd"]
         if clear_favorites:
             legacy_names.append("favorites.json")
+        # 追加プロファイルでは旧配置（Log直下・exe直下）を
+        # 消さない。あれは既定プロファイルの移行元で、追加分
+        # のまっさら化が既定側の状態コピーまで巻き込むと
+        # プロファイル分離が崩れる（共有ログのdat自体は
+        # ダイアログで対象として見せた上で消す従来通り）
+        added_profile = (
+            getattr(self, "profile_managed", True) is not False
+            and getattr(self, "profile_id", "default")
+            not in ("", "default"))
         errors.extend(delete_legacy_state_copies(
             legacy_names, self.log_dir, self.config_dir,
-            app_dir=default_app_dir()))
+            app_dir=default_app_dir(),
+            include_legacy_bases=not added_profile))
 
         closed_tabs = locked_tabs = failed_tabs = 0
         if close_tabs:
