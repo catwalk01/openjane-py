@@ -159,6 +159,7 @@ class _VideoPage(QWidget):
         self._notify = notify or (lambda _msg: None)
         self.player = None
         self.audio = None
+        self._thumb_generation = 0
         self._seeking = False
         self._saving = False
 
@@ -623,8 +624,25 @@ class _VideoPage(QWidget):
 
     # --- YouTube サムネイル -------------------------------------------
 
+    def forget_youtube_thumb(self, urls) -> bool:
+        """キャッシュ削除に合わせて保持・取得中サムネイルを捨てる。"""
+        if self.kind != "youtube" or not self.video_id:
+            return False
+        thumb_url = youtube_thumbnail_url(self.video_id)
+        if thumb_url not in (urls or ()) and \
+                self.url not in (urls or ()):
+            return False
+        self._thumb_generation += 1
+        label = getattr(self, "thumb_label", None)
+        if label is not None:
+            label.clear()
+            label.setText("サムネイル読み込み中…")
+        self._load_youtube_thumb()
+        return True
+
     def _load_youtube_thumb(self) -> None:
         thumb_url = youtube_thumbnail_url(self.video_id)
+        generation = self._thumb_generation
         if self.cache_dir is not None:
             cached = image_cache_path(self.cache_dir, thumb_url)
             try:
@@ -633,8 +651,10 @@ class _VideoPage(QWidget):
                 body = b""
             if body and self._set_thumb(body):
                 return
-        run_async(self, lambda: fetch(thumb_url, proxy=self.proxy),
-                  lambda r: self._on_youtube_thumb(thumb_url, r))
+        run_async(
+            self, lambda: fetch(thumb_url, proxy=self.proxy),
+            lambda r, g=generation: self._on_youtube_thumb(
+                thumb_url, r, generation=g))
 
     def _set_thumb(self, body: bytes) -> bool:
         pixmap = QPixmap()
@@ -645,7 +665,11 @@ class _VideoPage(QWidget):
             Qt.TransformationMode.SmoothTransformation))
         return True
 
-    def _on_youtube_thumb(self, thumb_url: str, result) -> None:
+    def _on_youtube_thumb(self, thumb_url: str, result,
+                          generation=None) -> None:
+        if generation is not None and \
+                generation != self._thumb_generation:
+            return  # 取得中にキャッシュ削除で無効化された
         if result.status == 200 and self._set_thumb(result.body):
             if self.cache_dir is not None:
                 try:
@@ -1173,6 +1197,10 @@ class VideoPlayerWidget(QWidget):
         layout.addLayout(tab_row)
         layout.addWidget(self.stack, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def forget_youtube_thumbs(self, urls) -> int:
+        return sum(1 for page in self.pages
+                   if page.forget_youtube_thumb(urls))
 
     def open_video(self, url: str) -> int:
         """動画をタブで開く（クリック起点なのでファイルは再生開始）。"""

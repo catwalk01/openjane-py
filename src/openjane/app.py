@@ -437,9 +437,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # （Jane のように子ポップアップを重ねるため）
         self.popup = HoverPopupBrowser(self)
         self.image_popup = HoverPopupLabel(self)
+        from .theme import image_popup_style
         self.image_popup.setStyleSheet(
-            "background:#ffffff;border:1px solid #d8dce3;"
-            "border-radius:10px;padding:6px;")
+            image_popup_style(self.settings.theme))
         self.image_popup.hide()
         self._popup_image_url = ""
         self.popup.setWordWrap(True)

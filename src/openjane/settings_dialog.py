@@ -144,6 +144,13 @@ class SettingsDialog(QDialog):
         self.log_delete_confirm_check.setChecked(
             getattr(settings, "log_delete_confirm", True)
             is not False)
+        self.log_delete_image_cache_check = QCheckBox(
+            "ログ削除のときにそのスレの画像・"
+            "サムネイルキャッシュも削除する", self)
+        self.log_delete_image_cache_check.setChecked(
+            getattr(settings,
+                    "log_delete_include_image_cache", False)
+            is True)
         self.log_clean_confirm_check = QCheckBox(
             "ログ一括削除の前に確認する", self)
         self.log_clean_confirm_check.setChecked(
@@ -174,6 +181,7 @@ class SettingsDialog(QDialog):
                 "IDポップアップに表示する上限です。件数が収まるよう文字と行間を自動で縮め、入りきらない分はスクロールします。",
                 self)),
             ("", self.log_delete_confirm_check),
+            ("", self.log_delete_image_cache_check),
             ("", self.log_clean_confirm_check),
             ("", QLabel(
                 "オフにすると確認なしで削除し、結果をステータスバーに表示します。ログ削除と一括削除は別々に切り替えられます。一括削除では、最後に選んだ削除内容で実行されます。",
@@ -906,6 +914,16 @@ class SettingsDialog(QDialog):
         return THEME_ORDER[index] \
             if 0 <= index < len(THEME_ORDER) else "light"
 
+    def _selected_theme_background(self) -> str:
+        """プレビューの地色（選択中テーマ。画面自体の地色とは別）。
+
+        ライト表示中に黒板を選ぶとチョーク色のプレビュー文字が
+        明るいダイアログ地に乗って読めなくなるため、プレビュー
+        ラベルには選択中テーマの背景を明示する。
+        """
+        from .skin import THEME_CSS_PALETTES
+        return THEME_CSS_PALETTES[self._selected_theme()]["BG"]
+
     def _refresh_theme_previews(self) -> None:
         for name in ("_refresh_area_previews",
                      "_refresh_list_row_preview",
@@ -1366,12 +1384,18 @@ class SettingsDialog(QDialog):
                 self._anchor_previews[i].setStyleSheet(
                     f"color:{color};font-weight:bold;"
                     + ("background-color:#333333;padding:0 4px;"
-                       if "background-color" in style else ""))
+                       if "background-color" in style else
+                       "background-color:"
+                       f"{self._selected_theme_background()};"
+                       "padding:0 4px;"))
                 self._anchor_color_buttons[i].setText(color)
             # 未指定はスキン/既定（既定スキンはID2〜4回目と同じ
             # 薄赤 #ff7d7d）。プレビューもその色で示す
             self._link_preview.setStyleSheet(
-                f"color:{self._link_color or '#ff7d7d'}")
+                f"color:{self._link_color or '#ff7d7d'};"
+                "background-color:"
+                f"{self._selected_theme_background()};"
+                "padding:0 4px;")
             self._link_preview.setText(
                 "URLリンク" + (f" {self._link_color}"
                                 if self._link_color
@@ -1384,14 +1408,20 @@ class SettingsDialog(QDialog):
                 or self._link_color or _PALETTES[
 self._selected_theme()]["ANCHOR"]
             self._anchor_link_preview.setStyleSheet(
-                f"color:{anchor_color};font-weight:bold")
+                f"color:{anchor_color};font-weight:bold;"
+                "background-color:"
+                f"{self._selected_theme_background()};"
+                "padding:0 4px;")
             self._anchor_link_preview.setText(
                 ">>12" + (f" {self._anchor_link_color}"
                           if self._anchor_link_color
                           else "（URLリンク色）"
                           if self._link_color
                           else "（未指定・既定スキンはピンク系）"))
-            self._id_preview.setStyleSheet("")
+            self._id_preview.setStyleSheet(
+                "background-color:"
+                f"{self._selected_theme_background()};"
+                "padding:0 4px;")
             # 本表示と同じく着色は「ID:」だけ。1回だけのIDは
             # 濃いめグレー固定なので、その例と2回以上の基本色
             # の例（[1/2]）を並べて示す。基本色は色分け未満の
@@ -1647,6 +1677,10 @@ self._selected_theme()]["MUTED"]
                         parts.append(
                             f'<span style="color:{color}">'
                             "スレタイトル</span>")
+                preview.setStyleSheet(
+                    "background-color:"
+                    f"{self._selected_theme_background()};"
+                    "padding:0 4px;")
                 preview.setText(" / ".join(parts))
 
         self._refresh_tab_color_preview = refresh
@@ -2016,7 +2050,11 @@ self._selected_theme()]["MUTED"]
         # 外部コマンドの不正入力・外部変更の上書きは、閉じる前に
         # 理由を出して止める（黙って壊れた command.dat を書かない）
         editor = getattr(self, "command_editor", None)
-        if editor is not None and editor.dirty:
+        # 編集を元に戻した等で書く内容が無いときは、外部変更の
+        # 上書き確認もしない（確認して元の内容で上書きすると
+        # 外部変更を消してしまう）
+        if editor is not None and editor.dirty \
+                and editor.result_bytes() is not None:
             problems = editor.validation_errors()
             if problems:
                 self.show_page("機能", "外部コマンド")
@@ -2067,6 +2105,8 @@ self._selected_theme()]["MUTED"]
             self.id_popup_max_res_spin.value())
         settings.log_delete_confirm = \
             self.log_delete_confirm_check.isChecked()
+        settings.log_delete_include_image_cache = \
+            self.log_delete_image_cache_check.isChecked()
         settings.log_clean_confirm = \
             self.log_clean_confirm_check.isChecked()
         settings.backup_auto_enabled = \

@@ -253,7 +253,8 @@ class ViewOpsMixin:
         self.settings.save(self.config_dir / "config.json")
         self._rerender_all_tabs()
 
-    def _rerender_all_tabs(self) -> None:
+    def _rerender_all_tabs(
+            self, preserve_selection: bool = False) -> None:
         # 設定保存で段階・閾値が変わっても段階メニューの
         # チェック・閾値表示が古いまま残らないようにする
         if getattr(self, "popular_stage_actions", None):
@@ -287,6 +288,14 @@ class ViewOpsMixin:
         now, later = split_render_targets(pairs, current_thread)
         for _thread, view in later:
             view._font_rerender_pending = True
+            if preserve_selection:
+                # 非表示タブは表示時の再描画まで選択を控える
+                cursor = view.textCursor()
+                if cursor.hasSelection():
+                    view._preserve_selection = (
+                        cursor.selectionStart(),
+                        cursor.selectionEnd(),
+                        cursor.selectedText())
         # 1タブの描画で例外が出ても残りのタブと現在タブの
         # 復元を止めない。失敗したタブは保留印を付けて
         # 表示時に描き直し、例外は最後に伝える（無言で
@@ -295,7 +304,9 @@ class ViewOpsMixin:
 
         def render_one(thread, view):
             try:
-                self.render_thread_tab(thread)
+                self.render_thread_tab(
+                    thread,
+                    preserve_selection=preserve_selection)
             except Exception as e:  # noqa: BLE001
                 view._font_rerender_pending = True
                 errors.append(e)
@@ -1055,7 +1066,9 @@ class ViewOpsMixin:
 
         def render_one(thread, view):
             try:
-                self.render_thread_tab(thread)
+                self.render_thread_tab(
+                    thread,
+                    preserve_selection=True)
             except Exception as e:  # noqa: BLE001
                 view._font_rerender_pending = True
                 errors.append(e)
@@ -1194,7 +1207,8 @@ class ViewOpsMixin:
             close = getattr(self, "close_popups", None)
             if callable(close):
                 close()
-            self._rerender_all_tabs()
+            # テーマ切替だけの再描画では選択範囲を消さない
+            self._rerender_all_tabs(preserve_selection=True)
 
     def set_theme_action(self, theme: str) -> None:
         self.apply_theme(theme)

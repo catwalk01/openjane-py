@@ -29,16 +29,13 @@ from .popup_chain import (MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS,
                           popup_res_segments)
 from .popup_widget import HoverPopupBrowser, HoverPopupLabel
 from .render import (be_icon_urls, body_to_html, image_urls,
-                     is_be_icon_https_url, selected_image_urls)
+                     is_be_icon_https_url, selected_image_urls,
+                     selected_media_urls)
 from .video import (classify_video_url, is_video_url,
                     is_youtube_thumbnail_url, video_urls,
                     youtube_thumbnail_url)
 from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
                    id_popup_html)
-
-_IMAGE_POPUP_STYLE = (
-    "background:#ffffff;border:1px solid #d8dce3;"
-    "border-radius:10px;padding:6px;")
 
 
 def _make_measure_doc(widget, doc, text):
@@ -1172,7 +1169,7 @@ class PopupOpsMixin:
             if cache_url and cache_url.lower().startswith(
                     ("http://", "https://")) and (
                     entry.get("kind") == "image"
-                    or selected_image_urls(
+                    or selected_media_urls(
                         cache_url,
                         classifier=self.image_classifier)):
                 menu.addAction(
@@ -1550,7 +1547,9 @@ class PopupOpsMixin:
         widget._popup_cap_height = None
         widget._popup_pixmap_base = None
         widget.clear()
-        widget.setStyleSheet(_IMAGE_POPUP_STYLE)
+        from .theme import image_popup_style
+        widget.setStyleSheet(image_popup_style(
+            getattr(self.settings, "theme", "light")))
         # 文字段の再利用でも失敗文・読み込み中が旧フォント・
         # 旧最大幅のままにならないよう毎回当てる
         font, _family, _size, _hint = self._popup_font(widget)
@@ -1630,6 +1629,10 @@ class PopupOpsMixin:
             return  # 既に別のリンクへ移動済み／閉じられている
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
+        if final is not None and result.status == 200:
+            self._remember_image_cache_final(url, final.url)
+            self._remember_image_cache_final(
+                final.original_url, final.url)
         decode_url = final.url if final is not None else url
         pixmap = self.decode_image(decode_url, result.body) \
             if result.status == 200 else None
@@ -1773,9 +1776,12 @@ class PopupOpsMixin:
                 f"選択した画像を見開きで開く（{len(urls)}件）",
                 lambda _checked=False, t=selected:
                 self.open_selected_images_spread(t))
-        if urls:
+        media_urls = selected_media_urls(
+            selected, classifier=self.image_classifier)
+        if media_urls:
             menu.addAction(
-                f"選択した画像のキャッシュを削除（{len(urls)}件）",
+                "選択した画像のキャッシュを削除"
+                f"（{len(media_urls)}件）",
                 lambda _checked=False, t=selected:
                 self.delete_selected_image_cache(t))
         else:
@@ -1792,22 +1798,53 @@ class PopupOpsMixin:
             self.statusBar().showMessage(
                 "画像URLを含む範囲が選択されていません")
             return
-        urls = selected_image_urls(
+        urls = selected_media_urls(
             selected, classifier=self.image_classifier)
         if not urls:
             self.statusBar().showMessage(
                 "選択範囲に画像URLがありません"
-                "（画像直リンクと ImageViewURLReplace.dat で"
-                "画像扱いになるURLが対象）")
+                "（画像・動画直リンク、YouTubeと "
+                "ImageViewURLReplace.dat で画像扱いになる"
+                "URLが対象）")
             return
         self.delete_image_cache_urls(urls)
 
-    def delete_image_cache_urls(self, urls) -> None:
+    def _remember_image_cache_final(self, original, final) -> None:
+        """$EXTRACT 等で確定した最終URLを元URLと対応付けて覚える。
+
+        削除時に元URLから最終URLは引き直せない（抽出元ページの
+        再取得が要る）ため、取得完了時に覚えた分も一緒に消す。
+        覚えていない最終キーは、元URLキーを消せば次回抽出後に
+        最終キー側の旧キャッシュが当たってしまうので重要。
+        """
+        if not original or not final or original == final:
+            return
+        finals = getattr(self, "_image_cache_final_urls", None)
+        if finals is None:
+            finals = self._image_cache_final_urls = {}
+        finals.setdefault(original, set()).add(final)
+
+    def _forced_thumbnail_urls(self) -> dict:
+        forced = getattr(self, "_thumb_force_urls", None)
+        if forced is None:
+            forced = self._thumb_force_urls = {}
+        return forced
+
+    def delete_image_cache_urls(
+            self, urls, announce: bool = True,
+            force_refetch: bool = True,
+            rerender: bool = True) -> dict:
         """指定画像URLの VwCache を削除し、再取得できる状態へ。
 
         補正後URL・元URLの両キー、デコード済みサムネイル、
         ビューア保持画像まで一緒に捨てる。取得中の旧結果が
-        完了時に書き戻さないよう削除世代も進める。
+        完了時に書き戻さないよう削除世代も進める。ファイル
+        キャッシュ無効時もメモリ上の保持分は捨てる。
+        force_refetch では対象を「上限を超えて取り直す分」に
+        覚える。全選択してキャッシュ削除したのに上限表示の
+        まま取り直せない、を防ぐため（ログ削除に伴う削除
+        ではタブ自体が閉じるので覚えない）。
+        戻り値は件数の辞書（呼び出し側の最終表示用）。
         """
         targets: list[str] = []
         for url in urls or []:
@@ -1815,20 +1852,16 @@ class PopupOpsMixin:
                     and url.strip() not in targets:
                 targets.append(url.strip())
         if not targets:
-            self.statusBar().showMessage(
-                "キャッシュを削除する画像URLがありません")
-            return
+            if announce:
+                self.statusBar().showMessage(
+                    "キャッシュを削除する画像URLがありません")
+            return {"deleted": 0, "targets": 0, "missing": 0}
         cache_dir = self._image_cache_dir()
-        if cache_dir is None:
-            self.statusBar().showMessage(
-                "画像キャッシュが無効のため、削除する"
-                "キャッシュがありません"
-                "（設定→ビューア→キャッシュ）")
-            return
-        # 元URL→キャッシュキー候補（補正後・元）と
-        # $EXTRACACHE（消すと再取得できない）判定
+        # 元URL→キャッシュキー候補（補正後・元・抽出最終・
+        # 動画サムネイル）と $EXTRACACHE 判定
         variants: dict[str, list[str]] = {}
         extracache = 0
+        finals = getattr(self, "_image_cache_final_urls", {}) or {}
         for url in targets:
             keys = [url]
             try:
@@ -1841,11 +1874,42 @@ class PopupOpsMixin:
                         keys.append(key)
                 if target.extracache:
                     extracache += 1
+            for key in list(keys):
+                for final in finals.get(key, ()):
+                    if final not in keys:
+                        keys.append(final)
+            # 動画URLが対象なら動画サムネイル／YouTube
+            # サムネイルのキーも同じ対象として消す
+            kind, video_id = classify_video_url(url)
+            extra = []
+            if kind == "youtube" and video_id:
+                extra.append(youtube_thumbnail_url(video_id))
+            elif kind == "file":
+                extra.append(url + "#video-thumb")
+            for key in extra:
+                if key not in keys:
+                    keys.append(key)
             variants[url] = keys
+        # ビューアで開いている分は、抽出で確定した最終URLも
+        # そのページから拾って一緒に消す
+        viewer = getattr(self, "_image_viewer", None)
+        if viewer is not None:
+            for page in getattr(viewer, "pages", []) or []:
+                page_keys = {getattr(page, "url", ""),
+                             getattr(page, "fetch_url", ""),
+                             getattr(page, "key", "")}
+                for keys in variants.values():
+                    if page_keys & set(keys):
+                        for key in page_keys:
+                            if key and key not in keys:
+                                keys.append(key)
         all_keys = [key for keys in variants.values()
                     for key in keys]
-        deleted_keys, _missing_keys, errors = \
-            delete_image_cache_files(cache_dir, all_keys)
+        if cache_dir is None:
+            deleted_keys, errors = set(), []
+        else:
+            deleted_keys, _missing_keys, errors = \
+                delete_image_cache_files(cache_dir, all_keys)
         deleted = sum(1 for keys in variants.values()
                       if any(k in deleted_keys for k in keys))
         missing = len(targets) - deleted
@@ -1859,26 +1923,48 @@ class PopupOpsMixin:
         for key in all_keys:
             deleted_at[key] = counter
         # メモリ上のデコード済みサムネイルも捨てる
-        thumbs = getattr(self, "_thumb_pixmap_cache", None)
-        if thumbs is not None:
-            for key in all_keys:
-                thumbs.discard(key)
+        for attr in ("_thumb_pixmap_cache",
+                     "_video_pixmap_cache"):
+            thumbs = getattr(self, attr, None)
+            if thumbs is not None:
+                for key in all_keys:
+                    thumbs.discard(key)
         # ビューア保持画像を捨てて表示分を取り直す
         # （ビューアが無ければ作らない）
-        viewer = getattr(self, "_image_viewer", None)
         if viewer is not None:
             viewer.cache_dir = cache_dir
             viewer.forget_pages(all_keys)
+        # YouTube サムネイル取得中の動画ページも世代で捨てる
+        player = getattr(self, "_video_player", None)
+        forget_thumb = getattr(
+            player, "forget_youtube_thumbs", None)
+        if forget_thumb is not None:
+            forget_thumb(all_keys)
+        if force_refetch:
+            from .thumblimits import remember_forced_thumbnails
+            forced = self._forced_thumbnail_urls()
+            remember_forced_thumbnails(forced, targets)
+            # YouTube はサムネイル画像URLが取得対象キー
+            remember_forced_thumbnails(forced, [
+                youtube_thumbnail_url(video_id)
+                for url in targets
+                for kind, video_id in [classify_video_url(url)]
+                if kind == "youtube" and video_id])
         # ポップアップの古い画像が残らないよう閉じ、
         # スレ表示のサムネイルは再描画で取り直す
         close_popups = getattr(self, "close_popups", None)
         if close_popups is not None:
             close_popups()
-        rerender = getattr(self, "_rerender_all_tabs", None)
-        if rerender is not None:
-            rerender()
+        if rerender:
+            rerender_all = getattr(
+                self, "_rerender_all_tabs", None)
+            if rerender_all is not None:
+                rerender_all()
         notes = ""
-        if missing:
+        if cache_dir is None:
+            notes += ("（画像キャッシュが無効のためファイルは"
+                      "対象外、保持中の画像だけ捨てました）")
+        elif missing:
             notes += f"（キャッシュが無かった{missing}件）"
         if extracache:
             notes += (f"（$EXTRACACHE の{extracache}件は"
@@ -1886,9 +1972,12 @@ class PopupOpsMixin:
                       "再取得できません）")
         if errors:
             notes += "（削除失敗: " + "／".join(errors[:3]) + "）"
-        self.statusBar().showMessage(
-            f"画像キャッシュを削除しました: {deleted}件"
-            f"（対象{len(targets)}件）{notes}")
+        if announce:
+            self.statusBar().showMessage(
+                f"画像キャッシュを削除しました: {deleted}件"
+                f"（対象{len(targets)}件）{notes}")
+        return {"deleted": deleted, "targets": len(targets),
+                "missing": missing, "notes": notes}
 
     def open_selected_images_spread(self, selected: str) -> None:
         """選択テキスト中の画像URLをまとめて見開きで開く。
@@ -2165,7 +2254,26 @@ class PopupOpsMixin:
         from .thumblimits import (limits_from_settings,
                                   select_thumbnails)
         limits = limits_from_settings(self.settings)
-        for url in select_thumbnails(icons, urls, limits):
+        # キャッシュ済み（デコード済み／ファイル）は上限枠を
+        # 消費しない。先頭分で枠が埋まると後方の未取得分が
+        # ログ削除・再取得でも上限表示のままになるため。
+        # 明示削除した分（forced）は上限を超えて取り直す
+        pixmap_cache = self._thumbnail_pixmap_cache()
+        cached = set()
+        for url in icons + urls:
+            if url in pixmap_cache:
+                cached.add(url)
+            elif cache_dir is not None:
+                try:
+                    path = image_cache_path(cache_dir, url)
+                    if path.exists() and path.stat().st_size > 0:
+                        cached.add(url)
+                except OSError:
+                    pass
+        forced = set(self._forced_thumbnail_urls())
+        for url in select_thumbnails(
+                icons, urls, limits, cached=cached,
+                forced=forced):
             # デコード済みがあれば取得もデコードもやり直さない
             # （リロード・再描画のたびに上限分を読み直していた）
             pixmap = self._thumbnail_pixmap_cache().get(url)
@@ -2390,6 +2498,23 @@ class PopupOpsMixin:
                       cache_counter: int | None = None) -> None:
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
+        if final is not None and result.status == 200:
+            self._remember_image_cache_final(url, final.url)
+            self._remember_image_cache_final(
+                final.original_url, final.url)
+        if cache_counter is not None:
+            # 取得中に削除された分は、ファイルだけでなく
+            # デコード済みメモリへも戻さない（戻すと再描画で
+            # 削除したはずの画像が再取得なしに復活する）。
+            # 壊れたキャッシュの取り直しも始めない
+            deleted_at = getattr(
+                self, "_image_cache_deleted_at", {}) or {}
+            keys = [url]
+            if final is not None:
+                keys += [final.url, final.original_url]
+            if any(deleted_at.get(key, 0) > cache_counter
+                   for key in keys if key):
+                return
 
         def show(pixmap) -> None:
             self._queue_thumbnail(

@@ -1509,7 +1509,8 @@ class ThreadOpsMixin:
 
     def render_thread_tab(self, thread: Thread,
                           new_from: int | None = None,
-                          scroll_to_latest: bool = False) -> None:
+                          scroll_to_latest: bool = False,
+                          preserve_selection: bool = False) -> None:
         # 更新・抽出/ツリー切替・設定/スキン再適用で描き直す
         # スレのポップアップは古い内容になるので閉じる
         # （別スレのポップアップはそのまま）
@@ -1530,6 +1531,19 @@ class ThreadOpsMixin:
         finally:
             self._suppress_find_refresh = False
         view._font_rerender_pending = False
+        # テーマ切替等の見た目だけの再描画では選択を保つ。
+        # 控えた選択文字列と再描画後が一致するときだけ戻す
+        # （内容が変わった文書へ古い位置を当てない）
+        saved_selection = getattr(
+            view, "_preserve_selection", None)
+        view._preserve_selection = None
+        if preserve_selection and saved_selection is None:
+            cursor = view.textCursor()
+            if cursor.hasSelection():
+                saved_selection = (
+                    cursor.selectionStart(),
+                    cursor.selectionEnd(),
+                    cursor.selectedText())
         # 取得で分かったタイトルをタブ／分離窓へ反映する
         # （タイトル無しで開いたタブが「スレッド」のまま残らない）
         sync_title = getattr(self, "_sync_thread_tab_title", None)
@@ -1909,6 +1923,24 @@ class ThreadOpsMixin:
             refresh(view, thread)
         else:
             view.setExtraSelections([])
+        if saved_selection is not None:
+            start, end, text = saved_selection
+            plain = view.toPlainText()
+            # QTextCursor の位置は段落区切りを1文字と数える。
+            # toPlainText の改行も1文字なのでそのまま比べられる
+            if 0 <= start < end <= len(plain) and \
+                    plain[start:end].replace(
+                        "\n", "\u2029") == text:
+                from PySide6.QtGui import QTextCursor
+                bar = view.verticalScrollBar()
+                scroll_value = bar.value()
+                cursor = view.textCursor()
+                cursor.setPosition(start)
+                cursor.setPosition(
+                    end, QTextCursor.MoveMode.KeepAnchor)
+                view.setTextCursor(cursor)
+                # カーソル可視化でスクロールが跳ばないよう戻す
+                bar.setValue(scroll_value)
         if extract_note and was_current:
             self.statusBar().showMessage(extract_note)
             self._filter_note_shown = True

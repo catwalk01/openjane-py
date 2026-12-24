@@ -5,7 +5,9 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication
 
 from .dialogs import DetachedThreadWindow, ThreadView
-from .logdeleteconfirm import (add_thread_key, multi_delete_summary,
+from .logdeleteconfirm import (add_thread_key,
+                               log_delete_image_cache_enabled,
+                               multi_delete_summary,
                                thread_identity, thread_key_in)
 from .model import Board, Thread
 from .pastlog import is_past_board, real_board_url
@@ -474,9 +476,54 @@ class ContextMenuMixin:
                 getattr(board, "name", "") or "", thread.board_url))
         return folders
 
+    def _thread_media_urls(self, thread: Thread) -> list:
+        """そのスレの画像・動画URL（キャッシュ同時削除用）。
+
+        開いているスレは表示材料（ReplaceStr適用後）から、
+        一覧だけのスレは削除前の dat から拾う。BEアイコンは
+        他スレと共有するので対象にしない。
+        """
+        from .render import image_urls, selected_media_urls
+        from .video import video_urls
+        urls: list[str] = []
+        seen: set[str] = set()
+
+        def add(found):
+            for url in found:
+                if url not in seen:
+                    seen.add(url)
+                    urls.append(url)
+
+        replacer = getattr(self, "replacer", None)
+        classifier = getattr(self, "image_classifier", None)
+        for res in getattr(thread, "res_list", None) or []:
+            body = replacer.apply(res.body) \
+                if replacer is not None else res.body
+            add(image_urls(body, classifier=classifier))
+            add(video_urls(body))
+        if urls:
+            return urls
+        # 一覧行だけのスレ（未オープン）は dat 本文から拾う
+        dat_key = thread_identity(
+            thread.board_url, thread.dat_name)[1]
+        from .loglayout import BoardLog
+        for folder in self._log_delete_folders(thread):
+            try:
+                raw = BoardLog(folder).dat_path(
+                    dat_key).read_bytes()
+            except OSError:
+                continue
+            add(selected_media_urls(
+                raw.decode("cp932", errors="ignore"),
+                classifier=classifier))
+            if urls:
+                break
+        return urls
+
     def _delete_thread_log(self, thread: Thread,
                            confirm: bool = True,
-                           stats: dict | None = None) -> bool:
+                           stats: dict | None = None,
+                           include_image_cache=None) -> bool:
         """ログ削除の全入口共通ガード。消したら True。
 
         ジェスチャ／メニュー経由（delete_log_action）には
@@ -488,7 +535,8 @@ class ContextMenuMixin:
         """
         try:
             result = self._purge_thread_log(
-                thread, confirm=confirm, stats=stats)
+                thread, confirm=confirm, stats=stats,
+                include_image_cache=include_image_cache)
             if result and stats is None:
                 # 単体削除では消えた過去ログ行をすぐ外す。
                 # 結果表示は _purge_thread_log 側が出したものを
@@ -517,7 +565,8 @@ class ContextMenuMixin:
 
     def _purge_thread_log(self, thread: Thread,
                                  confirm: bool = True,
-                                 stats: dict | None = None) -> bool:
+                                 stats: dict | None = None,
+                                 include_image_cache=None) -> bool:
         """ログ（dat/idx）と既読・閲覧位置を消す。消したら True。
 
         右クリック・Deleteキー・マウスジェスチャの共通経路。
@@ -539,8 +588,13 @@ class ContextMenuMixin:
                 "（元の板のスレ一覧から削除してください）")
             return False
         confirm_note = ""
+        if include_image_cache is None:
+            include_image_cache = \
+                log_delete_image_cache_enabled(
+                    getattr(self, "settings", None))
         if confirm:
-            proceed, confirm_note = self._confirm_log_delete(
+            proceed, confirm_note, include_image_cache = \
+                self._confirm_log_delete(
                 f"「{thread.title or thread.dat_name}」のログを"
                 "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
                 "開いているタブも閉じます（ロック中は残ります）。"
@@ -548,6 +602,16 @@ class ContextMenuMixin:
             if not proceed:
                 self.statusBar().showMessage("ログ削除をやめました")
                 return False
+        # 画像キャッシュ同時削除の対象は dat を消す前に拾う
+        # （一覧だけのスレは dat 本文が唯一の材料）
+        media_urls = []
+        if include_image_cache:
+            try:
+                media_urls = self._thread_media_urls(thread)
+            except Exception as e:  # noqa: BLE001
+                media_urls = []
+                confirm_note += (
+                    f"（画像キャッシュの対象を拾えませんでした: {e}）")
         dat_key = thread_identity(
             thread.board_url, thread.dat_name)[1]
         # dat と idx は個別に消す。dat が消えた後に idx で
@@ -665,6 +729,26 @@ class ContextMenuMixin:
         if failed_tabs:
             notes += (f"（タブ{failed_tabs}件は"
                       "閉じられませんでした）")
+        if include_image_cache and media_urls:
+            # ログ削除が成功した後だけ消す。タブは閉じるので
+            # 上限超えの取り直し予約や全タブ再描画はしない
+            # （他スレで同じ画像を見ていても勝手に取り直さない）
+            try:
+                cache_result = self.delete_image_cache_urls(
+                    media_urls, announce=False,
+                    force_refetch=False, rerender=False)
+                cache_deleted = cache_result.get("deleted", 0)
+                notes += ("（画像キャッシュ"
+                          f"{cache_deleted}件も削除）")
+                if stats is not None:
+                    stats["image_cache_deleted"] = \
+                        stats.get("image_cache_deleted", 0) \
+                        + cache_deleted
+            except Exception as e:  # noqa: BLE001
+                step_errors.append(f"画像キャッシュ削除: {e}")
+                notes += f"（画像キャッシュ削除に失敗: {e}）"
+        elif include_image_cache:
+            notes += "（画像キャッシュの対象はありませんでした）"
         if stats is not None:
             # 複数削除の最終表示用（個別表示は上書きされる）
             stats["closed_tabs"] = \
@@ -834,7 +918,8 @@ class ContextMenuMixin:
         if len(unique) == 1:
             self._delete_thread_log(unique[0])
             return
-        proceed, confirm_note = self._confirm_log_delete(
+        proceed, confirm_note, include_cache = \
+            self._confirm_log_delete(
             f"選択した{len(unique)}件のスレのログを"
             "削除しますか？\n既読・閲覧位置・しおり・自分/重要レス記録も消え、"
             "開いているタブも閉じます（ロック中は残ります）。"
@@ -847,7 +932,8 @@ class ContextMenuMixin:
         for t in unique:
             try:
                 if self._delete_thread_log(
-                        t, confirm=False, stats=stats):
+                        t, confirm=False, stats=stats,
+                        include_image_cache=include_cache):
                     deleted += 1
             except Exception:  # noqa: BLE001 - 残りを続ける
                 stats["partial"] = stats.get("partial", 0) + 1
@@ -2132,8 +2218,8 @@ class ContextMenuMixin:
                     menu, ng_selected)
         # 画像リンク上では選択しなくてもその1件を消せる
         if anchor.lower().startswith(("http://", "https://")):
-            from .render import selected_image_urls
-            if selected_image_urls(
+            from .render import selected_media_urls
+            if selected_media_urls(
                     anchor, classifier=self.image_classifier):
                 menu.addAction(
                     "この画像のキャッシュを削除",
