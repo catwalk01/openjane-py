@@ -231,7 +231,7 @@ def test_wiring():
         encoding="utf-8")
     assert "board_edge_hover_check" in settings
     assert "board_pin_check" in settings
-    assert "縦バーの右隣" in settings
+    assert "左端にマウスを寄せると開き" in settings
     windowops = (ROOT / "src/openjane/windowops.py").read_text(
         encoding="utf-8")
     # 一時表示・ピンの切替を配置プリセットへ同期しない
