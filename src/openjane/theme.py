@@ -1,6 +1,7 @@
 """モダンテーマ — JaneXeno のレイアウトを現代風にアップデートした QSS。
 
-ライト/ダークの2テーマ。フラット、角丸、控えめな境界線、アクセントカラー。
+ライト/ダーク/黒板の3テーマ。フラット、角丸、控えめな境界線、アクセントカラー。
+黒板は深い緑地にチョーク色の文字で、長時間でも目に優しい配色。
 
 フォント（種類・サイズ）は QSS に書かない。* 等で font-family を
 指定すると、各ウィジェットの setFont（板一覧・スレ一覧等の
@@ -137,4 +138,48 @@ QCheckBox { spacing: 8px; }
 QDialog { background: #1b1d21; }
 """
 
-THEMES = {"light": LIGHT, "dark": DARK}
+# 黒板: DARK と同じセレクタ構成を、深い緑地＋チョーク色へ
+# 置き換える。セレクタの追加漏れで一部だけダーク色が残る
+# 事故を防ぐため、色の対応表で機械的に変換する
+_BLACKBOARD_COLORS = {
+    "#1b1d21": "#1d3329",  # 地（黒板の深い緑）
+    "#e6e8eb": "#f0ecd9",  # チョーク白
+    "#23262c": "#264237",  # 面
+    "#33373f": "#3d5c4c",  # 境界線
+    "#2e323a": "#2f4d3e",  # ホバー
+    "#2f6fed": "#4f7d5a",  # 選択・アクセント（チョーク緑）
+    "#3a3f48": "#496b58",  # 入力枠
+    "#2a2e35": "#2b4a3a",  # ボタン
+    "#333842": "#355847",  # ボタンホバー
+    "#1f2126": "#213a2f",  # 一覧・ペイン地
+    "#2c3a57": "#3a5f4a",  # 選択行
+    "#ffffff": "#f5f2e2",  # 選択文字（チョーク白）
+    "#9aa1ab": "#b7c2ae",  # 補助文字
+    "#3f444f": "#4a6b58",  # スクロールバー
+    "#525866": "#5f826d",
+}
+BLACKBOARD = DARK
+for _src, _dst in _BLACKBOARD_COLORS.items():
+    BLACKBOARD = BLACKBOARD.replace(_src, _dst)
+# フォーカス枠だけチョーク黄色にして、緑地でも位置が分かるように
+BLACKBOARD = BLACKBOARD.replace(
+    "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {\n"
+    "    border-color: #4f7d5a; }",
+    "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {\n"
+    "    border-color: #d9c27a; }")
+
+THEMES = {"light": LIGHT, "dark": DARK, "blackboard": BLACKBOARD}
+THEME_ORDER = ("light", "dark", "blackboard")
+THEME_LABELS = {"light": "ライト", "dark": "ダーク",
+                "blackboard": "黒板"}
+
+
+def sanitize_theme_name(theme) -> str:
+    return theme if theme in THEMES else "light"
+
+
+def next_theme(theme) -> str:
+    """テーマ切替の巡回（ライト→ダーク→黒板→ライト）。"""
+    current = sanitize_theme_name(theme)
+    return THEME_ORDER[(THEME_ORDER.index(current) + 1)
+                       % len(THEME_ORDER)]
