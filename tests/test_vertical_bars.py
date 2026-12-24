@@ -463,8 +463,9 @@ def test_adjacent_entry_points_do_not_bypass_vertical_settings():
     assert "vertical_bars_dock.isVisible()" not in toggle_list
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")
+    # 一覧検索の開閉は共通ヘルパーへ移したのでそちらも含める
     search_bar = viewops[viewops.index(
-        "def toggle_search_bar"):]
+        "def _toggle_list_search_surface"):]
     search_bar = search_bar[:search_bar.index(
         "def focus_search")]
     assert "vertical_bars_enabled" in search_bar
