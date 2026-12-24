@@ -98,7 +98,7 @@ def test_write_dialog_wiring():
     assert "self.name_edit.currentText()" in dialogs
     # 設定画面は固定ハンドル表記
     settings = (SRC / "settings_dialog.py").read_text(encoding="utf-8")
-    assert "固定ハンドル（全体）名前" in settings
+    assert "固定ハンドルの名前（全体）" in settings
 
 
 def test_resolve_empty_identity_set_beats_lower_stages():
