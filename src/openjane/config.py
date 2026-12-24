@@ -294,6 +294,7 @@ class Settings:
     be_confirm: bool = False            # BE付き書き込み前に確認する
     be_checkout_minutes: int = 0        # 経過でBE自動チェックアウト（0=無効）
     be_last_used: float = 0.0           # 最後にBEで書いた時刻（epoch秒、再起動後も有効）
+    be_last_mail: str = ""              # 最後に選んだBEアカウント（メアドのみ。パスワードは持たない）
     # その他
     extra: dict = field(default_factory=dict)
 
@@ -543,7 +544,7 @@ class Settings:
                 ("log_dir_path", ""), ("image_cache_path", ""),
                 ("account_id", ""), ("account_password", ""),
                 ("session_id", ""), ("be_mail", ""),
-                ("be_password", "")):
+                ("be_password", ""), ("be_last_mail", "")):
             value = getattr(obj, field_name)
             if not isinstance(value, str):
                 setattr(obj, field_name, default)
