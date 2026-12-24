@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 LOG_DELETE_CONFIRM_FIELD = "log_delete_confirm"
+LOG_DELETE_IMAGE_CACHE_FIELD = "log_delete_include_image_cache"
+LOG_DELETE_IMAGE_CACHE_LABEL = (
+    "そのスレの画像・サムネイルキャッシュも削除する")
 LOG_CLEAN_CONFIRM_FIELD = "log_clean_confirm"
 
 # 一括削除ダイアログの選択肢 -> Settings のフィールドと既定値
@@ -113,6 +116,12 @@ def confirm_enabled(settings, field: str) -> bool:
     return getattr(settings, field, True) is not False
 
 
+def log_delete_image_cache_enabled(settings) -> bool:
+    """ログ削除で画像キャッシュも消すか（明示 True のみ）。"""
+    return getattr(
+        settings, LOG_DELETE_IMAGE_CACHE_FIELD, False) is True
+
+
 def multi_delete_summary(deleted: int, total: int,
                          stats: dict | None = None,
                          confirm_note: str = "") -> str:
@@ -137,6 +146,10 @@ def multi_delete_summary(deleted: int, total: int,
     if stats.get("failed_tabs"):
         notes.append(
             f"タブ{stats['failed_tabs']}件は閉じられませんでした")
+    if stats.get("image_cache_deleted"):
+        notes.append(
+            "画像キャッシュ"
+            f"{stats['image_cache_deleted']}件も削除")
     note = "／".join(notes)
     return (f"{deleted}件のログを削除しました"
             + (f"（{note}）" if note else "")
@@ -175,16 +188,21 @@ class LogDeleteConfirmMixin:
             return f"（表示設定を保存できませんでした: {e}）"
         return ""
 
-    def _confirm_log_delete(self, text: str) -> tuple[bool, str]:
-        """単体／複数選択ログ削除の確認。(実行するか, 注記)。
+    def _confirm_log_delete(
+            self, text: str) -> tuple[bool, str, bool]:
+        """単体／複数選択ログ削除の確認。
 
-        非表示設定なら確認なしで True。表示時は既定「いいえ」
-        で、「次回から表示しない」を選んで削除した場合だけ
-        設定へ保存する（やめた場合は保存しない）。
+        (実行するか, 注記, 画像キャッシュも消すか)。
+        非表示設定なら確認なしで True（画像キャッシュは
+        設定の値）。表示時は既定「いいえ」で、「次回から
+        表示しない」と画像キャッシュのチェックは、削除した
+        場合だけ設定へ保存して次回へ覚える（やめた場合は
+        保存しない）。
         """
         settings = getattr(self, "settings", None)
+        include_cache = log_delete_image_cache_enabled(settings)
         if not confirm_enabled(settings, LOG_DELETE_CONFIRM_FIELD):
-            return True, ""
+            return True, "", include_cache
         from PySide6.QtWidgets import QCheckBox, QMessageBox
         hide = getattr(self, "_hide_ng_popup", None)
         if hide is not None:
@@ -205,18 +223,39 @@ class LogDeleteConfirmMixin:
         dont_show = QCheckBox(DONT_SHOW_AGAIN_LABEL, box)
         # setCheckBox は QMessageBox の実在メソッド（スタブ確認済み）
         box.setCheckBox(dont_show)
+        # 画像キャッシュ同時削除（既定は設定値＝初期オフ）。
+        # QMessageBox のチェックは1つだけなので、本文下へ
+        # 自前のチェックを足す
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+        cache_check = QCheckBox(
+            LOG_DELETE_IMAGE_CACHE_LABEL, box)
+        cache_check.setChecked(include_cache)
+        holder = QWidget(box)
+        holder_layout = QVBoxLayout(holder)
+        holder_layout.setContentsMargins(0, 0, 0, 0)
+        holder_layout.addWidget(cache_check)
+        layout = box.layout()
+        if layout is not None:
+            layout.addWidget(
+                holder, layout.rowCount(), 1, 1,
+                max(1, layout.columnCount() - 1))
         result = box.exec()
         clicked = box.clickedButton()
         clicked_standard = (
             box.standardButton(clicked) if clicked is not None
             else None)
         if not message_box_yes(result, clicked_standard):
-            return False, ""
-        note = ""
+            return False, "", include_cache
+        include_cache = cache_check.isChecked()
+        updates = {}
         if dont_show.isChecked():
-            note = self._save_confirm_setting(
-                {LOG_DELETE_CONFIRM_FIELD: False})
-        return True, note
+            updates[LOG_DELETE_CONFIRM_FIELD] = False
+        if include_cache != log_delete_image_cache_enabled(
+                settings):
+            updates[LOG_DELETE_IMAGE_CACHE_FIELD] = include_cache
+        note = self._save_confirm_setting(updates) \
+            if updates else ""
+        return True, note, include_cache
 
     def _remember_log_clean_choices(
             self, options: dict, dont_show_again: bool) -> str:
