@@ -1,7 +1,7 @@
 """色・フォント設定（Jane Style「色・フォント」相当）。
 
 領域ごとにフォント（種類・サイズ・色）と背景色を指定できる。
-未指定の項目はテーマ（ライト/ダーク）と既存の領域別文字サイズ
+未指定の項目はテーマ（ライト/ダーク/黒板）と既存の領域別文字サイズ
 設定（font_size_*）がそのまま効く。スレビューは Jane の仕様通り
 文字色だけスキン優先で、フォント（種類・サイズ）と背景色は
 設定がスキンより優先される（大きさは表示設定、が Jane の仕様）。
@@ -74,6 +74,14 @@ _THEME_TABLE_DEFAULTS = {
              "row_odd": "#1f2126", "row_even": "#23262c",
              "header_bg": "#23262c", "header_fg": "#9aa1ab",
              "foreground": "#e6e8eb"},
+    "blackboard": {"gridline": "#3d5c4c", "selected_bg": "#3a5f4a",
+              "selected_fg": "#f5f2e2",
+              # チョーク黄色地＋暗い文字で絞り込み一致を示す
+              "filter_match_bg": "#f2d492",
+              "filter_match_fg": "#2b2b1f",
+              "row_odd": "#213a2f", "row_even": "#264237",
+              "header_bg": "#264237", "header_fg": "#c9d2bd",
+              "foreground": "#f0ecd9"},
 }
 
 
