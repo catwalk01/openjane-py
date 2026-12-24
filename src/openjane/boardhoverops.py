@@ -53,7 +53,7 @@ class BoardHoverMixin:
         self._board_hover_timer = timer
         timer.start()
         self._sync_board_hover_actions()
-        self.apply_board_pin_after_layout()
+        self.apply_board_pin_after_layout(from_layout=True)
 
     def _board_edge_hover_enabled(self) -> bool:
         from .boardhover import sanitize_edge_hover
@@ -190,17 +190,23 @@ class BoardHoverMixin:
             return
         self._hide_board_dock()
 
-    def apply_board_pin_after_layout(self) -> None:
+    def apply_board_pin_after_layout(
+            self, from_layout: bool = False) -> None:
         """配置適用の後、ピン留め中なら板一覧を出し直す。
 
         スレビューのみ等の配置でも固定表示が勝つ。配置自体
-        （pane_layout）は変えない。
+        （pane_layout）と手動非表示の上書きは変えないので、
+        ピン留めを解除すれば元の表示（非表示含む）へ戻る。
         """
         if not self._board_pinned():
             return
         board = getattr(self, "board_dock", None)
         if board is None or board.isFloating():
             return
+        if from_layout:
+            # 配置・上書きで隠れていた分だけ、解除時に隠し直す。
+            # 配置切替で見える配置へ移ったら解除後も見せる
+            self._board_pin_restore_hidden = not board.isVisible()
         self._board_hover_auto_opened = False
         if not board.isVisible():
             self._show_board_dock()
@@ -256,6 +262,8 @@ class BoardHoverMixin:
         if getattr(self, "_board_hover_applying", False):
             return
         if getattr(self, "_applying_pane_layout", False):
+            return
+        if getattr(self, "_app_closing", False):
             return
         if not self.isVisible() or self.isMinimized():
             return
