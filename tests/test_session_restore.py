@@ -181,7 +181,7 @@ def test_restore_wiring():
     settings = _src("settings_dialog.py")
     # 設定項目（基本→一般）と保存
     assert "restore_position_check" in settings
-    assert "前回見ていたレス位置へジャンプ" in settings
+    assert "前回の閲覧位置へ移動する" in settings
     assert "settings.restore_view_position" in settings
     # 起動時: 初期化してから復元。オフなら開かない
     assert app.index("_init_session_restore()") < \
