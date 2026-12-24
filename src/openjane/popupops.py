@@ -2028,15 +2028,11 @@ class PopupOpsMixin:
                 url in generated_thumbs
                 and url not in direct_urls) else \
                 self.resolve_image_target(url, "open")
-            run_async(
-                self,
-                lambda u=url, t=target:
-                self.fetch_image_target(t, cache_dir, proxy)
-                if t is not None else
-                self._fetch_image_cached(u, cache_dir, proxy),
-                lambda r, u=url: self._on_thumbnail(
-                    view, u, r, cache_dir, epoch=epoch,
-                    generation=generation))
+            # 上限を大きくしたときに選んだ分全部を並行取得
+            # しないよう、同時実行を絞る待ち行列へ入れる
+            self._enqueue_thumbnail_fetch(
+                view, url, target, cache_dir, cache_dir, proxy,
+                epoch, generation)
 
     def _thumbnail_pixmap_cache(self):
         cache = getattr(self, "_thumb_pixmap_cache", None)
@@ -2050,6 +2046,90 @@ class PopupOpsMixin:
             # 上限設定の変更へ追随（下げたら古い分から捨てる）
             cache.resize(capacity)
         return cache
+
+    def _thumbnail_fetch_queue(self):
+        queue = getattr(self, "_thumb_fetch_queue", None)
+        if queue is None:
+            from .thumblimits import ThumbnailFetchQueue
+            queue = self._thumb_fetch_queue = \
+                ThumbnailFetchQueue()
+        return queue
+
+    def _thumbnail_fetch_current(self, entry) -> bool:
+        """待ち行列の entry がまだ要る取得か。
+
+        旧世代（再描画・上限変更前）と閉じたタブ分は開始
+        しない（上限を0／小さくした直後に旧世代分を取り
+        続けて待ち行列を占めない）。
+        """
+        view, generation = entry[0], entry[7]
+        if not self._thumbnail_generation_current(
+                view, generation):
+            return False
+        tabs = getattr(self, "tabs", None)
+        return tabs is None or any(
+            v is view for _t, v in list(tabs.values()))
+
+    def _enqueue_thumbnail_fetch(self, view, url, target,
+                                 save_cache_dir, fetch_cache_dir,
+                                 proxy, epoch, generation) -> None:
+        self._thumbnail_fetch_queue().enqueue((
+            view, url, target, save_cache_dir, fetch_cache_dir,
+            proxy, epoch, generation))
+        self._pump_thumbnail_fetches()
+
+    def _pump_thumbnail_fetches(self) -> None:
+        self._start_thumbnail_fetches(
+            self._thumbnail_fetch_queue().pump(
+                self._thumbnail_fetch_current))
+
+    def _start_thumbnail_fetches(self, entries) -> None:
+        queue = self._thumbnail_fetch_queue()
+        entries = list(entries)
+        while entries:
+            entry = entries.pop(0)
+            try:
+                self._start_thumbnail_fetch(entry)
+            except Exception:  # noqa: BLE001
+                # 開始できなかった分で同時実行枠を漏らさない
+                entries.extend(queue.finish(
+                    self._thumbnail_fetch_current))
+
+    def _start_thumbnail_fetch(self, entry) -> None:
+        (_view, url, target, _save_dir, fetch_cache_dir, proxy,
+         _epoch, _generation) = entry
+        run_async(
+            self,
+            lambda u=url, t=target, d=fetch_cache_dir, p=proxy:
+            self.fetch_image_target(t, d, p)
+            if t is not None else
+            self._fetch_image_cached(u, d, p),
+            lambda r, e=entry: self._finish_thumbnail_fetch(e, r),
+            on_error=lambda m, e=entry:
+            self._fail_thumbnail_fetch(e, m))
+
+    def _finish_thumbnail_fetch(self, entry, packed) -> None:
+        view, url = entry[0], entry[1]
+        save_cache_dir, epoch, generation = \
+            entry[3], entry[6], entry[7]
+        try:
+            self._on_thumbnail(
+                view, url, packed, save_cache_dir, epoch=epoch,
+                generation=generation)
+        finally:
+            # 壊れたキャッシュの取り直しを _on_thumbnail が
+            # 待ち行列へ入れた場合も、ここで枠が空いて進む
+            self._start_thumbnail_fetches(
+                self._thumbnail_fetch_queue().finish(
+                    self._thumbnail_fetch_current))
+
+    def _fail_thumbnail_fetch(self, entry, message) -> None:
+        try:
+            self.statusBar().showMessage(f"エラー: {message}")
+        finally:
+            self._start_thumbnail_fetches(
+                self._thumbnail_fetch_queue().finish(
+                    self._thumbnail_fetch_current))
 
     def _next_thumbnail_generation(self, view) -> int:
         generations = getattr(self, "_thumb_generations", None)
@@ -2177,15 +2257,12 @@ class PopupOpsMixin:
                 if final is not None:
                     self._discard_image_cache(final.url, cache_dir)
                 proxy = self.settings.proxy_url
-                run_async(
-                    self,
-                    lambda: self.fetch_image_target(
-                        final, None, proxy)
-                    if final is not None else
-                    self._fetch_image_cached(url, None, proxy),
-                    lambda r: self._on_thumbnail(
-                        view, url, r, cache_dir, epoch=epoch,
-                        generation=generation))
+                # 取り直しも同時実行の枠内（壊れたキャッシュが
+                # 多いときに枠外で一斉取得しない）。取得側は
+                # キャッシュ無し、保存先は元の cache_dir
+                self._enqueue_thumbnail_fetch(
+                    view, url, final, cache_dir, None, proxy,
+                    epoch, generation)
                 return
             show(self._thumbnail_failure_pixmap(
                 "画像として読めません"))

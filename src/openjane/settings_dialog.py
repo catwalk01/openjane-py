@@ -116,10 +116,10 @@ class SettingsDialog(QDialog):
 
         # [基本] 一般
         self.restore_check = QCheckBox(
-            "終了時に開いていたスレ・板を次回起動時に開く", self)
+            "前回開いていた板・スレを復元する", self)
         self.restore_check.setChecked(settings.restore_session)
         self.restore_position_check = QCheckBox(
-            "スレを開いたとき前回見ていたレス位置へジャンプする",
+            "スレを開いたとき前回の閲覧位置へ移動する",
             self)
         self.restore_position_check.setChecked(
             settings.restore_view_position)
@@ -129,8 +129,7 @@ class SettingsDialog(QDialog):
             "画像・動画サムネイルを埋め込む", self)
         self.embed_check.setChecked(settings.embed_images)
         self.res_url_prefetch_check = QCheckBox(
-            "レス番付きスレURLのホバーで未取得のスレを"
-            "先読みしてポップアップする", self)
+            "レス番付きURLのホバーで未取得のスレを先読みする", self)
         self.res_url_prefetch_check.setChecked(
             getattr(settings, "res_url_popup_prefetch", True)
             is not False)
@@ -141,13 +140,12 @@ class SettingsDialog(QDialog):
         self.id_popup_max_res_spin.setSuffix(" レス（既定7）")
         self.id_popup_max_res_spin.setValue(_id_max_res)
         self.log_delete_confirm_check = QCheckBox(
-            "ログ削除の前に確認ダイアログを表示する", self)
+            "ログ削除の前に確認する", self)
         self.log_delete_confirm_check.setChecked(
             getattr(settings, "log_delete_confirm", True)
             is not False)
         self.log_clean_confirm_check = QCheckBox(
-            "datログ一括削除（まっさら化）の前に"
-            "確認ダイアログを表示する", self)
+            "ログ一括削除の前に確認する", self)
         self.log_clean_confirm_check.setChecked(
             getattr(settings, "log_clean_confirm", True)
             is not False)
@@ -159,49 +157,22 @@ class SettingsDialog(QDialog):
             ("", self.restore_check),
             ("", self.restore_position_check),
             ("", QLabel(
-                "開いていた板・スレタブ・選択中タブと、スレごとの"
-                "見ていたレス位置は、終了時だけでなく操作のたびに"
-                "保存されます（クラッシュしても大きく戻りません）。"
-                "上のチェックは「次回開くか」「開いたとき位置へ"
-                "飛ぶか」だけを決めるので、オフの間に見ていた"
-                "状態も記録され、オンに戻すとそこから復元します。"
-                "新着チェックの最新レス追従や検索・アンカー"
-                "ジャンプが優先されます。", self)),
+                "開いていたタブと閲覧位置は操作のたびに保存されます。上の2つは、次回開くか・位置へ移動するかだけを決めます。オフの間の状態も記録されます。", self)),
             ("", self.sound_check),
             ("", self.embed_check),
             ("", self.res_url_prefetch_check),
             ("", QLabel(
-                "…/test/read.cgi/板/キー/841 のようなレス番付き"
-                "URLにマウスを乗せると、そのレスをポップアップ"
-                "します。取得済みログがあればそれを使い、無ければ"
-                "先読み取得します。オフにすると取得済みのとき"
-                "だけポップアップし、表示しただけでサーバーへ"
-                "取りに行きません。クリックではそのスレを開いて"
-                "そのレスへジャンプします（オフでも同じ）。",
+                "レス番付きURLにマウスを乗せると、そのレスを表示します。オフのときは取得済みのスレだけ表示します。クリックではそのレスへ移動します。",
                 self)),
             ("IDポップアップの最大表示レス数",
              self.id_popup_max_res_spin),
             ("", QLabel(
-                "IDにマウスを乗せたときのポップアップは余白と"
-                "行間を詰めたコンパクト表示で、既定では最大"
-                "7レスです。サイズは設定せず、設定した件数が"
-                "最初から収まるようフォントと行間を自動で縮小"
-                "します（下限まで縮めても収まらない分だけ"
-                "ポップアップ内スクロール）。残りは「…他 n 件」"
-                "と出します。アンカー等の他のポップアップには"
-                "影響しません。",
+                "IDポップアップに表示する上限です。件数が収まるよう文字と行間を自動で縮め、入りきらない分はスクロールします。",
                 self)),
             ("", self.log_delete_confirm_check),
             ("", self.log_clean_confirm_check),
             ("", QLabel(
-                "オフにすると確認なしで削除し、削除件数などの"
-                "結果はステータスバーに表示されます。単体／"
-                "複数選択のログ削除と一括削除は別々に切り替え"
-                "られます。各確認ダイアログの「次回から表示"
-                "しない」でもオフにできます。一括削除を非表示"
-                "にした場合、画像キャッシュ・外部板登録・"
-                "お気に入り・タブを閉じるかは、最後に"
-                "ダイアログで選んだ内容で実行されます。",
+                "オフにすると確認なしで削除し、結果をステータスバーに表示します。ログ削除と一括削除は別々に切り替えられます。一括削除では、最後に選んだ削除内容で実行されます。",
                 self)),
             ("テーマ", self.theme_combo)]))
 
@@ -213,13 +184,13 @@ class SettingsDialog(QDialog):
             getattr(settings, "backup_auto_enabled", True)
             is not False)
         self.backup_periodic_check = QCheckBox(
-            "1日毎・1週間毎・1ヶ月毎にもバックアップする", self)
+            "日次・週次・月次でもバックアップする", self)
         self.backup_periodic_check.setChecked(
             getattr(settings, "backup_periodic_enabled", True)
             is not False)
         self.backup_interval_spin = QSpinBox(self)
         self.backup_interval_spin.setRange(0, 1440)
-        self.backup_interval_spin.setSuffix(" 分（既定1、0=間引かない）")
+        self.backup_interval_spin.setSuffix(" 分（既定1、0で制限なし）")
         _interval = getattr(
             settings, "backup_auto_interval_minutes", 1)
         self.backup_interval_spin.setValue(
@@ -229,13 +200,13 @@ class SettingsDialog(QDialog):
         self.backup_keep_spins = {}
         _keep_rows = []
         for _kind, _label, _attr in (
-                ("manual", "手動の保持世代数", "backup_keep_manual"),
-                ("auto", "自動（設定変更）の保持世代数",
+                ("manual", "手動で残す世代数", "backup_keep_manual"),
+                ("auto", "自動で残す世代数",
                  "backup_keep_auto"),
-                ("daily", "日次の保持世代数", "backup_keep_daily"),
-                ("weekly", "週次の保持世代数",
+                ("daily", "日次で残す世代数", "backup_keep_daily"),
+                ("weekly", "週次で残す世代数",
                  "backup_keep_weekly"),
-                ("monthly", "月次の保持世代数",
+                ("monthly", "月次で残す世代数",
                  "backup_keep_monthly")):
             _spin = QSpinBox(self)
             _spin.setRange(1, 100)
@@ -246,21 +217,10 @@ class SettingsDialog(QDialog):
         add_page("基本", "バックアップ", form_page([
             ("", self.backup_auto_check),
             ("", self.backup_periodic_check),
-            ("自動の間引き間隔", self.backup_interval_spin),
+            ("自動バックアップの最短間隔", self.backup_interval_spin),
             *_keep_rows,
             ("", QLabel(
-                "対象は config/ 配下の設定・状態ファイル一式"
-                "（config.json、MenuConfig.ini、keyconf.ini、"
-                "mouse.dat、jane2ch.brd、NG・お気に入り・既読・"
-                "下書き・command.dat・ImageViewURLReplace.dat 等）"
-                "で、Log/ の dat ログは含みません。保存先は "
-                "config/backups/ の zip です。config.json の平文"
-                "パスワードも含むため、フォルダごと他人へ渡す"
-                "ときは注意してください（暗号化はしません）。"
-                "手動バックアップと復元はツール→設定バック"
-                "アップから。復元前に現在の設定は自動で退避"
-                "され、復元後は再起動が必要です。保持世代数を"
-                "超えた古い世代は自動で消えます。", self))]))
+                "設定フォルダ一式を config/backups/ に保存します（ログは含みません）。パスワードも平文のまま含むため、他人へ渡さないでください。手動の保存と復元は「ツール→設定バックアップ」から。復元後は再起動が必要です。", self))]))
 
         # [基本] 書き込み
         self.default_name = QLineEdit(settings.default_name, self)
@@ -274,7 +234,7 @@ class SettingsDialog(QDialog):
             "書き込み履歴を kakikomi.txt に保存する", self)
         self.kakikomi_check.setChecked(settings.record_kakikomi)
         self.memo_panel_check = QCheckBox(
-            "下書きをメモ欄（ステータスバー直上のパネル）で開く",
+            "下書きをメモ欄で開く",
             self)
         self.memo_panel_check.setChecked(
             getattr(settings, "memo_panel_enabled", False) is True)
@@ -287,11 +247,9 @@ class SettingsDialog(QDialog):
         # 簡易校正（textlint相当の警告のみ。投稿は止めない）
         from .proofread import RULES, sanitize_proofread_rules
         self.proofread_check = QCheckBox(
-            "校正機能を使う（オン／オフ）", self)
+            "簡易校正を使う", self)
         self.proofread_check.setToolTip(
-            "オフにすると書き込み画面・下書き・メモ欄の"
-            "校正欄とハイライトが消えます。"
-            "スレメニューの「簡易校正」でも切り替えられます")
+            "オフにすると校正欄とハイライトが消えます。")
         self.proofread_check.setChecked(
             getattr(settings, "proofread_enabled", True)
             is not False)
@@ -315,40 +273,19 @@ class SettingsDialog(QDialog):
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
         add_page("基本", "書き込み", form_page([
-            ("固定ハンドル（全体）名前", self.default_name),
-            ("固定ハンドル（全体）メール", self.default_mail),
+            ("固定ハンドルの名前（全体）", self.default_name),
+            ("固定ハンドルのメール（全体）", self.default_mail),
             ("", self.kakikomi_check),
             ("", self.post_target_confirm_check),
             ("", QLabel(
-                "下書き／メモ欄からそのまま書き込むときなど、"
-                "投稿先が現在表示中のスレと違う場合に、投稿先と"
-                "表示中のスレを示して確認します（既定は中止）。"
-                "スレ立て下書きは表示中の板と違う板のときに"
-                "確認します。同じスレ・同じ板では確認しません。",
+                "投稿先が表示中のスレ（スレ立てでは板）と違うときだけ、投稿先を示して確認します。",
                 self)),
             ("", self.memo_panel_check),
             ("", QLabel(
-                "オンにすると下書きはダイアログではなく、"
-                "ステータスバー直上からせり上がるメモ欄で"
-                "開きます（スレを見ながら書けます）。"
-                "ステータスバーのクリックで開閉、"
-                "Shift+クリックでレス下書き、"
-                "Ctrl+右クリックでスレ立て下書き。"
-                "境界をドラッグした高さと下書き一覧の幅は"
-                "覚えます。閉じても内容は自動保存済みの"
-                "下書きとして残ります。オフのときは従来通り"
-                "ダイアログで開き、ステータスバーのクリックは"
-                "書き込み画面になります。", self)),
+                "スレを見ながら書けるメモ欄で下書きを開きます。ステータスバーのクリックで開閉、Shift+クリックでレス下書き、Ctrl+右クリックでスレ立て下書きです。閉じても下書きは残ります。", self)),
             ("Sambaカウント補正（秒）", self.wait_adjust),
             ("", QLabel(
-                "固定ハンドルは書き込み画面でも板ごと／全体で"
-                "設定できます。メールに sage と入れると"
-                "sage投稿になります。名前・メールの履歴は"
-                "書き込み画面のドロップダウンから選べます。"
-                "ここで名前・メールを両方空にして保存すると"
-                "全体固定は解除されます（空のまま固定したい"
-                "場合は書き込み画面の固定チェックを使って"
-                "ください）。", self))]))
+                "メールに sage と入れると sage 投稿になります。名前・メールを両方空にして保存すると、全体の固定は解除されます。", self))]))
 
         # [基本] 校正（書き込みページの奥に埋もれて見つけにくかった
         # ため専用ページ。オン／オフはここが正で、スレメニューと
@@ -365,30 +302,15 @@ class SettingsDialog(QDialog):
         add_page("基本", "校正", form_page([
             ("", self.proofread_check),
             ("", QLabel(
-                "書き込み画面・下書き・メモ欄の本文を校正します。"
-                "オフにすると校正欄とハイライトが消え、"
-                "開いているメモ欄にも保存と同時に反映されます。"
-                "再起動後も保持されます。スレメニューの"
-                "「簡易校正（書き込み欄・下書き）」や校正欄の"
-                "「オフにする」でも切り替えられます。", self)),
+                "オフにすると校正欄とハイライトが消えます。スレメニューの「簡易校正」でも切り替えられます。", self)),
             ("", QLabel(
-                "本文の誤字・表記ゆれ候補、二重助詞、ら抜き・"
-                "さ入れ、句読点・括弧の対応、長すぎる文、"
-                "半角／全角の混在、連続空白などを指摘します。"
-                "指摘箇所はハイライトされ、一覧クリックで"
-                "該当箇所へ移動、修正できるものは"
-                "ワンクリックで直せます。警告のみで投稿は"
-                "ブロックしません。本家textlintの辞書・"
-                "ルール網羅ではなく簡易版です。", self)),
+                "誤字・表記ゆれ、二重助詞、ら抜き、括弧の対応、長文などを指摘します。警告のみで、投稿は止めません。", self)),
             *[("校正ルール", check)
               for check in self.proofread_rule_checks.values()],
-            ("長すぎる文の目安",
+            ("長文とみなす文字数",
              self.proofread_long_sentence_limit),
             ("", QLabel(
-                "この文字数を超えた文だけを「長すぎる文」として"
-                "指摘します（既定200文字）。文の区切りは句点等と"
-                "改行で、空白は数えません。143文字程度の文は"
-                "既定では指摘されません。", self))]))
+                "この文字数を超えた文を指摘します。改行も文の区切りとして扱います。", self))]))
 
         # [基本] User
         self.account_id = QLineEdit(settings.account_id, self)
@@ -397,7 +319,7 @@ class SettingsDialog(QDialog):
         self.session_id = QLineEdit(settings.session_id, self)
         self.be_mail = QLineEdit(settings.be_mail, self)
         self.be_password = QLineEdit(settings.be_password, self)
-        self.be_confirm = QCheckBox("BE付き書き込み前に確認する", self)
+        self.be_confirm = QCheckBox("BEで書き込む前に確認する", self)
         self.be_confirm.setChecked(settings.be_confirm)
         self.be_checkout = QSpinBox(self)
         self.be_checkout.setRange(0, 1440)
@@ -410,17 +332,17 @@ class SettingsDialog(QDialog):
             ("セッションID (sid)", self.session_id),
             ("BEメール", self.be_mail),
             ("BEパスワード", self.be_password),
-            ("BE確認", self.be_confirm),
-            ("BE自動チェックアウト", self.be_checkout),
+            ("書き込み前の確認", self.be_confirm),
+            ("自動チェックアウト", self.be_checkout),
             ("", QLabel("※パスワードは設定ファイルに平文で保存されます",
                         self))]))
 
         # [機能] あぼーん
         self.transparent_check = QCheckBox(
-            "透明あぼーん（完全非表示）", self)
+            "透明あぼーん（痕跡なく非表示）", self)
         self.transparent_check.setChecked(settings.ng_transparent)
         self.ng_chain_check = QCheckBox(
-            "連鎖NG（NGレスへ返信したレスもあぼーん）", self)
+            "連鎖NG（返信したレスもあぼーん）", self)
         self.ng_chain_check.setChecked(
             settings.ng_chain_enabled is not False)
         self.ng_chain_depth = QSpinBox(self)
@@ -442,9 +364,7 @@ class SettingsDialog(QDialog):
             ("", self.ng_chain_check),
             ("連鎖の深さ", self.ng_chain_depth),
             ("", QLabel(
-                "深さ1はNGレスへの直接の返信だけ、2以上は"
-                "その返信への返信まで連鎖します。重要レスは"
-                "連鎖でも伏せられず、連鎖はそこで止まります。",
+                "1で直接の返信まで、2以上でその先の返信まで伏せます。重要レスは伏せず、連鎖もそこで止まります。",
                 self)),
             ("", ng_button)]))
 
@@ -457,14 +377,12 @@ class SettingsDialog(QDialog):
         self.log_dir_path = QLineEdit(settings.log_dir_path, self)
         self.skin_path = QLineEdit(settings.skin_path, self)
         self.skin_path.setPlaceholderText(
-            "空=config/skin・実行ファイル直下skin、無ければ既定"
-            "（相対パスは実行ファイル直下基準、保存で即反映）")
+            "空欄で既定のスキン（保存で即反映）")
         self.log_dir_path.setPlaceholderText(
-            "空=実行ファイル直下のLog（相対パスは実行ファイル"
-            "直下基準、設定はconfig、再起動後に反映）")
+            "空欄で実行ファイル直下の Log（再起動後に反映）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText(
-            "空=ログフォルダ/VwCache（相対パスは実行ファイル直下基準）")
+            "空欄でログフォルダ内の VwCache")
         def with_browse(edit, directory=False):
             row = QWidget(self)
             layout = QHBoxLayout(row)
@@ -520,18 +438,11 @@ class SettingsDialog(QDialog):
         open_config.clicked.connect(_open_config_dir)
         config_layout.addWidget(open_config)
         portable_note = QLabel(
-            "プロファイルはツール→プロファイルで作成・切り替え"
-            "できます（既定=config/、追加分=profiles/<id>/config/、"
-            "ログは作成時に分けた場合を除き Log/ を共有）。"
-            "既定では実行ファイル直下の config/ と Log/ だけを"
-            "読みます。%APPDATA%・ホーム・作業フォルダからは"
-            "自動移行・自動探索しません。exe直下以外にある旧"
-            "データを使う場合は config/・Log/ へ手動コピーして"
-            "ください。", self)
+            "設定とログは実行ファイル直下に保存されます。プロファイルの作成・切り替えは「ツール→プロファイル」から。旧データを移す場合は config/ と Log/ へ手動でコピーしてください。", self)
         portable_note.setWordWrap(True)
         add_page("機能", "接続", form_page([
             ("設定フォルダ", config_row),
-            ("ポータブル", portable_note),
+            ("保存場所", portable_note),
             ("Proxy", self.proxy_url),
             ("外部ブラウザのパス", with_browse(self.external_browser)),
             ("ログフォルダのパス",
@@ -567,11 +478,10 @@ class SettingsDialog(QDialog):
             is True)
         column_rows.append(("", self.show_past_logs_check))
         column_rows.append(("", QLabel(
-            "過去ログは［過去］・「過」印と灰色斜体で現行スレと"
-            "見分けられます。現行スレと重複する分は出しません", self)))
+            "過去ログは［過去］印と灰色斜体で表示します。", self)))
         # 勢い着色（閾値以上の勢いセルを着色＋太字）
         self.momentum_highlight_check = QCheckBox(
-            "勢いが閾値以上のスレを着色する", self)
+            "勢いの大きいスレを着色する", self)
         self.momentum_highlight_check.setChecked(
             getattr(settings, "momentum_highlight_enabled", True)
             is not False)
@@ -609,7 +519,7 @@ class SettingsDialog(QDialog):
             from PySide6.QtWidgets import QColorDialog
             color = QColorDialog.getColor(
                 QColor(self._momentum_highlight_color), self,
-                "勢い着色の文字色を選択")
+                "着色の色を選択")
             if color.isValid():
                 self._momentum_highlight_color = \
                     sanitize_momentum_color(color.name())
@@ -627,20 +537,15 @@ class SettingsDialog(QDialog):
         refresh_momentum_preview()
         column_rows.append(("", self.momentum_highlight_check))
         column_rows.append(
-            ("勢い着色の閾値", self.momentum_highlight_threshold))
+            ("着色する勢いの下限", self.momentum_highlight_threshold))
         column_rows.append(
-            ("勢い着色の文字色", momentum_color_row))
+            ("着色の色", momentum_color_row))
         column_rows.append(("", QLabel(
-            "勢い列の値が閾値以上のセルだけ着色して太字に"
-            "します（お気に入り一覧でも同様。選択中は選択色が"
-            "優先され、太字だけ残ります）", self)))
+            "下限以上の勢いを着色して太字にします（お気に入りでも同様）。", self)))
         column_rows.append(("", QLabel(
-            "最終書込（推定）はレス数の増加を検知した時刻からの"
-            "推定で、実際の最終書込時刻ではありません")))
+            "「最終書込（推定）」はレス数の増加から推定した時刻です。")))
         column_rows.append(("", QLabel(
-            "列幅は一覧の見出し境界をドラッグで変更でき、"
-            "タイトル列も含めて覚えます。タイトル列は見出し"
-            "右クリックか境界のダブルクリックで自動幅に戻ります")))
+            "列幅は見出しの境界をドラッグして変えられます。タイトル列は境界のダブルクリックで自動幅に戻ります。")))
         add_page("外観", "スレ覧項目", form_page(column_rows))
 
         # [外観] 表示
@@ -734,36 +639,35 @@ class SettingsDialog(QDialog):
         from .tabwheel import tab_wheel_settings as _tab_wheel
         _wheel_on, _wheel_reverse, _middle_close = _tab_wheel(settings)
         self.tab_wheel_switch_check = QCheckBox(
-            "タブバー上のホイールスクロールでタブを切り替える",
+            "タブバーのホイールでタブを切り替える",
             self)
         self.tab_wheel_switch_check.setChecked(_wheel_on)
         self.tab_wheel_direction_combo = QComboBox(self)
         self.tab_wheel_direction_combo.addItem(
             "下へ回すと次のタブ", False)
         self.tab_wheel_direction_combo.addItem(
-            "下へ回すと前のタブ（方向反転）", True)
+            "下へ回すと前のタブ", True)
         self.tab_wheel_direction_combo.setCurrentIndex(
             1 if _wheel_reverse else 0)
         self.tab_wheel_direction_combo.setEnabled(_wheel_on)
         self.tab_wheel_switch_check.toggled.connect(
             self.tab_wheel_direction_combo.setEnabled)
         self.tab_middle_click_close_check = QCheckBox(
-            "タブをホイールクリック（中クリック）で閉じる", self)
+            "タブの中クリックで閉じる", self)
         self.tab_middle_click_close_check.setChecked(_middle_close)
         from .tabwheel import tab_middle_click_restore_closed
         self.tab_middle_click_restore_check = QCheckBox(
-            "スレッドタブバーの何もないところをホイールクリック"
-            "（中クリック）して閉じたタブを開く", self)
+            "タブバーの空きを中クリックして閉じたタブを開く", self)
         self.tab_middle_click_restore_check.setChecked(
             tab_middle_click_restore_closed(settings))
         # 板一覧の左端ホバー自動開閉とピン留め（固定表示）
         self.board_edge_hover_check = QCheckBox(
-            "閉じている板一覧を左端ホバーで開閉する", self)
+            "板一覧を左端ホバーで開閉する", self)
         self.board_edge_hover_check.setChecked(
             getattr(settings, "board_list_edge_hover", True)
             is not False)
         self.board_pin_check = QCheckBox(
-            "板一覧を固定表示する（ピン留め。自動で閉じない）",
+            "板一覧を固定表示する",
             self)
         self.board_pin_check.setChecked(
             getattr(settings, "board_list_pinned", False) is True)
@@ -773,12 +677,12 @@ class SettingsDialog(QDialog):
         self.split_tab_drag_check.setChecked(
             getattr(settings, "split_tab_drag", True) is not False)
         self.split_drop_to_split_check = QCheckBox(
-            "未分割時に右端／下端へドロップしたら分割する", self)
+            "端へドロップして分割する", self)
         self.split_drop_to_split_check.setChecked(
             getattr(settings, "split_drop_to_split", True)
             is not False)
         self.split_remember_ratio_check = QCheckBox(
-            "分割の比率を覚える（次に分割したとき同じ比率）", self)
+            "分割の比率を覚える", self)
         self.split_remember_ratio_check.setChecked(
             getattr(settings, "split_remember_ratio", True)
             is not False)
@@ -789,89 +693,55 @@ class SettingsDialog(QDialog):
         self.split_default_ratio.setValue(sanitize_ratio_percent(
             getattr(settings, "split_default_ratio_percent", 50)))
         self.find_extract_new_tab_check = QCheckBox(
-            "検索の抽出を別タブで開く"
-            "（元タブはそのまま、抽出タブで解除・再抽出可）", self)
+            "検索の抽出を別タブで開く", self)
         self.find_extract_new_tab_check.setChecked(
             getattr(settings, "find_extract_in_new_tab", False)
             is True)
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
-            "default=従来通り。スキンフォルダ内／実行ファイル直下"
-            "skin・直下の同名フォルダを探す（保存で即反映）")
+            "default で既定のスキン（保存で即反映）")
         add_page("外観", "表示", form_page([
             ("スレ欄フォントサイズ", self.font_size),
             ("板一覧フォントサイズ", self.font_size_board),
             ("スレ一覧フォントサイズ", self.font_size_list),
             ("板タブフォントサイズ", self.font_size_board_tab),
             ("スレタブフォントサイズ", self.font_size_thread_tab),
-            ("板タブ固定幅（0=自動、指定は40〜400）",
+            ("板タブの固定幅",
              self.board_tab_width),
-            ("板タブ高さ（0=自動、指定は18〜80）",
+            ("板タブの高さ",
              self.board_tab_height),
-            ("スレタブ固定幅（0=自動、指定は40〜400）",
+            ("スレタブの固定幅",
              self.thread_tab_width),
-            ("スレタブ高さ（0=自動、指定は18〜80）",
+            ("スレタブの高さ",
              self.thread_tab_height),
             ("", QLabel(
-                "タブの外形サイズです。固定幅にすると多段タブが"
-                "同じ幅でそろい、長いタイトルは末尾が省略され"
-                "ます（全文はツールチップ）。タブ右クリックの"
-                "「タブ固定幅・サイズの設定…」とも共通で、"
-                "そちらには120／160／200／240pxのプリセットも"
-                "あります", self)),
-            ("ホイールスクロール倍率（スレ欄・一覧）",
+                "0で自動です。固定幅にすると多段タブが同じ幅でそろいます。タブの右クリックからも変更できます。", self)),
+            ("ホイールスクロールの倍率",
              self.wheel_scroll_multiplier),
             ("", QLabel(
-                "1.0倍が従来通り。スレ欄・スレ一覧・板一覧／"
-                "お気に入りのホイールに効きます"
-                "（Ctrl+ホイールの文字サイズ変更は除く）", self)),
+                "スレ欄・スレ一覧・板一覧のスクロールに効きます。Ctrl+ホイールの文字サイズ変更には効きません。", self)),
             ("", self.tab_wheel_switch_check),
             ("タブ切り替えの方向",
              self.tab_wheel_direction_combo),
             ("", self.tab_middle_click_close_check),
             ("", self.tab_middle_click_restore_check),
             ("", QLabel(
-                "板タブ・スレタブ（分割・多段タブ含む）と画像／"
-                "動画ビューアのタブに効きます。1ノッチで1タブ"
-                "進み、端では反対側へ回ります（画像ビューアの"
-                "見開きは2枚ずつ）。ホイールスクロール倍率は"
-                "掛かりません。ロック中のタブは中クリックでも"
-                "閉じません。スレッドタブバーの空き領域を"
-                "中クリックすると閉じたタブを1件開き、繰り返すと"
-                "履歴を古い順にさかのぼります（履歴が尽きたら"
-                "理由を表示。板タブは対象外で、中クリックで"
-                "閉じる設定とは独立です）。保存で即反映されます",
+                "1ノッチで1タブ進み、端では反対側へ回ります。ロック中のタブは中クリックで閉じません。空きの中クリックでは、閉じたタブを古い順に開きます。",
                 self)),
             ("", self.board_edge_hover_check),
             ("", self.board_pin_check),
             ("", QLabel(
-                "板一覧が閉じているとき、ウィンドウの左端へ"
-                "マウスを寄せると一時的に開き、離れると閉じます"
-                "（ペイン配置自体は変わりません）。縦バーが左に"
-                "あるときは、縦バーのボタンと競合しないよう"
-                "縦バーの右隣へ寄せたときに開きます。板一覧内に"
-                "フォーカスがある間・右クリックメニューを開いて"
-                "いる間は閉じません。板一覧を分離したり左以外へ"
-                "移したりしている間は左端ホバーでは開きません。"
-                "固定表示（ピン留め）にすると"
-                "スレビューのみ配置でも板一覧が出たままになり、"
-                "解除すると元の表示に戻ります。表示メニューでも"
-                "切り替えられます。保存で即反映されます", self)),
+                "左端にマウスを寄せると開き、離れると閉じます。板一覧の操作中は閉じません。固定表示にすると常に出たままになります。", self)),
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
-                "オフのときは従来通り同じタブで抽出します。"
-                "オンのときは抽出／抽出＋返信ツリーが"
-                "「抽出: 検索語」付きの別タブで開き、"
-                "元タブの表示・閲覧位置は変わりません", self)),
+                "オンにすると抽出結果を別タブで開き、元のタブはそのまま残ります。", self)),
             ("", self.split_tab_drag_check),
             ("", self.split_drop_to_split_check),
             ("", self.split_remember_ratio_check),
-            ("分割時の左／上側の割合（比率を覚えないとき）",
+            ("分割の既定の割合",
              self.split_default_ratio),
             ("", QLabel(
-                "スレタブをドラッグして分割の反対側へ移せます。"
-                "未分割のときはスレ表示の右端／下端へドロップ"
-                "すると分割します", self)),
+                "未分割のとき、スレ表示の右端・下端へドロップすると分割します。", self)),
             ("スキン名", self.skin_name)]))
 
         # [外観] メニュー（表示／順序は MenuConfig.ini、アイコンは設定）
@@ -891,21 +761,20 @@ class SettingsDialog(QDialog):
             "画像・動画ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
         self.image_two_page_check = QCheckBox(
-            "見開き（二画面）で開く", self)
+            "見開きで開く", self)
         self.image_two_page_check.setChecked(settings.image_two_page)
         self.image_rtl_check = QCheckBox(
-            "右開き（マンガ式）", self)
+            "右開き（マンガの読み順）", self)
         self.image_rtl_check.setChecked(settings.image_right_to_left)
         self.image_fit_check = QCheckBox(
-            "画面にフィット（オフ=原寸）", self)
+            "画面に合わせて表示する", self)
         self.image_fit_check.setChecked(settings.image_fit)
         self.video_in_window_check = QCheckBox(
-            "動画プレイヤーを別ウィンドウで開く"
-            "（次に動画を開くとき）", self)
+            "動画を別ウィンドウで開く", self)
         self.video_in_window_check.setChecked(
             settings.video_viewer_in_window is True)
         self.video_repeat_check = QCheckBox(
-            "動画をリピート再生する（終了したら頭から）", self)
+            "動画を繰り返し再生する", self)
         self.video_repeat_check.setChecked(
             settings.video_repeat is True)
         from .video import (GIF_FPS_CHOICES, GIF_WIDTH_CHOICES,
@@ -951,34 +820,24 @@ class SettingsDialog(QDialog):
         self.thumbnail_video_limit_spin.setValue(
             _thumb_limits.video)
         add_page("ビューア", "キャッシュ", form_page([
-            ("URL補正", QLabel(
-                "config/ImageViewURLReplace.dat でビューアへ"
-                "送るURLを補正できます（リファラ・$VIEWER・"
-                "$EXTRACACHE 等）。設定をOKしたときとファイル"
-                "更新時に再読込します。FLASHは再生できない"
-                "ため外部ブラウザで開きます", self)),
+            ("URLの補正", QLabel(
+                "config/ImageViewURLReplace.dat で、ビューアへ送るURLを補正できます。ファイルの更新時に自動で読み直します。", self)),
             ("", self.cache_check),
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),
             ("", self.image_fit_check),
             ("", self.video_in_window_check),
             ("", self.video_repeat_check),
-            ("GIF切り出し fps", self.video_gif_fps_combo),
-            ("GIF切り出し 幅", self.video_gif_width_combo),
-            ("サムネイル上限（画像・YouTube）",
+            ("GIFのフレームレート", self.video_gif_fps_combo),
+            ("GIFの幅", self.video_gif_width_combo),
+            ("画像サムネイルの上限",
              self.thumbnail_image_limit_spin),
-            ("サムネイル上限（BEアイコン）",
+            ("BEアイコンの上限",
              self.thumbnail_be_icon_limit_spin),
-            ("サムネイル上限（動画）",
+            ("動画サムネイルの上限",
              self.thumbnail_video_limit_spin),
             ("", QLabel(
-                "表示中レス分から取るサムネイルの上限です"
-                "（種類ごとに別枠。基本→一般の埋め込みが"
-                "オフならどれも取りません）。上限を超えた"
-                "画像はリンクだけ、動画は理由付き"
-                "プレースホルダになります。大きくすると"
-                "取得・描画が重くなることがあります。"
-                "設定OKで表示中スレへ即反映します。", self))]))
+                "1スレで取得するサムネイルの上限です（0で取得しません）。大きくすると表示が重くなることがあります。", self))]))
 
         # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
         # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
@@ -1306,7 +1165,7 @@ class SettingsDialog(QDialog):
             add_row(row, key, label_text, preview_text)
             refresh_preview(key)
             row += 1
-        add_row(row, "all", "すべて（一括）", "すべて", bulk=True)
+        add_row(row, "all", "すべて", "すべて", bulk=True)
 
         # スレ一覧の偶奇行色・グリッド線色（スレ一覧だけの追加項目）
         from PySide6.QtWidgets import (QHBoxLayout as _HBox,
@@ -1461,10 +1320,7 @@ class SettingsDialog(QDialog):
         res_section = QWidget(page)
         res_layout = _VBox(res_section)
         res_layout.addWidget(QLabel(
-            "被アンカー色分け（レス番号の色。三段階の閾値は"
-            "人気レス抽出の各段階と共通。2段階目はタブ色の"
-            "重要レス判定にも使います）・リンク色・ID基本色"
-            "（スキン使用時もインライン指定で効きます）:", res_section))
+            "被アンカー・リンク・IDの色（段階の境目は人気レス抽出と共通）:", res_section))
         # 人気レス抽出で使う段階。閾値自体は下の三段階スピン
         popular_row = QWidget(res_section)
         popular_layout = QHBoxLayout(popular_row)
@@ -1620,7 +1476,7 @@ class SettingsDialog(QDialog):
             ("URLリンク色", "_link_color", "_link_preview"),
             (">>N アンカーリンク色", "_anchor_link_color",
              "_anchor_link_preview"),
-            ("ID基本色（2回以上・色分け未満）", "_id_base_color",
+            ("IDの基本色", "_id_base_color",
              "_id_preview"),
         ]
         for offset, (label_text, attr, preview_attr) in \
@@ -1668,8 +1524,7 @@ class SettingsDialog(QDialog):
             refresh_res_preview()
 
         res_reset = QPushButton(
-            "被アンカー・リンク・ID色を既定に戻す"
-            "（人気レス閾値も1/3/10・2段階目に戻ります）", res_section)
+            "色と人気レスの段階を既定に戻す", res_section)
         res_reset.clicked.connect(reset_res_colors)
         res_layout.addWidget(res_grid_widget)
         res_layout.addWidget(res_reset)
@@ -1681,15 +1536,11 @@ class SettingsDialog(QDialog):
         content_layout = _VBox(content)
         content_layout.addWidget(grid_widget)
         content_layout.addWidget(QLabel(
-            "スレ一覧の行色・縦線（未指定はテーマの偶奇色分けと"
-            "既定の縦線色）:", content))
+            "スレ一覧の行色・縦線:", content))
         content_layout.addWidget(row_section)
         content_layout.addWidget(res_section)
         content_layout.addWidget(QLabel(
-            "※スレビューの文字色はスキン優先です"
-            "（フォントと背景色は設定が優先されます）。"
-            "未指定の領域はテーマと"
-            "既存の文字サイズ設定のままです。OKで即反映されます。",
+            "※スレビューの文字色はスキンが優先されます。未指定の項目はテーマのままです。",
             content))
         scroll = QScrollArea(page)
         scroll.setWidget(content)
@@ -1700,8 +1551,8 @@ class SettingsDialog(QDialog):
     def _build_tab_color_page(self, settings: Settings) -> QWidget:
         """タブ色ページ（Xeno式）。
 
-        タブの背景色のモード（おまかせ/カスタム）と状態の表示
-        （マーク(View型)/文字色(Style型)）を選び、アクティブ/
+        タブ色の決め方（おまかせ/カスタム）と状態の表示
+        （●マーク/文字色）を選び、アクティブ/
         非アクティブそれぞれの状態色を指定する。おまかせでは
         テーマ既定の色になり、色ボタンは無効化する。
         変更はプレビューへ即反映し、OK（保存）で本体へ即反映する。
@@ -1720,7 +1571,7 @@ class SettingsDialog(QDialog):
         # モード・表示のラジオ（スクリーンショット上段）
         top = QHBoxLayout()
         mode_box = QVBoxLayout()
-        mode_box.addWidget(QLabel("タブの背景色のモード", page))
+        mode_box.addWidget(QLabel("タブ色の決め方", page))
         self._tab_mode_auto = QRadioButton("おまかせ", page)
         self._tab_mode_custom = QRadioButton("カスタム", page)
         mode_row = QHBoxLayout()
@@ -1729,9 +1580,9 @@ class SettingsDialog(QDialog):
         mode_box.addLayout(mode_row)
         top.addLayout(mode_box)
         display_box = QVBoxLayout()
-        display_box.addWidget(QLabel("状態の表示", page))
-        self._tab_display_mark = QRadioButton("マーク(View型)", page)
-        self._tab_display_style = QRadioButton("文字色(Style型)", page)
+        display_box.addWidget(QLabel("色の付け方", page))
+        self._tab_display_mark = QRadioButton("●マーク", page)
+        self._tab_display_style = QRadioButton("文字色", page)
         display_row = QHBoxLayout()
         display_row.addWidget(self._tab_display_mark)
         display_row.addWidget(self._tab_display_style)
@@ -1847,16 +1698,7 @@ class SettingsDialog(QDialog):
         content_layout.addWidget(grid_widget)
         content_layout.addWidget(reset_button)
         content_layout.addWidget(QLabel(
-            "※おまかせではテーマ既定の色になります（色ボタンは"
-            "カスタムのときだけ選べます）。Qtのタブは背景色を"
-            "持てないため、色は文字色（Style型）／●マーク色"
-            "（View型）として反映されます。重要レスありは未読レスに"
-            "被アンカー数が人気レス閾値以上のものがある場合で、"
-            "新着ありより優先されます。"
-            "ログ破損は取得失敗・空dat、書き込み不可はDAT落ち・"
-            "過去ログ・1000レス到達で判定します。板タブは"
-            "読み込み中・新着あり・オートリロード中だけ判定します。"
-            "OKで即反映されます。", content))
+            "※「おまかせ」ではテーマの色を使います。色は文字色か●マークで示します。重要レスありは新着ありより優先されます。", content))
         scroll = QScrollArea(page)
         scroll.setWidget(content)
         scroll.setWidgetResizable(True)
@@ -1945,15 +1787,14 @@ class SettingsDialog(QDialog):
             self.toolbar_icon_size_combo.findData(_current))
         icon_size_row.addWidget(self.toolbar_icon_size_combo)
         icon_size_row.addWidget(QLabel(
-            "小にするとツールバーの高さも詰まります", self))
+            "小ではツールバーも低くなります", self))
         icon_size_row.addStretch(1)
         layout.addLayout(icon_size_row)
         # 縦バー（縦メニュー・縦アイコン・縦アドレス／検索）。
         # 既存の横バーを回すのではなく左右専用の縦バーを出し、
         # 横バーは非表示にできる
         self.vertical_bars_check = QCheckBox(
-            "縦バーを表示する（縦メニュー・縦アイコン・"
-            "縦アドレス／検索バー）", self)
+            "縦バーを表示する", self)
         self.vertical_bars_check.setChecked(
             getattr(settings, "vertical_bars_enabled", False)
             is True)
@@ -1971,44 +1812,30 @@ class SettingsDialog(QDialog):
                     getattr(settings, "vertical_bars_side", "left"))))
         _vrow.addWidget(self.vertical_side_combo)
         _vrow.addWidget(QLabel(
-            "左右の余った場所へ置けます"
-            "（ドラッグでも左右を移せます）", self))
+            "ドラッグでも左右を移せます", self))
         _vrow.addStretch(1)
         layout.addLayout(_vrow)
         self.vertical_hide_horizontal_check = QCheckBox(
-            "縦バー使用中は横のメニュー／ツール／アドレス／"
-            "スレ一覧検索バーを隠す", self)
+            "縦バー表示中は横バーを隠す", self)
         self.vertical_hide_horizontal_check.setChecked(
             getattr(settings, "vertical_hide_horizontal", True)
             is not False)
         layout.addWidget(self.vertical_hide_horizontal_check)
         # アドレス／検索欄は開閉式。閉じると縦バーが細くなる
         self.vertical_address_open_check = QCheckBox(
-            "縦アドレスバーを開いておく"
-            "（閉じると縦バーが細くなります）", self)
+            "縦アドレス欄を開いておく", self)
         self.vertical_address_open_check.setChecked(
             getattr(settings, "vertical_address_open", False)
             is True)
         layout.addWidget(self.vertical_address_open_check)
         self.vertical_search_open_check = QCheckBox(
-            "縦検索バーを開いておく"
-            "（閉じると縦バーが細くなります）", self)
+            "縦検索欄を開いておく", self)
         self.vertical_search_open_check.setChecked(
             getattr(settings, "vertical_search_open", False)
             is True)
         layout.addWidget(self.vertical_search_open_check)
         layout.addWidget(QLabel(
-            "メニューを選んで、チェックで表示／非表示、"
-            "上下ボタンで順序を変えられます。項目を"
-            "ダブルクリックすると表示文字も編集できます"
-            "（空にすると既定に戻ります。末尾に (&X) と書くと"
-            "アクセスキー、数字入りの項目は {n}、引用入りは {q} "
-            "で元の数字・引用を入れられます）。"
-            "保存するとMenuConfig.ini に書き出され、"
-            "再起動なしで反映されます。"
-            "全項目を隠してもメニューが空にならないよう、"
-            "その場合は表示に戻ります。項目を隠しても"
-            "ショートカットキーやマウスジェスチャはそのまま使えます。",
+            "チェックで表示・非表示、上下ボタンで順序を変えられます。項目のダブルクリックで表示文字も編集できます（空欄で既定に戻ります）。隠してもショートカットやジェスチャは使えます。",
             self))
         self.menu_kind_combo = QComboBox(self)
         for kind, label in MENU_KINDS.items():
