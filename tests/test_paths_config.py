@@ -280,8 +280,8 @@ def test_portable_no_appdata_or_cwd_search_in_code():
         assert "os.getcwd" not in text, name
         assert "migrate_legacy_log_dir" not in text, name
     assert 'environ.get("APPDATA"' not in _src("loglayout.py")
-    assert "自動移行・自動探索しません" in _src("settings_dialog.py")
-    assert "手動コピー" in _src("settings_dialog.py")
+    assert "実行ファイル直下に保存されます" in _src("settings_dialog.py")
+    assert "手動でコピー" in _src("settings_dialog.py")
 
 
 def test_migration_marker_prevents_revival(tmp_path, monkeypatch):
