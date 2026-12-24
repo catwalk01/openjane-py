@@ -258,9 +258,11 @@ def guard_wheel_focus(dialog) -> None:
 
     スクロール中にカーソルが乗ったままホイールしても値が
     変わらないようにする（設定画面だけでなく、下書きの
-    名前・メール履歴や書き込み画面のBEアカウント等、
-    誤爆が保存・投稿に直結する欄も含む）。ウィジェットを
-    作り終えた後に呼ぶこと。
+    名前・メール履歴等、誤爆が保存・投稿に直結する欄も
+    含む）。例外は書き込み画面のBEアカウント欄で、そこは
+    カーソルを乗せてホイールで切り替えるのが使い方なので
+    BEWheelComboBox 側でフォーカスなしでも受ける。
+    ウィジェットを作り終えた後に呼ぶこと。
     """
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (QComboBox, QDateEdit,
