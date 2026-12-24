@@ -455,16 +455,22 @@ class ThreadOpsMixin:
         ng = getattr(self, "ng_filter", None)
         if ng is None:
             return False
-        key = (id(thread.res_list), len(thread.res_list),
+        key = (len(thread.res_list),
                thread.res_list[-1].number if thread.res_list else 0,
                frozenset(marked),
                tuple((r.kind, r.pattern) for r in ng.rules),
                ng.chain_enabled, ng.chain_depth)
         cache = getattr(thread, "_ng_numbers_cache", None)
-        if cache is None or cache[0] != key:
-            cache = (key, ng.ng_numbers(thread.res_list, marked))
+        # リスト自体への参照も控えて同一性で見る。id() だけ
+        # だと、再取得で差し替えた同件数の新リストが旧リスト
+        # のアドレスを再利用したときに古い集合が当たる
+        # （あぼーん化等で本文が変わった再取得で漏れる）
+        if cache is None or cache[0] != key \
+                or cache[1] is not thread.res_list:
+            cache = (key, thread.res_list,
+                     ng.ng_numbers(thread.res_list, marked))
             thread._ng_numbers_cache = cache
-        return res.number in cache[1]
+        return res.number in cache[2]
 
     def _resolve_pending_my_posts(self, thread: Thread,
                                   fresh: bool = True) -> None:
