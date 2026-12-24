@@ -407,13 +407,33 @@ class VideoOpsMixin:
         プレースホルダのまま理由を出す。
         """
         cache_dir = self._image_cache_dir()
-        from .thumblimits import limits_from_settings
+        from .thumblimits import (limits_from_settings,
+                                  select_video_thumbnails)
         video_limit = limits_from_settings(self.settings).video
-        for i, url in enumerate(urls):
+        # キャッシュ済みは上限枠を消費しない（画像側と同じ。
+        # 先頭分で枠が埋まると後方が再取得でも上限表示のまま
+        # になる）。明示削除した分は上限を超えて取り直す。
+        # 0=動画サムネイルを出さない（明示削除分を除く）
+        thumb_cache = self._video_thumb_cache()
+        cached = set()
+        for url in urls:
+            if url in thumb_cache:
+                cached.add(url)
+            elif cache_dir is not None:
+                try:
+                    path = image_cache_path(
+                        cache_dir, url + "#video-thumb")
+                    if path.exists() and path.stat().st_size > 0:
+                        cached.add(url)
+                except OSError:
+                    pass
+        forced = set(self._forced_thumbnail_urls()) \
+            if hasattr(self, "_forced_thumbnail_urls") else set()
+        selected = set(select_video_thumbnails(
+            urls, video_limit, cached=cached, forced=forced))
+        for url in urls:
             key = video_thumbnail_resource(url)
-            # 上限はキャッシュ済みでも当てる（画像側の選択と
-            # 揃える。0=動画サムネイルを出さない）
-            if i >= video_limit:
+            if url not in selected:
                 self._queue_thumbnail(
                     view, key, self._video_placeholder_pixmap(
                         url, "上限のため省略"),
@@ -452,7 +472,11 @@ class VideoOpsMixin:
             waiters = getattr(self, "_video_capture_waiters", None)
             if waiters is None:
                 waiters = self._video_capture_waiters = {}
-            waiters.setdefault(url, []).append((view, generation))
+            waiters.setdefault(url, []).append(
+                (view, generation,
+                 self._image_cache_counter()
+                 if hasattr(self, "_image_cache_counter")
+                 else 0))
             return
         # 上限変更・再描画で旧世代になった待ち分は先に捨てる
         # （残すと新しい上限分の取得が「待ち行列上限」で
@@ -469,7 +493,10 @@ class VideoOpsMixin:
         self._video_capture_keys.add(url)
         queue.append((view, url, cache_dir,
                       getattr(self, "_log_clean_epoch", 0),
-                      generation))
+                      generation,
+                      self._image_cache_counter()
+                      if hasattr(self, "_image_cache_counter")
+                      else 0))
         self._pump_frame_captures()
 
     def _prune_stale_frame_captures(self) -> None:
@@ -503,7 +530,13 @@ class VideoOpsMixin:
         self._prune_stale_frame_captures()
         queue = getattr(self, "_video_capture_queue", None) or []
         while queue and self._video_capture_active < MAX_CAPTURE_ACTIVE:
-            view, url, cache_dir, epoch, generation = queue.pop(0)
+            entry = queue.pop(0)
+            view, url, cache_dir, epoch, generation = entry[:5]
+            cache_counter = entry[5] if len(entry) > 5 else None
+            # 待ちの間に削除された分は、開始時点で新しい
+            # 取得として扱う（サムネイル待ち行列と同じ）
+            if hasattr(self, "_image_cache_counter"):
+                cache_counter = self._image_cache_counter()
             # 待ちの間にタブを閉じていたら取得しない
             tabs = getattr(self, "tabs", None)
             if tabs is not None and not any(
@@ -511,8 +544,8 @@ class VideoOpsMixin:
                 # 同じ動画を待つ別ビューがいればそちらで取る
                 waiters = getattr(
                     self, "_video_capture_waiters", {}).get(url, [])
-                alive = [(v, g) for v, g in waiters if any(
-                    v is t for _th, t in list(tabs.values()))]
+                alive = [(w[0], w[1]) for w in waiters if any(
+                    w[0] is t for _th, t in list(tabs.values()))]
                 if not alive:
                     self._finish_frame_capture(
                         view, url, None, "タブを閉じたため省略",
@@ -521,14 +554,16 @@ class VideoOpsMixin:
                     continue
                 view, generation = alive[0]
             self._video_capture_active += 1
-            self._capture_video_frame(view, url, cache_dir,
-                                      epoch=epoch,
-                                      generation=generation)
+            self._capture_video_frame(
+                view, url, cache_dir, epoch=epoch,
+                generation=generation,
+                cache_counter=cache_counter)
 
     def _capture_video_frame(self, view, url: str,
                              cache_dir: Path | None,
                              epoch: int | None = None,
-                             generation=None) -> None:
+                             generation=None,
+                             cache_counter=None) -> None:
         """ミュートで最初のフレームだけ取って止める。"""
         try:
             from PySide6.QtMultimedia import (QAudioOutput,
@@ -537,7 +572,8 @@ class VideoOpsMixin:
         except Exception as e:  # noqa: BLE001
             self._finish_frame_capture(
                 view, url, None, f"QtMultimedia不可: {e}",
-                generation=generation)
+                generation=generation,
+                cache_counter=cache_counter)
             return
         apply_media_proxy(self.settings.proxy_url)
         player = QMediaPlayer(self)
@@ -559,9 +595,10 @@ class VideoOpsMixin:
             except RuntimeError:
                 pass
             player.deleteLater()
-            self._finish_frame_capture(view, url, pixmap, reason,
-                                       cache_dir, epoch=epoch,
-                                       generation=generation)
+            self._finish_frame_capture(
+                view, url, pixmap, reason, cache_dir,
+                epoch=epoch, generation=generation,
+                cache_counter=cache_counter)
 
         def on_frame(frame):
             try:
@@ -603,7 +640,8 @@ class VideoOpsMixin:
                               cache_dir: Path | None = None,
                               announce: bool = True,
                               epoch: int | None = None,
-                              generation=None) -> None:
+                              generation=None,
+                              cache_counter=None) -> None:
         # pump 側で省略した分は active に数えていない
         if announce:
             self._video_capture_active = max(
@@ -613,9 +651,38 @@ class VideoOpsMixin:
             keys.discard(url)
         waiters = getattr(self, "_video_capture_waiters", {}) \
             .pop(url, [])
+        deleted_at = getattr(
+            self, "_image_cache_deleted_at", {}) or {}
+        if cache_counter is not None and max(
+                deleted_at.get(url, 0),
+                deleted_at.get(url + "#video-thumb", 0)) \
+                > cache_counter:
+            # 取得中に削除された旧フレームはファイル・メモリ・
+            # 表示へ戻さない。削除後の再描画で待ち直した分は
+            # 新しく取り直す
+            fresh = [w for w in waiters
+                     if len(w) > 2 and w[2] >= max(
+                         deleted_at.get(url, 0),
+                         deleted_at.get(
+                             url + "#video-thumb", 0))]
+            if fresh:
+                first, rest = fresh[0], fresh[1:]
+                self._enqueue_frame_capture(
+                    first[0], url, cache_dir,
+                    generation=first[1])
+                if rest:
+                    pending = getattr(
+                        self, "_video_capture_waiters", None)
+                    if pending is None:
+                        pending = \
+                            self._video_capture_waiters = {}
+                    pending.setdefault(url, []).extend(rest)
+            self._pump_frame_captures()
+            return
         # 同じビューが新世代で待ち直している場合も配る
         # （旧世代分は _queue_thumbnail 側で捨てられる）
-        views = [(view, generation)] + list(waiters)
+        views = [(view, generation)] + [
+            (w[0], w[1]) for w in waiters]
         key = video_thumbnail_resource(url)
         if pixmap is not None and not pixmap.isNull():
             if cache_dir is not None and (epoch is None or epoch
