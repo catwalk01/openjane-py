@@ -370,6 +370,10 @@ class ContextMenuMixin:
         window = DetachedThreadWindow(self, view, title)
         window.show()
         self.detached_windows.append(window)
+        # 遅延復元タブを分離したら表示された時点で読み込む
+        ensure = getattr(self, "_ensure_lazy_tab_loaded", None)
+        if ensure is not None:
+            ensure(view)
         # 非表示タブの分離ではタブ切替が起きないので、
         # Ctrl+ホイールで保留中のフォント再描画をここで当てる
         self._render_font_pending(thread, view)
@@ -2337,21 +2341,32 @@ class ContextMenuMixin:
         menu.exec(view.mapToGlobal(pos))
 
 
-    def open_thread_new_tab(self, thread: Thread) -> None:
-        """同じスレを新しいタブでも開く（重複タブ）。"""
-        self.show_pane_right_side("review")
+    def open_thread_new_tab(self, thread: Thread,
+                            activate: bool = True,
+                            lazy: bool = False):
+        """同じスレを新しいタブでも開く（重複タブ）。
+
+        lazy=True は起動時復元の非表示タブ用: タブ枠だけ作り、
+        本文のコピー・描画・取得・前面化をしない（表示時に
+        _ensure_lazy_tab_loaded が取得済み内容を写すか取得する）。
+        """
+        if activate:
+            self.show_pane_right_side("review")
         # 一覧・起動時復元から作ると thread は取得済み内容を
         # 持たない別オブジェクト。既に開いている同じスレの
         # タブがあればそちらの内容を引き継ぐ（取得中なら
         # 取得完了時に _sync_duplicate_thread_tabs が写す）
         source = self._duplicate_source_thread(thread) or thread
-        dup = Thread(board_url=thread.board_url, dat_name=thread.dat_name,
-                     title=source.title or thread.title,
-                     res_list=list(source.res_list),
-                     res_count=source.res_count, notice=source.notice,
-                     dat_dropped=source.dat_dropped,
-                     log_broken=source.log_broken,
-                     last_modified=source.last_modified)
+        dup = Thread(
+            board_url=thread.board_url, dat_name=thread.dat_name,
+            title=source.title or thread.title,
+            # 遅延分は本文スナップショットを持たない
+            res_list=[] if lazy else list(source.res_list),
+            res_count=0 if lazy else source.res_count,
+            notice="" if lazy else source.notice,
+            dat_dropped=False if lazy else source.dat_dropped,
+            log_broken=False if lazy else source.log_broken,
+            last_modified=None if lazy else source.last_modified)
         view = ThreadView(self)
         view.setAcceptDrops(True)
         view.installEventFilter(self)
@@ -2393,12 +2408,23 @@ class ContextMenuMixin:
         group = group or self.active_group
         index = group.addTab(view, dup.title[:24] or "スレッド")
         group.setTabToolTip(index, dup.title)
-        group.setCurrentIndex(index)
-        self.active_group = group
-        if dup.res_list or dup.notice:
-            self.render_thread_tab(dup)
+        if lazy:
+            view._lazy_pending = True
+            view.setPlainText(
+                "未読込のタブです。"
+                "このタブを表示すると読み込みます。")
+        elif activate:
+            group.setCurrentIndex(index)
+            self.active_group = group
+            if dup.res_list or dup.notice:
+                self.render_thread_tab(dup)
+            else:
+                self.load_thread(dup)
         else:
-            self.load_thread(dup)
+            # 起動時復元の表示中重複タブ: 取得は復元側が
+            # まとめて1回だけ行い、完了時の重複同期で描く
+            if dup.res_list or dup.notice:
+                self.render_thread_tab(dup)
         self._schedule_session_save()
         return view
 

@@ -76,17 +76,34 @@ class BoardOpsMixin:
             self._fill_board_tree(boards)
 
     def _open_startup_favorites(self) -> None:
-        """お気に入りの「スタートアップ/」配下を起動時に開く（Jane FAQ）。"""
-        for fav in self.favorites.items:
-            if not fav.name.startswith("スタートアップ/"):
-                continue
+        """お気に入りの「スタートアップ/」配下を起動時に開く（Jane FAQ）。
+
+        起動を軽くするため、スレはタブ枠だけ作って最後の1件
+        （表示されるタブ）だけ即時ロードし、残りは表示時に
+        読み込む遅延タブにする。板は従来どおり開く（非選択の
+        板タブは選んだ時点で取得される）。
+        """
+        favs = [fav for fav in self.favorites.items
+                if fav.name.startswith("スタートアップ/")]
+        thread_favs = [fav for fav in favs if fav.kind != "board"]
+        for fav in favs:
             if fav.kind == "board":
                 self.load_board(Board(name=fav.name.split("/", 1)[1],
                                       url=fav.board_url))
             else:
-                self.load_thread(Thread(
+                thread = Thread(
                     board_url=fav.board_url, dat_name=fav.dat_name,
-                    title=fav.name.split("/", 1)[1]))
+                    title=fav.name.split("/", 1)[1])
+                if fav is thread_favs[-1]:
+                    self.load_thread(thread)
+                else:
+                    view = self.open_tab(thread, activate=False)
+                    if view is not None and not (
+                            thread.res_list or thread.notice):
+                        view._lazy_pending = True
+                        view.setPlainText(
+                            "未読込のタブです。"
+                            "このタブを表示すると読み込みます。")
 
     def reload_bbsmenu(self) -> None:
         self.statusBar().showMessage("板一覧を取得中…")

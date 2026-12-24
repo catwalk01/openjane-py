@@ -22,12 +22,68 @@ from .skin import (Skin, count_ids, find_child_dir, has_res_html,
 
 
 class ThreadOpsMixin:
+    def _ensure_lazy_tab_loaded(self, view) -> bool:
+        """遅延復元タブが表示されたら本文を読み込む。
+
+        起動時はタブ枠だけ作り、.dat 読み込み・スキンHTML構築・
+        位置復元はクリックされて初めて行う。同じスレの重複タブが
+        取得済みなら、その内容を写して描くだけで取り直さない。
+        読み込みを始めたら True。
+        """
+        if view is None or not getattr(view, "_lazy_pending", False):
+            return False
+        if getattr(self, "_restoring_session", False):
+            # 復元途中のタブ追加で現在タブが移るたびに読み込むと
+            # 遅延の意味が無くなる。表示中タブは復元側が即時
+            # ロードし、残りは表示された時点でここを通る
+            return False
+        thread = next((t for t, v in getattr(
+            self, "tabs", {}).values() if v is view), None)
+        if thread is None:
+            thread = getattr(view, "_thread_ref", None)
+        if thread is None:
+            view._lazy_pending = False
+            return False
+        # 先に印を外す（load_thread→タブ切替で再入しない）
+        view._lazy_pending = False
+        if not (thread.res_list or thread.notice):
+            source = self._duplicate_source_thread(thread) \
+                if hasattr(self, "_duplicate_source_thread") else None
+            if source is not None and (source.res_list
+                                       or source.notice):
+                thread.res_list = list(source.res_list)
+                thread.res_count = source.res_count
+                thread.notice = source.notice
+                thread.dat_dropped = source.dat_dropped
+                thread.log_broken = source.log_broken
+                thread.last_modified = source.last_modified
+                if source.title:
+                    thread.title = source.title
+                self.render_thread_tab(thread)
+                return True
+            self.load_thread(thread, activate=False)
+            return True
+        self.render_thread_tab(thread)
+        return True
+
+    def _ensure_visible_lazy_tabs(self) -> None:
+        """分割両側で表示中の遅延タブを読み込む。"""
+        for group in (getattr(self, "thread_tabs", None),
+                      getattr(self, "thread_tabs_b", None)):
+            if group is not None and group.count():
+                self._ensure_lazy_tab_loaded(group.currentWidget())
+
     def on_thread_tab_changed(self, _index: int) -> None:
         # キーボードでタブを切り替えても最前面ポップアップが
         # 旧タブの内容のまま残らないよう閉じる
         close = getattr(self, "close_popups", None)
         if close is not None:
             close()
+        # 遅延復元タブは表示された時点で本文を読み込む
+        # （分割の反対側で表示中のタブも含む）
+        ensure = getattr(self, "_ensure_visible_lazy_tabs", None)
+        if ensure is not None:
+            ensure()
         # 選択中タブの変化をセッションへ（デバウンス保存）
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
@@ -121,6 +177,9 @@ class ThreadOpsMixin:
                 if group is not None and activate:
                     group.setCurrentWidget(view)
                     self.active_group = group
+                    # 既に選択中だとタブ切替が起きないので、
+                    # 遅延タブはここで読み込む
+                    self._ensure_lazy_tab_loaded(view)
                 return view
         key = (thread.board_url, thread.dat_name)
         if key in self.tabs:
@@ -152,6 +211,7 @@ class ThreadOpsMixin:
             if group is not None and activate:
                 group.setCurrentWidget(view)
                 self.active_group = group
+                self._ensure_lazy_tab_loaded(view)
             return view
         view = ThreadView(self)
         view.setAcceptDrops(True)
@@ -660,6 +720,13 @@ class ThreadOpsMixin:
                 "ログ検索結果は更新できません"
                 "（元の板から開き直してください）")
             return
+        # 明示的な取得（全タブチェック・再読み込み等）は遅延
+        # 復元の保留を解く。同じスレの重複タブ側の保留は残す
+        # （そちらは表示時に取得済み内容を写して描く）
+        for tab_thread, view in list(
+                getattr(self, "tabs", {}).values()):
+            if tab_thread is thread:
+                view._lazy_pending = False
         # 手動で開く／取得するのは削除済みログの取り直し意思
         # 表示なので、削除済み印を外す（オートリロードは
         # check_new_only 側で印を見て静かに止める）
@@ -1531,6 +1598,11 @@ class ThreadOpsMixin:
         finally:
             self._suppress_find_refresh = False
         view._font_rerender_pending = False
+        if getattr(view, "_lazy_pending", False):
+            # 遅延タブへの明示描画は、空文書を描かず読み込みへ
+            # 寄せる（読み込み完了時に描画される）
+            self._ensure_lazy_tab_loaded(view)
+            return
         # テーマ切替等の見た目だけの再描画では選択を保つ。
         # 控えた選択文字列と再描画後が一致するときだけ戻す
         # （内容が変わった文書へ古い位置を当てない）

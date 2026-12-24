@@ -306,6 +306,10 @@ class WindowOpsMixin:
                     (t for t, v in getattr(
                         self, "tabs", {}).values() if v is view),
                     None)
+                ensure = getattr(
+                    self, "_ensure_lazy_tab_loaded", None)
+                if ensure is not None:
+                    ensure(view)
                 self._render_font_pending(thread, view)
         self._rescue_pane_focus(visible)
         self._applied_pane_layout = layout
@@ -1041,6 +1045,9 @@ class WindowOpsMixin:
         window = DetachedThreadWindow(self, view, title)
         window.show()
         self.detached_windows.append(window)
+        ensure = getattr(self, "_ensure_lazy_tab_loaded", None)
+        if ensure is not None:
+            ensure(view)
         # 保留中のフォント再描画があれば分離先で当てる
         self._render_font_pending(thread, view)
         # 分割の片側が空になったら畳んで全幅に戻す

@@ -660,7 +660,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 板一覧キャッシュ（jane2ch.brd 相当）を先に表示してから更新
         self._load_board_cache()
         self.statusBar().showMessage("板一覧を取得中…")
-        self._fetch_bbsmenu()
+        # 板一覧の存在確認・更新取得は起動完了後（初回描画後）に
+        # キューへ流す。キャッシュ表示でタブバー・一覧は成立する
+        QTimer.singleShot(0, self._fetch_bbsmenu)
         state_file = self.config_dir / "window_state.txt"
         if state_file.exists():
             from PySide6.QtCore import QByteArray
@@ -737,8 +739,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         QTimer.singleShot(0, self.reapply_fonts_after_startup)
         # 設定バックアップ（自動検知タイマー＋期間世代判定）。
         # セッション復元等の初期書き込みが終わってから基準を
-        # 取る（起動直後の状態保存で自動世代を作らない）
-        self._init_config_backup()
+        # 取る（起動直後の状態保存で自動世代を作らない）。
+        # 期間世代の存在確認・指紋走査は起動完了後に回す
+        QTimer.singleShot(0, self._init_config_backup)
 
 
     # --- ショートカット系ハンドラ ---
