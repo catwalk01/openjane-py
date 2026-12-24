@@ -63,18 +63,38 @@ def cycled_index(current: int, count: int, steps: int) -> int:
     return (base + steps) % count
 
 
-def initial_index(mails: list[str], last_mail: str) -> int:
+def occurrence_of(mails: list[str], index: int) -> int:
+    """index のメアドが一覧で何番目の同名行か（0始まり）。
+
+    同じメアドでパスワード違いの行が複数あるとき、メアド
+    だけの記憶（be_last_mail）ではどの行か分からず次回
+    先頭の同名行へ戻ってしまうため、行の順番も覚える。
+    パスワード自体は記憶しない。
+    """
+    if not 0 <= index < len(mails):
+        return 0
+    return mails[:index].count(mails[index])
+
+
+def initial_index(mails: list[str], last_mail: str,
+                  occurrence: int = 0) -> int:
     """最初に選ぶアカウントの位置。
 
-    前回選んだメアド（be_last_mail）が一覧にあればそれ、
-    無ければ先頭（設定のBEメールが先頭に入る従来動作）。
+    前回選んだメアド（be_last_mail）が一覧にあればそれ
+    （同名行が複数あれば occurrence 番目の行。行数が
+    減っていたら最後の同名行へ寄せる）、無ければ先頭
+    （設定のBEメールが先頭に入る従来動作）。
     一覧が空なら -1。
     """
     if not mails:
         return -1
     last = (last_mail or "").strip()
     if last:
-        for i, mail in enumerate(mails):
-            if mail == last:
-                return i
+        matches = [i for i, mail in enumerate(mails)
+                   if mail == last]
+        if matches:
+            if isinstance(occurrence, bool) or not isinstance(
+                    occurrence, int) or occurrence < 0:
+                occurrence = 0
+            return matches[min(occurrence, len(matches) - 1)]
     return 0
