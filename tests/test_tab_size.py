@@ -182,8 +182,8 @@ def test_multi_row_fixed_width_elides_and_presets():
     # 多段ONで固定幅未設定なら設定場所を案内する
     assert "タブ固定幅・サイズの設定…" in viewops
     settings = _src("settings_dialog.py")
-    assert "板タブ固定幅" in settings
-    assert "スレタブ固定幅" in settings
+    assert "板タブの固定幅" in settings
+    assert "スレタブの固定幅" in settings
     assert "spin.editingFinished.connect" in settings
     # メニュー名も固定幅が分かる形へ（旧 MenuConfig 指定は
     # normalize_label の別名で引き継ぐ）
