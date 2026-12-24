@@ -22,7 +22,7 @@ def _src(name):
 def test_settings_has_dedicated_proofread_page():
     dialog = _src("settings_dialog.py")
     assert 'add_page("基本", "校正"' in dialog
-    assert "校正機能を使う（オン／オフ）" in dialog
+    assert "簡易校正を使う" in dialog
     # オフの間はルール個別・目安を操作できない
     assert "_sync_proofread_controls" in dialog
     assert "self.proofread_check.toggled.connect" in dialog
