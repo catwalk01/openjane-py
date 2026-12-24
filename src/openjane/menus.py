@@ -166,6 +166,8 @@ class MenuMixin:
                 self.open_past_log_list_new_tab(),
             "theme_light": lambda: self.set_theme_action("light"),
             "theme_dark": lambda: self.set_theme_action("dark"),
+            "theme_blackboard":
+                lambda: self.set_theme_action("blackboard"),
             "theme_toggle": self.toggle_theme_action,
             "always_on_top_toggle": self.toggle_always_on_top_action,
             "id_colors": self.set_id_colors,
@@ -516,8 +518,12 @@ class MenuMixin:
         dark_act = QAction("ダークテーマ", self)
         dark_act.triggered.connect(
             lambda: self.set_theme_action("dark"))
+        blackboard_act = QAction("黒板テーマ", self)
+        blackboard_act.triggered.connect(
+            lambda: self.set_theme_action("blackboard"))
         view_menu.addAction(light_act)
         view_menu.addAction(dark_act)
+        view_menu.addAction(blackboard_act)
 
         tool_menu = menu_bar.addMenu("ツール(&O)")
         tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
@@ -655,7 +661,7 @@ class MenuMixin:
             config = self.menu_config = MenuConfig()
         icons = getattr(self.settings, "menu_icons_enabled", True) \
             is not False
-        dark = getattr(self.settings, "theme", "light") == "dark"
+        dark = getattr(self.settings, "theme", "light") != "light"
         names = self._menu_action_names()
         for kind, menu in getattr(self, "_main_menus", {}).items():
             apply_to_menu(menu, kind, config,
@@ -677,7 +683,7 @@ class MenuMixin:
             icons_enabled=getattr(
                 self.settings, "menu_icons_enabled", True)
             is not False,
-            dark=getattr(self.settings, "theme", "light") == "dark",
+            dark=getattr(self.settings, "theme", "light") != "light",
             action_names=self._menu_action_names())
 
     def toggle_menu_icons(self) -> None:
