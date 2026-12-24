@@ -27,6 +27,7 @@ from .logdeleteconfirm import (add_thread_key, discard_thread_key,
 from .model import Board, Thread
 from .readstate import clamp_position
 from .scroll_anchor import ScrollAnchor
+from .lazytabs import eager_tab_indices
 from .session import Session
 
 
@@ -51,6 +52,10 @@ class SessionOpsMixin:
         self._session_autosave_timer.start(5000)
 
     def _schedule_session_save(self, delay: int = 1000) -> None:
+        if getattr(self, "_restoring_session", False):
+            # 復元でタブを作るたびに保存予約しない（復元完了後に
+            # _restore_session が1回だけ予約する）
+            return
         timer = getattr(self, "_session_save_timer", None)
         if timer is not None:
             timer.start(delay)
@@ -406,6 +411,10 @@ class SessionOpsMixin:
                     or tab_thread.board_url != thread.board_url \
                     or tab_thread.dat_name != thread.dat_name:
                 continue
+            if getattr(view, "_lazy_pending", False):
+                # 遅延復元タブは本文も描画も持たない。表示時に
+                # 取得済みの重複タブから写して描く
+                continue
             tab_thread.res_list = list(thread.res_list)
             tab_thread.res_count = thread.res_count
             tab_thread.notice = thread.notice
@@ -605,26 +614,46 @@ class SessionOpsMixin:
             self.load_board(active)
 
     def _restore_thread_tabs(self, session: Session) -> int:
-        """スレタブを復元する。分離中だった件数を返す。"""
+        """スレタブを復元する。分離中だった件数を返す。
+
+        タブ枠だけ先に作る: 表示中タブ（分割両側の選択中）だけ
+        即時ロードし、非表示タブはタイトル・未読状態・復元
+        メタデータだけでタブバーを成立させ、.dat 読み込み・
+        スキンHTML構築・サムネイル・位置復元はクリックされて
+        初めて行う（_ensure_lazy_tab_loaded）。
+        """
         views: list = []
+        threads: list = []
         seen: set[tuple[str, str]] = set()
         detached = 0
-        for item in session.tabs:
+        eager = eager_tab_indices(session.tabs,
+                                  session.active_tabs)
+        for index, item in enumerate(session.tabs):
             thread = Thread(board_url=item["board_url"],
                             dat_name=item["dat_name"],
                             title=item["title"])
             key = (thread.board_url, thread.dat_name)
+            lazy = index not in eager
             if key in seen:
-                # 重複タブとして復元する
-                view = self.open_thread_new_tab(thread)
+                # 重複タブとして復元する（遅延分は本文を写さない）
+                view = self.open_thread_new_tab(
+                    thread, activate=not lazy, lazy=lazy)
+                # 重複側の実Thread（dup）を控える
+                thread = next(
+                    (t for t, v in self.tabs.values()
+                     if v is view), thread)
             else:
                 seen.add(key)
-                self.load_thread(thread, activate=False)
-                view = next(
-                    (v for t, v in self.tabs.values()
-                     if t.board_url == key[0]
-                     and t.dat_name == key[1]), None)
+                view = self.open_tab(thread, activate=False)
+                if lazy and view is not None:
+                    view._lazy_pending = True
+                    # 空白のままだと描画不良に見えるので理由を出す
+                    # （本文・サムネイル枠には触らない最小表示）
+                    view.setPlainText(
+                        "未読込のタブです。"
+                        "このタブを表示すると読み込みます。")
             views.append(view)
+            threads.append(thread)
             if item["group"] == -1:
                 detached += 1
         # 分割ビュー側のタブを移す
@@ -697,6 +726,19 @@ class SessionOpsMixin:
         if active_group is not None and active_group.count():
             self.active_group = active_group
             self.on_thread_tab_changed(active_group.currentIndex())
+        # 表示中タブだけ即時ロードする。同じスレの重複が両側で
+        # 表示中でも取得は1回（もう一方は取得完了時の重複同期で
+        # 描く）。遅延タブはここでは一切触らない
+        loaded_keys: set[tuple[str, str]] = set()
+        for index in sorted(eager):
+            if index >= len(threads):
+                continue
+            thread = threads[index]
+            key = (thread.board_url, thread.dat_name)
+            if key in loaded_keys:
+                continue
+            loaded_keys.add(key)
+            self.load_thread(thread, activate=False)
         self.apply_multi_row_tabs()
         self.refresh_tab_colors()
         return detached
