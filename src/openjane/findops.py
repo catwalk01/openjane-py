@@ -391,9 +391,28 @@ class FindOpsMixin:
             vertical = self.vertical_find_edit
             focus = QApplication.focusWidget()
             panel_open = self._vertical_panel_state()[1]
-            if panel_open and focus is not None and (
-                    focus is vertical
-                    or vertical.isAncestorOf(focus)):
+            # 縦欄だけでなく前へ／次へ・抽出・オプション等の
+            # 操作部品にフォーカスがある間も、もう一度の
+            # Ctrl+F で解除して戻る（縦一覧・過去ログ検索欄は
+            # 別面なので除く）
+            panel = getattr(self, "vertical_search_panel", None)
+            in_vertical_find = focus is not None and (
+                focus is vertical
+                or vertical.isAncestorOf(focus)
+                or (panel is not None
+                    and panel.isAncestorOf(focus)
+                    and not any(
+                        other is not None and (
+                            focus is other
+                            or other.isAncestorOf(focus))
+                        for other in (
+                            getattr(self,
+                                    "vertical_list_search",
+                                    None),
+                            getattr(self,
+                                    "vertical_search_edit",
+                                    None)))))
+            if panel_open and in_vertical_find:
                 if getattr(self, "find_extract_mode",
                            "none") != "none":
                     self.set_find_extract(
