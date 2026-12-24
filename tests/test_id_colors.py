@@ -220,7 +220,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
     # 設定プレビューは1回のグレーと2回以上の基本色を並べる
     settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
         encoding="utf-8")
-    assert "ID基本色（2回以上・色分け未満）" in settings
+    assert "IDの基本色" in settings
     assert "ID_SINGLE_COLOR" in settings
     assert '"abcd1234 [1/2]</span>"' in settings
     # プレビューのID本体も日時の銀色グレーで示す
