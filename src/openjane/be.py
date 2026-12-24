@@ -6,6 +6,7 @@ BEIDList.txt 書式（1行1件、#はコメント）:
 
 from __future__ import annotations
 
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -13,7 +14,10 @@ from pathlib import Path
 
 from .net import USER_AGENT
 
-BE_LOGIN_URL = "https://be.5ch.io/test/login.php"
+# 現行 BE2.1 のログイン画面（https://be.5ch.io/）のフォーム送り先。
+# 旧 /test/login.php へ m/p/submit=登録 を送る形式は現行画面と
+# 合っておらず、実機で「Beログインしてください(t)」になった
+BE_LOGIN_URL = "https://be.5ch.io/log"
 
 
 @dataclass
@@ -132,11 +136,12 @@ def _normalize_be_cookie_domains(jar) -> None:
     be.5ch.io のホスト限定Cookieのままだと、板のホスト
     （greta.5ch.io 等）への書き込みにCookieが送られず、
     BEなしで書き込まれてしまう。JDimが書き込み時に
-    DMDM/MDMDを手で付けるのも同じ理由。
+    DMDM/MDMDを手で付けるのも同じ理由。パスも / へそろえる
+    （/log 等のパス限定だと /test/bbs.cgi へ送られない）。
     """
     import http.cookiejar
     for old in [c for c in jar if c.name in BE_COOKIE_NAMES]:
-        if old.domain == ".5ch.io":
+        if old.domain == ".5ch.io" and old.path == "/":
             continue
         jar.clear(old.domain, old.path, old.name)
         jar.set_cookie(http.cookiejar.Cookie(
@@ -146,43 +151,140 @@ def _normalize_be_cookie_domains(jar) -> None:
             old.comment, old.comment_url, dict(old._rest)))
 
 
+def _be_cookies_from_headers(set_cookies) -> dict[str, str]:
+    """Set-Cookie 群から有効な DMDM/MDMD の値だけを取り出す。
+
+    空値・Max-Age=0・過去の Expires は「消去」なので数えない
+    （失敗／ログアウト応答のCookieを成功と誤判定しない）。
+    """
+    import time
+    from email.utils import parsedate_to_datetime
+    values: dict[str, str] = {}
+    for cookie in set_cookies or []:
+        name, _, rest = cookie.partition("=")
+        name = name.strip()
+        if name not in BE_COOKIE_NAMES:
+            continue
+        value, _, attrs = rest.partition(";")
+        value = value.strip().strip('"')
+        if not value:
+            values.pop(name, None)
+            continue
+        dead = False
+        for attr in attrs.split(";"):
+            key, _, val = attr.partition("=")
+            key = key.strip().lower()
+            val = val.strip()
+            if key == "max-age":
+                try:
+                    dead = int(val) <= 0
+                except ValueError:
+                    pass
+            elif key == "expires" and val:
+                try:
+                    when = parsedate_to_datetime(val)
+                    if when is not None and \
+                            when.timestamp() <= time.time():
+                        dead = True
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        if dead:
+            values.pop(name, None)
+        else:
+            values[name] = value
+    return values
+
+
+def _install_be_cookies(jar, values: dict[str, str]) -> None:
+    """DMDM/MDMD を .5ch.io・パス / で jar へ入れる。
+
+    応答のドメイン／パス限定のままだと板ホストの
+    /test/bbs.cgi へ送られないことがあるため、値だけを
+    引き継いで送れる形へそろえる。
+    """
+    import http.cookiejar
+    clear_be_cookies(jar)
+    for name, value in values.items():
+        jar.set_cookie(http.cookiejar.Cookie(
+            0, name, value, None, False, ".5ch.io", True, True,
+            "/", True, True, None, True, None, None, {}))
+
+
+def _be_cookies_sendable(jar) -> bool:
+    """板ホストへの書き込みに DMDM/MDMD が実際に付くか。"""
+    req = urllib.request.Request(
+        "https://be-check.5ch.io/test/bbs.cgi")
+    jar.add_cookie_header(req)
+    header = req.get_header("Cookie") or ""
+    sent = {part.partition("=")[0].strip()
+            for part in header.split(";") if "=" in part}
+    return BE_COOKIE_NAMES <= sent
+
+
 def be_login(opener, account: BEAccount, jar=None) -> bool:
     """BEにログインし、Cookieをopenerのjarに保持させる。
 
-    成功判定はJDim方式: HTTP 200 かつ DMDM/MDMD の両Cookieが
-    そろったときだけ成功。本文に「エラー」がないだけでは、
+    現行 BE2.1 のログイン画面のフォーム形式で送る
+    （POST https://be.5ch.io/log、mail/pass/login）。
+    成功判定は今回の応答で発行された DMDM/MDMD の両Cookieが
+    そろい、板ホストへ実際に送れる形になったときだけ。
+    リダイレクト応答（書き込み用 opener は 302 を追わない）
+    でCookieが発行される場合も、HTTPError のヘッダから
+    取り込んで成功とする。本文に「エラー」がないだけでは、
     ログイン失敗ページでも成功と誤判定してBEなしで書いてしまう。
     """
-    body = (
-        "m=" + urllib.parse.quote_plus(account.mail)
-        + "&p=" + urllib.parse.quote_plus(account.password)
-        # submit=登録（EUC-JP。JDimのBEログイン送信形式に合わせる）
-        + "&submit=" + urllib.parse.quote_plus("登録".encode("euc_jp"))
-    ).encode("ascii")
+    if not account.mail.strip() or not account.password:
+        # 空パスワードで試行しても失敗するだけ。認証情報の
+        # セッション保持化でパスワード未入力のまま選ばれた
+        # アカウント等を、無言でBEなし投稿にしないための前提
+        return False
+    body = urllib.parse.urlencode({
+        "mail": account.mail,
+        "pass": account.password,
+        "login": "login",
+    }).encode("ascii")
     req = urllib.request.Request(BE_LOGIN_URL, data=body, method="POST")
     req.add_header("User-Agent", USER_AGENT)
     req.add_header("Referer", "https://be.5ch.io/")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    def fail() -> bool:
+        # 片方だけ発行されたCookie等を残すと、後の外部板投稿の
+        # save_cookies で永続化されたり次回判定を汚したりする
+        if jar is not None:
+            clear_be_cookies(jar)
+        return False
+
+    set_cookies = []
     try:
         with opener.open(req, timeout=30) as resp:
             resp.read()
             if resp.status != 200:
-                return False
-            set_cookies = []
+                return fail()
             headers = getattr(resp, "headers", None)
             if headers is not None and hasattr(headers, "get_all"):
                 set_cookies = headers.get_all("Set-Cookie") or []
+    except urllib.error.HTTPError as e:
+        # 302 等のリダイレクトでログイン完了する形。書き込み用
+        # opener の _NoRedirect が HTTPError にするので、
+        # ヘッダのCookieを取り込めれば成功として扱う
+        if e.code not in (301, 302, 303, 307, 308):
+            return fail()
+        headers = getattr(e, "headers", None)
+        if headers is not None and hasattr(headers, "get_all"):
+            set_cookies = headers.get_all("Set-Cookie") or []
     except OSError:
-        return False
-    # 成功は今回の応答で発行されたCookieで判定する
-    # （jarに残った前回分を数えると失敗でも成功になる）
-    names = set()
-    for cookie in set_cookies:
-        name, _, value = cookie.partition("=")
-        if value.split(";")[0].strip():
-            names.add(name.strip())
-    if not set_cookies and jar is not None:
-        names = {c.name for c in jar if c.value}
-    if jar is not None and BE_COOKIE_NAMES <= names:
+        return fail()
+    values = _be_cookies_from_headers(set_cookies)
+    if not BE_COOKIE_NAMES <= set(values):
+        # リダイレクトを追う opener では中間応答のCookieが
+        # jar に入り、最終応答には Set-Cookie が無いことがある。
+        # その場合だけ jar 側で判定する（呼び出し側は事前に
+        # clear_be_cookies 済みなので前回分は数えない）
+        if set_cookies or jar is None:
+            return fail()
         _normalize_be_cookie_domains(jar)
-    return BE_COOKIE_NAMES <= names
+        return _be_cookies_sendable(jar) or fail()
+    if jar is not None:
+        _install_be_cookies(jar, values)
+        return _be_cookies_sendable(jar) or fail()
+    return True
