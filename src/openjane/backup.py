@@ -1,9 +1,11 @@
 """設定バックアップ — config/ 一式の世代管理（表示なしロジック）。
 
-バックアップは config/backups/ 配下に zip で置く。config.json
-にはアカウント／BE のパスワードが平文で入るため、バックアップ
-もポータブル範囲（config/ 配下）から出さない。zip 自体は
-暗号化しないので、フォルダごと他人へ渡すときは注意が要る。
+バックアップは config/backups/ 配下に zip で置く。既定では
+認証情報（config.json のパスワード／トークン／メール、
+BEIDList.txt、cookies.txt、DPAPI ストア）を除外する。
+暗号化済みのみ含める／平文も含める（非推奨・手動のみ）は
+設定で明示選択した場合だけ。ポータブル範囲（config/ 配下）
+から出さない。
 
 対象は config/ 配下の設定・状態ファイル一式（config.json、
 MenuConfig.ini、keyconf.ini、mouse.dat、jane2ch.brd、NG・
@@ -99,6 +101,9 @@ class BackupInfo:
     size: int = 0
     file_count: int | None = None
     broken_reason: str = ""
+    # 認証情報の扱い: excluded / encrypted / plain / legacy-plain
+    credential_mode: str = ""
+    credentials_stripped: bool = False
 
     @property
     def label(self) -> str:
@@ -110,6 +115,9 @@ class RestoreResult:
     restored: BackupInfo
     pre_restore: BackupInfo | None = None
     removed: list[str] = field(default_factory=list)
+    # included / stripped_preserved / decrypt_failed / none
+    credential_status: str = "none"
+    credential_message: str = ""
 
 
 def backup_dir(config_dir: str | Path) -> Path:
@@ -214,8 +222,47 @@ def _unique_path(folder: Path, kind: str, now: datetime) -> Path:
     return candidate
 
 
+def _credential_payload(root: Path, files: list[Path]) -> dict:
+    """現在の認証情報を集める（暗号化して入れる場合用）。"""
+    import base64 as _b64
+    payload: dict = {"fields": {}, "files": {}}
+    config_path = root / "config.json"
+    if config_path.is_file():
+        try:
+            data = json.loads(config_path.read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if isinstance(data, dict):
+            from .credentials import extract_credentials
+            payload["fields"] = extract_credentials(data)
+    # DPAPI ストアが正の場合は中身を移し替える
+    from .credentials import CredentialError, load_store
+    try:
+        stored = load_store(root)
+    except CredentialError:
+        stored = None
+    if stored:
+        if stored.get("fields"):
+            payload["fields"] = stored["fields"]
+        if stored.get("be_accounts"):
+            payload["be_accounts"] = stored["be_accounts"]
+    from .credentials import is_credential_file
+    for rel in files:
+        if is_credential_file(rel.name) \
+                and rel.name.casefold() != "credentials.dpapi":
+            try:
+                payload["files"][rel.as_posix()] = _b64.b64encode(
+                    (root / rel).read_bytes()).decode("ascii")
+            except OSError:
+                pass
+    return payload
+
+
 def create_backup(config_dir: str | Path, kind: str,
-                  now: datetime | None = None) -> BackupInfo:
+                  now: datetime | None = None,
+                  credential_policy: str = "exclude",
+                  allow_plain: bool = False) -> BackupInfo:
     """config/ 一式を zip へ固める。失敗は BackupError（理由付き）。"""
     if kind not in KIND_LABELS:
         raise BackupError(f"不明なバックアップ種別です: {kind}")
@@ -227,24 +274,68 @@ def create_backup(config_dir: str | Path, kind: str,
     except OSError as e:
         raise BackupError(
             f"バックアップフォルダを作れませんでした: {e}") from e
+    from .credentials import (BACKUP_ENTRY_NAME, CredentialError,
+                              encode_payload, is_credential_file,
+                              mask_config_data,
+                              sanitize_backup_policy)
+    policy = sanitize_backup_policy(credential_policy)
+    # 平文入りは手動＋明示確認（allow_plain）だけ。自動・
+    # 期間・退避は安全側（除外）へ倒す
+    if policy == "plain" and not (kind == "manual" and allow_plain):
+        policy = "exclude"
     files = collect_config_files(root)
     entries = []
     payloads: list[tuple[str, bytes]] = []
+    stripped: list[str] = []
     for rel in files:
+        name = rel.as_posix()
+        if policy != "plain" and is_credential_file(rel.name):
+            stripped.append(name)
+            continue
         try:
             data = (root / rel).read_bytes()
         except OSError as e:
             raise BackupError(
-                f"{rel.as_posix()} を読めませんでした: {e}") from e
-        entries.append({"path": rel.as_posix(), "size": len(data),
+                f"{name} を読めませんでした: {e}") from e
+        if policy != "plain" and name == "config.json":
+            try:
+                parsed = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                data = json.dumps(mask_config_data(parsed),
+                                  ensure_ascii=False,
+                                  indent=2).encode("utf-8")
+        entries.append({"path": name, "size": len(data),
                         "sha256": _sha256(data)})
-        payloads.append((rel.as_posix(), data))
+        payloads.append((name, data))
+    credential_mode = "plain" if policy == "plain" else "excluded"
+    encryption_note = ""
+    if policy == "encrypted":
+        try:
+            blob = encode_payload(_credential_payload(root, files))
+        except CredentialError as e:
+            # 暗号化できない環境では平文へ落とさず除外する
+            encryption_note = str(e)
+        else:
+            entries.append({"path": BACKUP_ENTRY_NAME,
+                            "size": len(blob),
+                            "sha256": _sha256(blob)})
+            payloads.append((BACKUP_ENTRY_NAME, blob))
+            credential_mode = "encrypted"
     manifest = {
         "version": MANIFEST_VERSION,
         "kind": kind,
         "created_at": now.isoformat(timespec="seconds"),
         "files": entries,
+        # 後方互換の追加メタデータ（旧版は無視する）
+        "credentials_stripped": credential_mode == "excluded",
+        "credential_mode": credential_mode,
+        "stripped_files": stripped,
     }
+    if encryption_note:
+        manifest["credential_encryption_unavailable"] = \
+            encryption_note
     target = _unique_path(folder, kind, now)
     tmp = folder / (target.name + ".tmp")
     try:
@@ -269,7 +360,10 @@ def create_backup(config_dir: str | Path, kind: str,
             f"バックアップを保存できませんでした: {e}") from e
     return BackupInfo(path=target, kind=kind, created_at=now,
                       size=target.stat().st_size,
-                      file_count=len(entries))
+                      file_count=len(entries),
+                      credential_mode=credential_mode,
+                      credentials_stripped=(
+                          credential_mode == "excluded"))
 
 
 def _parse_name(path: Path) -> tuple[str, datetime | None] | None:
@@ -330,6 +424,14 @@ def list_backups(config_dir: str | Path) -> list[BackupInfo]:
             info.broken_reason = str(e)
         else:
             info.file_count = len(manifest["files"])
+            mode = manifest.get("credential_mode")
+            if isinstance(mode, str) and mode:
+                info.credential_mode = mode
+                info.credentials_stripped = bool(
+                    manifest.get("credentials_stripped"))
+            else:
+                # メタデータの無い旧世代は平文入りの可能性
+                info.credential_mode = "legacy-plain"
             stamp = manifest.get("created_at")
             if isinstance(stamp, str):
                 try:
@@ -391,7 +493,8 @@ def period_key(kind: str, when: datetime) -> str:
 
 def ensure_periodic_backups(
         config_dir: str | Path, now: datetime | None = None,
-        keep: dict | None = None) -> list[BackupInfo]:
+        keep: dict | None = None,
+        credential_policy: str = "exclude") -> list[BackupInfo]:
     """日次・週次・月次で、今の期間の世代が無ければ作る。
 
     起動時・設定変更時・日付が変わったときに呼ぶ想定。
@@ -405,7 +508,9 @@ def ensure_periodic_backups(
     for kind in PERIOD_KINDS:
         if (kind, period_key(kind, now)) in existing:
             continue
-        created.append(create_backup(config_dir, kind, now=now))
+        created.append(create_backup(
+            config_dir, kind, now=now,
+            credential_policy=credential_policy))
     if created:
         prune_backups(config_dir, keep)
     return created
@@ -423,6 +528,9 @@ def _validate_entry_name(name: str) -> str:
             in _EXCLUDE_DIRS_FOLDED:
         raise BackupError(
             f"復元対象外のパスが含まれています: {name!r}")
+    from .credentials import BACKUP_ENTRY_NAME
+    if pure.as_posix() == BACKUP_ENTRY_NAME:
+        return pure.as_posix()
     if pure.as_posix() in _PRESERVE_FILES \
             or _is_excluded_file(pure.name):
         raise BackupError(
@@ -475,7 +583,8 @@ def _load_validated(path: Path) -> tuple[dict, dict[str, bytes]]:
 
 
 def _apply_payloads(root: Path,
-                    payloads: dict[str, bytes]) -> list[str]:
+                    payloads: dict[str, bytes],
+                    preserve: frozenset = frozenset()) -> list[str]:
     """検証済み中身を config/ へ当て、余分な設定を消す。"""
     removed: list[str] = []
     for name, data in payloads.items():
@@ -485,7 +594,8 @@ def _apply_payloads(root: Path,
         tmp.write_bytes(data)
         os.replace(tmp, target)
     for rel in collect_config_files(root):
-        if rel.as_posix() not in payloads:
+        if rel.as_posix() not in payloads \
+                and rel.as_posix().casefold() not in preserve:
             (root / rel).unlink()
             removed.append(rel.as_posix())
     # 空になったフォルダ（skin の旧サブフォルダ等）を畳む。
@@ -502,29 +612,160 @@ def _apply_payloads(root: Path,
     return removed
 
 
+def _current_credential_files(root: Path) -> dict[str, bytes]:
+    from .credentials import is_credential_file
+    found = {}
+    for rel in collect_config_files(root):
+        if is_credential_file(rel.name):
+            try:
+                found[rel.as_posix()] = (root / rel).read_bytes()
+            except OSError:
+                pass
+    return found
+
+
 def restore_backup(config_dir: str | Path, backup_path: str | Path,
                    now: datetime | None = None,
-                   keep: dict | None = None) -> RestoreResult:
-    """世代を復元する。現状は pre-restore へ退避してから当てる。"""
+                   keep: dict | None = None,
+                   credential_policy: str = "exclude") -> RestoreResult:
+    """世代を復元する。現状は pre-restore へ退避してから当てる。
+
+    認証情報の扱い:
+    - 除外世代: 現在の認証情報を保持する（不在をエラーにしない）
+    - 暗号化世代: 復号できれば当てる。失敗したら非秘匿設定
+      だけ復元し、認証情報は再入力待ちへ縮退する
+    - 平文／旧世代: そのまま当てる
+    ZIP破損・hash不一致は検証段階で止め、config を変更しない。
+    """
     root = Path(config_dir)
     path = Path(backup_path)
     if not path.is_file():
         raise BackupError(f"バックアップが見つかりません: {path.name}")
-    # 検証を全部通してから現状に触る（壊れた世代で現状を
-    # 壊さない）
     manifest, payloads = _load_validated(path)
+    from .credentials import (BACKUP_ENTRY_NAME, CredentialError,
+                              decode_payload, extract_credentials,
+                              is_credential_file)
+    mode = manifest.get("credential_mode")
+    if not isinstance(mode, str) or not mode:
+        mode = "legacy-plain"
+    current_files = _current_credential_files(root)
+    current_fields: dict = {}
+    config_path = root / "config.json"
+    if config_path.is_file():
+        try:
+            parsed = json.loads(config_path.read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            parsed = None
+        if isinstance(parsed, dict):
+            current_fields = extract_credentials(parsed)
+    # 退避は現在のポリシー（平文は自動で作らない）
     now = now or datetime.now()
-    pre = create_backup(root, "pre-restore", now=now)
-    # 復元対象自体をローテーションで消さない（保持数を
-    # 下げた直後に古い世代を選ぶと対象が消え、適用後に
-    # 例外で復元後ガードへ到達しなかった）
+    pre = create_backup(root, "pre-restore", now=now,
+                        credential_policy=credential_policy)
     prune_backups(root, keep, protect=(path, pre.path))
+
+    apply_payloads = dict(payloads)
+    blob = apply_payloads.pop(BACKUP_ENTRY_NAME, None)
+    preserve: set[str] = set()
+    pending_store = None
+    credential_status = "none"
+    credential_message = ""
+    if mode == "excluded" or manifest.get("credentials_stripped"):
+        # 除外されて未復元: 現在の認証情報をそのまま残す
+        preserve = {name.casefold() for name in current_files}
+        credential_status = "stripped_preserved"
+        credential_message = (
+            "この世代は認証情報を除外して保存されていたため、"
+            "認証情報は現在のものを保持しました")
+        raw = apply_payloads.get("config.json")
+        if raw is not None and current_fields:
+            try:
+                restored_cfg = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                restored_cfg = None
+            if isinstance(restored_cfg, dict):
+                restored_cfg.update({
+                    k: v for k, v in current_fields.items()
+                    if v or k in restored_cfg})
+                apply_payloads["config.json"] = json.dumps(
+                    restored_cfg, ensure_ascii=False,
+                    indent=2).encode("utf-8")
+    elif mode == "encrypted" and blob is not None:
+        try:
+            payload = decode_payload(blob)
+        except CredentialError as e:
+            # 復号失敗で未復元: 非秘匿設定だけ当て、認証情報
+            # ファイルは消して再入力待ちにする
+            credential_status = "decrypt_failed"
+            credential_message = (
+                f"認証情報を復号できなかったため未復元です"
+                f"（再入力してください）: {e}")
+        else:
+            import base64 as _b64
+            credential_status = "included"
+            credential_message = "暗号化済み認証情報を復元しました"
+            fields = payload.get("fields") or {}
+            raw = apply_payloads.get("config.json")
+            if raw is not None and isinstance(fields, dict):
+                try:
+                    restored_cfg = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    restored_cfg = None
+                if isinstance(restored_cfg, dict):
+                    # 保存ポリシーが平文のときだけ config へ戻し、
+                    # それ以外は DPAPI ストアへ移す
+                    storage = restored_cfg.get("credential_storage")
+                    if storage == "plain":
+                        restored_cfg.update(fields)
+                    else:
+                        # 適用で消されないよう、適用後に書く
+                        pending_store = payload
+                        restored_cfg["credential_storage"] = "os"
+                    apply_payloads["config.json"] = json.dumps(
+                        restored_cfg, ensure_ascii=False,
+                        indent=2).encode("utf-8")
+            for name, encoded in (payload.get("files")
+                                  or {}).items():
+                if is_credential_file(Path(name).name) \
+                        and "/" not in name:
+                    try:
+                        apply_payloads[name] = _b64.b64decode(
+                            encoded, validate=True)
+                    except Exception:
+                        pass
+    elif mode in ("plain", "legacy-plain"):
+        credential_status = "included"
+        credential_message = (
+            "この世代には認証情報が平文で含まれていました"
+            if mode == "legacy-plain" else
+            "平文の認証情報を復元しました")
     try:
-        removed = _apply_payloads(root, payloads)
+        removed = _apply_payloads(root, apply_payloads,
+                                  preserve=frozenset(preserve))
+        if pending_store is not None:
+            from .credentials import save_store
+            try:
+                save_store(root, pending_store)
+            except (CredentialError, OSError) as e:
+                credential_status = "decrypt_failed"
+                credential_message = (
+                    "認証情報を保存できなかったため"
+                    f"未復元です（再入力してください）: {e}")
+        if credential_status == "decrypt_failed":
+            # 旧認証情報を残さない（再入力待ちへ縮退）
+            for name in current_files:
+                try:
+                    (root / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
     except OSError as e:
-        # 退避から戻す。戻し自体が失敗したら両方の理由を出す
         try:
             _manifest, pre_payloads = _load_validated(pre.path)
+            pre_payloads.pop(BACKUP_ENTRY_NAME, None)
+            # 退避が除外世代でも、保持していた認証情報は戻す
+            for name, data in current_files.items():
+                pre_payloads.setdefault(name, data)
             _apply_payloads(root, pre_payloads)
         except (BackupError, OSError) as rollback_error:
             raise BackupError(
@@ -551,10 +792,22 @@ def restore_backup(config_dir: str | Path, backup_path: str | Path,
     except OSError:
         size = 0
     info = BackupInfo(path=path, kind=kind, created_at=created,
-                      size=size,
-                      file_count=len(payloads))
+                      size=size, file_count=len(payloads),
+                      credential_mode=mode,
+                      credentials_stripped=bool(
+                          manifest.get("credentials_stripped")))
     return RestoreResult(restored=info, pre_restore=pre,
-                         removed=removed)
+                         removed=removed,
+                         credential_status=credential_status,
+                         credential_message=credential_message)
+
+
+def legacy_plaintext_backups(
+        config_dir: str | Path) -> list[BackupInfo]:
+    """平文入り可能性のある旧世代／平文世代の一覧。"""
+    return [info for info in list_backups(config_dir)
+            if info.credential_mode in ("legacy-plain", "plain")
+            and not info.broken_reason]
 
 
 def copy_backup_to(config_dir: str | Path,
