@@ -198,7 +198,6 @@ class ProfileOpsMixin:
             return
         try:
             store.ensure_config(target)
-            store.remember(registry, target.id)
         except (ProfileError, OSError) as e:
             self.statusBar().showMessage(
                 f"プロファイルを切り替えられませんでした: {e}")
@@ -209,10 +208,19 @@ class ProfileOpsMixin:
         started, _pid = QProcess.startDetached(
             program, args, str(store.app_dir))
         if not started:
+            # 前回プロファイルはまだ書き換えていないので、
+            # 次回起動も今のプロファイルで開く
             self.statusBar().showMessage(
                 "新しいプロファイルで起動できませんでした"
                 "（このウィンドウはそのまま使えます）")
             return
+        # 前回記憶は起動できた後で書く。先に書くと起動失敗
+        # でも次回だけ別プロファイルで開いてしまう（新しい
+        # プロセス側でも記憶するので、ここは保険）
+        try:
+            store.remember(registry, target.id)
+        except (ProfileError, OSError):
+            pass
         self.close()
 
     def create_profile_action(self) -> None:
