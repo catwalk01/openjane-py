@@ -67,7 +67,11 @@ def test_initial_index_remembers_last_mail():
 
 def test_be_last_mail_survives_restart_and_sanitizes(tmp_path):
     path = tmp_path / "config.json"
+    # 既定はセッションのみ。永続化は明示オプトイン時だけ
     Settings(be_last_mail="b@example.jp").save(path)
+    assert Settings.load(path).be_last_mail == ""
+    Settings(be_last_mail="b@example.jp",
+             credential_storage="plain").save(path)
     assert Settings.load(path).be_last_mail == "b@example.jp"
     # 手編集で型が壊れていても文字列へ寄せる（画面が落ちない）
     path.write_text('{"be_last_mail": 123}', encoding="utf-8")
@@ -143,7 +147,8 @@ def test_initial_index_same_mail_multiple_rows():
 def test_be_last_occurrence_survives_restart_and_sanitizes(tmp_path):
     path = tmp_path / "config.json"
     Settings(be_last_mail="a@example.jp",
-             be_last_occurrence=2).save(path)
+             be_last_occurrence=2,
+             credential_storage="plain").save(path)
     loaded = Settings.load(path)
     assert loaded.be_last_mail == "a@example.jp"
     assert loaded.be_last_occurrence == 2
