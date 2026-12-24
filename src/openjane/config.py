@@ -86,6 +86,10 @@ class Settings:
     # しても他方は確認する）
     log_delete_confirm: bool = True
     log_clean_confirm: bool = True
+    # ログ削除のときにそのスレの画像・サムネイルキャッシュも
+    # 削除する（既定オフ＝安全側。確認ダイアログのチェック
+    # でも切り替えられ、選んだ内容を覚える）
+    log_delete_include_image_cache: bool = False
     # 一括削除ダイアログで最後に選んだ選択肢。非表示時は
     # この内容でそのまま実行する
     log_clean_include_cache: bool = True
@@ -347,6 +351,10 @@ class Settings:
         # 非表示（手編集の文字列等で確認なし削除にならない）
         obj.log_delete_confirm = obj.log_delete_confirm is not False
         obj.log_clean_confirm = obj.log_clean_confirm is not False
+        # 画像キャッシュ同時削除は明示的に True のときだけ
+        # （手編集の壊れた値で勝手に消さない）
+        obj.log_delete_include_image_cache = \
+            obj.log_delete_include_image_cache is True
         for field_name, default in (
                 ("log_clean_include_cache", True),
                 ("log_clean_clear_external", True),
