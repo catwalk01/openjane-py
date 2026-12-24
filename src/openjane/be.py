@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .net import USER_AGENT
@@ -19,7 +19,8 @@ BE_LOGIN_URL = "https://be.5ch.io/test/login.php"
 @dataclass
 class BEAccount:
     mail: str
-    password: str
+    # repr に出さない（ログ・例外表示へ漏らさない）
+    password: str = field(repr=False)
 
     @property
     def label(self) -> str:
