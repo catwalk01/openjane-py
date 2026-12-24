@@ -119,3 +119,53 @@ def test_profile_copy_does_not_carry_be_last_mail():
     sensitive = profiles[profiles.index("_SENSITIVE_KEYS"):]
     sensitive = sensitive[:sensitive.index("}")]
     assert '"be_last_mail"' in sensitive
+
+
+def test_initial_index_same_mail_multiple_rows():
+    # 同じメアドでパスワード違いの行が複数あるとき、前回
+    # 選んだ行（何番目の同名行か）へ戻る。メアドだけの
+    # 記憶だと先頭の同名行へ戻ってしまう
+    from openjane.bewheel import occurrence_of
+    mails = ["a@example.jp", "b@example.jp", "a@example.jp",
+             "a@example.jp"]
+    assert occurrence_of(mails, 0) == 0
+    assert occurrence_of(mails, 2) == 1
+    assert occurrence_of(mails, 3) == 2
+    assert initial_index(mails, "a@example.jp", 2) == 3
+    assert initial_index(mails, "a@example.jp", 1) == 2
+    # 同名行が減っていたら最後の同名行へ寄せる
+    assert initial_index(mails[:3], "a@example.jp", 5) == 2
+    # 壊れた occurrence は先頭の同名行
+    assert initial_index(mails, "a@example.jp", -1) == 0
+    assert initial_index(mails, "a@example.jp", True) == 0
+
+
+def test_be_last_occurrence_survives_restart_and_sanitizes(tmp_path):
+    path = tmp_path / "config.json"
+    Settings(be_last_mail="a@example.jp",
+             be_last_occurrence=2).save(path)
+    loaded = Settings.load(path)
+    assert loaded.be_last_mail == "a@example.jp"
+    assert loaded.be_last_occurrence == 2
+    path.write_text('{"be_last_occurrence": "x"}',
+                    encoding="utf-8")
+    assert Settings.load(path).be_last_occurrence == 0
+    path.write_text('{"be_last_occurrence": -3}',
+                    encoding="utf-8")
+    assert Settings.load(path).be_last_occurrence == 0
+
+
+def test_be_account_repr_hides_password():
+    # ログ・例外表示にアカウントを出してもパスワードが
+    # 漏れない（表示ラベルがメアドだけなのと揃える）
+    from openjane.be import BEAccount
+    account = BEAccount("a@example.jp", "secret-pw")
+    assert "secret-pw" not in repr(account)
+    assert account.label == "a@example.jp"
+
+
+def test_profile_copy_does_not_carry_be_last_occurrence():
+    profiles = _src("profiles.py")
+    sensitive = profiles[profiles.index("_SENSITIVE_KEYS"):]
+    sensitive = sensitive[:sensitive.index("}")]
+    assert '"be_last_occurrence"' in sensitive
