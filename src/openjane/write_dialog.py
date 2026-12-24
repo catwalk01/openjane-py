@@ -769,6 +769,17 @@ class WriteDialog(QDialog):
         be_account = None
         if self.be_check.isChecked() and self.be_accounts:
             be_account = self.be_accounts[self.be_combo.currentIndex()]
+            if not be_account.mail.strip() \
+                    or not be_account.password:
+                # 認証情報のセッション保持化等でパスワードが
+                # 空のまま選ばれていると、ログイン試行しても
+                # 失敗する。BEなしで書かず理由を出して止める
+                self.post_button.setEnabled(True)
+                self.status_label.setText(
+                    "BEパスワードが空です（設定→基本→User で"
+                    "入力するか BEIDList.txt を確認してください。"
+                    "書き込みはしていません）")
+                return
             settings = self.window.settings if self.window else None
             # 書き込み欄を開いたまま時間が経った場合もチェックアウトする。
             # 自分で触った指定は外さず、勝手にBEなしで書かずに一度止める。
