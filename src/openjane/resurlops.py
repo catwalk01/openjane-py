@@ -17,7 +17,7 @@ import time
 from PySide6.QtCore import QTimer
 
 from .asyncutil import _fail_reason, run_async
-from .dat import parse_dat
+from .dat import parse_dat, split_incomplete_dat_tail
 from .logdeleteconfirm import thread_identity, thread_key_in
 from .model import Thread
 from .net import fetch
@@ -123,6 +123,7 @@ class ResUrlOpsMixin:
             raw = path.read_bytes()
         except OSError:
             return opened
+        raw, _incomplete = split_incomplete_dat_tail(raw)
         thread.res_list = parse_dat(raw)
         if not thread.res_list:
             return opened
@@ -314,6 +315,12 @@ class ResUrlOpsMixin:
         inflight = getattr(self, "_res_url_prefetch_inflight", {})
         waiters = inflight.pop(identity, [])
         raw, reason, dat_dropped, last_modified = packed
+        if raw:
+            # 書き込み途中の不完全な最終行は表示・保存しない
+            # （ヘッダだけのレスをログへ残さない）
+            raw, incomplete = split_incomplete_dat_tail(raw)
+            if incomplete:
+                last_modified = None
         res_list = parse_dat(raw) if raw else []
         if raw and not res_list:
             reason = "レスが見つかりませんでした"

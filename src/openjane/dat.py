@@ -22,6 +22,28 @@ def decode(raw: bytes) -> str:
     return raw.decode(ENCODING, errors="replace")
 
 
+def split_incomplete_dat_tail(raw: bytes) -> tuple[bytes, bool]:
+    """末尾の不完全なレス行を切り分ける。(完全な部分, 不完全か)
+
+    dat の各行は「名前<>メール<>日時<> 本文 <>タイトル\\n」。
+    投稿直後などに取得すると、サーバー側で書き込み途中の
+    最終行（ヘッダだけ・本文の途中までで、末尾の <> と
+    改行がまだ無い）を受け取ることがある。そのまま表示・
+    保存・既読化すると、ヘッダだけのレスが残り、次回も
+    If-Modified-Since の 304 で本文が来ないままになる。
+    末尾改行が無く、最終行の欄が5つに満たない場合だけを
+    不完全とみなす（改行なしでも欄がそろった最終行や、
+    改行で終わる行は従来どおり完全として扱う）。
+    """
+    if not raw or raw.endswith(b"\n"):
+        return raw, False
+    cut = raw.rfind(b"\n") + 1
+    tail = raw[cut:]
+    if tail.count(b"<>") >= 4:
+        return raw, False
+    return raw[:cut], True
+
+
 def parse_dat(raw: bytes) -> list[Res]:
     """dat 全体をレスのリストへ。"""
     text = decode(raw)

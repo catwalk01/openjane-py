@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QDialog, QMessageBox, QTabWidget,
                                QTableWidgetItem)
 
 from .asyncutil import _fail_reason, run_async
-from .dat import parse_dat
+from .dat import parse_dat, split_incomplete_dat_tail
 from .dialogs import NGDialog, ThreadView
 from .logdeleteconfirm import (discard_thread_key,
                                thread_identity, thread_key_in)
@@ -759,12 +759,17 @@ class ThreadOpsMixin:
         self.refresh_tab_colors()
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
+        # ローカル末尾が書き込み途中の不完全行なら、その手前
+        # から差分を取り直す。IMS を付けると、本文が完成した
+        # 時刻が同じ秒で 304 になり、ヘッダだけのレスが残る
+        old, old_incomplete = split_incomplete_dat_tail(old)
+        ims = None if old_incomplete else thread.last_modified
         self.statusBar().showMessage(f"{thread.title} を取得中…")
 
         def job():
             # 差分取得: Range + If-Modified-Since（仕様メモ）
             result = fetch(thread.dat_url,
-                           if_modified_since=thread.last_modified,
+                           if_modified_since=ims,
                            range_from=len(old) if old else None)
             return old, result
 
@@ -917,12 +922,16 @@ class ThreadOpsMixin:
         self.refresh_tab_colors()
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
+        # 不完全な末尾行は load_thread と同じく手前から取り直し、
+        # 304 で本文なしのまま固定されないようにする
+        old, old_incomplete = split_incomplete_dat_tail(old)
+        ims = None if old_incomplete else thread.last_modified
         prev_count = len(thread.res_list)
         self.statusBar().showMessage(f"{thread.title} の新着をチェック中…")
 
         def job():
             return old, fetch(thread.dat_url,
-                              if_modified_since=thread.last_modified,
+                              if_modified_since=ims,
                               range_from=len(old) if old else None)
 
         def done(payload):
@@ -975,7 +984,8 @@ class ThreadOpsMixin:
 
     def on_dat(self, thread: Thread, payload,
                follow_latest: bool = False,
-               prev_count: int | None = None) -> None:
+               prev_count: int | None = None,
+               _incomplete_retries: int = 0) -> None:
         if self._log_deleted_during_fetch(thread):
             # 取得開始後にログを削除した。ここで保存・既読・
             # 履歴へ書くと削除が無効化されるので、表示も含め
@@ -1008,7 +1018,11 @@ class ThreadOpsMixin:
         if result.status == 304:
             raw = old
         elif result.status in (200, 206):
-            raw = merge_diff(old, result.body) if old else result.body
+            # 200はRangeを無視した全量なので結合しない
+            # （旧末尾と先頭1バイトが偶然一致すると壊れた
+            # 結合を保存してしまう）。206だけ差分として結合する
+            raw = merge_diff(old, result.body) \
+                if old and result.status == 206 else result.body
             if raw is None:  # あぼーん等で dat が作り直された → 全取得し直す
                 thread.log_broken = True  # タブ色「ログ破損」
                 thread.last_modified = None
@@ -1067,12 +1081,50 @@ class ThreadOpsMixin:
             fail_note = (f"dat の取得に失敗（{_fail_reason(result)}）"
                          "— ローカルログを表示中")
             raw = old
+        # 末尾が書き込み途中の不完全行（ヘッダだけ等）なら、
+        # そのまま表示・保存・既読化しない。完全な部分の続き
+        # から IMS なしで取り直し、完成した本文を待つ。数回
+        # 取り直しても不完全なら、完全な部分だけを表示して
+        # 理由を出し、Last-Modified を残さない（次回チェックで
+        # 304 に固定されず差分を取り直せるように）
+        complete_raw, incomplete_tail = \
+            split_incomplete_dat_tail(raw)
+        if incomplete_tail and result.status in (200, 206) \
+                and _incomplete_retries < 2:
+            thread.last_modified = None
+            def retry_job():
+                # 書き込み完了を少し待ってから取り直す
+                import time as _time
+                _time.sleep(0.5)
+                return fetch(
+                    thread.dat_url,
+                    range_from=len(complete_raw)
+                    if complete_raw else None)
+
+            run_async(
+                self,
+                retry_job,
+                lambda r: self.on_dat(
+                    thread, (complete_raw, r),
+                    follow_latest=follow_latest,
+                    prev_count=prev_count,
+                    _incomplete_retries=_incomplete_retries + 1),
+                on_error=lambda m: self._thread_refresh_failed(
+                    thread, m))
+            return
+        if incomplete_tail:
+            raw = complete_raw
+            thread.last_modified = None
+            note = ("最終レスの本文を取得できなかったため、"
+                    "そのレスは表示していません"
+                    "（新着チェックで取り直せます）")
+            fail_note = f"{fail_note}／{note}" if fail_note else note
         thread.res_list = parse_dat(raw)
         if not thread.res_list:
             # 空／datでない応答を保存してログを汚さない
             thread.res_count = 0
             thread.log_broken = True
-            thread.notice = "レスが見つかりませんでした"
+            thread.notice = fail_note or "レスが見つかりませんでした"
             self._finish_thread_refresh(thread)
             self.render_thread_tab(thread)
             self._sync_duplicate_thread_tabs(thread)
