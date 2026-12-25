@@ -310,3 +310,74 @@ def test_scan_past_threads_reports_progress(tmp_path):
     pastlog = (SRC / "pastlog.py").read_text(encoding="utf-8")
     assert "_dat_title_count" not in pastlog
     assert "過去ログを読み込み中… " in pastlog
+
+
+def test_rebuild_board_index_creates_and_repairs_idx(tmp_path):
+    """ボードを再構成: idx無し／壊れたidxをdat先頭行から作る。"""
+    from openjane.pastlog import rebuild_board_index
+    _write_dat(tmp_path, "1700000000", "idx無しスレ", 3,
+               idx=False)
+    _write_dat(tmp_path, "1750000000", "壊れたidxスレ", 2)
+    (tmp_path / "1750000000.idx").write_bytes(b"\xff\xfe broken")
+    _write_dat(tmp_path, "1800000000", "正常スレ", 5)
+    (tmp_path / "1650000000.dat").write_bytes(b"")  # 空datは対象外
+    (tmp_path / "subject.dat").write_bytes(b"x")
+    before = (tmp_path / "1800000000.idx").read_bytes()
+
+    progress = []
+    result = rebuild_board_index(
+        tmp_path, BOARD_URL,
+        progress=lambda d, t: progress.append((d, t)))
+    assert result["total"] == 3
+    assert result["created"] == 1
+    assert result["repaired"] == 1
+    assert result["kept"] == 1
+    assert not result["cancelled"]
+    assert progress[-1] == (3, 3)
+    # 正常なidxは触らない
+    assert (tmp_path / "1800000000.idx").read_bytes() == before
+    # 再構成後は過去ログとしてスレタイ付きで出る
+    threads = scan_past_threads(tmp_path, BOARD_URL)
+    assert [(t.dat_name, t.title) for t in threads] == [
+        ("1800000000", "正常スレ"),
+        ("1750000000", "壊れたidxスレ"),
+        ("1700000000", "idx無しスレ")]
+    # レス数は正常idx分だけ（本文は数えない）
+    assert [t.res_count for t in threads] == [5, 0, 0]
+    # 2回目は全部そのまま（レス数0でも書き直さない）
+    again = rebuild_board_index(tmp_path, BOARD_URL)
+    assert again["kept"] == 3
+    assert again["created"] == again["repaired"] == 0
+    assert scan_past_threads(tmp_path, BOARD_URL)[1].title == \
+        "壊れたidxスレ"
+
+
+def test_rebuild_board_index_cancel_and_missing(tmp_path):
+    from openjane.pastlog import rebuild_board_index
+    for i in range(5):
+        _write_dat(tmp_path, str(1700000000 + i), f"題{i}",
+                   1, idx=False)
+    result = rebuild_board_index(
+        tmp_path, BOARD_URL, is_cancelled=lambda: True)
+    assert result["cancelled"] is True
+    assert result["created"] == 0
+    missing = rebuild_board_index(tmp_path / "missing", BOARD_URL)
+    assert missing["total"] == 0
+
+
+def test_board_rebuild_entries():
+    assert DEFAULT_ACTIONS["board_rebuild"][0] == ""
+    assert "ボードを再構成" in DEFAULT_ACTIONS["board_rebuild"][1]
+    assert "board_rebuild" not in DEFAULT_GESTURES.values()
+    menus = (SRC / "menus.py").read_text(encoding="utf-8")
+    assert '"board_rebuild": lambda:' in menus
+    assert 'board_menu.addAction(a["board_rebuild"])' in menus
+    assert 'list_menu.addAction(a["board_rebuild"])' in menus
+    context = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    assert context.count('"ボードを再構成"') >= 2
+    pastlog = (SRC / "pastlog.py").read_text(encoding="utf-8")
+    # ワーカー実行＋進捗＋キャンセル、完了後に過去ログ表示オン
+    assert "run_async_cancellable" in pastlog
+    assert "QProgressDialog" in pastlog
+    assert "set_show_past_logs(True)" in pastlog
+    assert "_invalidate_past_cache(real.url)" in pastlog

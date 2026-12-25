@@ -143,6 +143,99 @@ def scan_past_threads(folder, board_url: str,
     return threads
 
 
+def rebuild_board_index(folder, board_url: str = "",
+                        progress=None, is_cancelled=None) -> dict:
+    """ボードを再構成: 板フォルダの dat から idx を作り直す。
+
+    Jane の「ボードを再構成／インデックスを再構築」に相当。
+    dat があるのに idx が無い／壊れているスレを、dat 先頭行
+    のスレタイ（と読める範囲の既存 idx）から idx を生成して
+    一覧に出せるようにする。dat 本文は一切読まない（先頭行
+    だけ。レス数は既存 idx で読める分だけ引き継ぎ、分から
+    ない分は 0＝空欄）。正常な idx は触らない。孤立した
+    idx（dat 無し）は消さない。progress(done, total)、
+    is_cancelled() で途中停止でき、済んだ分は有効なまま残る。
+    """
+    folder = Path(folder)
+    keys: list[str] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".dat"):
+                    continue
+                key = name[:-4]
+                if not key.isdigit():
+                    continue
+                try:
+                    if entry.stat().st_size > 0:
+                        keys.append(key)
+                except OSError:
+                    continue
+    except OSError:
+        return {"total": 0, "created": 0, "repaired": 0,
+                "kept": 0, "skipped": 0, "cancelled": False,
+                "folder": str(folder)}
+    keys.sort(key=int, reverse=True)
+    result = {"total": len(keys), "created": 0, "repaired": 0,
+              "kept": 0, "skipped": 0, "cancelled": False,
+              "folder": str(folder)}
+    now = int(time.time())
+    for done, key in enumerate(keys, 1):
+        if is_cancelled is not None and is_cancelled():
+            result["cancelled"] = True
+            break
+        idx_path = folder / f"{key}.idx"
+        existed = idx_path.is_file()
+        title, count = _idx_title_count(idx_path) if existed \
+            else ("", 0)
+        dat_title = _dat_title(folder / f"{key}.dat")
+        # スレタイがdat先頭行と一致するidxは正常（レス数0は
+        # 「分からない」として再生成しない。毎回書き直すと
+        # 数万datで無駄になる）
+        if existed and title and (not dat_title
+                                  or title == dat_title):
+            result["kept"] += 1
+        else:
+            title = dat_title or title
+            if not title:
+                result["skipped"] += 1
+            else:
+                last_modified = ""
+                if existed:
+                    try:
+                        with idx_path.open("rb") as fh:
+                            raw = fh.read(8192)
+                        lines = raw.decode(
+                            "cp932", errors="replace").splitlines()
+                        if len(lines) > 1:
+                            last_modified = lines[1].strip()
+                    except OSError:
+                        pass
+                lines = [title, last_modified, str(count), "0", "",
+                         str(board_url or "").rstrip("/"),
+                         "0", "0", "", "", str(now), str(now), "0"]
+                tmp = folder / f"{key}.idx.tmp"
+                try:
+                    tmp.write_bytes(("\r\n".join(lines) + "\r\n")
+                                    .encode("cp932",
+                                            errors="replace"))
+                    os.replace(tmp, idx_path)
+                except OSError:
+                    result["skipped"] += 1
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+                else:
+                    result["repaired" if existed
+                           else "created"] += 1
+        if progress is not None and (done % 200 == 0
+                                     or done == len(keys)):
+            progress(done, len(keys))
+    return result
+
+
 def folder_signature(folder) -> tuple:
     """dat/idx の名前・大きさ・更新時刻の指紋（キャッシュ用）。
 
@@ -500,6 +593,123 @@ class PastLogOpsMixin:
         virtual = make_past_board(real)
         self.show_pane_right_side("list")
         self._show_past_log_list(virtual)
+
+    def rebuild_board_action(self, board=None,
+                             board_url: str = "") -> None:
+        """ボードを再構成（板フォルダの dat から idx を作り直す）。
+
+        数GB・数万datでも固まらないようワーカー実行で進捗
+        ダイアログ＋キャンセル付き。完了後は過去ログ表示を
+        オンにしてその板の一覧を出し直し、再構成した過去
+        ログがスレ一覧に並ぶようにする。
+        """
+        real = self._real_board_for_past(board, board_url)
+        if real is None:
+            self.statusBar().showMessage(
+                "ボードを再構成する板がありません"
+                "（先に板を開いてください）")
+            return
+        running = getattr(self, "_board_rebuilding", None)
+        if not isinstance(running, set):
+            running = self._board_rebuilding = set()
+        if real.url in running:
+            self.statusBar().showMessage(
+                f"{real.name}: ボードを再構成中です")
+            return
+        # フォルダ解決の覚えを捨てて実配置を探し直す
+        # （subject.txt だけの場所に固定されていた場合の回復）
+        folder_cache = getattr(self, "_board_folder_cache", None)
+        if isinstance(folder_cache, dict):
+            for cache_key in [k for k in folder_cache
+                              if len(k) > 1 and k[1] == real.url]:
+                folder_cache.pop(cache_key, None)
+        folder = self.board_log(real.url).folder
+        if not folder.is_dir():
+            self.statusBar().showMessage(
+                f"{real.name}: ログフォルダがありません"
+                f"（確認先: {folder}）")
+            return
+        running.add(real.url)
+        from PySide6.QtWidgets import QProgressDialog
+        dialog = QProgressDialog(
+            f"{real.name}: ボードを再構成中…", "キャンセル",
+            0, 0, self)
+        dialog.setWindowTitle("ボードを再構成")
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.show()
+        self.statusBar().showMessage(
+            f"{real.name}: ボードを再構成中…（{folder}）")
+
+        def work(progress, is_cancelled):
+            return rebuild_board_index(
+                folder, real.url,
+                progress=lambda done, total: progress(
+                    (done, total)),
+                is_cancelled=is_cancelled)
+
+        def on_progress(value):
+            done, total = value
+            dialog.setMaximum(total)
+            dialog.setValue(done)
+            dialog.setLabelText(
+                f"{real.name}: ボードを再構成中… "
+                f"{done} / {total} 件")
+
+        def finish(result):
+            running.discard(real.url)
+            dialog.close()
+            # 作り直した idx で過去ログを読み直す
+            self._invalidate_past_cache(real.url)
+            summary = (
+                f"{real.name}: ボードを再構成しました"
+                f"（dat {result['total']} 件・"
+                f"idx新規 {result['created']}・"
+                f"修復 {result['repaired']}・"
+                f"そのまま {result['kept']}"
+                + (f"・読めず {result['skipped']}"
+                   if result["skipped"] else "")
+                + "）")
+            if result["cancelled"]:
+                summary = (
+                    f"{real.name}: ボードの再構成を"
+                    "キャンセルしました（済んだ分は有効です）")
+            if not result["total"]:
+                self.statusBar().showMessage(
+                    f"{real.name}: 再構成するdatがありません"
+                    f"（確認先: {folder}）")
+                return
+            # 再構成した過去ログが一覧に出るよう表示を
+            # オンにして、その板の一覧を出し直す
+            current = getattr(self, "current_board", None)
+            if current is not None and is_past_board(current) \
+                    and real_board_url(current.url) == real.url:
+                self._show_past_log_list(current)
+            else:
+                if current is None or \
+                        real_board_url(current.url) != real.url:
+                    self.load_board(real)
+                if not getattr(self.settings,
+                               "show_past_logs_in_list", False):
+                    self.set_show_past_logs(True)
+                else:
+                    self._ensure_past_logs(real)
+            self.statusBar().showMessage(
+                f"{summary}／過去ログを読み込み中…")
+
+        def failed(message):
+            running.discard(real.url)
+            dialog.close()
+            self.statusBar().showMessage(
+                f"{real.name}: ボードを再構成できませんでした"
+                f": {message}（確認先: {folder}）")
+
+        from .asyncutil import run_async_cancellable
+        cancel_event = run_async_cancellable(
+            self, work, finish, on_error=failed,
+            on_progress=on_progress)
+        dialog.canceled.connect(cancel_event.set)
 
     def _show_past_log_list(self, virtual: Board,
                             announce: bool = True) -> None:

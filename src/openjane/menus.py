@@ -164,6 +164,7 @@ class MenuMixin:
                 self.toggle_past_logs_action(),
             "past_log_list_new_tab": lambda:
                 self.open_past_log_list_new_tab(),
+            "board_rebuild": lambda: self.rebuild_board_action(),
             "theme_light": lambda: self.set_theme_action("light"),
             "theme_dark": lambda: self.set_theme_action("dark"),
             "theme_blackboard":
@@ -309,6 +310,7 @@ class MenuMixin:
         board_menu.addAction(a["board_reload"])
         board_menu.addAction(a["external"])
         board_menu.addAction(a["board_info"])
+        board_menu.addAction(a["board_rebuild"])
         board_menu.addSeparator()
         board_menu.addAction(a["quit"])
 
@@ -322,6 +324,7 @@ class MenuMixin:
         list_menu.addAction(a["favorites_board"])
         list_menu.addAction(a["log_list"])
         list_menu.addAction(a["past_log_list_new_tab"])
+        list_menu.addAction(a["board_rebuild"])
         self.past_logs_action = a["past_logs_toggle"]
         self.past_logs_action.setCheckable(True)
         self.past_logs_action.setChecked(

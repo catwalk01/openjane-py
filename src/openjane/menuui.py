@@ -46,7 +46,7 @@ _ACTION_ICONS: dict[str, str] = {
     "copy_thread_title": "copy", "copy_thread_url": "copy",
     "delete_log": "trash", "clean_all_logs": "trash",
     "log_list": "folder", "past_log_list_new_tab": "folder",
-    "past_logs_toggle": "folder",
+    "past_logs_toggle": "folder", "board_rebuild": "refresh",
     "jump_url": "link",
     "next_thread_search": "search", "prev_thread_search": "search",
     "open_next_thread": "next", "open_prev_thread": "prev",

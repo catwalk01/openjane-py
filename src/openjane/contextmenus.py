@@ -139,6 +139,11 @@ class ContextMenuMixin:
             lambda: self.open_past_log_list_new_tab(board=board))
         past_act.setEnabled(
             getattr(board, "category", "") != "外部コマンド")
+        rebuild_act = menu.addAction(
+            "ボードを再構成",
+            lambda: self.rebuild_board_action(board=board))
+        rebuild_act.setEnabled(
+            getattr(board, "category", "") != "外部コマンド")
         skin_menu.addAction("既定スキン",
                             lambda: self._set_board_skin(board, ""))
         from .skin import has_res_html, load_custom_skins
@@ -1609,6 +1614,10 @@ class ContextMenuMixin:
             is True)
         past_toggle.triggered.connect(
             lambda on: self.set_show_past_logs(on))
+        menu.addAction(
+            "ボードを再構成",
+            lambda: self.rebuild_board_action(
+                board_url=thread.board_url))
         menu.addSeparator()
         self._add_next_thread_menu(menu, thread)
         # 外部コマンド（command.dat の % と無印。対象は右クリック行）

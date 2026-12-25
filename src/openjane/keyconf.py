@@ -138,6 +138,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "unread_first_toggle": ("", "取得済み新着スレを上位に並べる切替"),
     "past_logs_toggle": ("", "スレ一覧に過去ログも表示する切替"),
     "past_log_list_new_tab": ("", "過去ログ一覧を新しいタブで開く"),
+    "board_rebuild": ("", "ボードを再構成"),
     "theme_light": ("", "ライトテーマ"),
     "theme_dark": ("", "ダークテーマ"),
     "theme_blackboard": ("", "黒板テーマ"),
