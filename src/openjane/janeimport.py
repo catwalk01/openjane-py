@@ -1,0 +1,703 @@
+"""既存 Jane フォルダからのインポート。
+
+Jane / Jane Style / JaneXeno のフォルダを選ぶと、取り込める
+ものを先に数えて計画を出し、確認後に現在のプロファイルの
+config/ と Log/（ポータブル範囲内）へコピー・マージする。
+
+方針:
+- 元フォルダは一切変更しない。
+- 設定ファイル・スキンは上書き前に config/import-backups/
+  へ退避する。dat ログは既存ファイルを上書きせずスキップ
+  する（今のログを古いコピーで巻き戻さない）。
+- お気に入り（favorites.dat の XML）と NG（NG*.txt）は
+  既存分へマージし、重複は増やさない。
+- BEIDList.txt は認証ポリシーに合わせ、config へコピー
+  せずインポート元として読み、セッション用アカウントと
+  して返すだけにする。account.cfg 等の認証情報は取り込まない。
+- Jane2ch.ini 本体の設定値・session.dat・既読位置は形式が
+  異なるため取り込まない（計画の注意書きで知らせる）。
+"""
+
+from __future__ import annotations
+
+import html
+import os
+import re
+import shutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlparse
+
+from .favorites import Favorite, Favorites
+from .ng import NGFilter
+
+# そのまま config/ へコピーする Jane 互換ファイル。
+# 左が正規名、右が元フォルダでの別名候補（大文字小文字違い含む）
+CONFIG_FILE_ALIASES = {
+    "jane2ch.brd": ("jane2ch.brd",),
+    "keyconf.ini": ("keyconf.ini",),
+    "mouse.dat": ("mouse.dat",),
+    "MenuConfig.ini": ("MenuConfig.ini",),
+    "ReplaceStr.txt": ("ReplaceStr.txt",),
+    "AAList.txt": ("AAList.txt", "AAlist.txt"),
+    "URLExec.dat": ("URLExec.dat",),
+    "ImageViewURLReplace.dat": ("ImageViewURLReplace.dat",),
+    "command.dat": ("command.dat", "Command.dat"),
+    "brdcustomize.ini": ("brdcustomize.ini",),
+    "SearchEngineList.ini": ("SearchEngineList.ini",),
+    "WriteWait.ini": ("WriteWait.ini",),
+    "DeniedSPI.txt": ("DeniedSPI.txt",),
+    "mtoolbar.txt": ("mtoolbar.txt",),
+    "name.dat": ("name.dat",),
+    "mail.dat": ("mail.dat",),
+    "SearchHistory.txt": ("SearchHistory.txt",),
+    "kakikomi.txt": ("kakikomi.txt",),
+    "RecentlyClosed.dat": ("RecentlyClosed.dat",),
+    "RecentlyRead.dat": ("RecentlyRead.dat",),
+    "RecentlyWrote.dat": ("RecentlyWrote.dat",),
+}
+
+NG_FILE_NAMES = ("NGnames.txt", "NGaddrs.txt", "NGwords.txt",
+                 "NGid.txt", "NGEx.txt", "NGThread.txt")
+
+# ログとしてコピーしないもの（キャッシュ・索引・設定の残骸）
+_LOG_SKIP_DIRS = {"vwcache", "susie", "sound", "skin", "profiles"}
+_LOG_SKIP_FILES = {"search.db", "crash.log", "bbsmenu.dat",
+                   "bbsmenu.idx"}
+_LOG_SUFFIXES = {".dat", ".idx", ".idb", ".txt"}
+
+CATEGORY_LABELS = {
+    "logs": "datログ",
+    "favorites": "お気に入り",
+    "ng": "NG",
+    "config": "設定ファイル",
+    "skin": "スキン",
+    "be": "BEアカウント",
+}
+
+
+@dataclass
+class ImportItem:
+    category: str
+    label: str
+    count: int = 0          # ファイル数または件数
+    size: int = 0           # バイト数（分かるもの）
+    conflicts: int = 0      # 既存と重なる数
+    detail: str = ""
+    # 実行用（表示には出さない）
+    copies: list = field(default_factory=list)  # (src, dest, overwrite)
+
+
+@dataclass
+class ImportPlan:
+    source: Path
+    config_dir: Path
+    log_dir: Path
+    items: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    favorites: list = field(default_factory=list)
+    be_accounts: list = field(default_factory=list)
+    ng_sources: list = field(default_factory=list)
+
+    @property
+    def total_count(self) -> int:
+        return sum(item.count for item in self.items)
+
+    def summary_lines(self, categories=None) -> list[str]:
+        lines = []
+        for item in self.items:
+            if categories is not None \
+                    and item.category not in categories:
+                continue
+            text = f"{item.label}: {item.count}件"
+            if item.size:
+                text += f"（{_format_size(item.size)}）"
+            if item.conflicts:
+                text += f"、既存と重なる分 {item.conflicts}件"
+            if item.detail:
+                text += f" — {item.detail}"
+            lines.append(text)
+        lines.extend(f"注意: {w}" for w in self.warnings)
+        return lines
+
+
+@dataclass
+class ImportResult:
+    imported: dict = field(default_factory=dict)
+    skipped: dict = field(default_factory=dict)
+    errors: list = field(default_factory=list)
+    be_accounts: list = field(default_factory=list)
+    backup_dir: str = ""
+    cancelled: bool = False
+
+    def summary(self) -> str:
+        parts = []
+        for category, count in self.imported.items():
+            if count:
+                parts.append(
+                    f"{CATEGORY_LABELS.get(category, category)}"
+                    f" {count}件")
+        text = "、".join(parts) if parts else "取り込んだものはありません"
+        skipped = sum(self.skipped.values())
+        if skipped:
+            text += f"（既存のためスキップ {skipped}件）"
+        if self.cancelled:
+            text += "（途中でキャンセル）"
+        if self.backup_dir:
+            text += f"\n上書き前の退避先: {self.backup_dir}"
+        if self.errors:
+            text += "\n失敗:\n" + "\n".join(self.errors[:10])
+            if len(self.errors) > 10:
+                text += f"\n…ほか{len(self.errors) - 10}件"
+        return text
+
+
+def _format_size(size: int) -> str:
+    if size >= 1024 ** 3:
+        return f"{size / 1024 ** 3:.1f}GB"
+    if size >= 1024 ** 2:
+        return f"{size / 1024 ** 2:.1f}MB"
+    if size >= 1024:
+        return f"{size / 1024:.1f}KB"
+    return f"{size}B"
+
+
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return a == b
+
+
+def _child_case_insensitive(folder: Path, name: str) -> Path | None:
+    """folder 直下から大文字小文字を区別せず name を探す。"""
+    direct = folder / name
+    if direct.exists():
+        return direct
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return None
+    lowered = name.casefold()
+    for entry in entries:
+        if entry.name.casefold() == lowered:
+            return entry
+    return None
+
+
+def _find_file(roots, aliases) -> Path | None:
+    for root in roots:
+        for alias in aliases:
+            found = _child_case_insensitive(root, alias)
+            if found is not None and found.is_file():
+                return found
+    return None
+
+
+def _candidate_roots(source: Path) -> list[Path]:
+    """設定ファイルがありそうな場所（Jane ルートとその下）。"""
+    roots = [source]
+    for name in ("Log", "Logs", "Option", "config"):
+        child = _child_case_insensitive(source, name)
+        if child is not None and child.is_dir() \
+                and not any(_same(child, r) for r in roots):
+            roots.append(child)
+    return roots
+
+
+def _log_root(source: Path) -> Path | None:
+    """dat ログのルート（2ch/ を含むフォルダ）を探す。"""
+    for name in ("Logs", "Log"):
+        child = _child_case_insensitive(source, name)
+        if child is not None and child.is_dir():
+            return child
+    if _child_case_insensitive(source, "2ch") is not None:
+        return source
+    return None
+
+
+def _decode_text(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "cp932"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("cp932", errors="replace")
+
+
+_ATTR_RE = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
+_ITEM_RE = re.compile(r"<(folder|item)\b([^>]*)>", re.IGNORECASE)
+
+
+def parse_jane_favorites(path: str | Path) -> list[Favorite]:
+    """favorites.dat（XML形式）をお気に入り一覧へ変換する。
+
+    フォルダは名前の頭に「フォルダ名/」を付けて残す
+    （スタートアップ配下の起動時オープンもそのまま効く）。
+    読めない行は飛ばし、例外は出さない。
+    """
+    try:
+        text = _decode_text(Path(path).read_bytes())
+    except OSError:
+        return []
+    favorites: list[Favorite] = []
+    folder_stack: list[str] = []
+    # folder の開閉を追うため、閉じタグも含めて走査する
+    token_re = re.compile(
+        r"<(/?)(folder|item)\b([^>]*?)(/?)>", re.IGNORECASE)
+    for match in token_re.finditer(text):
+        closing, tag, attrs_text, self_closing = match.groups()
+        tag = tag.lower()
+        if closing:
+            if tag == "folder" and folder_stack:
+                folder_stack.pop()
+            continue
+        attrs = {k.casefold(): html.unescape(v)
+                 for k, v in _ATTR_RE.findall(attrs_text)}
+        if tag == "folder":
+            if not self_closing:
+                folder_stack.append(attrs.get("name", "").strip())
+            continue
+        name = attrs.get("name", "").strip()
+        dat_name = attrs.get("datname", "").strip()
+        if dat_name.lower().endswith(".dat"):
+            dat_name = dat_name[:-4]
+        board_url = _favorite_board_url(attrs)
+        if not board_url:
+            continue
+        prefix = "/".join(f for f in folder_stack if f)
+        display = f"{prefix}/{name}" if prefix and name else name
+        if not display:
+            display = board_url
+        kind = "thread" if dat_name else "board"
+        favorites.append(Favorite(kind, display, board_url, dat_name))
+    return favorites
+
+
+def _favorite_board_url(attrs: dict) -> str:
+    uri = attrs.get("uri", "").strip()
+    if uri:
+        parsed = urlparse(uri)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            # スレURLなら板URLへ寄せる（datName は別属性が正）
+            path = parsed.path
+            marker = "/test/read.cgi/"
+            if marker in path:
+                board = path.split(marker, 1)[1].split("/", 1)[0]
+                if board:
+                    return (f"{parsed.scheme}://{parsed.netloc}"
+                            f"/{board}/")
+            return uri if uri.endswith("/") else uri + "/"
+    host = attrs.get("host", "").strip().strip("/")
+    host = re.sub(r"^https?://", "", host)
+    bbs = attrs.get("bbs", "").strip().strip("/")
+    if host and bbs:
+        return f"https://{host}/{bbs}/"
+    return ""
+
+
+def scan_jane_folder(source, config_dir, log_dir) -> ImportPlan:
+    """取り込めるものを数えて計画を返す（何も変更しない）。"""
+    source = Path(source)
+    config_dir = Path(config_dir)
+    log_dir = Path(log_dir)
+    plan = ImportPlan(source=source, config_dir=config_dir,
+                      log_dir=log_dir)
+    if not source.is_dir():
+        plan.warnings.append("選んだフォルダが見つかりません")
+        return plan
+    if _same(source, config_dir) or _same(source, log_dir):
+        plan.warnings.append(
+            "現在の設定／ログフォルダ自体は取り込み元にできません")
+        return plan
+    roots = _candidate_roots(source)
+
+    _scan_logs(plan, source)
+    _scan_favorites(plan, roots)
+    _scan_ng(plan, roots)
+    _scan_config_files(plan, roots)
+    _scan_skin(plan, source, roots)
+    _scan_be(plan, roots)
+
+    # 取り込まないものの明示（黙って落とさない）
+    for name, note in (
+            ("Jane2ch.ini",
+             "Jane2ch.ini の設定値は形式が異なるため取り込みません"),
+            ("account.cfg",
+             "account.cfg（認証情報）は取り込みません"),
+            ("session.dat",
+             "session.dat（開いていたタブ）は取り込みません")):
+        if _find_file(roots, (name,)) is not None:
+            plan.warnings.append(note)
+    if not plan.items:
+        plan.warnings.append(
+            "取り込めるものが見つかりませんでした"
+            "（Jane のフォルダか確認してください）")
+    return plan
+
+
+def _scan_logs(plan: ImportPlan, source: Path) -> None:
+    root = _log_root(source)
+    if root is None:
+        return
+    copies = []
+    size = 0
+    conflicts = 0
+    dat_count = 0
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(root)
+        if any(part.casefold() in _LOG_SKIP_DIRS
+               for part in rel.parts[:-1]):
+            continue
+        if path.name.casefold() in _LOG_SKIP_FILES:
+            continue
+        if path.suffix.casefold() not in _LOG_SUFFIXES:
+            continue
+        # ルート直下の設定ファイル類はログではない
+        if len(rel.parts) == 1 and (
+                path.name in CONFIG_FILE_ALIASES
+                or path.name in NG_FILE_NAMES
+                or path.name.casefold() in (
+                    "favorites.dat", "session.dat")):
+            continue
+        dest = plan.log_dir / rel
+        if _same(path, dest):
+            continue
+        copies.append((path, dest, False))
+        try:
+            size += path.stat().st_size
+        except OSError:
+            pass
+        if dest.exists():
+            conflicts += 1
+        if path.suffix.casefold() == ".dat":
+            dat_count += 1
+    if copies:
+        plan.items.append(ImportItem(
+            category="logs", label="datログ",
+            count=len(copies), size=size, conflicts=conflicts,
+            detail=f"dat {dat_count}件。既存のログは上書きしません",
+            copies=copies))
+
+
+def _scan_favorites(plan: ImportPlan, roots) -> None:
+    path = _find_file(roots, ("favorites.dat",))
+    favorites = parse_jane_favorites(path) if path else []
+    if not favorites:
+        # OpenJane-Py の config フォルダを選んだ場合
+        json_path = _find_file(roots, ("favorites.json",))
+        if json_path is not None:
+            favorites = Favorites.load(json_path).items
+    if not favorites:
+        return
+    existing = Favorites.load(
+        plan.config_dir / "favorites.json").items
+    conflicts = sum(1 for fav in favorites if fav in existing)
+    plan.favorites = favorites
+    plan.items.append(ImportItem(
+        category="favorites", label="お気に入り",
+        count=len(favorites), conflicts=conflicts,
+        detail="既存のお気に入りへ追加します（重複は増えません）"))
+
+
+def _scan_ng(plan: ImportPlan, roots) -> None:
+    sources = []
+    total = 0
+    for name in NG_FILE_NAMES:
+        path = _find_file(roots, (name,))
+        if path is None:
+            continue
+        sources.append(path)
+        try:
+            total += sum(1 for line in
+                         _decode_text(path.read_bytes()).splitlines()
+                         if line.strip())
+        except OSError:
+            pass
+    json_path = _find_file(roots, ("ng.json",))
+    if json_path is not None:
+        count = len(NGFilter.load(json_path).rules)
+        if count:
+            sources.append(json_path)
+            total += count
+    if not sources:
+        return
+    plan.ng_sources = sources
+    copies = []
+    conflicts = 0
+    for path in sources:
+        if path.name.casefold() == "ng.json":
+            continue  # マージだけする（上書きしない）
+        dest = plan.config_dir / path.name
+        if _same(path, dest):
+            continue
+        copies.append((path, dest, True))
+        if dest.exists():
+            conflicts += 1
+    plan.items.append(ImportItem(
+        category="ng", label="NG",
+        count=total, conflicts=conflicts,
+        detail="既存のNGへ追加します（重複は増えません）",
+        copies=copies))
+
+
+def _scan_config_files(plan: ImportPlan, roots) -> None:
+    copies = []
+    names = []
+    conflicts = 0
+    size = 0
+    for canonical, aliases in CONFIG_FILE_ALIASES.items():
+        path = _find_file(roots, aliases)
+        if path is None:
+            continue
+        dest = plan.config_dir / canonical
+        if _same(path, dest):
+            continue
+        copies.append((path, dest, True))
+        names.append(canonical)
+        if dest.exists():
+            conflicts += 1
+        try:
+            size += path.stat().st_size
+        except OSError:
+            pass
+    # Susie / Sound フォルダも設定寄りとして一緒に運ぶ
+    for folder_name in ("Susie", "Sound"):
+        folder = None
+        for root in roots:
+            found = _child_case_insensitive(root, folder_name)
+            if found is not None and found.is_dir():
+                folder = found
+                break
+        if folder is None:
+            continue
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            dest = (plan.config_dir / folder_name
+                    / path.relative_to(folder))
+            if _same(path, dest):
+                continue
+            copies.append((path, dest, True))
+            if dest.exists():
+                conflicts += 1
+    if copies:
+        detail = "、".join(names[:6])
+        if len(names) > 6:
+            detail += f" ほか{len(names) - 6}件"
+        plan.items.append(ImportItem(
+            category="config", label="設定ファイル",
+            count=len(copies), size=size, conflicts=conflicts,
+            detail=detail, copies=copies))
+
+
+def _scan_skin(plan: ImportPlan, source: Path, roots) -> None:
+    skin_root = None
+    for root in [source, *roots]:
+        found = _child_case_insensitive(root, "skin")
+        if found is not None and found.is_dir():
+            skin_root = found
+            break
+    if skin_root is None:
+        return
+    # skin/ 直下に Res.html があればそのフォルダ自体が1スキン、
+    # 無ければ子フォルダごとに1スキンとして数える
+    skins: list[tuple[str, Path]] = []
+    if _child_case_insensitive(skin_root, "Res.html") is not None:
+        skins.append((source.name or "imported", skin_root))
+    else:
+        for child in sorted(skin_root.iterdir()):
+            if child.is_dir() and _child_case_insensitive(
+                    child, "Res.html") is not None:
+                skins.append((child.name, child))
+    copies = []
+    conflicts = 0
+    size = 0
+    for name, folder in skins:
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            dest = (plan.config_dir / "skin" / name
+                    / path.relative_to(folder))
+            if _same(path, dest):
+                continue
+            copies.append((path, dest, True))
+            if dest.exists():
+                conflicts += 1
+            try:
+                size += path.stat().st_size
+            except OSError:
+                pass
+    if copies:
+        plan.items.append(ImportItem(
+            category="skin", label="スキン",
+            count=len(skins), size=size, conflicts=conflicts,
+            detail="、".join(name for name, _ in skins[:5])
+            + "（config/skin/ へコピー。使うには設定でスキン名を指定）",
+            copies=copies))
+
+
+def _scan_be(plan: ImportPlan, roots) -> None:
+    path = _find_file(
+        roots, ("BEIDList.txt", "BEIDlist.txt", "beidlist.txt"))
+    if path is None:
+        return
+    from .be import load_be_list
+    try:
+        accounts = load_be_list(path)
+    except OSError:
+        accounts = []
+    if not accounts:
+        plan.warnings.append(
+            "BEIDList.txt はありましたが読み込める"
+            "アカウントがありませんでした")
+        return
+    plan.be_accounts = [{"mail": a.mail, "password": a.password}
+                        for a in accounts]
+    plan.items.append(ImportItem(
+        category="be", label="BEアカウント",
+        count=len(accounts),
+        detail="ファイルはコピーせず、選択中の保存方法"
+               "（既定はセッション中のみ）で扱います"))
+
+
+def execute_import(plan: ImportPlan, categories=None,
+                   progress=None) -> ImportResult:
+    """計画を実行する。progress(done, total) が False を返したら
+    途中で止める（取り込み済み分は残る）。"""
+    result = ImportResult()
+    selected = [item for item in plan.items
+                if categories is None
+                or item.category in categories]
+    total_files = sum(len(item.copies) for item in selected)
+    done_files = 0
+    backup_root: Path | None = None
+
+    def backup(dest: Path) -> None:
+        nonlocal backup_root
+        if not dest.exists() or not dest.is_file():
+            return
+        if backup_root is None:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup_root = (plan.config_dir / "import-backups"
+                           / stamp)
+            result.backup_dir = str(backup_root)
+        try:
+            rel = dest.relative_to(plan.config_dir)
+        except ValueError:
+            rel = Path(dest.name)
+        target = backup_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            shutil.copy2(dest, target)
+
+    for item in selected:
+        if item.category == "favorites":
+            _import_favorites(plan, result, backup)
+            continue
+        if item.category == "ng":
+            _import_ng(plan, result, backup)
+        if item.category == "be":
+            result.be_accounts = list(plan.be_accounts)
+            result.imported["be"] = len(plan.be_accounts)
+            continue
+        copied_files = 0
+        for src, dest, overwrite in item.copies:
+            if progress is not None \
+                    and progress(done_files, total_files) is False:
+                result.cancelled = True
+                return result
+            done_files += 1
+            if dest.exists() and not overwrite:
+                result.skipped[item.category] = \
+                    result.skipped.get(item.category, 0) + 1
+                continue
+            try:
+                if overwrite:
+                    backup(dest)
+                _copy_atomic(src, dest)
+                copied_files += 1
+                if item.category not in ("ng", "skin"):
+                    result.imported[item.category] = \
+                        result.imported.get(item.category, 0) + 1
+            except OSError as e:
+                result.errors.append(
+                    f"{src.name} を取り込めませんでした: {e}")
+        if item.category == "skin" and copied_files:
+            result.imported["skin"] = item.count
+    if progress is not None:
+        progress(total_files, total_files)
+    return result
+
+
+def _copy_atomic(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".import-tmp")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dest)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _import_favorites(plan, result, backup) -> None:
+    path = plan.config_dir / "favorites.json"
+    try:
+        backup(path)
+        favorites = Favorites.load(path)
+        added = 0
+        for fav in plan.favorites:
+            if fav not in favorites.items:
+                favorites.items.append(fav)
+                added += 1
+        if added:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            favorites.save(path)
+        result.imported["favorites"] = added
+        result.skipped["favorites"] = \
+            len(plan.favorites) - added
+    except OSError as e:
+        result.errors.append(
+            f"お気に入りを取り込めませんでした: {e}")
+
+
+def _import_ng(plan, result, backup) -> None:
+    path = plan.config_dir / "ng.json"
+    try:
+        backup(path)
+        ng_filter = NGFilter.load(path)
+        added = 0
+        for source in plan.ng_sources:
+            if source.name.casefold() == "ng.json":
+                for rule in NGFilter.load(source).rules:
+                    if ng_filter.add(rule.kind, rule.pattern):
+                        added += 1
+            else:
+                added += _import_ng_file(ng_filter, source)
+        if added:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            ng_filter.save(path)
+        result.imported["ng"] = added
+    except OSError as e:
+        result.errors.append(f"NGを取り込めませんでした: {e}")
+
+
+def _import_ng_file(ng_filter: NGFilter, path: Path) -> int:
+    kind_by_name = {name.casefold(): kind for kind, name
+                    in NGFilter._JANE_FILES.items()}
+    kind = kind_by_name.get(path.name.casefold())
+    if kind is None:
+        return 0
+    added = 0
+    for line in _decode_text(path.read_bytes()).splitlines():
+        line = line.strip()
+        if line and ng_filter.add(kind, line):
+            added += 1
+    return added
