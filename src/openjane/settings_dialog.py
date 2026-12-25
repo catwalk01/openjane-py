@@ -285,6 +285,7 @@ class SettingsDialog(QDialog):
         self.jane_import_button.clicked.connect(
             self._run_jane_import)
         self._jane_import_plan = None
+        self._jane_import_running = False
         _import_path_row = QHBoxLayout()
         _import_path_row.addWidget(self.jane_import_path, 1)
         _import_path_row.addWidget(self.jane_import_browse)
@@ -2351,8 +2352,35 @@ self._selected_theme()]["MUTED"]
         log_dir = getattr(window, "log_dir", None)
         return config_dir, log_dir
 
+    def _jane_import_set_running(self, running: bool) -> None:
+        self._jane_import_running = running
+        self.jane_import_browse.setEnabled(not running)
+        self.jane_import_scan.setEnabled(not running)
+        self.jane_import_button.setEnabled(
+            not running
+            and bool(getattr(self, "_jane_import_plan", None)
+                     and self._jane_import_plan.items))
+
+    def _jane_import_dialog(self, label: str):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QProgressDialog
+        progress = QProgressDialog(label, "キャンセル", 0, 0, self)
+        progress.setWindowTitle("Janeからインポート")
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        # 実行中に設定画面を閉じて、完了コールバックが
+        # 破棄済みダイアログを触らないようにする。
+        # GUI自体はワーカー実行中も描画・キャンセル可能。
+        progress.setWindowModality(
+            Qt.WindowModality.ApplicationModal)
+        progress.show()
+        return progress
+
     def _scan_jane_import(self) -> None:
         from PySide6.QtWidgets import QMessageBox
+        if getattr(self, "_jane_import_running", False):
+            return
         config_dir, log_dir = self._jane_import_dirs()
         if config_dir is None or log_dir is None:
             QMessageBox.information(
@@ -2365,23 +2393,70 @@ self._selected_theme()]["MUTED"]
                 self, "Janeからインポート",
                 "Janeフォルダを選んでください")
             return
-        from .janeimport import scan_jane_folder
-        plan = scan_jane_folder(source, config_dir, log_dir)
-        self._jane_import_plan = plan
-        lines = plan.summary_lines()
+        # 数GB・数万ファイルの走査でGUIを塞がないよう
+        # ワーカーで数え、進捗とキャンセルを出す
+        self._jane_import_set_running(True)
         self.jane_import_plan_text.setPlainText(
-            "\n".join(lines) if lines
-            else "取り込めるものが見つかりませんでした")
-        self.jane_import_button.setEnabled(bool(plan.items))
+            "取り込めるものを確認中…")
+        progress = self._jane_import_dialog(
+            "取り込めるものを確認中…")
+
+        def job(emit, is_cancelled):
+            from .janeimport import scan_jane_folder
+
+            def _progress(count, size):
+                emit((count, size))
+                return not is_cancelled()
+
+            return scan_jane_folder(source, config_dir, log_dir,
+                                    _progress)
+
+        def on_progress(value):
+            count, size = value
+            from .janeimport import _format_size
+            progress.setLabelText(
+                f"取り込めるものを確認中… {count}件"
+                f"（{_format_size(size)}）")
+
+        def done(plan):
+            progress.close()
+            self._jane_import_set_running(False)
+            if plan.cancelled:
+                self._jane_import_plan = None
+                self.jane_import_plan_text.setPlainText(
+                    "確認をキャンセルしました")
+                self.jane_import_button.setEnabled(False)
+                return
+            self._jane_import_plan = plan
+            lines = plan.summary_lines()
+            self.jane_import_plan_text.setPlainText(
+                "\n".join(lines) if lines
+                else "取り込めるものが見つかりませんでした")
+            self.jane_import_button.setEnabled(bool(plan.items))
+
+        def failed(message):
+            progress.close()
+            self._jane_import_set_running(False)
+            self.jane_import_plan_text.setPlainText(
+                f"確認に失敗しました: {message}")
+            QMessageBox.warning(
+                self, "Janeからインポート",
+                f"確認に失敗しました: {message}")
+
+        from .asyncutil import run_async_cancellable
+        cancel = run_async_cancellable(
+            self, job, done, on_error=failed,
+            on_progress=on_progress)
+        progress.canceled.connect(cancel.set)
 
     def _run_jane_import(self) -> None:
-        from PySide6.QtWidgets import QMessageBox, QProgressDialog
+        from PySide6.QtWidgets import QMessageBox
+        if getattr(self, "_jane_import_running", False):
+            return
         plan = getattr(self, "_jane_import_plan", None)
         if plan is None or not plan.items:
             self._scan_jane_import()
-            plan = getattr(self, "_jane_import_plan", None)
-            if plan is None or not plan.items:
-                return
+            return
         categories = {
             category for category, check
             in self.jane_import_checks.items() if check.isChecked()}
@@ -2408,55 +2483,80 @@ self._selected_theme()]["MUTED"]
         confirm.setDefaultButton(QMessageBox.StandardButton.No)
         if confirm.exec() != QMessageBox.StandardButton.Yes:
             return
-        progress = QProgressDialog(
-            "インポート中…", "キャンセル", 0, 0, self)
-        progress.setWindowTitle("Janeからインポート")
-        progress.setMinimumDuration(0)
+        # コピーはワーカーで。進捗はバイト単位（数GBでも
+        # int範囲に収まるよう千分率で表示）、キャンセルは
+        # 大きなファイルの途中でも効く
+        self._jane_import_set_running(True)
+        progress = self._jane_import_dialog("インポート中…")
+        progress.setMaximum(1000)
+        progress.setValue(0)
 
-        def _progress(done, total):
-            if total:
-                progress.setMaximum(total)
-                progress.setValue(done)
-            from PySide6.QtWidgets import QApplication
-            QApplication.processEvents()
-            return not progress.wasCanceled()
+        def job(emit, is_cancelled):
+            from .janeimport import execute_import
 
-        from .janeimport import execute_import
-        try:
-            result = execute_import(plan, categories, _progress)
-        finally:
+            def _progress(done_bytes, total_bytes):
+                emit((done_bytes, total_bytes))
+                return not is_cancelled()
+
+            return execute_import(plan, categories, _progress)
+
+        def on_progress(value):
+            done_bytes, total_bytes = value
+            from .janeimport import _format_size
+            if total_bytes:
+                progress.setValue(
+                    min(1000, done_bytes * 1000 // total_bytes))
+                progress.setLabelText(
+                    f"インポート中… {_format_size(done_bytes)}"
+                    f" / {_format_size(total_bytes)}")
+
+        def done(result):
             progress.close()
-        if result.be_accounts:
-            known = {(a.get("mail"), a.get("password"))
-                     for a in self._imported_be_accounts}
-            for account in result.be_accounts:
-                if (account.get("mail"),
-                        account.get("password")) not in known:
-                    self._imported_be_accounts.append(account)
-        # 取り込んだ MenuConfig.ini / command.dat を、設定OK時の
-        # 旧編集状態で上書き戻さない
-        self._menu_catalog_available = False
-        editor = getattr(self, "command_editor", None)
-        if editor is not None and not editor.dirty:
-            editor.load()
-        # 取り込んだ keyconf.ini を、設定OK時の旧編集状態で
-        # 上書き戻さない（編集中分は確認文の通り破棄）
-        key_editor = getattr(self, "keyconf_editor", None)
-        if key_editor is not None:
-            key_editor.load()
-        window = self._owner_window
-        apply_result = getattr(window, "apply_jane_import", None)
-        if callable(apply_result):
-            try:
-                apply_result(result)
-            except Exception as e:  # noqa: BLE001
-                result.errors.append(
-                    f"取り込み後の再読込に失敗: {e}"
-                    "（再起動で反映されます）")
-        QMessageBox.information(
-            self, "Janeからインポート", result.summary())
-        # 件数が変わるので計画を取り直す
-        self._scan_jane_import()
+            self._jane_import_set_running(False)
+            if result.be_accounts:
+                known = {(a.get("mail"), a.get("password"))
+                         for a in self._imported_be_accounts}
+                for account in result.be_accounts:
+                    if (account.get("mail"),
+                            account.get("password")) not in known:
+                        self._imported_be_accounts.append(account)
+            # 取り込んだ MenuConfig.ini / command.dat を、設定OK時の
+            # 旧編集状態で上書き戻さない
+            self._menu_catalog_available = False
+            editor = getattr(self, "command_editor", None)
+            if editor is not None and not editor.dirty:
+                editor.load()
+            # 取り込んだ keyconf.ini を、設定OK時の旧編集状態で
+            # 上書き戻さない（編集中分は確認文の通り破棄）
+            key_editor = getattr(self, "keyconf_editor", None)
+            if key_editor is not None:
+                key_editor.load()
+            window = self._owner_window
+            apply_result = getattr(window, "apply_jane_import", None)
+            if callable(apply_result):
+                try:
+                    apply_result(result)
+                except Exception as e:  # noqa: BLE001
+                    result.errors.append(
+                        f"取り込み後の再読込に失敗: {e}"
+                        "（再起動で反映されます）")
+            QMessageBox.information(
+                self, "Janeからインポート", result.summary())
+            # 件数が変わるので計画を取り直す（これもワーカー）
+            self._scan_jane_import()
+
+        def failed(message):
+            progress.close()
+            self._jane_import_set_running(False)
+            QMessageBox.warning(
+                self, "Janeからインポート",
+                f"インポートに失敗しました: {message}")
+
+        from .asyncutil import run_async_cancellable
+        cancel = run_async_cancellable(
+            self, job, done, on_error=failed,
+            on_progress=on_progress)
+        progress.canceled.connect(cancel.set)
 
     def _import_be_list(self) -> None:
         from PySide6.QtWidgets import QFileDialog, QMessageBox

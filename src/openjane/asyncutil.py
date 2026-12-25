@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 
@@ -39,11 +41,13 @@ class _CallbackReceiver(QObject):
     Qt がキュー経由でGUIスレッドへ配送する。
     """
 
-    def __init__(self, parent: QObject, on_done, on_failed, on_finished):
+    def __init__(self, parent: QObject, on_done, on_failed,
+                 on_finished, on_progress=None):
         super().__init__(parent)
         self._on_done = on_done
         self._on_failed = on_failed
         self._on_finished = on_finished
+        self._on_progress = on_progress
 
     @Slot(object)
     def done(self, result) -> None:
@@ -52,6 +56,11 @@ class _CallbackReceiver(QObject):
     @Slot(str)
     def failed(self, message: str) -> None:
         self._on_failed(message)
+
+    @Slot(object)
+    def progress(self, value) -> None:
+        if self._on_progress is not None:
+            self._on_progress(value)
 
     @Slot()
     def finished(self) -> None:
@@ -106,3 +115,83 @@ def run_async(parent: QObject, fn, callback, on_error=None) -> None:
     thread.start()
 
 
+
+
+class _ProgressWorker(QObject):
+    """進捗通知とキャンセル付きワーカー。
+
+    fn(progress, is_cancelled) をワーカースレッドで実行する。
+    progress(value) はGUIスレッドへキュー配送される。
+    is_cancelled() はキャンセル要求済みかを返す。
+    """
+
+    progress = Signal(object)
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, cancel_event):
+        super().__init__()
+        self.fn = fn
+        self._cancel_event = cancel_event
+
+    def run(self):
+        try:
+            result = self.fn(self.progress.emit,
+                             self._cancel_event.is_set)
+            self.done.emit(result)
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+
+def run_async_cancellable(parent: QObject, fn, callback,
+                          on_error=None, on_progress=None):
+    """進捗・キャンセル付きで fn を実行し、キャンセル用
+    threading.Event を返す（set() で要求）。
+
+    コールバック・進捗・エラーはすべてGUIスレッドで呼ばれる。
+    数GBのファイルコピー等、GUIを塞いではいけない長時間処理用。
+    """
+    cancel_event = threading.Event()
+    thread = QThread(parent)
+    worker = _ProgressWorker(fn, cancel_event)
+    jobs = getattr(parent, "_async_jobs", None)
+    if jobs is None:
+        jobs = parent._async_jobs = []
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+
+    def safe_callback(result):
+        try:
+            callback(result)
+        except Exception as e:  # noqa: BLE001
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(parent, "log_dir", None))
+            status_bar = getattr(parent, "statusBar", None)
+            if callable(status_bar):
+                status_bar().showMessage(
+                    f"エラー: {type(e).__name__}: {e}")
+
+    if on_error is None:
+        def on_error(message: str) -> None:
+            status_bar = getattr(parent, "statusBar", None)
+            if callable(status_bar):
+                status_bar().showMessage(f"エラー: {message}")
+
+    def cleanup() -> None:
+        if job in jobs:
+            jobs.remove(job)
+        receiver.deleteLater()
+
+    receiver = _CallbackReceiver(parent, safe_callback, on_error,
+                                 cleanup, on_progress)
+    job = (thread, worker, receiver)
+    jobs.append(job)
+    thread.finished.connect(receiver.finished)
+    worker.progress.connect(receiver.progress)
+    worker.done.connect(receiver.done)
+    worker.done.connect(thread.quit)
+    worker.failed.connect(receiver.failed)
+    worker.failed.connect(thread.quit)
+    thread.start()
+    return cancel_event

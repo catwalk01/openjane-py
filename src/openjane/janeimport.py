@@ -94,6 +94,7 @@ class ImportPlan:
     source: Path
     config_dir: Path
     log_dir: Path
+    cancelled: bool = False
     items: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
     favorites: list = field(default_factory=list)
@@ -168,6 +169,45 @@ def _same(a: Path, b: Path) -> bool:
         return a.resolve() == b.resolve()
     except OSError:
         return a == b
+
+
+def _overlap(a: Path, b: Path) -> bool:
+    try:
+        ra, rb = a.resolve(), b.resolve()
+    except OSError:
+        return False
+    return ra == rb or ra.is_relative_to(rb) or rb.is_relative_to(ra)
+
+
+def _same_path(a, b) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == \
+        os.path.normcase(os.path.abspath(b))
+
+
+def _walk_files(root: Path, skip_dirs=()):
+    """rglob の全件リスト化を避けて1件ずつ返す。
+
+    数GB・数万ファイルでも、計画作成のメモリはコピー一覧分
+    だけに抑える。シンボリックリンクのフォルダは辿らない。
+    """
+    skip = {name.casefold() for name in skip_dirs}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            name for name in dirnames
+            if name.casefold() not in skip
+            and not os.path.islink(os.path.join(dirpath, name)))
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if not path.is_symlink():
+                yield path
+
+
+class _ScanCancelled(Exception):
+    pass
+
+
+class _CopyCancelled(Exception):
+    pass
 
 
 def _child_case_insensitive(folder: Path, name: str) -> Path | None:
@@ -297,8 +337,14 @@ def _favorite_board_url(attrs: dict) -> str:
     return ""
 
 
-def scan_jane_folder(source, config_dir, log_dir) -> ImportPlan:
-    """取り込めるものを数えて計画を返す（何も変更しない）。"""
+def scan_jane_folder(source, config_dir, log_dir,
+                     progress=None) -> ImportPlan:
+    """取り込めるものを数えて計画を返す（何も変更しない）。
+
+    progress(件数, バイト数) が False を返したら中断し、
+    cancelled な計画を返す。数GBでもGUIスレッドで呼ばず、
+    ワーカーから使う前提（呼び出し側が進捗・キャンセルを出す）。
+    """
     source = Path(source)
     config_dir = Path(config_dir)
     log_dir = Path(log_dir)
@@ -312,13 +358,21 @@ def scan_jane_folder(source, config_dir, log_dir) -> ImportPlan:
             "現在の設定／ログフォルダ自体は取り込み元にできません")
         return plan
     roots = _candidate_roots(source)
-
-    _scan_logs(plan, source)
-    _scan_favorites(plan, roots)
-    _scan_ng(plan, roots)
-    _scan_config_files(plan, roots)
-    _scan_skin(plan, source, roots)
-    _scan_be(plan, roots)
+    try:
+        _scan_logs(plan, source, progress)
+        _scan_favorites(plan, roots)
+        _scan_ng(plan, roots, progress)
+        _scan_config_files(plan, roots, progress)
+        _scan_skin(plan, source, roots, progress)
+        _scan_be(plan, roots)
+    except _ScanCancelled:
+        plan.cancelled = True
+        plan.items = []
+        plan.favorites = []
+        plan.be_accounts = []
+        plan.ng_sources = []
+        plan.warnings.append("確認をキャンセルしました")
+        return plan
 
     # 取り込まないものの明示（黙って落とさない）
     for name, note in (
@@ -337,7 +391,7 @@ def scan_jane_folder(source, config_dir, log_dir) -> ImportPlan:
     return plan
 
 
-def _scan_logs(plan: ImportPlan, source: Path) -> None:
+def _scan_logs(plan: ImportPlan, source: Path, progress=None) -> None:
     root = _log_root(source)
     if root is None:
         return
@@ -345,18 +399,13 @@ def _scan_logs(plan: ImportPlan, source: Path) -> None:
     size = 0
     conflicts = 0
     dat_count = 0
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
+    overlap = _overlap(root, plan.log_dir)
+    for path in _walk_files(root, _LOG_SKIP_DIRS):
         rel = path.relative_to(root)
-        if any(part.casefold() in _LOG_SKIP_DIRS
-               for part in rel.parts[:-1]):
-            continue
         if path.name.casefold() in _LOG_SKIP_FILES:
             continue
         if path.suffix.casefold() not in _LOG_SUFFIXES:
             continue
-        # ルート直下の設定ファイル類はログではない
         if len(rel.parts) == 1 and (
                 path.name in CONFIG_FILE_ALIASES
                 or path.name in NG_FILE_NAMES
@@ -364,17 +413,21 @@ def _scan_logs(plan: ImportPlan, source: Path) -> None:
                     "favorites.dat", "session.dat")):
             continue
         dest = plan.log_dir / rel
-        if _same(path, dest):
+        if overlap and _same_path(path, dest):
             continue
-        copies.append((path, dest, False))
         try:
-            size += path.stat().st_size
+            file_size = path.stat().st_size
         except OSError:
-            pass
+            file_size = 0
+        copies.append((str(path), str(dest), False, file_size))
+        size += file_size
         if dest.exists():
             conflicts += 1
         if path.suffix.casefold() == ".dat":
             dat_count += 1
+        if progress is not None and len(copies) % 256 == 0:
+            if progress(len(copies), size) is False:
+                raise _ScanCancelled
     if copies:
         plan.items.append(ImportItem(
             category="logs", label="datログ",
@@ -403,7 +456,7 @@ def _scan_favorites(plan: ImportPlan, roots) -> None:
         detail="既存のお気に入りへ追加します（重複は増えません）"))
 
 
-def _scan_ng(plan: ImportPlan, roots) -> None:
+def _scan_ng(plan: ImportPlan, roots, progress=None) -> None:
     sources = []
     total = 0
     for name in NG_FILE_NAMES:
@@ -412,9 +465,14 @@ def _scan_ng(plan: ImportPlan, roots) -> None:
             continue
         sources.append(path)
         try:
-            total += sum(1 for line in
-                         _decode_text(path.read_bytes()).splitlines()
-                         if line.strip())
+            with path.open("rb") as fh:
+                for line in fh:
+                    if line.strip():
+                        total += 1
+                    if progress is not None and total % 10000 == 0 \
+                            and line.strip():
+                        if progress(total, 0) is False:
+                            raise _ScanCancelled
         except OSError:
             pass
     json_path = _find_file(roots, ("ng.json",))
@@ -434,7 +492,11 @@ def _scan_ng(plan: ImportPlan, roots) -> None:
         dest = plan.config_dir / path.name
         if _same(path, dest):
             continue
-        copies.append((path, dest, True))
+        try:
+            file_size = path.stat().st_size
+        except OSError:
+            file_size = 0
+        copies.append((str(path), str(dest), True, file_size))
         if dest.exists():
             conflicts += 1
     plan.items.append(ImportItem(
@@ -444,7 +506,8 @@ def _scan_ng(plan: ImportPlan, roots) -> None:
         copies=copies))
 
 
-def _scan_config_files(plan: ImportPlan, roots) -> None:
+def _scan_config_files(plan: ImportPlan, roots, progress=None) -> None:
+    base = sum(len(item.copies) for item in plan.items)
     copies = []
     names = []
     conflicts = 0
@@ -456,14 +519,15 @@ def _scan_config_files(plan: ImportPlan, roots) -> None:
         dest = plan.config_dir / canonical
         if _same(path, dest):
             continue
-        copies.append((path, dest, True))
+        try:
+            file_size = path.stat().st_size
+        except OSError:
+            file_size = 0
+        copies.append((str(path), str(dest), True, file_size))
         names.append(canonical)
         if dest.exists():
             conflicts += 1
-        try:
-            size += path.stat().st_size
-        except OSError:
-            pass
+        size += file_size
     # Susie / Sound フォルダも設定寄りとして一緒に運ぶ
     for folder_name in ("Susie", "Sound"):
         folder = None
@@ -474,16 +538,23 @@ def _scan_config_files(plan: ImportPlan, roots) -> None:
                 break
         if folder is None:
             continue
-        for path in sorted(folder.rglob("*")):
-            if not path.is_file() or path.is_symlink():
-                continue
+        overlap = _overlap(folder, plan.config_dir)
+        for path in _walk_files(folder):
             dest = (plan.config_dir / folder_name
                     / path.relative_to(folder))
-            if _same(path, dest):
+            if overlap and _same_path(path, dest):
                 continue
-            copies.append((path, dest, True))
+            try:
+                file_size = path.stat().st_size
+            except OSError:
+                file_size = 0
+            copies.append((str(path), str(dest), True, file_size))
+            size += file_size
             if dest.exists():
                 conflicts += 1
+            if progress is not None and len(copies) % 256 == 0:
+                if progress(base + len(copies), size) is False:
+                    raise _ScanCancelled
     if copies:
         detail = "、".join(names[:6])
         if len(names) > 6:
@@ -494,7 +565,7 @@ def _scan_config_files(plan: ImportPlan, roots) -> None:
             detail=detail, copies=copies))
 
 
-def _scan_skin(plan: ImportPlan, source: Path, roots) -> None:
+def _scan_skin(plan: ImportPlan, source: Path, roots, progress=None) -> None:
     skin_root = None
     for root in [source, *roots]:
         found = _child_case_insensitive(root, "skin")
@@ -513,24 +584,28 @@ def _scan_skin(plan: ImportPlan, source: Path, roots) -> None:
             if child.is_dir() and _child_case_insensitive(
                     child, "Res.html") is not None:
                 skins.append((child.name, child))
+    base = sum(len(item.copies) for item in plan.items)
     copies = []
     conflicts = 0
     size = 0
     for name, folder in skins:
-        for path in sorted(folder.rglob("*")):
-            if not path.is_file() or path.is_symlink():
-                continue
+        overlap = _overlap(folder, plan.config_dir)
+        for path in _walk_files(folder):
             dest = (plan.config_dir / "skin" / name
                     / path.relative_to(folder))
-            if _same(path, dest):
+            if overlap and _same_path(path, dest):
                 continue
-            copies.append((path, dest, True))
+            try:
+                file_size = path.stat().st_size
+            except OSError:
+                file_size = 0
+            copies.append((str(path), str(dest), True, file_size))
             if dest.exists():
                 conflicts += 1
-            try:
-                size += path.stat().st_size
-            except OSError:
-                pass
+            size += file_size
+            if progress is not None and len(copies) % 256 == 0:
+                if progress(base + len(copies), size) is False:
+                    raise _ScanCancelled
     if copies:
         plan.items.append(ImportItem(
             category="skin", label="スキン",
@@ -566,15 +641,40 @@ def _scan_be(plan: ImportPlan, roots) -> None:
 
 def execute_import(plan: ImportPlan, categories=None,
                    progress=None) -> ImportResult:
-    """計画を実行する。progress(done, total) が False を返したら
-    途中で止める（取り込み済み分は残る）。"""
+    """計画を実行する。
+
+    progress(完了バイト数, 全バイト数) が False を返したら
+    途中で止める（取り込み済み分は残り、コピー途中の
+    ファイルは残さない）。大きなファイルの途中でも止まれる
+    ようチャンク単位で確認し、進捗通知は間引く。
+    GUIスレッドで呼ばずワーカーから使う前提。
+    """
     result = ImportResult()
     selected = [item for item in plan.items
                 if categories is None
                 or item.category in categories]
-    total_files = sum(len(item.copies) for item in selected)
-    done_files = 0
+    total_bytes = 0
+    for item in selected:
+        for copy in item.copies:
+            total_bytes += copy[3] if len(copy) > 3 else 0
+    done_bytes = 0
+    last_report = 0.0
+    last_report_bytes = 0
     backup_root: Path | None = None
+
+    def report(force=False) -> bool:
+        nonlocal last_report, last_report_bytes
+        if progress is None:
+            return True
+        now = time.monotonic()
+        # 通知は間引くが、キャンセル確認が遅れないよう
+        # 一定量進んだら必ず呼ぶ
+        if not force and now - last_report < 0.1 \
+                and done_bytes - last_report_bytes < 256 * 1024:
+            return True
+        last_report = now
+        last_report_bytes = done_bytes
+        return progress(done_bytes, total_bytes) is not False
 
     def backup(dest: Path) -> None:
         nonlocal backup_root
@@ -590,56 +690,89 @@ def execute_import(plan: ImportPlan, categories=None,
         except ValueError:
             rel = Path(dest.name)
         target = backup_root / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
-            shutil.copy2(dest, target)
+            _copy_atomic(dest, target,
+                         lambda _n: report())
 
-    for item in selected:
-        if item.category == "favorites":
-            _import_favorites(plan, result, backup)
-            continue
-        if item.category == "ng":
-            _import_ng(plan, result, backup)
-        if item.category == "be":
-            result.be_accounts = list(plan.be_accounts)
-            result.imported["be"] = len(plan.be_accounts)
-            continue
-        copied_files = 0
-        for src, dest, overwrite in item.copies:
-            if progress is not None \
-                    and progress(done_files, total_files) is False:
-                result.cancelled = True
-                return result
-            done_files += 1
-            if dest.exists() and not overwrite:
-                result.skipped[item.category] = \
-                    result.skipped.get(item.category, 0) + 1
+    if not report(force=True):
+        result.cancelled = True
+        return result
+    try:
+        for item in selected:
+            if not report(force=True):
+                raise _CopyCancelled
+            if item.category == "favorites":
+                _import_favorites(plan, result, backup)
                 continue
-            try:
-                if overwrite:
-                    backup(dest)
-                _copy_atomic(src, dest)
-                copied_files += 1
-                if item.category not in ("ng", "skin"):
-                    result.imported[item.category] = \
-                        result.imported.get(item.category, 0) + 1
-            except OSError as e:
-                result.errors.append(
-                    f"{src.name} を取り込めませんでした: {e}")
-        if item.category == "skin" and copied_files:
-            result.imported["skin"] = item.count
-    if progress is not None:
-        progress(total_files, total_files)
+            if item.category == "ng":
+                _import_ng(plan, result, backup)
+            if item.category == "be":
+                result.be_accounts = list(plan.be_accounts)
+                result.imported["be"] = len(plan.be_accounts)
+                continue
+            copied_files = 0
+            for copy in item.copies:
+                src = Path(copy[0])
+                dest = Path(copy[1])
+                overwrite = copy[2]
+                file_size = copy[3] if len(copy) > 3 else 0
+                if not report():
+                    raise _CopyCancelled
+                if dest.exists() and not overwrite:
+                    result.skipped[item.category] = \
+                        result.skipped.get(item.category, 0) + 1
+                    done_bytes += file_size
+                    continue
+                try:
+                    if overwrite:
+                        backup(dest)
+
+                    def _chunk(n, _size=file_size):
+                        nonlocal done_bytes
+                        done_bytes += n
+                        return report()
+
+                    _copy_atomic(src, dest, _chunk)
+                    # stat 時のサイズと実コピー量の差を寄せる
+                    copied_files += 1
+                    if item.category not in ("ng", "skin"):
+                        result.imported[item.category] = \
+                            result.imported.get(item.category, 0) + 1
+                except _CopyCancelled:
+                    raise
+                except OSError as e:
+                    if len(result.errors) < 100:
+                        result.errors.append(
+                            f"{src.name} を取り込めませんでした: {e}")
+                    done_bytes += file_size
+            if item.category == "skin" and copied_files:
+                result.imported["skin"] = item.count
+    except _CopyCancelled:
+        result.cancelled = True
+        return result
+    done_bytes = max(done_bytes, total_bytes)
+    report(force=True)
     return result
 
 
-def _copy_atomic(src: Path, dest: Path) -> None:
+def _copy_atomic(src: Path, dest: Path, on_chunk=None) -> None:
+    """1MBずつコピーする。on_chunk(バイト数) が False なら
+    一時ファイルを消して _CopyCancelled。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".import-tmp")
     try:
-        shutil.copy2(src, tmp)
+        with src.open("rb") as fin, tmp.open("wb") as fout:
+            while True:
+                chunk = fin.read(1024 * 1024)
+                if not chunk:
+                    break
+                fout.write(chunk)
+                if on_chunk is not None \
+                        and on_chunk(len(chunk)) is False:
+                    raise _CopyCancelled
+        shutil.copystat(src, tmp)
         os.replace(tmp, dest)
-    except OSError:
+    except BaseException:
         try:
             tmp.unlink(missing_ok=True)
         except OSError:
@@ -696,8 +829,9 @@ def _import_ng_file(ng_filter: NGFilter, path: Path) -> int:
     if kind is None:
         return 0
     added = 0
-    for line in _decode_text(path.read_bytes()).splitlines():
-        line = line.strip()
-        if line and ng_filter.add(kind, line):
-            added += 1
+    with path.open("rb") as fh:
+        for raw in fh:
+            line = _decode_text(raw).strip()
+            if line and ng_filter.add(kind, line):
+                added += 1
     return added

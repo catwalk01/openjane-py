@@ -153,3 +153,73 @@ def test_settings_page_wiring():
     assert "scan_jane_folder" in src
     assert "execute_import" in src
     assert "setDefaultButton(QMessageBox.StandardButton.No)" in src
+
+
+def test_scan_cancel_and_many_files(tmp_path):
+    jane = tmp_path / "Jane"
+    board = jane / "Logs" / "2ch" / "cat" / "board"
+    board.mkdir(parents=True)
+    for i in range(600):
+        (board / f"{1000000000 + i}.dat").write_bytes(b"x" * 10)
+    config = tmp_path / "config"
+    log = tmp_path / "Log"
+    config.mkdir()
+    seen = []
+    plan = scan_jane_folder(
+        jane, config, log,
+        progress=lambda count, size: seen.append((count, size)) or True)
+    assert not plan.cancelled
+    logs = [i for i in plan.items if i.category == "logs"][0]
+    assert logs.count == 600
+    assert logs.size == 6000
+    assert seen  # 走査途中で進捗が来る
+    # キャンセルすると部分計画では取り込めない
+    plan = scan_jane_folder(
+        jane, config, log, progress=lambda count, size: False)
+    assert plan.cancelled
+    assert not plan.items
+
+
+def test_execute_byte_progress_and_cancel_mid_file(tmp_path):
+    jane = tmp_path / "Jane"
+    board = jane / "Logs" / "2ch" / "cat" / "board"
+    board.mkdir(parents=True)
+    big = board / "1234567890.dat"
+    big.write_bytes(b"x" * (3 * 1024 * 1024))
+    config = tmp_path / "config"
+    log = tmp_path / "Log"
+    config.mkdir()
+    plan = scan_jane_folder(jane, config, log)
+    calls = []
+    result = execute_import(
+        plan, progress=lambda done, total:
+        calls.append((done, total)) or done < 1024 * 1024)
+    assert result.cancelled
+    dest = log / "2ch" / "cat" / "board" / "1234567890.dat"
+    # 途中で止めたファイルは残らない（一時ファイルも）
+    assert not dest.exists()
+    assert not list(log.rglob("*.import-tmp"))
+    assert calls and calls[-1][1] == 3 * 1024 * 1024
+    # 最後まで行けばバイト進捗が満了する
+    plan = scan_jane_folder(jane, config, log)
+    calls.clear()
+    result = execute_import(
+        plan, progress=lambda done, total:
+        calls.append((done, total)) or True)
+    assert not result.cancelled
+    assert dest.stat().st_size == 3 * 1024 * 1024
+    assert calls[-1] == (3 * 1024 * 1024, 3 * 1024 * 1024)
+
+
+def test_import_runs_in_worker_wiring():
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "src" / "openjane"
+           / "settings_dialog.py").read_text(encoding="utf-8")
+    # 計画・実行ともGUIスレッド同期ではなくワーカー経由
+    assert src.count("run_async_cancellable") >= 2
+    assert "processEvents" not in src
+    assert "progress.canceled.connect(cancel.set)" in src
+    core = (root / "src" / "openjane"
+            / "janeimport.py").read_text(encoding="utf-8")
+    # 全件リスト化する rglob を使わない
+    assert ".rglob(" not in core

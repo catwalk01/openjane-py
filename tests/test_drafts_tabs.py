@@ -160,6 +160,7 @@ def test_no_connect_to_nonexistent_qt_signals():
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
         "aboutToShow",  # QMenu（PySide6スタブで確認）
         "canceled",  # QProgressDialog（同上）
+        "progress",  # 自前Signal（実Qtで発火確認）
         "itemChanged",  # QListWidget（同上）
         "orientationChanged",  # QToolBar（PySide6スタブで確認）
         "itemActivated",  # QListWidget（PySide6スタブで確認）
