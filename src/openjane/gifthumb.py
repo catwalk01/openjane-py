@@ -20,7 +20,8 @@ from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject,
 from PySide6.QtGui import QImageReader, QMovie, QTextCursor, QTextDocument
 
 from .image_viewer import (gif_error_is_fatal, gif_info,
-                           gif_loop_count, gif_should_repeat)
+                           gif_loop_count, gif_should_repeat,
+                           gif_stopped_unexpectedly)
 
 # 同時にアニメ再生するサムネイルの上限（分割両側・全タブ合計）
 MAX_ANIMATED_THUMBNAILS = 8
@@ -147,15 +148,32 @@ class GifThumbnailPlayer(QObject):
 
     # --- 登録・破棄 ---------------------------------------------------
 
-    def begin_view(self, view, generation, enabled: bool) -> None:
-        """再描画の世代交代。旧世代の再生を止めて捨てる。"""
-        self.enabled = bool(enabled)
+    def discard_view(self, view) -> None:
+        """そのビューの再生だけ捨てる（全体の設定は変えない）。
+
+        理由表示（DAT落ち等）へ文書を差し替える経路用。捨てないと
+        旧文書の画像位置を当て続けて、見えていないGIFを裏で
+        回し続ける（位置が新しい文書の範囲外でも判定が残る）。
+        """
         for key, entry in list(self._entries.items()):
             if entry.view is view:
                 self._discard(entry)
                 del self._entries[key]
+        self._sync_timer()
+
+    def begin_view(self, view, generation, enabled: bool) -> None:
+        """再描画の世代交代。旧世代の再生を止めて捨てる。"""
+        self.enabled = bool(enabled)
         if not self.enabled:
-            self.stop_all()
+            # 設定オフは全体に効く。止めるだけだと entry が
+            # 閉じたタブのビュー・文書やGIF本文を保持し続け、
+            # タイマーも止まるので掃除の機会が無くなる。
+            # 本文保持（上限つき）は再オン時の再開用に残す
+            for entry in list(self._entries.values()):
+                self._discard(entry)
+            self._entries.clear()
+        else:
+            self.discard_view(view)
         self._sync_timer()
 
     def register(self, view, url: str, body, static_pixmap,
@@ -239,7 +257,11 @@ class GifThumbnailPlayer(QObject):
 
     def evaluate(self) -> None:
         if not self.enabled:
-            self.stop_all()
+            # begin_view を経ずに無効化されても entry を残さない
+            # （理由は begin_view の設定オフと同じ）
+            for entry in list(self._entries.values()):
+                self._discard(entry)
+            self._entries.clear()
             self._sync_timer()
             return
         entries = list(self._entries.values())
@@ -348,6 +370,18 @@ class GifThumbnailPlayer(QObject):
         return None
 
     def _start(self, entry: _ThumbEntry) -> None:
+        existing = entry.movie
+        if existing is not None and gif_stopped_unexpectedly(
+                entry.started,
+                existing.state() == QMovie.MovieState.NotRunning,
+                False, entry.finished):
+            # 開始済みなのに正常終了でも意図的な停止でもなく
+            # 止まっている（途中で切れたGIF等で、巻き戻りの
+            # UnknownError として無視した分を含む）。そのまま
+            # 再開すると表示判定のたびに最初から再生し直して
+            # 繰り返すため、ビューアと同じく静止画へ縮退する
+            self._fail(entry)
+            return
         movie = self._movie_for(entry)
         if movie is None or entry.failed:
             return
@@ -419,6 +453,13 @@ class GifThumbnailPlayer(QObject):
         if movie is not None:
             entry.last_frame = max(
                 entry.last_frame, movie.currentFrameNumber(), 0)
+            # フレーム差し替えの間引きで最終フレームが落ちると、
+            # ループしないGIFが1つ前のフレームで止まって見える。
+            # 終端だけは間引かずに当てる（繰り返す場合も同じ）
+            pixmap = movie.currentPixmap()
+            if not pixmap.isNull():
+                entry.last_update = time.monotonic()
+                self._show_pixmap(entry, pixmap)
         if movie is not None and gif_should_repeat(
                 entry.loop_count, entry.repeats_done):
             # QMovieが内部で回さなかった分を手動で繰り返す

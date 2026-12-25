@@ -1643,6 +1643,13 @@ class ThreadOpsMixin:
             scroll_anchor = view.capture_scroll_anchor()
             # 理由表示へ差し替えたら旧ハイライトは残さない
             view.setExtraSelections([])
+            # GIFサムネイル再生も旧文書の分を捨てる。残すと
+            # 旧文書の画像位置で表示判定が続き、理由表示の
+            # 裏で見えていないGIFを回し続ける（全体の設定は
+            # 変えないので begin_view ではなく discard_view）
+            _gif_player = self._gif_thumbnail_player()
+            if _gif_player is not None:
+                _gif_player.discard_view(view)
             view.setHtml(inject_style_block(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"

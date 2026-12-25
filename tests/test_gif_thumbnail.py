@@ -110,3 +110,33 @@ def test_wiring():
     for name in ("logcleanops.py", "image_replace_ops.py"):
         text = (SRC / name).read_text(encoding="utf-8")
         assert "_gif_player.clear_all()" in text
+
+
+def test_adjacent_audit_20261225():
+    # 自己監査（再ビルド前）で見つけた相互作用の回帰防止
+    player = (SRC / "gifthumb.py").read_text(encoding="utf-8")
+    # 理由表示（DAT落ち等）へ差し替えたビューだけ捨てる経路。
+    # 全体設定を変える begin_view(False) では他タブまで止まる
+    assert "def discard_view(self, view)" in player
+    threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
+    assert "_gif_player.discard_view(view)" in threadops
+    # 設定オフでは止めるだけでなく entry を全部捨てる。残すと
+    # 閉じたタブのビュー・文書とGIF本文を保持し続け、タイマー
+    # 停止後は掃除の機会も無くなる（本文保持だけ上限つきで残す）
+    begin = player.split("def begin_view", 1)[1].split(
+        "def register", 1)[0]
+    assert "self._entries.clear()" in begin
+    assert "self.stop_all()" not in begin
+    # 開始済みなのに正常終了でも意図的停止でもなく止まった分は
+    # 表示判定のたびに再開を繰り返さず静止画へ縮退する
+    # （ビューアの gif_stopped_unexpectedly と共通判定）
+    assert "gif_stopped_unexpectedly(" in player
+    start = player.split("def _start", 1)[1].split(
+        "def _fail", 1)[0]
+    assert "self._fail(entry)" in start
+    # 最終フレームは間引きで落とさない（ループしないGIFが
+    # 1つ前のフレームで止まって見えるのを防ぐ）
+    finished = player.split("def _movie_finished_slot", 1)[1].split(
+        "def _movie_frame_slot", 1)[0]
+    assert "movie.currentPixmap()" in finished
+    assert "self._show_pixmap(entry, pixmap)" in finished
