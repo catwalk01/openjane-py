@@ -359,6 +359,23 @@ def gif_should_repeat(loop_count, repeats_done: int) -> bool:
     return repeats_done < loop_count
 
 
+def gif_error_is_fatal(is_unknown_error: bool,
+                       movie_valid: bool) -> bool:
+    """QMovie の error を再生失敗として扱うべきか。
+
+    CacheNone で再生すると、ループで先頭へ巻き戻るたびに
+    QMovie が UnknownError を出す（Qt 6.12 で実測。再生自体は
+    そのまま続いてフレームも進む）。これを失敗として扱うと
+    1周した時点で静止画＋「再生できませんでした」へ落ち、
+    サムネイルも1周で止まってしまう。妥当なままの
+    UnknownError は無視し、InvalidData 等の具体的なエラーや
+    妥当でなくなった場合だけ失敗として静止画へ縮退する。
+    """
+    if not movie_valid:
+        return True
+    return not is_unknown_error
+
+
 def gif_stopped_unexpectedly(started: bool, not_running: bool,
                              paused: bool,
                              finished: bool = False) -> bool:
@@ -885,12 +902,13 @@ class ImageViewerWidget(QWidget):
         page.gif_restarting = False
         if page.movie is not None:
             page.movie.stop()
+            # バッファは movie の子にしてある。ここで先に
+            # close すると、deleteLater 待ちの movie が閉じた
+            # デバイスを読んで警告を出すため、破棄は movie と
+            # 一緒に任せる
             page.movie.deleteLater()
             page.movie = None
-        if page.movie_buffer is not None:
-            page.movie_buffer.close()
-            page.movie_buffer.deleteLater()
-            page.movie_buffer = None
+        page.movie_buffer = None
         page.movie_data = None
 
     def _stop_movie(self, page: _ImagePage) -> None:
@@ -918,7 +936,11 @@ class ImageViewerWidget(QWidget):
             buffer.deleteLater()
             return None
         movie = QMovie(buffer, b"gif", self)
-        # 全フレームをメモリへ溜めない（大きなGIF対策）
+        buffer.setParent(movie)
+        # 全フレームをメモリへ溜めない（大きなGIF対策）。
+        # CacheNone ではループ巻き戻りごとに UnknownError が
+        # 出るが、再生は続くのでエラー判定側で無視する
+        # （gif_error_is_fatal）
         movie.setCacheMode(QMovie.CacheMode.CacheNone)
         # error(QImageReader::ImageReaderError) を素のlambdaで
         # 受けると、実機で列挙型を変換できずスロットが呼ばれず
@@ -940,10 +962,16 @@ class ImageViewerWidget(QWidget):
         return None
 
     @Slot(QImageReader.ImageReaderError)
-    def _movie_error_slot(self, _error) -> None:
+    def _movie_error_slot(self, error) -> None:
         movie = self.sender()
         page = self._page_for_movie(movie)
         if page is None:
+            return
+        if not gif_error_is_fatal(
+                error == QImageReader.ImageReaderError.UnknownError,
+                movie.isValid()):
+            # ループ巻き戻り時の見かけのエラー。再生は
+            # 続いているので静止画へ落とさない
             return
         detail = ""
         try:
