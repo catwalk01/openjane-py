@@ -291,7 +291,7 @@ class SettingsDialog(QDialog):
         _import_path_row.addWidget(self.jane_import_scan)
         _import_path_widget = QWidget(self)
         _import_path_widget.setLayout(_import_path_row)
-        add_page("基本", "インポート", form_page([
+        add_page("基本", "Janeからインポート", form_page([
             ("Janeフォルダ", _import_path_widget),
             ("取り込むもの", _import_checks_widget),
             ("", self.jane_import_plan_text),
@@ -1030,7 +1030,18 @@ class SettingsDialog(QDialog):
         from PySide6.QtCore import Qt
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.addWidget(self.tree)
+        # 項目が増えて下の方のページ（キーコンフィグ等）が
+        # 見落とされやすいので、ツリー上部に絞り込み欄を置く
+        self.tree_search = QLineEdit(self)
+        self.tree_search.setPlaceholderText("設定項目を検索")
+        self.tree_search.setClearButtonEnabled(True)
+        self.tree_search.textChanged.connect(self._filter_tree)
+        _left = QWidget(self)
+        _left_layout = QVBoxLayout(_left)
+        _left_layout.setContentsMargins(0, 0, 0, 0)
+        _left_layout.addWidget(self.tree_search)
+        _left_layout.addWidget(self.tree, 1)
+        self.splitter.addWidget(_left)
         self.splitter.addWidget(self.pages)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
@@ -1078,6 +1089,21 @@ class SettingsDialog(QDialog):
             refresh = getattr(self, name, None)
             if refresh is not None:
                 refresh()
+
+    def _filter_tree(self, text: str) -> None:
+        query = text.strip().lower()
+        for i in range(self.tree.topLevelItemCount()):
+            cat = self.tree.topLevelItem(i)
+            visible_children = 0
+            for j in range(cat.childCount()):
+                child = cat.child(j)
+                match = (not query or query in child.text(0).lower()
+                         or query in cat.text(0).lower())
+                child.setHidden(not match)
+                visible_children += bool(match)
+            cat.setHidden(visible_children == 0)
+            if query and visible_children:
+                cat.setExpanded(True)
 
     def _on_tree_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         index = item.data(0, 0x0100)

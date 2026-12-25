@@ -149,7 +149,7 @@ def test_settings_page_wiring():
     src = (Path(__file__).resolve().parents[1]
            / "src" / "openjane" / "settings_dialog.py").read_text(
                encoding="utf-8")
-    assert 'add_page("基本", "インポート"' in src
+    assert 'add_page("基本", "Janeからインポート"' in src
     assert "scan_jane_folder" in src
     assert "execute_import" in src
     assert "setDefaultButton(QMessageBox.StandardButton.No)" in src
