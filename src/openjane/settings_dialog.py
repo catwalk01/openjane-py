@@ -481,7 +481,8 @@ class SettingsDialog(QDialog):
         self.skin_path.setPlaceholderText(
             "空欄で既定のスキン（保存で即反映）")
         self.log_dir_path.setPlaceholderText(
-            "空欄で実行ファイル直下の Log（再起動後に反映）")
+            "空欄で実行ファイル直下の Log（再起動後に反映。"
+            "Jane の Logs フォルダや Jane フォルダ自体でも可）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText(
             "空欄でログフォルダ内の VwCache")

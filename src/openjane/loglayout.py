@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 _INVALID = re.compile(r'[\\/:*?"<>|]')
@@ -36,13 +37,26 @@ def board_folder(log_dir: str | Path, category: str, board_name: str,
     return Path(log_dir) / "2ch" / cat / name
 
 
+def _folder_has_dat(folder: Path) -> bool:
+    try:
+        return any(folder.glob("[0-9]*.dat"))
+    except OSError:
+        return False
+
+
 def _folder_has_logs(folder: Path) -> bool:
     try:
         if (folder / "subject.txt").is_file():
             return True
-        return any(folder.glob("[0-9]*.dat"))
+        return _folder_has_dat(folder)
     except OSError:
         return False
+
+
+def _normalized_folder_name(name: str) -> str:
+    """板フォルダ名の表記ゆれ吸収用（全半角・空白・大小）。"""
+    return "".join(
+        unicodedata.normalize("NFKC", name).casefold().split())
 
 
 def find_board_folder(log_dir: str | Path, category: str,
@@ -52,39 +66,84 @@ def find_board_folder(log_dir: str | Path, category: str,
 
     既存Janeのログフォルダを指定した場合、カテゴリ名が
     現在の板一覧と違う・2chフォルダ自体を指定した・
-    Janeのルート（Log/2ch を含む）を指定した、のいずれでも
-    空フォルダを見て「ログが無い」にならないよう、指定
-    フォルダの中だけを探す。見つからなければ正規の場所。
+    Janeのルート（Logs/2ch や Log/2ch を含む）を指定した、
+    のいずれでも空フォルダを見て「ログが無い」にならない
+    よう、指定フォルダの中だけを探す。見つからなければ
+    正規の場所。
+
+    正規の場所に subject.txt だけある場合は実配置とみなさ
+    ない。Janeルート指定のまま板を開くと正規の場所
+    （<指定>/2ch/<カテゴリ>/<板名>）へ subject.txt が保存
+    されてしまい、それを「ログあり」と判定すると Logs 側の
+    dat を二度と探さなくなるため、dat のある候補を優先する。
     """
     canonical = board_folder(log_dir, category, board_name, board_url)
-    if _folder_has_logs(canonical):
+    if _folder_has_dat(canonical):
         return canonical
     root = Path(log_dir)
     cat = safe_name(category) if category else "外部板"
     name = canonical.name
-    candidates = [
-        root / cat / name,                 # 2chフォルダ自体を指定
-        root / "Log" / "2ch" / cat / name,  # Janeルートを指定
-        root / "Logs" / "2ch" / cat / name,
-    ]
-    # カテゴリ名違い（板一覧更新でカテゴリが変わった等）
-    for base in (root / "2ch", root, root / "Log" / "2ch",
-                 root / "Logs" / "2ch"):
+    seen = {str(canonical)}
+    subject_only = None
+
+    def check(cand: Path) -> Path | None:
+        nonlocal subject_only
+        key = str(cand)
+        if key in seen:
+            return None
+        seen.add(key)
+        if _folder_has_dat(cand):
+            return cand
+        if subject_only is None and _folder_has_logs(cand):
+            subject_only = cand
+        return None
+
+    for cand in (
+            root / cat / name,  # 2chフォルダ自体を指定
+            root / "Log" / "2ch" / cat / name,  # Janeルートを指定
+            root / "Logs" / "2ch" / cat / name):
+        found = check(cand)
+        if found is not None:
+            return found
+    # カテゴリ名違い（板一覧更新でカテゴリが変わった等）と
+    # 板フォルダ名の表記ゆれ（全角括弧等）。キャッシュ等の
+    # 無関係フォルダは中を辿らない（10GB級で重くしない）
+    wanted = _normalized_folder_name(name)
+    skip = {"vwcache", "susie", "sound", "config", "backups",
+            "skin", "profiles"}
+    for base in (root / "2ch", root / "Log" / "2ch",
+                 root / "Logs" / "2ch", root):
         try:
-            candidates.extend(
-                child / name for child in sorted(base.iterdir())
-                if child.is_dir())
+            children = sorted(base.iterdir())
         except OSError:
             continue
-    seen = set()
-    for cand in candidates:
-        key = str(cand)
-        if key in seen or cand == canonical:
-            continue
-        seen.add(key)
-        if _folder_has_logs(cand):
-            return cand
-    return canonical
+        for child in children:
+            if not child.is_dir() \
+                    or child.name.casefold() in skip:
+                continue
+            found = check(child / name)
+            if found is not None:
+                return found
+            if _normalized_folder_name(child.name) == wanted:
+                # カテゴリ階層が無く板フォルダが直下にある形
+                found = check(child)
+                if found is not None:
+                    return found
+            try:
+                grands = [grand for grand in child.iterdir()
+                          if grand.is_dir()
+                          and grand.name != name
+                          and _normalized_folder_name(grand.name)
+                          == wanted]
+            except OSError:
+                continue
+            for grand in sorted(grands):
+                found = check(grand)
+                if found is not None:
+                    return found
+    if _folder_has_logs(canonical):
+        return canonical
+    return subject_only or canonical
 
 
 def _write_lines(path: Path, lines: list[str]) -> None:

@@ -176,6 +176,58 @@ def test_find_board_folder_discovers_existing_jane_layout(tmp_path):
         board_folder(empty, "実況", "板", url)
 
 
+def test_find_board_folder_logs_vs_log_and_subject_poisoning(
+        tmp_path):
+    """Janeは Logs、こちらは Log。指定の形によらず読めること。
+
+    Janeルート指定のまま板を開くと正規の場所へ subject.txt
+    だけ保存され、それが実配置判定を固定して Logs 側の
+    過去ログが二度と出なくなる経路の回帰テスト。
+    """
+    from openjane.loglayout import board_folder, find_board_folder
+    url = BOARD_URL
+    jane = tmp_path / "jane"
+    real = jane / "Logs" / "2ch" / "実況" / "ニュー速(嫌儲)"
+    real.mkdir(parents=True)
+    (real / "1700000000.dat").write_bytes(b"x\n")
+    # Janeルート指定 / Logs指定 / Logs/2ch指定 / Log側の形
+    assert find_board_folder(
+        jane, "実況", "ニュー速(嫌儲)", url) == real
+    assert find_board_folder(
+        jane / "Logs", "実況", "ニュー速(嫌儲)", url) == real
+    assert find_board_folder(
+        jane / "Logs" / "2ch", "実況", "ニュー速(嫌儲)",
+        url) == real
+    # 正規の場所に subject.txt だけあっても Logs 側を優先
+    canon = board_folder(jane, "実況", "ニュー速(嫌儲)", url)
+    canon.mkdir(parents=True)
+    (canon / "subject.txt").write_bytes(b"x")
+    assert find_board_folder(
+        jane, "実況", "ニュー速(嫌儲)", url) == real
+    # カテゴリ名違い＋subject.txtだけの正規フォルダでも同様
+    canon2 = board_folder(
+        jane / "Logs", "雑談系２", "ニュー速(嫌儲)", url)
+    canon2.mkdir(parents=True)
+    (canon2 / "subject.txt").write_bytes(b"x")
+    assert find_board_folder(
+        jane / "Logs", "雑談系２", "ニュー速(嫌儲)", url) == real
+    # 板フォルダ名の全角括弧表記
+    jane2 = tmp_path / "jane2"
+    real2 = jane2 / "Logs" / "2ch" / "実況" / "ニュー速（嫌儲）"
+    real2.mkdir(parents=True)
+    (real2 / "1700000000.dat").write_bytes(b"x\n")
+    assert find_board_folder(
+        jane2, "実況", "ニュー速(嫌儲)", url) == real2
+    # Log/2ch 形（こちら側の既存配置）も従来どおり
+    ours = tmp_path / "ours"
+    real3 = ours / "Log" / "2ch" / "実況" / "板"
+    real3.mkdir(parents=True)
+    (real3 / "1700000000.dat").write_bytes(b"x\n")
+    assert find_board_folder(ours, "実況", "板", url) == real3
+    assert find_board_folder(
+        ours / "Log", "実況", "板", url) == real3
+
+
 def test_scan_past_threads_without_idx_streams_dat(tmp_path):
     from openjane.pastlog import scan_past_threads
     folder = tmp_path / "board"
