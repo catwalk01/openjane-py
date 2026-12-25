@@ -1,8 +1,8 @@
 """板一覧の左端ホバー自動開閉とピン留め（MainWindowミックスイン）。
 
 閉じている板一覧をメイン窓の左端ホバーで一時的に開き、
-離れたら閉じる。縦バーが左にあるときは開く帯を縦バーの
-右隣へずらし、縦メニュー／アイコンの操作と競合させない。
+離れたら閉じる。縦バーが左端にあるときは、開く帯も
+縦バーの左端に置く（右隣のコンテンツ側では開かない）。
 ピン留め（固定表示）中は自動で閉じない。
 
 一時表示の表示切替はペイン配置プリセットへ同期しない
@@ -88,12 +88,9 @@ class BoardHoverMixin:
         return True
 
     def _board_hover_trigger_label(self) -> str:
-        vertical = getattr(self, "vertical_bars_dock", None)
-        if vertical is not None and vertical.isVisible() \
-                and not vertical.isFloating() \
-                and self.dockWidgetArea(vertical) == \
-                Qt.DockWidgetArea.LeftDockWidgetArea:
-            return "縦バーの右隣"
+        # 実際の判定帯と同じ基準（左で見えている縦バーか）で言う
+        if self._left_vertical_rect() is not None:
+            return "縦バーの左端"
         return "ウィンドウの左端"
 
     def toggle_board_edge_hover_action(self) -> None:
@@ -294,6 +291,15 @@ class BoardHoverMixin:
         return (top_left.x(), top_left.y(),
                 widget.width(), widget.height())
 
+    def _left_vertical_rect(self):
+        """左で見えている縦バーの矩形。無ければ None。"""
+        vertical = getattr(self, "vertical_bars_dock", None)
+        if vertical is None or vertical.isFloating() \
+                or self.dockWidgetArea(vertical) \
+                != Qt.DockWidgetArea.LeftDockWidgetArea:
+            return None
+        return self._widget_rect_in_window(vertical)
+
     def _cursor_in_board_keep_zone(self) -> bool:
         from .boardhover import cursor_in_keep_zone
         board = getattr(self, "board_dock", None)
@@ -301,7 +307,13 @@ class BoardHoverMixin:
         if rect is None:
             return False
         pos = self.mapFromGlobal(QCursor.pos())
-        return cursor_in_keep_zone(pos.x(), pos.y(), rect)
+        if cursor_in_keep_zone(pos.x(), pos.y(), rect):
+            return True
+        # 開く帯（縦バーの左端）から板一覧へ移る途中で縦バーを
+        # 横切っても閉じない。縦バーの右側へ抜けたら通常どおり
+        # 離れた扱いになる
+        return cursor_in_keep_zone(
+            pos.x(), pos.y(), self._left_vertical_rect(), margin=0)
 
     def _board_hover_focus_inside(self) -> bool:
         board = getattr(self, "board_dock", None)
@@ -352,16 +364,11 @@ class BoardHoverMixin:
                     == Qt.DockWidgetArea.LeftDockWidgetArea)
         global_pos = QCursor.pos()
         pos = self.mapFromGlobal(global_pos)
-        # 縦バーが左にあるときは開く帯をその右隣へずらす。
-        # 縦バーのボタン上では開かない
-        vertical = getattr(self, "vertical_bars_dock", None)
-        vertical_rect = None
-        if vertical is not None and not vertical.isFloating() \
-                and self.dockWidgetArea(vertical) \
-                == Qt.DockWidgetArea.LeftDockWidgetArea:
-            vertical_rect = self._widget_rect_in_window(vertical)
+        # 縦バーが左端にあるときは開く帯もその左端に置く。
+        # 右隣（コンテンツ側）や窓の左端では開かない
+        vertical_rect = self._left_vertical_rect()
         zone = trigger_zone(
-            vertical_rect[0] + vertical_rect[2]
+            vertical_rect[0]
             if vertical_rect is not None else None)
         # 開く帯の上下範囲はドック領域に限る（上部のメニュー／
         # ツールバー左端を狙ったときに開かない）
@@ -384,7 +391,8 @@ class BoardHoverMixin:
             zone)
         board_rect = self._widget_rect_in_window(board)
         in_keep = cursor_in_keep_zone(
-            pos.x(), pos.y(), board_rect)
+            pos.x(), pos.y(), board_rect) or cursor_in_keep_zone(
+                pos.x(), pos.y(), vertical_rect, margin=0)
         # 別の窓（分離スレ・ビューア等）が左端を覆っている
         # ときは、その窓の操作で板一覧を開かない
         other_window = False

@@ -35,20 +35,25 @@ def test_sanitize_defaults():
         assert sanitize_board_pinned(broken) is False
 
 
-def test_trigger_zone_shifts_right_of_vertical_bar():
+def test_trigger_zone_at_vertical_bar_left_edge():
     # 縦バーが無い／右にあるときは窓の左端
     assert trigger_zone(None) == (0, EDGE_TRIGGER_WIDTH)
     assert trigger_zone(0) == (0, EDGE_TRIGGER_WIDTH)
     assert trigger_zone("壊れた値") == (0, EDGE_TRIGGER_WIDTH)
-    # 縦バーが左にあるときはその右隣（ボタン上では開かない）
-    assert trigger_zone(128) == (128, 128 + EDGE_TRIGGER_WIDTH)
-    zone = trigger_zone(128)
-    assert cursor_in_trigger(128, 100, 800, zone)
-    assert cursor_in_trigger(133, 799, 800, zone)
-    assert not cursor_in_trigger(127, 100, 800, zone)
-    assert not cursor_in_trigger(134, 100, 800, zone)
-    assert not cursor_in_trigger(130, -1, 800, zone)
-    assert not cursor_in_trigger(130, 800, 800, zone)
+    assert trigger_zone(True) == (0, EDGE_TRIGGER_WIDTH)
+    # 縦バーが左端にあるときはその左端（右隣では開かない）。
+    # 縦バーの左端が窓の左端とずれている場合も、窓の左端や
+    # 縦バーの右隣（左端+幅）では開かない
+    zone = trigger_zone(4)
+    assert zone == (4, 4 + EDGE_TRIGGER_WIDTH)
+    assert cursor_in_trigger(4, 100, 800, zone)
+    assert cursor_in_trigger(9, 799, 800, zone)
+    assert not cursor_in_trigger(0, 100, 800, zone)
+    assert not cursor_in_trigger(3, 100, 800, zone)
+    assert not cursor_in_trigger(10, 100, 800, zone)
+    assert not cursor_in_trigger(4 + 128, 100, 800, zone)
+    assert not cursor_in_trigger(5, -1, 800, zone)
+    assert not cursor_in_trigger(5, 800, 800, zone)
 
 
 def test_keep_zone_with_margin():
@@ -200,8 +205,13 @@ def test_wiring():
     assert "timer.timeout.connect(self._poll_board_hover)" in ops
     assert "QCursor.pos()" in ops
     assert "visibilityChanged.connect" in ops
-    # 縦バーが左なら開く帯を右隣へずらす
-    assert "vertical_rect[0] + vertical_rect[2]" in ops
+    # 縦バーが左なら開く帯はその左端（右端基準にしない）
+    assert "vertical_rect[0] + vertical_rect[2]" not in ops
+    assert "trigger_zone(" in ops
+    assert "vertical_rect[0]" in ops
+    assert "縦バーの左端" in ops
+    # 開いた後に縦バーを横切っても閉じない（通過経路）
+    assert "_left_vertical_rect" in ops
     assert "LeftDockWidgetArea" in ops
     # フォーカス・ポップアップ・モーダル・ドラッグ・非アクティブ
     # では開閉しない。別窓が左端を覆っているときも開かない

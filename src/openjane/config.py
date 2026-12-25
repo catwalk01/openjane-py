@@ -205,7 +205,7 @@ class Settings:
     vertical_address_open: bool = False
     vertical_search_open: bool = False
     # 板一覧（左ペイン）の左端ホバー自動開閉。閉じているとき
-    # 左端（縦バーが左ならその右隣）へ寄せると一時的に開き、
+    # 左端（縦バーが左ならその左端）へ寄せると一時的に開き、
     # 離れると閉じる。ピン留め中は自動で閉じない
     board_list_edge_hover: bool = True
     board_list_pinned: bool = False
