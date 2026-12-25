@@ -6,6 +6,7 @@ BEIDList.txt 書式（1行1件、#はコメント）:
 
 from __future__ import annotations
 
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -233,13 +234,17 @@ def be_login(opener, account: BEAccount, jar=None) -> bool:
     取り込んで成功とする。本文に「エラー」がないだけでは、
     ログイン失敗ページでも成功と誤判定してBEなしで書いてしまう。
     """
+    if jar is not None:
+        # 前回アカウントのCookieを残したまま判定・投稿しない
+        # （呼び出し側の事前消去に頼らない）
+        clear_be_cookies(jar)
     if not account.mail.strip() or not account.password:
         # 空パスワードで試行しても失敗するだけ。認証情報の
         # セッション保持化でパスワード未入力のまま選ばれた
         # アカウント等を、無言でBEなし投稿にしないための前提
         return False
     body = urllib.parse.urlencode({
-        "mail": account.mail,
+        "mail": account.mail.strip(),
         "pass": account.password,
         "login": "login",
     }).encode("ascii")
@@ -272,7 +277,7 @@ def be_login(opener, account: BEAccount, jar=None) -> bool:
         headers = getattr(e, "headers", None)
         if headers is not None and hasattr(headers, "get_all"):
             set_cookies = headers.get_all("Set-Cookie") or []
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return fail()
     values = _be_cookies_from_headers(set_cookies)
     if not BE_COOKIE_NAMES <= set(values):

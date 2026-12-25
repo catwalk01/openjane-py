@@ -283,8 +283,22 @@ class WriteDialog(QDialog):
         # 誤爆防止確認を済ませた投稿先（BE確認キャンセル後の
         # 再試行や確認画面の再投稿で二重に聞かない）
         self._post_guard_approved: tuple | None = None
+        # BE付きのはずが初期状態で落ちた理由。直接投稿では
+        # 画面が見えないので、BEなしで無言投稿せず一度止める
+        self._be_drop_reason = ""
+        if draft_be_on and self._be_applies \
+                and not self.be_accounts:
+            self._be_drop_reason = (
+                "下書きはBE付きですがBEアカウントがありません"
+                "（BEIDList.txt または設定のBEメールを確認して"
+                "ください。書き込みはしていません）")
         if be_on and self._be_checkout_due(settings):
             be_on = False
+            self._be_drop_reason = (
+                "経過時間でBEを自動チェックアウトしました。"
+                "BE付きで書くなら書き込み画面でBEを付け直して"
+                "ください。BEなしで書くならもう一度押して"
+                "ください（書き込みはしていません）")
             from .be import clear_be_cookies
             clear_be_cookies(self.poster.jar)
             self.poster.save_cookies()
@@ -335,8 +349,7 @@ class WriteDialog(QDialog):
         else:
             self.be_combo.setToolTip("BEアカウントは1件だけです")
         # 自分で触ったBE指定は自動チェックアウトで勝手に外さない
-        self.be_check.toggled.connect(
-            lambda _on: setattr(self, "_be_touched", True))
+        self.be_check.toggled.connect(self._on_be_toggled)
         self.be_combo.currentIndexChanged.connect(
             self._on_be_index_changed)
         be_row = QWidget(self)
@@ -593,6 +606,12 @@ class WriteDialog(QDialog):
         self.be_check.setEnabled(usable and not posting)
         self.be_combo.setEnabled(usable and not posting)
 
+    def _on_be_toggled(self, on: bool) -> None:
+        self._be_touched = True
+        if on:
+            # 自分で付け直したので脱落理由は解消
+            self._be_drop_reason = ""
+
     def _on_be_index_changed(self, index: int) -> None:
         """BEアカウント切替（ホイール／ドロップダウン共通）。
 
@@ -734,6 +753,13 @@ class WriteDialog(QDialog):
             # スレ立て下書きの直接投稿でもタイトル空のまま
             # サーバエラーにせず理由を返す
             self.status_label.setText("タイトルが空です")
+            return
+        if getattr(self, "_be_drop_reason", "") \
+                and not self.be_check.isChecked():
+            # 直接投稿・メモ欄でもBEなし投稿にせず理由を返す。
+            # 画面で見て再試行した場合はそのまま進む
+            self.status_label.setText(self._be_drop_reason)
+            self._be_drop_reason = ""
             return
         # UPLIFT（旧●）はメールとパスワードがそろったときだけ
         # ログインする。片方だけならUPLIFTなしで黙って書かず止める
@@ -914,6 +940,16 @@ class WriteDialog(QDialog):
                     False, f"エラー: {message}"
                     "（下書きは保持しています）")
 
+        _final_job = job
+        def job(_final_job=_final_job):
+            # 直接投稿と書き込み画面が同時に走っても、ログイン〜
+            # 投稿の途中で相手がBE/UPLIFT Cookieを消さないよう
+            # Poster単位で直列化する
+            lock = getattr(self.poster, "post_lock", None)
+            if lock is None:
+                return _final_job()
+            with lock:
+                return _final_job()
         run_async(self, job, self.on_posted, on_error=on_error)
 
     def on_posted(self, result: PostResult) -> None:

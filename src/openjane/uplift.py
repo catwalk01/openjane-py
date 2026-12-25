@@ -13,6 +13,7 @@ mail/pass/login、BEと同じ形式）は公開情報とログイン画面から
 """
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import urllib.error
 import urllib.parse
@@ -121,6 +122,8 @@ def uplift_login(opener, mail: str, password: str, jar=None) -> str:
     成功判定は今回の応答で発行された sid が板ホストへ
     実際に送れる形になったときだけ（本文判定に頼らない）。
     """
+    if jar is not None:
+        clear_uplift_cookies(jar)
     if not (mail or "").strip() or not password:
         return ""
     body = urllib.parse.urlencode({
@@ -155,7 +158,7 @@ def uplift_login(opener, mail: str, password: str, jar=None) -> str:
         headers = getattr(e, "headers", None)
         if headers is not None and hasattr(headers, "get_all"):
             set_cookies = headers.get_all("Set-Cookie") or []
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return fail()
     values = _cookies_from_headers(set_cookies)
     if not values.get("sid"):

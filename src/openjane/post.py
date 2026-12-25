@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.client
 import http.cookiejar
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -196,6 +197,9 @@ class Poster:
             except (FileNotFoundError, http.cookiejar.LoadError):
                 pass
         self.cookie_file = cookie_file
+        # ログイン〜投稿を直列化する（直接投稿と書き込み画面の
+        # 同時投稿でBE/UPLIFT Cookieが互いに消し合わないように）
+        self.post_lock = threading.Lock()
         self._session_id = ""
         # UPLIFT（旧●）の sid。Cookieとして板ホストへ送る
         self.session_id = session_id
@@ -219,6 +223,28 @@ class Poster:
         if self._session_id or previous:
             from .uplift import install_sid_cookie
             install_sid_cookie(self.jar, self._session_id)
+            # 手動sidを消した場合もファイル側へ反映する
+            # （再起動でcookies.txtの旧sidが復活しないように）
+            self.save_cookies()
+
+    def set_cookie_persistence(self, cookie_file: str | None,
+                               *, delete_file: bool = False) -> None:
+        """Cookie永続化先を切り替える（認証情報保存設定の変更時）。
+
+        セッションのみへ切り替えたら以後のsaveで書き続けず、
+        明示切替時は旧cookies.txtも消す。オプトインへ切り替えた
+        ら再起動を待たず現在のjarを保存する。
+        """
+        old = self.cookie_file
+        self.cookie_file = cookie_file
+        if cookie_file:
+            self.save_cookies()
+        elif delete_file and old:
+            from pathlib import Path
+            try:
+                Path(old).unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def save_cookies(self) -> None:
         if self.cookie_file and isinstance(
@@ -231,9 +257,15 @@ class Poster:
         # 外部板へはsidを漏らさない
         from .uplift import uplift_applies_to_board
         if self.session_id and uplift_applies_to_board(url) \
-                and not any(part.startswith("sid=")
+                and not any(part.startswith("sid=") and len(part) > 4
                             for part in body.split("&")):
-            body = f"{body}&sid={_enc(self.session_id)}"
+            # 確認画面の空の隠しsidが残るとCookieと食い違い、
+            # UPLIFTなしで書かれることがある。空だけ除いて
+            # 現在のsidを付ける（値のある隠しsidはサーバ発行分
+            # としてそのまま使う）
+            parts = [part for part in body.split("&")
+                     if not part.startswith("sid=")]
+            body = "&".join(parts + [f"sid={_enc(self.session_id)}"])
         req = urllib.request.Request(url, data=body.encode("ascii"),
                                      method="POST")
         req.add_header("User-Agent", USER_AGENT)
@@ -247,6 +279,7 @@ class Poster:
                 headers = getattr(resp, "headers", None)
         except urllib.error.HTTPError as e:
             if e.code == 302:
+                self.save_cookies()
                 from .resmarks import parse_resnum_header
                 return PostResult(
                     PostStatus.SUCCESS, "書き込めたかも（302）",

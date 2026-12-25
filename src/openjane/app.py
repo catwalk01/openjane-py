@@ -1059,6 +1059,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     f"設定画面の大きさを保存できませんでした: {e}")
         if accepted:
             memo_was_enabled = self._memo_panel_enabled()
+            _prev_credential_storage = getattr(
+                self.settings, "credential_storage", "session")
             dialog.apply_to(self.settings)
             # 保存に失敗しても表示への反映は止めない
             # （例外で止まるとタブサイズ等が旧表示のまま残り、
@@ -1081,6 +1083,15 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 self.settings.ng_chain_enabled is not False
             self.ng_filter.chain_depth = \
                 self.settings.ng_chain_depth
+            # Cookie永続化も保存設定の切替へ即追随（明示的に
+            # セッションのみへ変えたときだけ旧cookies.txtを消す）
+            _storage = getattr(self.settings,
+                               "credential_storage", "session")
+            self.poster.set_cookie_persistence(
+                str(self.config_dir / "cookies.txt")
+                if _storage in ("os", "plain") else None,
+                delete_file=(_storage == "session" and
+                             _prev_credential_storage != "session"))
             self.poster.session_id = self.settings.session_id
             # 設定保存経路はこの後 reload_skin が再描画するので
             # テーマ切替側では再描画しない（二重描画回避）

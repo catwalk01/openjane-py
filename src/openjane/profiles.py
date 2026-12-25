@@ -317,7 +317,9 @@ class ProfileStore:
                     json.JSONDecodeError):
                 data = None
             if isinstance(data, dict):
-                cleaned = {k: v for k, v in data.items()
+                from .credentials import mask_config_data
+                cleaned = {k: v for k, v in
+                           mask_config_data(data).items()
                            if k not in _SENSITIVE_KEYS}
                 (config / "config.json").write_text(json.dumps(
                     cleaned, ensure_ascii=False, indent=2),
