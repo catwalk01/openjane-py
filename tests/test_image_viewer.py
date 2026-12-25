@@ -218,7 +218,7 @@ def test_minimize_maximize_adjacent_wiring():
 def _gif_logic():
     tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
     names = {"_gif_skip_sub_blocks", "gif_info", "animated_gif_note",
-             "fit_size"}
+             "gif_stopped_unexpectedly", "fit_size"}
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes} == names
@@ -287,3 +287,25 @@ def test_animated_gif_wiring():
     # エラー時は静止画へ縮退して理由を出す
     assert "movie.error.connect" in viewer
     assert "GIFを再生できませんでした（静止画表示）" in viewer
+
+
+def test_gif_error_slot_is_typed():
+    # 実機で error(QImageReader::ImageReaderError) を素のlambdaで
+    # 受けると列挙型を変換できずスロットが呼ばれなかった。
+    # 型宣言したスロットで受け、lambda接続へ戻らないこと
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    assert "@Slot(QImageReader.ImageReaderError)" in viewer
+    assert "movie.error.connect(self._movie_error_slot)" in viewer
+    assert "movie.finished.connect(self._movie_finished_slot)" in viewer
+    assert "lambda _error" not in viewer
+    # QBufferの元データをページに保持し、開始直後の妥当性と
+    # 意図しない停止でも静止画へ縮退する（エラー繰り返し防止）
+    assert "page.movie_data = data" in viewer
+    assert "movie.isValid()" in viewer
+    assert "gif_stopped_unexpectedly(" in viewer
+    logic = _gif_logic()
+    stopped = logic["gif_stopped_unexpectedly"]
+    assert stopped(True, True, False) is True    # エラー停止
+    assert stopped(True, True, True) is False    # 終了・一時停止保持
+    assert stopped(False, True, False) is False  # 意図的な停止・未開始
+    assert stopped(True, False, False) is False  # 再生中
