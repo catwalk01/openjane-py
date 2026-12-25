@@ -363,6 +363,9 @@ class LogCleanOpsMixin:
                 clear = getattr(cache, "clear", None)
                 if clear is not None:
                     clear()
+            _gif_player = getattr(self, "_gif_thumb_player", None)
+            if _gif_player is not None:
+                _gif_player.clear_all()
 
         removed_external = 0
         if clear_external:

@@ -848,6 +848,16 @@ class SettingsDialog(QDialog):
         self.video_gif_width_combo.setCurrentIndex(
             GIF_WIDTH_CHOICES.index(
                 sanitize_gif_width(settings.video_gif_width)))
+        self.animate_gif_thumbnails_check = QCheckBox(
+            "GIFサムネイルを再生する"
+            "（表示中のみ・同時8件まで）", self)
+        self.animate_gif_thumbnails_check.setChecked(
+            getattr(settings, "animate_gif_thumbnails", False)
+            is True)
+        self.animate_gif_thumbnails_check.setToolTip(
+            "スレ内のアニメーションGIFサムネイルを再生します。"
+            "表示中のものだけ再生しますが、数が多いと重くなる"
+            "ことがあります")
         from .thumblimits import (MAX_BE_ICON_LIMIT,
                                   MAX_IMAGE_LIMIT,
                                   MAX_VIDEO_LIMIT,
@@ -885,6 +895,7 @@ class SettingsDialog(QDialog):
             ("", self.video_repeat_check),
             ("GIFのフレームレート", self.video_gif_fps_combo),
             ("GIFの幅", self.video_gif_width_combo),
+            ("", self.animate_gif_thumbnails_check),
             ("画像サムネイルの上限",
              self.thumbnail_image_limit_spin),
             ("BEアイコンの上限",
@@ -2381,6 +2392,8 @@ self._selected_theme()]["MUTED"]
         from .thumblimits import (sanitize_be_icon_limit,
                                   sanitize_image_limit,
                                   sanitize_video_limit)
+        settings.animate_gif_thumbnails = \
+            self.animate_gif_thumbnails_check.isChecked()
         settings.thumbnail_image_limit = sanitize_image_limit(
             self.thumbnail_image_limit_spin.value())
         settings.thumbnail_be_icon_limit = \

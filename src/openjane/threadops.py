@@ -2027,3 +2027,9 @@ class ThreadOpsMixin:
                              tree_rows(visible, collapsed_numbers)]
             self._load_inline_thumbnails(
                 view, thread, visible_res=thumb_res)
+        else:
+            # サムネイル埋め込みを切ったらGIF再生も止める
+            # （_load_inline_thumbnails が呼ばれないため明示）
+            _gif_player = self._gif_thumbnail_player()
+            if _gif_player is not None:
+                _gif_player.begin_view(view, None, False)

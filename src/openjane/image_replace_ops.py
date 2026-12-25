@@ -61,6 +61,9 @@ class ImageReplaceOpsMixin:
                 self, "_video_pixmap_cache", None)
             if video_thumbs is not None:
                 video_thumbs.clear()
+            _gif_player = getattr(self, "_gif_thumb_player", None)
+            if _gif_player is not None:
+                _gif_player.clear_all()
             # 開いているビューアの未取得ページも新しい補正で
             # 引き直す（旧補正のまま取得しない）
             for attr in ("_image_viewer", "_image_dialog"):

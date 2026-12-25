@@ -1934,6 +1934,10 @@ class PopupOpsMixin:
         if viewer is not None:
             viewer.cache_dir = cache_dir
             viewer.forget_pages(all_keys)
+        # GIFサムネイル再生・保持本文も一緒に捨てる
+        _gif_player = getattr(self, "_gif_thumb_player", None)
+        if _gif_player is not None:
+            _gif_player.forget_urls(all_keys)
         # YouTube サムネイル取得中の動画ページも世代で捨てる
         player = getattr(self, "_video_player", None)
         forget_thumb = getattr(
@@ -2183,6 +2187,58 @@ class PopupOpsMixin:
         except OSError:
             pass
 
+    def _gif_thumbnails_enabled(self) -> bool:
+        return bool(getattr(self.settings, "embed_images", True)
+                    and getattr(self.settings,
+                                "animate_gif_thumbnails", False)
+                    is True)
+
+    def _gif_thumbnail_player(self, create: bool = False):
+        player = getattr(self, "_gif_thumb_player", None)
+        if player is None and create:
+            from .gifthumb import GifThumbnailPlayer
+            player = self._gif_thumb_player = GifThumbnailPlayer(
+                self,
+                is_view_alive=lambda v: any(
+                    view is v for _t, view in list(
+                        getattr(self, "tabs", {}).values())))
+        return player
+
+    def _register_gif_thumbnail(self, view, url, body, pixmap,
+                                generation) -> None:
+        if not self._gif_thumbnails_enabled():
+            return
+        if not self._thumbnail_generation_current(view, generation):
+            return  # 再描画・上限変更前の旧世代結果は当てない
+        if is_be_icon_https_url(url) or \
+                is_youtube_thumbnail_url(url):
+            return  # BEアイコン・YouTubeは静止画のまま
+        player = self._gif_thumbnail_player(create=True)
+        player.register(view, url, body, pixmap, generation)
+
+    def _cached_gif_body(self, url, cache_dir):
+        """再描画時にGIF本文を取り戻す（保持分→キャッシュファイル）。"""
+        player = self._gif_thumbnail_player(create=True)
+        body = player.body_for(url)
+        if body is not None:
+            return body
+        # 知らないURLのキャッシュファイルを全部読まない。
+        # GIFらしいURLか、過去にGIFと分かった分だけ読む
+        if not player.is_known_gif(url) and \
+                ".gif" not in url.lower().split("?")[0]:
+            return None
+        if cache_dir is None:
+            return None
+        from .gifthumb import MAX_THUMB_GIF_BYTES
+        try:
+            path = image_cache_path(cache_dir, url)
+            if not path.exists() or \
+                    path.stat().st_size > MAX_THUMB_GIF_BYTES:
+                return None
+            return path.read_bytes()
+        except OSError:
+            return None
+
     def _load_inline_thumbnails(self, view, thread: Thread,
                                 visible_res=None) -> None:
         """画像・動画サムネイルと BE アイコンを非同期取得する。
@@ -2203,6 +2259,13 @@ class PopupOpsMixin:
         # 非同期結果が後から届いて、新しい上限を超えた分まで
         # 表示してしまわないため（キャッシュ保存は続ける）
         generation = self._next_thumbnail_generation(view)
+        # GIFサムネイル再生の世代交代（設定オフへ変えた直後も
+        # 旧世代の再生を止めるため、既存プレイヤーがあれば通知）
+        _gif_player = self._gif_thumbnail_player(
+            create=self._gif_thumbnails_enabled())
+        if _gif_player is not None:
+            _gif_player.begin_view(
+                view, generation, self._gif_thumbnails_enabled())
         icons: list[str] = []
         urls: list[str] = []
         videos: list[str] = []
@@ -2280,6 +2343,12 @@ class PopupOpsMixin:
             if pixmap is not None:
                 self._queue_thumbnail(
                     view, url, pixmap, generation=generation)
+                if url not in icon_set:
+                    self._register_gif_thumbnail(
+                        view, url,
+                        self._cached_gif_body(url, cache_dir)
+                        if self._gif_thumbnails_enabled() else None,
+                        pixmap, generation)
                 continue
             # BEアイコンと生成YouTubeサムネイルは補正対象外
             # （直貼り ytimg は補正に当てる）
@@ -2577,3 +2646,11 @@ class PopupOpsMixin:
             pixmap = draw_play_badge(pixmap)
         self._thumbnail_pixmap_cache().put(url, pixmap)
         show(pixmap)
+        # GIF本文は設定オフでも候補分だけ保持し、後からオンへ
+        # 変えた再描画でキャッシュ読み直しなしに再生できるように
+        if not is_be_icon_https_url(url) and \
+                not is_youtube_thumbnail_url(url):
+            player = self._gif_thumbnail_player(create=True)
+            player.remember_body(url, result.body)
+            self._register_gif_thumbnail(
+                view, url, result.body, pixmap, generation)
