@@ -376,7 +376,7 @@ def test_regex_haji_hajime_and_mode_change_applies(tmp_path):
     assert ops._find_zero_hint("はじ|はじめ") == ""
 
 
-def test_regex_empty_alternatives_do_not_match_everything():
+def test_regex_empty_alternatives_do_not_match_all():
     # 「a|」「|a」「a||b」は空文字列にも当たる正規表現で、
     # 抽出・一覧では全件一致なのにハイライトは付かなかった。
     # 最上位の空の選択肢は落とし、入力途中の末尾 | でも
