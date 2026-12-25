@@ -80,17 +80,20 @@ def test_be_last_mail_survives_restart_and_sanitizes(tmp_path):
 
 def test_write_dialog_be_wheel_wiring():
     dialog = _src("write_dialog.py")
-    # BEIDList.txt 読み込み→メアドだけ表示（パスワードを出さない）
-    assert "load_be_list(be_path)" in dialog
+    befield = _src("befield.py")
+    # BEIDList.txt 読み込み→メアドだけ表示（パスワードを出さない）。
+    # 読み込みとホイールコンボは下書き／メモ欄と共通部品
+    assert "load_be_accounts(window, settings)" in dialog
+    assert "load_be_list(be_path)" in befield
     assert "addItems([a.label for a in self.be_accounts])" in dialog
     assert "a.password" not in dialog.split(
         "self.be_combo.addItems")[1].split("\n")[0]
     # ホイール専用コンボを使い、修飾ホイール・横ホイールでは
     # 切り替えず、開いた一覧のスクロールを優先する
-    assert "class BEWheelComboBox(QComboBox)" in dialog
+    assert "class BEWheelComboBox(QComboBox)" in befield
     assert "self.be_combo = BEWheelComboBox(self)" in dialog
-    wheel = dialog[dialog.index("def wheelEvent"):]
-    wheel = wheel[:wheel.index("class WriteDialog")]
+    wheel = befield[befield.index("def wheelEvent"):]
+    wheel = wheel[:wheel.index("def load_be_accounts")]
     assert "ControlModifier" in wheel
     assert "self.view().isVisible()" in wheel
     assert "event.accept()" in wheel
@@ -100,11 +103,11 @@ def test_write_dialog_be_wheel_wiring():
     assert "ホイールでBEアカウントを切り替えられます" in dialog
     # 前回選択から始め、初期選択で _be_touched を立てない
     # （接続前に選ぶ）ので自動チェックアウトが効いたまま
-    assert dialog.index("initial_index(") < dialog.index(
+    assert dialog.index("be_selection_index(") < dialog.index(
         "self.be_combo.currentIndexChanged.connect")
     # 切替（ホイール／ドロップダウン共通）で触った扱い＋記憶
     assert "def _on_be_index_changed" in dialog
-    assert "settings.be_last_mail = mail" in dialog
+    assert "settings.be_last_mail = mail" in befield
     # 同じメアドでパスワード違いへ切り替えたらBE確認をやり直す
     assert "_be_confirmed_key" in dialog
     assert "_be_confirmed_label" not in dialog

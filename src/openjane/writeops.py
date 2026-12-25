@@ -558,6 +558,7 @@ class WriteOpsMixin:
             return
         self._direct_posting_draft = draft
         epoch = getattr(self, "_log_clean_epoch", 0)
+        dialog_holder = {}
 
         def done(ok: bool, message: str) -> None:
             self._direct_posting_draft = None
@@ -593,6 +594,20 @@ class WriteOpsMixin:
                         pass
                 self.statusBar().showMessage(message)
             finally:
+                if not ok:
+                    # 確認画面でBE指定を変えてキャンセルした
+                    # 場合は、その意図を下書きへ残す（触って
+                    # いない直接投稿の脱落では意図を消さない）
+                    dialog = dialog_holder.get("dialog")
+                    if dialog is not None and getattr(
+                            dialog, "_be_touched", False):
+                        from .befield import \
+                            copy_be_selection_to_draft
+                        copy_be_selection_to_draft(draft, dialog)
+                        try:
+                            self.draft_store.update(draft)
+                        except OSError:
+                            pass
                 # 後始末（下書き削除・再取得）で例外が出ても
                 # 編集側が「送信中」のまま固まらないようにする
                 on_done(ok, message)
@@ -602,6 +617,7 @@ class WriteOpsMixin:
                 self, self.poster, board, thread,
                 time_value=self.server_now(), window=self,
                 draft=draft)
+            dialog_holder["dialog"] = dialog
             dialog.post_direct(done)
         except Exception as exc:  # noqa: BLE001
             # 画面構築・送信開始で落ちても送信中フラグを残さない
@@ -670,7 +686,8 @@ class WriteOpsMixin:
             draft.mail = normalize_mail(dialog.mail_edit.currentText())
             draft.name_set = True
             draft.mail_set = True
-            draft.be_on = dialog.be_check.isChecked()
+            from .befield import copy_be_selection_to_draft
+            copy_be_selection_to_draft(draft, dialog)
             draft.board_fixed = dialog.board_fixed_check.isChecked()
             draft.global_fixed = \
                 dialog.global_fixed_check.isChecked()
@@ -837,7 +854,7 @@ class WriteOpsMixin:
             from .write_identity import normalize_mail, normalize_name
             thread = None if new_thread else thread
             try:
-                self.draft_store.add(Draft(
+                draft = Draft(
                     kind="thread" if new_thread else "reply",
                     subject=dialog.subject_edit.text(),
                     name=normalize_name(
@@ -851,7 +868,10 @@ class WriteOpsMixin:
                     message=dialog.message_edit.toPlainText(),
                     board_url=board.url, board_name=board.name,
                     dat_name=thread.dat_name if thread else "",
-                    thread_title=thread.title if thread else ""))
+                    thread_title=thread.title if thread else "")
+                from .befield import copy_be_selection_to_draft
+                copy_be_selection_to_draft(draft, dialog)
+                self.draft_store.add(draft)
             except OSError as exc:
                 # 例外で落とすと保存できたか分からない。下書きは
                 # メモリ上に残るので、次の保存で書けることも伝える

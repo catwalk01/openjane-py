@@ -27,54 +27,9 @@ from .dialogutil import (guard_wheel_focus,
 from .asyncutil import run_async
 from .config import Settings
 from .model import Board, Thread
+from .befield import BEWheelComboBox  # noqa: F401  (下書きと共通)
 from .post import Poster, PostResult, PostStatus
 
-
-
-class BEWheelComboBox(QComboBox):
-    """BEアカウント欄。カーソルを乗せてホイールで切り替える。
-
-    guard_wheel_focus で StrongFocus になる他のコンボと違い、
-    フォーカスが無くてもホイールで切り替わる（それがこの欄の
-    使い方）。下向きで次、上向きで前、端では反対側へ回る。
-    ドロップダウンを開いている間は一覧のスクロールを優先し、
-    Ctrl/Alt/Shift 付き・横ホイールでは切り替えない
-    （文字サイズ変更等の修飾ホイールを奪わない）。
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._wheel_remainder = 0
-
-    def wheelEvent(self, event) -> None:  # noqa: N802
-        from PySide6.QtCore import Qt
-        if self.view() is not None and self.view().isVisible():
-            super().wheelEvent(event)
-            return
-        modifiers = event.modifiers()
-        if modifiers & (Qt.KeyboardModifier.ControlModifier
-                        | Qt.KeyboardModifier.AltModifier
-                        | Qt.KeyboardModifier.ShiftModifier
-                        | Qt.KeyboardModifier.MetaModifier):
-            event.ignore()
-            return
-        from .bewheel import (accumulate_steps, cycled_index,
-                              wheel_units)
-        units = wheel_units(event.angleDelta().y(),
-                            event.pixelDelta().y())
-        if not units:
-            event.ignore()
-            return
-        # BE欄の上でのホイールは本文スクロールへ流さない
-        event.accept()
-        if self.count() <= 1:
-            self._wheel_remainder = 0
-            return
-        steps, self._wheel_remainder = accumulate_steps(
-            units, self._wheel_remainder)
-        if steps:
-            self.setCurrentIndex(cycled_index(
-                self.currentIndex(), self.count(), steps))
 
 
 class WriteDialog(QDialog):
@@ -236,30 +191,10 @@ class WriteDialog(QDialog):
         fixed_layout.addWidget(self.global_fixed_check)
         form.addRow("固定", fixed_row)
         # BE（チェックで有効/無効、configフォルダのBEIDList.txtで複数アカウント切替）
-        from .be import BEAccount, find_be_list, load_be_list
-        self.be_accounts = []
-        be_path = find_be_list(
-            getattr(window, "config_dir", None) if window else None,
-            log_dir=window.log_dir if window else None,
-            app_dir=getattr(window, "app_dir", None)
-            if window else None)
-        # インポート済み／OS保護ストアのアカウントを先に置く。
-        # BEIDList.txt は手動配置・インポート元として読む
-        for _item in getattr(settings, "_session_be_accounts",
-                             []) or []:
-            if isinstance(_item, dict) and _item.get("mail"):
-                self.be_accounts.append(BEAccount(
-                    _item["mail"], _item.get("password", "")))
-        if be_path is not None:
-            for _account in load_be_list(be_path):
-                if all(a.mail != _account.mail
-                       or a.password != _account.password
-                       for a in self.be_accounts):
-                    self.be_accounts.append(_account)
-        if settings.be_mail and all(
-                a.mail != settings.be_mail for a in self.be_accounts):
-            self.be_accounts.insert(
-                0, BEAccount(settings.be_mail, settings.be_password))
+        # アカウント一覧は下書き／メモ欄と共通の読み込みを使う
+        # （画面ごとに順序がずれると選んだ先が食い違うため）
+        from .befield import load_be_accounts
+        self.be_accounts = load_be_accounts(window, settings)
         self.be_check = QCheckBox("BE", self)
         # BEは5ch.ioの板だけに効く。外部板の下書き直接投稿で
         # BEログイン失敗に巻き込まれて投稿が止まらないようにする
@@ -274,7 +209,9 @@ class WriteDialog(QDialog):
             be_on = bool(draft_be_on) and be_on
         # 経過時間でBE自動チェックアウト。最終使用時刻は設定に保存するので
         # 再起動後も効く。ここで時刻を消すと次に開いたとき復活するので消さない。
-        self._be_touched = False
+        self._be_touched = bool(
+            getattr(draft, "be_affirmed", False)) \
+            if draft is not None else False
         # 確認済みアカウントはメアド+パスワードで覚える
         # （同じメアドでパスワード違いの行へ切り替えたら
         # 再確認する。表示ラベルだけでは区別できない）
@@ -292,12 +229,19 @@ class WriteDialog(QDialog):
                 "下書きはBE付きですがBEアカウントがありません"
                 "（BEIDList.txt または設定のBEメールを確認して"
                 "ください。書き込みはしていません）")
-        if be_on and self._be_checkout_due(settings):
+        # 下書き／メモ欄でBEを付け直した意図があれば、自動
+        # チェックアウトで落とさない（画面で触った場合と同じ）
+        draft_be_affirmed = bool(
+            getattr(draft, "be_affirmed", False)) \
+            if draft is not None else False
+        if be_on and not draft_be_affirmed \
+                and self._be_checkout_due(settings):
             be_on = False
             self._be_drop_reason = (
                 "経過時間でBEを自動チェックアウトしました。"
-                "BE付きで書くなら書き込み画面でBEを付け直して"
-                "ください。BEなしで書くならもう一度押して"
+                "BE付きで書くなら下書き／メモ欄か書き込み画面で"
+                "BEを付け直してください。BEなしで書くなら"
+                "下書き／メモ欄でBEを外してからもう一度押して"
                 "ください（書き込みはしていません）")
             from .be import clear_be_cookies
             clear_be_cookies(self.poster.jar)
@@ -321,13 +265,20 @@ class WriteDialog(QDialog):
         if not self.be_accounts:
             # 空欄のまま理由が分からない状態にしない
             self.be_combo.setPlaceholderText("BEアカウントなし")
-        # 前回選んだアカウントから始める（初期選択で
-        # _be_touched を立てないよう接続前に選ぶ）
-        from .bewheel import initial_index
-        self.be_combo.setCurrentIndex(initial_index(
-            [a.mail for a in self.be_accounts],
-            getattr(settings, "be_last_mail", ""),
-            getattr(settings, "be_last_occurrence", 0)))
+        # 下書きで選んだアカウントがあればそれ、無ければ前回
+        # 選択から始める（初期選択で _be_touched を立てない
+        # よう接続前に選ぶ）。選んだ先が見つからない場合は
+        # 別アカウントへ寄せず未選択にして理由を出す
+        from .befield import be_selection_index
+        _be_index, self._be_missing = be_selection_index(
+            self.be_accounts, draft, settings)
+        self.be_combo.setCurrentIndex(_be_index)
+        if self._be_missing and draft_be_on and self._be_applies:
+            self.be_check.setChecked(False)
+            self._be_drop_reason = (
+                "下書きで選んだBEアカウントが見つかりません"
+                "（BEIDList.txt または設定のBEメールを確認して"
+                "ください。書き込みはしていません）")
         # チェックが外れていてもアカウントは選べる（ホイール
         # 切替も含む）。使うかどうかはチェック側で決まる。
         # アカウントが無い／外部板では欄自体を無効にして理由を出す
@@ -342,6 +293,12 @@ class WriteDialog(QDialog):
                 "BEアカウントがありません（configフォルダの"
                 "BEIDList.txt に メアド:パスワード を1行ずつ、"
                 "または設定のBEメール）")
+        elif self._be_missing:
+            self.be_combo.setPlaceholderText(
+                "選んだBEアカウントがありません")
+            self.be_combo.setToolTip(
+                "下書きで選んだBEアカウントが見つかりません"
+                "（別アカウントを選ぶか、BEを外してください）")
         elif len(self.be_accounts) > 1:
             self.be_combo.setToolTip(
                 "ホイールでBEアカウントを切り替えられます"
@@ -622,32 +579,14 @@ class WriteDialog(QDialog):
         """
         self._be_touched = True
         if 0 <= index < len(self.be_accounts):
+            self._be_missing = False
             self._remember_be_selection(index)
 
     def _remember_be_selection(self, index: int) -> None:
-        if self.window is None:
-            return
-        from .bewheel import occurrence_of
-        mail = self.be_accounts[index].mail
-        # 同じメアドの行が複数あるときは行の順番も覚える
-        # （メアドだけだと次回先頭の同名行へ戻ってしまう。
-        # パスワードは覚えない）
-        occurrence = occurrence_of(
-            [a.mail for a in self.be_accounts], index)
-        settings = self.window.settings
-        if getattr(settings, "be_last_mail", "") == mail \
-                and getattr(settings, "be_last_occurrence",
-                            0) == occurrence:
-            return
-        settings.be_last_mail = mail
-        settings.be_last_occurrence = occurrence
-        try:
-            settings.save(self.window.config_dir / "config.json")
-        except Exception as exc:  # noqa: BLE001
-            # 保存できなくても今回の切替自体は効く。無言で
-            # 次回戻るのではなく理由を出す
-            self.status_label.setText(
-                f"BEアカウントの記憶に失敗しました: {exc}")
+        from .befield import remember_be_selection
+        remember_be_selection(
+            self.window, self.be_accounts, index,
+            on_error=self.status_label.setText)
 
     def _be_checkout_due(self, settings) -> bool:
         import time as _time
@@ -805,6 +744,18 @@ class WriteDialog(QDialog):
         self.post_button.setEnabled(False)
         self.status_label.setText("送信中…")
         be_account = None
+        if self.be_check.isChecked() and (
+                not self.be_accounts
+                or not (0 <= self.be_combo.currentIndex()
+                        < len(self.be_accounts))):
+            # 未選択（選んだアカウントが見つからない等）のまま
+            # 付け直しても、末尾アカウント等で無言投稿しない
+            self.post_button.setEnabled(True)
+            self.status_label.setText(
+                "BEアカウントが選ばれていません"
+                "（アカウントを選ぶか、BEを外してください。"
+                "書き込みはしていません）")
+            return
         if self.be_check.isChecked() and self.be_accounts:
             be_account = self.be_accounts[self.be_combo.currentIndex()]
             if not be_account.mail.strip() \

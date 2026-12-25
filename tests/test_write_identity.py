@@ -273,7 +273,7 @@ def test_draft_be_fixed_intent_and_broken_config(tmp_path):
     assert DraftStore(path).drafts[0].be_on is None
     # 書き戻しは本文の有無にかかわらず行い、意図も保存する
     writeops = (SRC / "writeops.py").read_text(encoding="utf-8")
-    assert "draft.be_on = dialog.be_check.isChecked()" in writeops
+    assert "copy_be_selection_to_draft(draft, dialog)" in writeops
     assert "draft_store.remove(draft)" in writeops
     dialog = (SRC / "write_dialog.py").read_text(encoding="utf-8")
     assert 'getattr(draft, "be_on", None)' in dialog

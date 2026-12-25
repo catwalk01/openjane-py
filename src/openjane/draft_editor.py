@@ -1,7 +1,8 @@
 """下書き編集ウィジェット — ダイアログ版とメモ欄パネルで共通。
 
-自動保存・名前/メール履歴・sage 同期・投稿先（保存された
-板・スレ）の表示を持つ。メモ欄の純粋ロジックは memopanel.py。
+自動保存・名前/メール履歴・sage 同期・BEチェック／
+アカウント選択・投稿先（保存された板・スレ）の表示を持つ。
+メモ欄の純粋ロジックは memopanel.py。
 """
 
 from __future__ import annotations
@@ -99,6 +100,20 @@ class DraftEditorWidget(QWidget):
         self.sage_check.toggled.connect(self._on_sage_toggled)
         self.mail_edit.currentTextChanged.connect(
             self._on_mail_text_changed)
+        # BE（書き込み画面と同じチェック＋アカウント欄。
+        # ホイール切替も同じ部品）。アカウント一覧は表示の
+        # たびに読み直す（設定・BEIDList.txt の変更を拾う）
+        from .befield import BEWheelComboBox
+        self.be_accounts = []
+        self._be_usable = False
+        self._be_missing = False
+        self._syncing_be = False
+        self._be_intent_pending = False
+        self.be_check = QCheckBox("BE", self)
+        self.be_combo = BEWheelComboBox(self)
+        self.be_check.toggled.connect(self._on_be_toggled)
+        self.be_combo.currentIndexChanged.connect(
+            self._on_be_index_changed)
         self.message_edit = QPlainTextEdit(self)
         self.message_edit.setPlaceholderText("本文（自動保存）")
         self.subject_edit.textChanged.connect(
@@ -156,6 +171,10 @@ class DraftEditorWidget(QWidget):
         mail_row.addWidget(self.mail_edit, 1)
         mail_row.addWidget(self.sage_check)
         right.addLayout(mail_row)
+        be_row = QHBoxLayout()
+        be_row.addWidget(self.be_check)
+        be_row.addWidget(self.be_combo, 1)
+        right.addLayout(be_row)
         right.addWidget(self.message_edit, 1)
         # 簡易校正（警告のみ。投稿はブロックしない）
         from .proofread_ui import ProofreadPanel
@@ -252,6 +271,12 @@ class DraftEditorWidget(QWidget):
             self.list_widget, memo, "QListWidget",
             ("QListWidget::item",),
             theme=getattr(settings, "theme", "light"))
+        # 設定保存でBEアカウントが増減したら欄へ反映する
+        # （メモ欄を開いたまま設定を変えた場合。送信中は
+        # 実際に書くアカウントとずれるので触らない）
+        if getattr(self, "be_combo", None) is not None \
+                and not getattr(self, "_direct_posting", False):
+            self._refresh_be_accounts()
         # 設定保存で校正のオン/オフ・ルールが変わったら当て直す
         panel = getattr(self, "proofread_panel", None)
         if panel is not None:
@@ -337,6 +362,7 @@ class DraftEditorWidget(QWidget):
         古い下書きを掴んだまま自動保存で復活させない。
         """
         self._refresh_identity_history()
+        self._refresh_be_accounts(load=False)
         current = self._current
         drafts = self._drafts()
         if current is not None and current in drafts:
@@ -535,6 +561,178 @@ class DraftEditorWidget(QWidget):
             return
         super().keyPressEvent(event)
 
+    # --- BE（書き込み画面と同等のチェック＋アカウント選択） ---
+    def _be_board_url(self) -> str:
+        draft = self._current
+        if draft is not None and draft.board_url:
+            return draft.board_url
+        # 下書き0件の画面では、入力開始時点で確定する宛先で
+        # 判定する（外部板を見ているのにBEが有効に見えない）
+        return self._new_draft_target().get("board_url", "")
+
+    def _refresh_be_accounts(self, *, load: bool = True) -> None:
+        """アカウント一覧を読み直し、現在の下書きへ合わせる。
+
+        設定・BEIDList.txt の変更を、メモ欄を開き直さなくても
+        拾えるようにする。選択中の意図（下書きの be_mail）は
+        消さず、見つからなくなったら未選択＋理由にする。
+        """
+        from .befield import load_be_accounts
+        settings = getattr(self.window, "settings", None)
+        accounts = load_be_accounts(self.window, settings) \
+            if settings is not None else []
+        changed = [(a.mail, a.password) for a in accounts] != \
+            [(a.mail, a.password) for a in self.be_accounts]
+        self.be_accounts = accounts
+        if changed:
+            self._syncing_be = True
+            try:
+                self.be_combo.clear()
+                # 表示はメアドだけ（パスワードは出さない）
+                self.be_combo.addItems(
+                    [a.label for a in self.be_accounts])
+            finally:
+                self._syncing_be = False
+        if load:
+            self._load_be(self._current)
+
+    def _load_be(self, draft) -> None:
+        """下書きのBE意図を欄へ出す（自動保存は走らせない）。"""
+        from .be import be_applies_to_board
+        from .befield import be_selection_index
+        if not self.be_accounts:
+            self._refresh_be_accounts(load=False)
+        settings = getattr(self.window, "settings", None)
+        index, missing = be_selection_index(
+            self.be_accounts, draft, settings)
+        self._be_missing = missing
+        board_url = draft.board_url if draft is not None \
+            and draft.board_url else self._be_board_url()
+        applies = be_applies_to_board(board_url) \
+            if board_url else True
+        self._be_applies = applies
+        if draft is not None and draft.be_on is not None:
+            checked = bool(draft.be_on)
+        else:
+            # 未指定は書き込み画面の既定（アカウントがあり
+            # 5ch板ならオン）に合わせる
+            checked = bool(self.be_accounts) and applies
+        self._syncing_be = True
+        try:
+            self.be_check.setChecked(checked)
+            self.be_combo.setCurrentIndex(index)
+        finally:
+            self._syncing_be = False
+        self._sync_be_controls()
+
+    def _sync_be_controls(self) -> None:
+        """BE欄の有効／無効と理由ツールチップを合わせる。"""
+        from .be import be_applies_to_board
+        board_url = self._be_board_url()
+        applies = be_applies_to_board(board_url) \
+            if board_url else True
+        self._be_applies = applies
+        usable = bool(self.be_accounts) and applies
+        self._be_usable = usable
+        posting = getattr(self, "_direct_posting", False)
+        self.be_check.setEnabled(usable and not posting)
+        self.be_combo.setEnabled(usable and not posting)
+        if not self.be_accounts:
+            self.be_combo.setPlaceholderText("BEアカウントなし")
+            reason = ("BEアカウントがありません"
+                      "（configフォルダの BEIDList.txt に "
+                      "メアド:パスワード を1行ずつ、"
+                      "または設定のBEメール）")
+            self.be_check.setToolTip(reason)
+            self.be_combo.setToolTip(reason)
+        elif not applies:
+            self.be_combo.setPlaceholderText("")
+            reason = ("BEは5ch.ioの板にだけ使えます"
+                      f"（この板: {board_url}）")
+            self.be_check.setToolTip(reason)
+            self.be_combo.setToolTip(reason)
+        elif self._be_missing \
+                and self.be_combo.currentIndex() < 0:
+            self.be_combo.setPlaceholderText(
+                "選んだBEアカウントがありません")
+            reason = ("下書きで選んだBEアカウントが見つかりません"
+                      "（別アカウントを選ぶか、BEを外してください。"
+                      "このままではBEなしで投稿されません）")
+            self.be_check.setToolTip(reason)
+            self.be_combo.setToolTip(reason)
+        else:
+            self.be_combo.setPlaceholderText("")
+            index = self.be_combo.currentIndex()
+            account = self.be_accounts[index] \
+                if 0 <= index < len(self.be_accounts) else None
+            if account is not None and not account.password:
+                reason = ("BEパスワードが空です"
+                          "（設定→基本→User で入力するか "
+                          "BEIDList.txt を確認してください。"
+                          "このままでは投稿されません）")
+                self.be_check.setToolTip(reason)
+                self.be_combo.setToolTip(reason)
+            elif len(self.be_accounts) > 1:
+                self.be_check.setToolTip("")
+                self.be_combo.setToolTip(
+                    "ホイールでBEアカウントを切り替えられます"
+                    "（BEIDList.txt の順、下向きで次・上向きで前）")
+            else:
+                self.be_check.setToolTip("")
+                self.be_combo.setToolTip(
+                    "BEアカウントは1件だけです")
+
+    def _sync_be_to_draft(self) -> None:
+        """欄のBE意図を現在の下書きへ写す。
+
+        アカウントが無い／外部板で欄が無効なときは、下書きに
+        保存された意図を上書きしない（本文を打っただけで
+        BE付き下書きがBEなしへ化けないように）。選んだ
+        アカウントが見つからず未選択のときも be_mail は残す。
+        """
+        draft = self._current
+        if draft is None or not getattr(self, "_be_usable", False):
+            return
+        draft.be_on = self.be_check.isChecked()
+        index = self.be_combo.currentIndex()
+        if 0 <= index < len(self.be_accounts):
+            from .bewheel import occurrence_of
+            draft.be_mail = self.be_accounts[index].mail
+            draft.be_occurrence = occurrence_of(
+                [a.mail for a in self.be_accounts], index)
+            self._be_missing = False
+
+    def _on_be_toggled(self, on: bool) -> None:
+        if self._syncing_be:
+            return
+        # 自分で付け直した意図として、自動チェックアウト済み
+        # でも直接投稿を止めない（書き込み画面で触った場合と
+        # 同じ扱い）。外したときも意図として保存する
+        self._be_intent_pending = True
+        try:
+            self._autosave()
+        finally:
+            self._be_intent_pending = False
+        if self._current is not None:
+            self._current.be_affirmed = True
+        self._sync_be_controls()
+
+    def _on_be_index_changed(self, index: int) -> None:
+        if self._syncing_be or index < 0:
+            return
+        from .befield import remember_be_selection
+        remember_be_selection(
+            self.window, self.be_accounts, index,
+            on_error=self.status_label.setText)
+        self._be_intent_pending = True
+        try:
+            self._autosave()
+        finally:
+            self._be_intent_pending = False
+        if self._current is not None:
+            self._current.be_affirmed = True
+        self._sync_be_controls()
+
     # --- 下書き操作（従来の DraftDialog と同じ挙動） ---
     def _on_sage_toggled(self, on: bool) -> None:
         if self._syncing_sage:
@@ -594,6 +792,7 @@ class DraftEditorWidget(QWidget):
             self.sage_check.blockSignals(False)
             # 前の下書きのメールが sage 解除で戻ってこないように
             self._mail_before_sage = ""
+            self._load_be(None)
             self._update_target_label()
             self._refresh_proofread()
 
@@ -625,6 +824,7 @@ class DraftEditorWidget(QWidget):
         self.sage_check.blockSignals(True)
         self.sage_check.setChecked(self._is_sage(draft.mail))
         self.sage_check.blockSignals(False)
+        self._load_be(draft)
         if not (same and self.message_edit.toPlainText()
                 == draft.message):
             self.message_edit.blockSignals(True)
@@ -749,7 +949,8 @@ class DraftEditorWidget(QWidget):
             if not (self.subject_edit.text().strip()
                     or self.message_edit.toPlainText().strip()
                     or self.name_edit.currentText().strip()
-                    or self.mail_edit.currentText().strip()):
+                    or self.mail_edit.currentText().strip()
+                    or getattr(self, "_be_intent_pending", False)):
                 self._last_autosave_ok = True
                 return True
             from .drafts import Draft
@@ -768,6 +969,9 @@ class DraftEditorWidget(QWidget):
                 self._drafts().index(self._current))
             self.list_widget.blockSignals(False)
             self._update_target_label()
+            # 宛先が確定したのでBE欄の有効／無効を合わせ直す
+            # （外部板宛てなら無効＋理由。意図自体は保持する）
+            self._sync_be_controls()
         from .write_identity import normalize_mail, normalize_name
         self._current.subject = self.subject_edit.text()
         self._current.name = normalize_name(
@@ -779,6 +983,7 @@ class DraftEditorWidget(QWidget):
         elif identity == "mail":
             self._current.mail_set = True
         self._current.message = self.message_edit.toPlainText()
+        self._sync_be_to_draft()
         try:
             self.store.update(self._current)
         except OSError as exc:
@@ -823,12 +1028,17 @@ class DraftEditorWidget(QWidget):
                        self.kind_combo, self.list_widget,
                        self.subject_edit, self.name_edit,
                        self.mail_edit, self.sage_check,
+                       self.be_check, self.be_combo,
                        self.message_edit,
                        # 校正の修正ボタンも本文を変える経路。
                        # 無効化した本文欄でもプログラム編集は
                        # 通るので、パネルごと止める
                        self.proofread_panel):
             widget.setEnabled(not posting)
+        if not posting:
+            # BE欄はアカウント無し／外部板では無効のままへ戻す
+            # （一律に有効化すると無言BEなし投稿の入口になる）
+            self._sync_be_controls()
         if message:
             self.status_label.setText(message)
 
@@ -859,12 +1069,12 @@ class DraftEditorWidget(QWidget):
 
         def on_done(ok: bool, message: str) -> None:
             self.set_direct_posting(False, message)
-            if ok:
-                # 下書き削除・一覧更新は投稿側（window）が済ませる。
-                # ここでは古い下書きを掴まないよう合わせ直す
-                self.refresh_from_store()
-                self.status_label.setText(message)
-            # 失敗時は下書き保持のまま理由だけ出す
+            # 成功時は下書き削除・一覧更新を投稿側（window）が
+            # 済ませる。失敗時も、確認画面で変えたBE指定等が
+            # 下書きへ書き戻されていたら欄へ合わせ直す
+            # （古い欄のまま次の自動保存で上書きしない）
+            self.refresh_from_store()
+            self.status_label.setText(message)
 
         try:
             if self._on_direct_post is not None:

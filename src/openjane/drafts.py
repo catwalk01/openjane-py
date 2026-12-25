@@ -22,6 +22,16 @@ class Draft:
     # 意図（None=未指定で開くときの既定に委ねる）。保存しないと
     # BEを外した下書きが開き直しでBEオンに戻ってしまう
     be_on: bool | None = None
+    # 下書きで選んだBEアカウント（メアドと同名行の順番だけ。
+    # パスワードは持たない）。認証情報の保存ポリシーに合わせ
+    # drafts.json へは書かずセッション中だけ保持する
+    # （DraftStore が保存時に落とす）。再起動後は前回選択へ戻る
+    be_mail: str = ""
+    be_occurrence: int = 0
+    # このセッションでBE指定を自分で付け直したか。自動
+    # チェックアウト済みの下書きでも、メモ欄で付け直したら
+    # その意図を尊重して直接投稿を止めない。これも保存しない
+    be_affirmed: bool = False
     board_fixed: bool | None = None
     global_fixed: bool | None = None
     message: str = ""
@@ -47,6 +57,12 @@ class Draft:
         # 旧形式（フラグなし）で値があれば指定済みとみなす
         self.name_set = truthy_flag(self.name_set) or bool(self.name)
         self.mail_set = truthy_flag(self.mail_set) or bool(self.mail)
+        self.be_mail = self.be_mail.strip() \
+            if isinstance(self.be_mail, str) else ""
+        if isinstance(self.be_occurrence, bool) or not isinstance(
+                self.be_occurrence, int) or self.be_occurrence < 0:
+            self.be_occurrence = 0
+        self.be_affirmed = truthy_flag(self.be_affirmed)
         for field_name in ("be_on", "board_fixed", "global_fixed"):
             value = getattr(self, field_name)
             setattr(self, field_name,
@@ -102,9 +118,15 @@ class DraftStore:
             for entry in data if isinstance(data, list) else []:
                 if not isinstance(entry, dict):
                     continue
+                # BEアカウント選択はセッション中だけの保持。
+                # 手編集等で drafts.json に入っていても読まない
+                # （バックアップ経由でメアドが複製されないように）
+                entry = {k: v for k, v in entry.items()
+                         if k in fields and k not in (
+                             "be_mail", "be_occurrence",
+                             "be_affirmed")}
                 try:
-                    self.drafts.append(Draft(
-                        **{k: v for k, v in entry.items() if k in fields}))
+                    self.drafts.append(Draft(**entry))
                 except TypeError:
                     continue
 
@@ -112,9 +134,17 @@ class DraftStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # 自動保存の途中で落ちても既存の下書きが壊れないよう置換で書く
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        rows = []
+        for draft in self.drafts:
+            row = asdict(draft)
+            # BEアカウント選択・付け直し意図はセッション中だけ。
+            # drafts.json（＝設定バックアップにも入る）へ
+            # メアドを残さない
+            for key in ("be_mail", "be_occurrence", "be_affirmed"):
+                row.pop(key, None)
+            rows.append(row)
         tmp.write_text(
-            json.dumps([asdict(d) for d in self.drafts],
-                       ensure_ascii=False, indent=1),
+            json.dumps(rows, ensure_ascii=False, indent=1),
             encoding="utf-8")
         tmp.replace(self.path)
 

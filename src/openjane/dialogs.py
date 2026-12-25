@@ -1509,6 +1509,8 @@ class DraftDialog(QDialog):
         self.name_edit = self.editor.name_edit
         self.mail_edit = self.editor.mail_edit
         self.sage_check = self.editor.sage_check
+        self.be_check = self.editor.be_check
+        self.be_combo = self.editor.be_combo
         self.message_edit = self.editor.message_edit
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

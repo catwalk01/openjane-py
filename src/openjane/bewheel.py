@@ -59,7 +59,16 @@ def cycled_index(current: int, count: int, steps: int) -> int:
         return -1
     if count == 1:
         return 0
-    base = current if 0 <= current < count else 0
+    if current < 0:
+        # 未選択（選んだアカウントが見つからない等）からは、
+        # 下向きで先頭、上向きで末尾へ入る。先頭基準で
+        # 進めると下向き1ノッチで2件目へ飛んでしまう
+        if steps > 0:
+            return (steps - 1) % count
+        if steps < 0:
+            return (count + steps) % count
+        return -1
+    base = current if current < count else 0
     return (base + steps) % count
 
 
