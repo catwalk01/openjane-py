@@ -21,7 +21,8 @@ from PySide6.QtGui import QImageReader, QMovie, QTextCursor, QTextDocument
 
 from .image_viewer import (gif_error_is_fatal, gif_info,
                            gif_loop_count, gif_should_repeat,
-                           gif_stopped_unexpectedly)
+                           gif_stopped_unexpectedly,
+                           restart_gif_movie)
 
 # 同時にアニメ再生するサムネイルの上限（分割両側・全タブ合計）
 MAX_ANIMATED_THUMBNAILS = 8
@@ -240,14 +241,18 @@ class GifThumbnailPlayer(QObject):
         entry.data = None
 
     def _stop(self, entry: _ThumbEntry) -> None:
-        """表示外になった分を止める（戻ったら続きから）。"""
+        """表示外になった分を止める（戻ったら続きから）。
+
+        stop() すると CacheNone の再開で入力位置が戻らず
+        静止画へ落ちるため、一時停止で保持する（ビューアと
+        同じ。restart_gif_movie の注記参照）。
+        """
         movie = entry.movie
         if movie is not None and \
-                movie.state() != QMovie.MovieState.NotRunning:
+                movie.state() == QMovie.MovieState.Running:
             if not entry.finished:
                 entry.frame = max(movie.currentFrameNumber(), 0)
-            entry.started = False  # 意図的な停止
-            movie.stop()
+            movie.setPaused(True)
 
     # --- 表示判定と再生 -----------------------------------------------
 
@@ -281,6 +286,17 @@ class GifThumbnailPlayer(QObject):
                 self._start(entry)
             else:
                 self._stop(entry)
+        # 一時停止で保持する表示外movieがスクロールした分だけ
+        # 溜まらないよう、古い分から捨てる（本文は残るので
+        # 戻ったときに最初から作り直して再生できる）
+        paused = [entry for index, entry in enumerate(entries)
+                  if index not in selected
+                  and entry.movie is not None
+                  and entry.movie.state()
+                  == QMovie.MovieState.Paused]
+        for entry in paused[:-16]:
+            self._discard(entry)
+            entry.frame = 0
         self._sync_timer()
 
     def _entry_visible(self, entry: _ThumbEntry):
@@ -386,22 +402,26 @@ class GifThumbnailPlayer(QObject):
         if movie is None or entry.failed:
             return
         if movie.state() != QMovie.MovieState.NotRunning:
+            # 表示外で一時停止していた分は続きから再生する
+            entry.started = True
             movie.setPaused(False)
             return
         if entry.finished:
             return
         entry.started = True
+        # 止まったmovieはバッファを先頭へ戻して最初から
+        # 始める。開始後の jumpToFrame は CacheNone 再生を
+        # 壊すため使わない（ビューアと同じ）
+        entry.frame = 0
+        entry.prev_frame = 0
         entry.restarting = True
         try:
-            if entry.frame:
-                movie.start()
-                movie.jumpToFrame(entry.frame)
-            else:
-                if movie.currentFrameNumber() > 0:
-                    movie.jumpToFrame(0)
-                movie.start()
+            restarted = restart_gif_movie(movie, entry.buffer)
         finally:
             entry.restarting = False
+        if not restarted:
+            self._fail(entry)
+            return
         entry.prev_frame = max(movie.currentFrameNumber(), 0)
         if entry.movie is not movie or entry.failed:
             return  # 開始直後のエラーで静止画へ縮退済み
@@ -470,10 +490,13 @@ class GifThumbnailPlayer(QObject):
             entry.started = True
             entry.restarting = True
             try:
-                movie.jumpToFrame(0)
-                movie.start()
+                restarted = restart_gif_movie(
+                    movie, entry.buffer)
             finally:
                 entry.restarting = False
+            if not restarted:
+                self._fail(entry)
+                return
             if entry.movie is not movie or entry.failed:
                 return
             if not movie.isValid():
