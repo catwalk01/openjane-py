@@ -153,6 +153,9 @@ def test_no_connect_to_nonexistent_qt_signals():
         # （PySide6スタブで確認）
         "currentItemChanged", "currentCellChanged", "textEdited",
         "editingFinished",  # QLineEdit（PySide6スタブで確認）
+        # QKeySequenceEdit.keySequenceChanged(QKeySequence)
+        # （PySide6スタブで確認）
+        "keySequenceChanged",
         "customContextMenuRequested", "dateChanged", "editTextChanged",
         "finished", "itemClicked", "itemDoubleClicked", "rejected",
         "aboutToShow",  # QMenu（PySide6スタブで確認）

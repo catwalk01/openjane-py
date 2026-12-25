@@ -42,6 +42,26 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+def atomic_write_bytes(path: str | Path, data: bytes) -> None:
+    """一時ファイル経由で原子的に書く（途中失敗で壊さない）。"""
+    import tempfile
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.stem}-",
+        suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 # config/ へ置く設定・状態ファイル（旧配置では Log 直下にあった）
 CONFIG_FILES = (
     "jane2ch.brd",

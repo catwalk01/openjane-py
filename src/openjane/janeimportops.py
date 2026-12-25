@@ -40,8 +40,17 @@ class JaneImportOpsMixin:
             config / "RecentlyRead.dat")
         self.recent_wrote = RecentList.load(
             config / "RecentlyWrote.dat")
-        # keyconf / mouse は再起動で反映する（実行中の
-        # ショートカット・ジェスチャを途中で差し替えない）
+        # keyconf は即反映、mouse（ジェスチャ）は再起動で反映
+        from .keyconf import KeyConf
+        apply_keyconf = getattr(self, "apply_keyconf", None)
+        if callable(apply_keyconf):
+            apply_keyconf(KeyConf.load(config / "keyconf.ini"))
+            # キャプションで上書きした分へメニューカスタマイズ
+            # （表示文字等）を当て直す
+            apply_menu = getattr(
+                self, "apply_menu_customization", None)
+            if callable(apply_menu):
+                apply_menu()
         self.ensure_image_replacer(
             force=True, rerender_on_change=False)
         self.ensure_commands(force=True)
@@ -51,4 +60,4 @@ class JaneImportOpsMixin:
         self._refresh_thread_list_for_ng()
         self.statusBar().showMessage(
             "Janeからインポートしました"
-            "（キー割り当て・ジェスチャは再起動で反映）")
+            "（ジェスチャは再起動で反映）")

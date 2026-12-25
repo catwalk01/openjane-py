@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QSizePolicy,
@@ -249,6 +250,57 @@ class SettingsDialog(QDialog):
             ("", self.backup_legacy_button),
             ("", QLabel(
                 "設定フォルダ一式を config/backups/ に保存します（ログは含みません）。既定では認証情報を除外します。平文入りは手動作成時の警告確認後だけです。復元後は再起動が必要です。", self))]))
+
+        # [基本] インポート（既存Janeフォルダから取り込む）
+        self.jane_import_path = QLineEdit(self)
+        self.jane_import_path.setPlaceholderText(
+            "Jane / Jane Style / JaneXeno のフォルダ")
+        self.jane_import_browse = QPushButton("フォルダを選ぶ…", self)
+        self.jane_import_browse.clicked.connect(
+            self._browse_jane_import)
+        self.jane_import_scan = QPushButton(
+            "取り込めるものを確認", self)
+        self.jane_import_scan.clicked.connect(
+            self._scan_jane_import)
+        self.jane_import_checks = {}
+        _import_check_row = QHBoxLayout()
+        from .janeimport import CATEGORY_LABELS as _IMPORT_LABELS
+        for _category, _label in _IMPORT_LABELS.items():
+            _check = QCheckBox(_label, self)
+            _check.setChecked(True)
+            self.jane_import_checks[_category] = _check
+            _import_check_row.addWidget(_check)
+        _import_check_row.addStretch(1)
+        _import_checks_widget = QWidget(self)
+        _import_checks_widget.setLayout(_import_check_row)
+        self.jane_import_plan_text = QPlainTextEdit(self)
+        self.jane_import_plan_text.setReadOnly(True)
+        self.jane_import_plan_text.setPlaceholderText(
+            "フォルダを選んで「取り込めるものを確認」を押すと、"
+            "件数と上書きの有無がここに出ます。")
+        self.jane_import_plan_text.setMinimumHeight(120)
+        self.jane_import_button = QPushButton(
+            "確認した内容でインポート…", self)
+        self.jane_import_button.setEnabled(False)
+        self.jane_import_button.clicked.connect(
+            self._run_jane_import)
+        self._jane_import_plan = None
+        _import_path_row = QHBoxLayout()
+        _import_path_row.addWidget(self.jane_import_path, 1)
+        _import_path_row.addWidget(self.jane_import_browse)
+        _import_path_row.addWidget(self.jane_import_scan)
+        _import_path_widget = QWidget(self)
+        _import_path_widget.setLayout(_import_path_row)
+        add_page("基本", "インポート", form_page([
+            ("Janeフォルダ", _import_path_widget),
+            ("取り込むもの", _import_checks_widget),
+            ("", self.jane_import_plan_text),
+            ("", self.jane_import_button),
+            ("", QLabel(
+                "現在のプロファイルへ取り込みます。元は変更せず、"
+                "上書き前には退避を取り、既存ログは上書きしません。"
+                "Jane2ch.ini・タブ・既読位置は取り込みません。",
+                self))]))
 
         # [基本] 書き込み
         self.default_name = QLineEdit(settings.default_name, self)
@@ -506,6 +558,12 @@ class SettingsDialog(QDialog):
         self.command_editor = CommandEditorPage(
             self, getattr(window, "config_dir", None))
         add_page("機能", "外部コマンド", self.command_editor)
+
+        # [機能] キーコンフィグ（keyconf.ini 編集）
+        from .keyconfedit_ui import KeyConfEditorPage
+        self.keyconf_editor = KeyConfEditorPage(
+            self, getattr(window, "config_dir", None))
+        add_page("機能", "キーコンフィグ", self.keyconf_editor)
 
         # [外観] スレ覧項目
         self.column_checks: dict[str, QCheckBox] = {}
@@ -2134,6 +2192,12 @@ self._selected_theme()]["MUTED"]
         editor = getattr(self, "command_editor", None)
         return editor.result_bytes() if editor is not None else None
 
+    def keyconf_result(self):
+        """keyconf.ini の (保存内容, キー, キャプション)。
+        未編集なら None。"""
+        editor = getattr(self, "keyconf_editor", None)
+        return editor.result() if editor is not None else None
+
     def accept(self) -> None:
         # 外部コマンドの不正入力・外部変更の上書きは、閉じる前に
         # 理由を出して止める（黙って壊れた command.dat を書かない）
@@ -2158,6 +2222,32 @@ self._selected_theme()]["MUTED"]
                 answer = QMessageBox.question(
                     self, "外部コマンド",
                     "command.dat が設定画面を開いている間に"
+                    "外部で変更されています。"
+                    "編集内容で上書きしますか？")
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+        # キーコンフィグも同様（不正なキー・外部変更の上書きは
+        # 閉じる前に理由を出して止める。競合は表示のみ）
+        key_editor = getattr(self, "keyconf_editor", None)
+        if key_editor is not None:
+            key_editor.flush_pending()
+        if key_editor is not None and key_editor.dirty \
+                and key_editor.result() is not None:
+            problems = key_editor.validation_errors()
+            if problems:
+                self.show_page("機能", "キーコンフィグ")
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(
+                    self, "キーコンフィグ",
+                    "keyconf.ini を保存できません:\n"
+                    + "\n".join(problems))
+                return
+            if key_editor.disk_changed():
+                self.show_page("機能", "キーコンフィグ")
+                from PySide6.QtWidgets import QMessageBox
+                answer = QMessageBox.question(
+                    self, "キーコンフィグ",
+                    "keyconf.ini が設定画面を開いている間に"
                     "外部で変更されています。"
                     "編集内容で上書きしますか？")
                 if answer != QMessageBox.StandardButton.Yes:
@@ -2219,6 +2309,128 @@ self._selected_theme()]["MUTED"]
             f"{removed}件を削除しました。必要ならツール→"
             "設定バックアップ→今すぐバックアップで作り直して"
             "ください")
+
+    def _browse_jane_import(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        folder = QFileDialog.getExistingDirectory(
+            self, "Janeフォルダを選ぶ",
+            self.jane_import_path.text().strip())
+        if folder:
+            self.jane_import_path.setText(folder)
+            self._scan_jane_import()
+
+    def _jane_import_dirs(self):
+        window = self._owner_window
+        config_dir = getattr(window, "config_dir", None)
+        log_dir = getattr(window, "log_dir", None)
+        return config_dir, log_dir
+
+    def _scan_jane_import(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        config_dir, log_dir = self._jane_import_dirs()
+        if config_dir is None or log_dir is None:
+            QMessageBox.information(
+                self, "Janeからインポート",
+                "設定／ログフォルダを特定できませんでした")
+            return
+        source = self.jane_import_path.text().strip()
+        if not source:
+            QMessageBox.information(
+                self, "Janeからインポート",
+                "Janeフォルダを選んでください")
+            return
+        from .janeimport import scan_jane_folder
+        plan = scan_jane_folder(source, config_dir, log_dir)
+        self._jane_import_plan = plan
+        lines = plan.summary_lines()
+        self.jane_import_plan_text.setPlainText(
+            "\n".join(lines) if lines
+            else "取り込めるものが見つかりませんでした")
+        self.jane_import_button.setEnabled(bool(plan.items))
+
+    def _run_jane_import(self) -> None:
+        from PySide6.QtWidgets import QMessageBox, QProgressDialog
+        plan = getattr(self, "_jane_import_plan", None)
+        if plan is None or not plan.items:
+            self._scan_jane_import()
+            plan = getattr(self, "_jane_import_plan", None)
+            if plan is None or not plan.items:
+                return
+        categories = {
+            category for category, check
+            in self.jane_import_checks.items() if check.isChecked()}
+        if not categories:
+            QMessageBox.information(
+                self, "Janeからインポート",
+                "取り込むものが選ばれていません")
+            return
+        lines = plan.summary_lines(categories)
+        confirm = QMessageBox(self)
+        confirm.setWindowTitle("Janeからインポート")
+        confirm.setText(
+            "次の内容を取り込みますか？\n\n"
+            + "\n".join(lines)
+            + "\n\n設定ファイルは上書き前に退避します。"
+              "既存のdatログは上書きしません。"
+              "元のフォルダは変更しません。"
+              "この設定画面で編集中のメニュー編集・"
+              "キー割り当て編集は取り込み結果を優先して"
+              "破棄されます。")
+        confirm.setStandardButtons(
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No)
+        confirm.setDefaultButton(QMessageBox.StandardButton.No)
+        if confirm.exec() != QMessageBox.StandardButton.Yes:
+            return
+        progress = QProgressDialog(
+            "インポート中…", "キャンセル", 0, 0, self)
+        progress.setWindowTitle("Janeからインポート")
+        progress.setMinimumDuration(0)
+
+        def _progress(done, total):
+            if total:
+                progress.setMaximum(total)
+                progress.setValue(done)
+            from PySide6.QtWidgets import QApplication
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        from .janeimport import execute_import
+        try:
+            result = execute_import(plan, categories, _progress)
+        finally:
+            progress.close()
+        if result.be_accounts:
+            known = {(a.get("mail"), a.get("password"))
+                     for a in self._imported_be_accounts}
+            for account in result.be_accounts:
+                if (account.get("mail"),
+                        account.get("password")) not in known:
+                    self._imported_be_accounts.append(account)
+        # 取り込んだ MenuConfig.ini / command.dat を、設定OK時の
+        # 旧編集状態で上書き戻さない
+        self._menu_catalog_available = False
+        editor = getattr(self, "command_editor", None)
+        if editor is not None and not editor.dirty:
+            editor.load()
+        # 取り込んだ keyconf.ini を、設定OK時の旧編集状態で
+        # 上書き戻さない（編集中分は確認文の通り破棄）
+        key_editor = getattr(self, "keyconf_editor", None)
+        if key_editor is not None:
+            key_editor.load()
+        window = self._owner_window
+        apply_result = getattr(window, "apply_jane_import", None)
+        if callable(apply_result):
+            try:
+                apply_result(result)
+            except Exception as e:  # noqa: BLE001
+                result.errors.append(
+                    f"取り込み後の再読込に失敗: {e}"
+                    "（再起動で反映されます）")
+        QMessageBox.information(
+            self, "Janeからインポート", result.summary())
+        # 件数が変わるので計画を取り直す
+        self._scan_jane_import()
 
     def _import_be_list(self) -> None:
         from PySide6.QtWidgets import QFileDialog, QMessageBox

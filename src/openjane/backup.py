@@ -78,7 +78,8 @@ TRIGGER_FILES = frozenset({
 })
 TRIGGER_DIRS = ("skin",)
 
-_EXCLUDE_DIRS = {BACKUP_DIR_NAME, "Susie", "__pycache__"}
+_EXCLUDE_DIRS = {BACKUP_DIR_NAME, "Susie", "__pycache__",
+                 "import-backups"}
 _EXCLUDE_DIRS_FOLDED = {d.casefold() for d in _EXCLUDE_DIRS}
 # 移行マーカーはこの環境固有（旧配置の絶対パス入り）。
 # バックアップへ入れず、復元でも消さない（消すと旧配置

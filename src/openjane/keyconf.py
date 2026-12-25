@@ -5,7 +5,8 @@ keyconf.ini 書式:
     close_tab = Ctrl+W
     [Caption]
     close_tab = タブを閉じる
-メニューの「ツール」→「keyconf.ini更新」で現在の割り当てを書き出す。
+設定→機能→キーコンフィグで編集でき、保存で即反映される。
+メニューの「ツール」→「keyconf.ini更新」でも現在の割り当てを書き出せる。
 
 mouse.dat 書式（1行1件）:
     ←=prev_tab
@@ -153,6 +154,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "proofread_toggle": ("", "簡易校正（書き込み欄・下書き）"),
     "menu_customize": ("", "メニューカスタマイズ（設定）"),
     "command_edit": ("", "外部コマンドの編集（設定）"),
+    "keyconf_edit": ("", "キーコンフィグの編集（設定）"),
     "menu_icons_toggle": ("", "メニューアイコンの表示切替"),
     "favorites_check": ("", "お気に入り巡回（更新チェック）"),
     "favorites_check_cancel": ("", "お気に入り巡回をキャンセル"),
@@ -249,13 +251,19 @@ class KeyConf:
         p = Path(path)
         if p.exists():
             # % 入りのキー／キャプションで補間エラーにしない。
-            # 非UTF-8で手編集されても起動を止めない
-            parser = configparser.ConfigParser(interpolation=None)
+            # 重複セクション／項目や Shift_JIS の手編集でも
+            # 起動を止めず、後の行を効かせる
+            parser = configparser.ConfigParser(
+                interpolation=None, strict=False)
             parser.optionxform = str
             try:
-                parser.read(p, encoding="utf-8-sig")
-            except (configparser.Error, UnicodeDecodeError,
-                    OSError):
+                raw = p.read_bytes()
+                try:
+                    text = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    text = raw.decode("cp932", errors="replace")
+                parser.read_string(text)
+            except (configparser.Error, OSError):
                 return cls(keys, captions)
             if parser.has_section("Key"):
                 for name, key in parser.items("Key"):
@@ -268,13 +276,22 @@ class KeyConf:
         return cls(keys, captions)
 
     def save(self, path: str | Path) -> None:
+        p = Path(path)
+        if p.exists():
+            # 手編集のコメント・未知項目を消さないよう、
+            # 既存ファイルへ差分だけ反映する
+            from .keyconfedit import KeyConfDocument
+            doc = KeyConfDocument.from_bytes(p.read_bytes())
+            doc.apply_keys(self.keys, self.captions)
+            p.write_bytes(doc.to_bytes())
+            return
         parser = configparser.ConfigParser(interpolation=None)
         parser.optionxform = str
         parser["Key"] = {name: self.keys[name]
                          for name in DEFAULT_ACTIONS}
         parser["Caption"] = {name: self.captions[name]
                              for name in DEFAULT_ACTIONS}
-        with Path(path).open("w", encoding="utf-8") as f:
+        with p.open("w", encoding="utf-8") as f:
             parser.write(f)
 
 

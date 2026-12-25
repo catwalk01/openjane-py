@@ -70,6 +70,7 @@ from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
 from .commands import CommandSet
 from .commandops import CommandOpsMixin
+from .janeimportops import JaneImportOpsMixin
 from .config import Settings
 from .dat import parse_dat
 from .external import ExternalBoards
@@ -97,9 +98,6 @@ from .session import RecentList, TextList
 from .sessionops import SessionOpsMixin
 from .skin import Skin, resolve_skin_dir
 from .susie import SusieLoader
-
-
-# レス表示欄の固定キー＋マウスジェスチャ（mouse.dat）
 
 
 def _resource_root() -> Path:
@@ -186,7 +184,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
                  CommandOpsMixin, BackupOpsMixin, ProfileOpsMixin,
-                 VideoOpsMixin, QMainWindow):
+                 JaneImportOpsMixin, VideoOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
                  config_dir: Path | None = None,
                  profile_id: str = "default",
@@ -1136,28 +1134,17 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             command_bytes = dialog.command_result()
             if command_bytes is not None:
                 try:
-                    import os as _os
-                    import tempfile as _tempfile
-                    self.config_dir.mkdir(
-                        parents=True, exist_ok=True)
-                    fd, tmp = _tempfile.mkstemp(
-                        dir=self.config_dir,
-                        prefix=".command-", suffix=".tmp")
-                    try:
-                        with _os.fdopen(fd, "wb") as fh:
-                            fh.write(command_bytes)
-                        _os.replace(
-                            tmp, self.config_dir / "command.dat")
-                    except BaseException:
-                        try:
-                            _os.unlink(tmp)
-                        except OSError:
-                            pass
-                        raise
+                    from .paths import atomic_write_bytes
+                    atomic_write_bytes(
+                        self.config_dir / "command.dat",
+                        command_bytes)
                 except OSError as e:
                     command_error = (
                         f"command.dat を保存できませんでした: {e}"
                         "（外部コマンドの編集は反映されません）")
+            # キーコンフィグ編集の保存・即反映（未編集なら無言）
+            keyconf_error = self.save_keyconf_result(
+                dialog.keyconf_result())
             self.apply_menu_customization()
             self.apply_vertical_bars(
                 previous=previous_vertical_bars)
@@ -1202,6 +1189,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 message = f"{menu_error}／{message}"
             if command_error:
                 message = f"{command_error}／{message}"
+            if keyconf_error:
+                message = f"{keyconf_error}／{message}"
             if settings_error:
                 message = f"{settings_error}／{message}"
             self.statusBar().showMessage(message)

@@ -184,6 +184,8 @@ class MenuMixin:
             "menu_customize": lambda: self.open_settings(),
             "command_edit": lambda: self.open_settings(
                 page=("機能", "外部コマンド")),
+            "keyconf_edit": lambda: self.open_settings(
+                page=("機能", "キーコンフィグ")),
             "menu_icons_toggle": lambda: self.toggle_menu_icons(),
             "post_submit": self.post_submit_action,
             "open_selected_images_spread":
@@ -215,7 +217,6 @@ class MenuMixin:
             "profile_create": self.create_profile_action,
         }
         self.actions: dict[str, QAction] = {}
-        used_keys: set[str] = set()
         for name, handler in handlers.items():
             action = QAction(self.keyconf.captions[name], self)
             # triggered(bool) の bool を無引数ハンドラへ渡さない
@@ -223,26 +224,61 @@ class MenuMixin:
             # 全ハンドラは無引数で受ける前提）
             action.triggered.connect(
                 lambda _checked=False, h=handler: h())
-            key = self.keyconf.keys.get(name, "")
+            self.actions[name] = action
+            self.addAction(action)  # ウィンドウ全体で効かせる
+        self.apply_keyconf(self.keyconf)
+
+    def apply_keyconf(self, keyconf) -> None:
+        """キー割り当て・キャプションを実行中アクションへ即反映。
+
+        設定画面の保存・Janeインポート後に使う。競合したキーは
+        先に登録されたアクションだけに張る（両方張ると
+        ambiguous でどちらも効かなくなるため）。
+        """
+        self.keyconf = keyconf
+        used_keys: set[str] = set()
+        for name, action in getattr(self, "actions", {}).items():
+            caption = keyconf.captions.get(name)
+            if caption:
+                action.setText(caption)
+            key = keyconf.keys.get(name, "")
             # post_submit は書き込み欄・下書きの中だけで効かせる。
             # 全体に張ると検索バーの Shift+Enter（前へ）を奪う
-            # 同じキーを複数アクションに張るとどちらも効かなく
-            # なる（ambiguous）。先に登録された方を優先し、
-            # 後発（既定Ctrl+A等が既存割り当てと被った場合）は
-            # ショートカットなしで残す（メニュー／ジェスチャ可）
-            normalized = key.replace(" ", "").lower()
+            from .keyconfedit import normalize_key
+            normalized = normalize_key(key).lower()
             if key and name != "post_submit" \
                     and normalized not in used_keys:
                 action.setShortcut(key)
                 used_keys.add(normalized)
-            self.actions[name] = action
-            self.addAction(action)  # ウィンドウ全体で効かせる
+            else:
+                action.setShortcut("")
+
+    def save_keyconf_result(self, result) -> str:
+        """設定画面のキーコンフィグ編集を保存して即反映する。
+
+        未編集（None）なら何もしない。保存できたら
+        ショートカットへ当て、失敗したら旧割り当てのまま
+        理由文字列を返す。
+        """
+        if result is None:
+            return ""
+        data, keys, captions = result
+        try:
+            from .paths import atomic_write_bytes
+            atomic_write_bytes(
+                self.config_dir / "keyconf.ini", data)
+        except OSError as e:
+            return (f"keyconf.ini を保存できませんでした: {e}"
+                    "（キー割り当ての編集は反映されません）")
+        self.apply_keyconf(KeyConf(keys, captions))
+        return ""
 
     def update_keyconf(self) -> None:
         """ツール→keyconf.ini更新: 現在の割り当てを書き出す。"""
         self.keyconf.save(self.config_dir / "keyconf.ini")
         self.statusBar().showMessage(
-            "keyconf.ini を書き出しました（編集後は再起動で反映）")
+            "keyconf.ini を書き出しました"
+            "（編集は設定→機能→キーコンフィグで即反映）")
 
     def run_action(self, name: str) -> None:
         action = self.actions.get(name)
