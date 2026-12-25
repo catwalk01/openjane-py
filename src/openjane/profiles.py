@@ -5,18 +5,18 @@
     <exe>/config/                    既定プロファイル（従来どおり）
     <exe>/profiles/profiles.json     プロファイル一覧・前回・起動時選択
     <exe>/profiles/<id>/config/      追加プロファイルの設定・状態
-    <exe>/profiles/<id>/Log/         「ログも分ける」で作った場合だけ
-    <exe>/Log/                       既定のログ（プロファイル間で共有）
+    <exe>/profiles/<id>/Logs/         「ログも分ける」で作った場合だけ
+    <exe>/Logs/                      既定のログ（プロファイル間で共有）
 
 既存の config/ はそのまま既定プロファイルとして引き継ぐので、
 アップデートで設定が移ったり消えたりしない。追加プロファイル
-には旧配置（exe直下・Log直下）からの移行を一切行わない
+には旧配置（exe直下・旧Log直下）からの移行を一切行わない
 （既定プロファイルのアカウント・お気に入り等が漏れないため）。
 
 ログは既定で共有する（dat を二重に持たず、既読・お気に入り・
 NG・下書き・履歴・Cookie・BE 等の設定・状態だけが分かれる）。
 作成時に「ログも分ける」を選ぶと、そのプロファイルの
-config.json の log_dir_path が profiles/<id>/Log を指し、
+config.json の log_dir_path が profiles/<id>/Logs を指し、
 dat・検索索引・画像キャッシュも分かれる。
 """
 
@@ -36,7 +36,8 @@ DEFAULT_PROFILE_NAME = "既定"
 PROFILES_DIR_NAME = "profiles"
 REGISTRY_NAME = "profiles.json"
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_RESERVED_IDS = {DEFAULT_PROFILE_ID, "config", "log", "profiles"}
+_RESERVED_IDS = {DEFAULT_PROFILE_ID, "config", "log", "logs",
+                 "profiles"}
 _MAX_NAME = 64
 
 # 「現在の設定をコピー」で引き継ぐ見た目・操作系ファイル。
@@ -118,7 +119,7 @@ class ProfileStore:
 
     def log_dir_for(self, profile: Profile) -> Path:
         """「ログも分ける」プロファイルのログ置き場。"""
-        return self.profile_dir(profile.id) / "Log"
+        return self.profile_dir(profile.id) / "Logs"
 
     # --- 読み込み ---
     def load(self) -> ProfileRegistry:
@@ -281,7 +282,7 @@ class ProfileStore:
         """旧配置フォールバック（BEIDList等）を見ない印。
 
         追加プロファイルは旧配置から何も引き継がないので、
-        移行済みとして記録し、exe直下・Log直下の旧ファイルが
+        移行済みとして記録し、exe直下・旧Log直下の旧ファイルが
         後から拾われないようにする。
         """
         from .paths import MIGRATION_MARKER
@@ -339,7 +340,7 @@ class ProfileStore:
                 data = {}
         # 相対パスは exe直下基準で解決される（paths.py）
         data["log_dir_path"] = (
-            f"{PROFILES_DIR_NAME}/{profile.id}/Log")
+            f"{PROFILES_DIR_NAME}/{profile.id}/Logs")
         path.write_text(json.dumps(
             data, ensure_ascii=False, indent=2), encoding="utf-8")
 
