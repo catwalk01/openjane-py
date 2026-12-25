@@ -286,16 +286,93 @@ def animated_gif_note(body) -> tuple[bool, str]:
     return (True, "")
 
 
+def gif_loop_count(body) -> int | None:
+    """GIFのループ指定（NETSCAPE2.0／ANIMEXTS1.0）を返す。
+
+    拡張が無ければ None（1回だけ再生）。0 は無限ループ、
+    正の値は「最初の再生のあと何回繰り返すか」（1なら計2回）。
+    構造を辿って読むので、圧縮データ中の偶然の一致は拾わない。
+    """
+    if not isinstance(body, (bytes, bytearray)) or len(body) < 13:
+        return None
+    if bytes(body[:6]) not in (b"GIF87a", b"GIF89a"):
+        return None
+    pos = 13
+    packed = body[10]
+    if packed & 0x80:
+        pos += 3 * (2 ** ((packed & 0x07) + 1))
+    while pos < len(body):
+        marker = body[pos]
+        pos += 1
+        if marker == 0x3B:  # trailer
+            break
+        if marker == 0x21:  # extension
+            if pos >= len(body):
+                break
+            label = body[pos]
+            pos += 1
+            if label == 0xFF and pos < len(body):  # application ext
+                size = body[pos]
+                ident = bytes(body[pos + 1:pos + 1 + size])
+                pos += 1 + size
+                if ident in (b"NETSCAPE2.0", b"ANIMEXTS1.0"):
+                    # 次のサブブロック: 03 01 <count lo> <count hi>
+                    if pos + 4 <= len(body) and body[pos] == 3 \
+                            and body[pos + 1] == 1:
+                        return body[pos + 2] | (body[pos + 3] << 8)
+                    return None
+                pos = _gif_skip_sub_blocks(body, pos)
+            else:
+                pos = _gif_skip_sub_blocks(body, pos)
+            if pos is None:
+                break
+        elif marker == 0x2C:  # image descriptor
+            if pos + 9 > len(body):
+                break
+            local_packed = body[pos + 8]
+            pos += 9
+            if local_packed & 0x80:
+                pos += 3 * (2 ** ((local_packed & 0x07) + 1))
+            if pos >= len(body):
+                break
+            pos = _gif_skip_sub_blocks(body, pos + 1)
+            if pos is None:
+                break
+        else:
+            break
+    return None
+
+
+def gif_should_repeat(loop_count, repeats_done: int) -> bool:
+    """再生終了後に繰り返すべきか。
+
+    loop_count は gif_loop_count の値（None=1回だけ、0=無限、
+    正=最初の再生のあとの繰り返し回数）。repeats_done は
+    既に始まった繰り返しの回数（QMovie内部で回った分と
+    手動で再開した分の合計）で、内部で回り切っていたら
+    手動では繰り返さない。
+    """
+    if loop_count is None:
+        return False
+    if loop_count == 0:
+        return True
+    return repeats_done < loop_count
+
+
 def gif_stopped_unexpectedly(started: bool, not_running: bool,
-                             paused: bool) -> bool:
+                             paused: bool,
+                             finished: bool = False) -> bool:
     """開始済みGIFが意図せず止まっているか（エラー停止の検出）。
 
-    一時停止中・終了済み（paused=Trueで保持）や、非表示で
+    一時停止中・正常終了済み（finished）や、非表示で
     意図的に止めた分（started=Falseへ戻す）は対象外。
-    errorシグナルを取りこぼしても、再描画のたびに start() を
-    繰り返して同じエラーを出し続けないための判定。
+    正常終了をエラーと誤判定すると、再描画のたびに start() を
+    繰り返して「再生できませんでした」へ落としてしまう。
+    errorシグナルを取りこぼしても、同じエラーを出し続けない
+    ための判定。
     """
-    return bool(started and not_running and not paused)
+    return bool(started and not_running and not paused
+                and not finished)
 
 
 def fit_size(width: int, height: int, max_width: int,
@@ -337,6 +414,15 @@ class _ImagePage:
         self.gif_note = ""
         self.gif_size: tuple[int, int] | None = None
         self.gif_frame = 0
+        # ループ指定（None=1回だけ、0=無限、正=繰り返し回数）と
+        # 既に始まった繰り返し数・正常終了・最終フレーム。
+        # finished をエラー停止と混同しないための状態
+        self.gif_loop_count: int | None = None
+        self.gif_repeats_done = 0
+        self.gif_finished = False
+        self.gif_prev_frame = 0
+        self.gif_last_frame = 0
+        self.gif_restarting = False
         self.movie = None
         self.movie_buffer = None
         self.movie_data = None  # QBufferの元データ（寿命を保持）
@@ -719,6 +805,13 @@ class ImageViewerWidget(QWidget):
         page.gif_size = (info[0], info[1]) if info else None
         page.gif_paused = False
         page.gif_frame = 0
+        page.gif_loop_count = gif_loop_count(body) \
+            if page.animated else None
+        page.gif_repeats_done = 0
+        page.gif_finished = False
+        page.gif_prev_frame = 0
+        page.gif_last_frame = 0
+        page.gif_restarting = False
         page.status = ""
         if refresh:
             self._refresh()
@@ -743,6 +836,12 @@ class ImageViewerWidget(QWidget):
                 page.animated = False
                 page.gif_note = ""
                 page.gif_size = None
+                page.gif_loop_count = None
+                page.gif_repeats_done = 0
+                page.gif_finished = False
+                page.gif_prev_frame = 0
+                page.gif_last_frame = 0
+                page.gif_restarting = False
                 page.pixmap = None
                 page.body = None
                 page.load_started = False
@@ -783,6 +882,7 @@ class ImageViewerWidget(QWidget):
 
     def _discard_movie(self, page: _ImagePage) -> None:
         page.movie_started = False
+        page.gif_restarting = False
         if page.movie is not None:
             page.movie.stop()
             page.movie.deleteLater()
@@ -798,7 +898,8 @@ class ImageViewerWidget(QWidget):
         movie = page.movie
         if movie is not None and \
                 movie.state() != QMovie.MovieState.NotRunning:
-            page.gif_frame = max(movie.currentFrameNumber(), 0)
+            if not page.gif_finished:
+                page.gif_frame = max(movie.currentFrameNumber(), 0)
             page.movie_started = False  # 意図的な停止
             movie.stop()
 
@@ -824,6 +925,9 @@ class ImageViewerWidget(QWidget):
         # エラーが繰り返し出た。型宣言したスロットで受ける
         movie.error.connect(self._movie_error_slot)
         movie.finished.connect(self._movie_finished_slot)
+        # QMovie内部でループした分を数え、手動再開と二重に
+        # 繰り返さない（frameChanged(int) も型宣言スロットで）
+        movie.frameChanged.connect(self._movie_frame_slot)
         page.movie_data = data
         page.movie_buffer = buffer
         page.movie = movie
@@ -854,6 +958,20 @@ class ImageViewerWidget(QWidget):
         if page is not None:
             self._on_movie_finished(page)
 
+    @Slot(int)
+    def _movie_frame_slot(self, frame: int) -> None:
+        page = self._page_for_movie(self.sender())
+        if page is None:
+            return
+        frame = max(int(frame), 0)
+        # フレーム番号が巻き戻ったら QMovie 内部で1回
+        # 繰り返しが始まった。手動再開・位置復元の
+        # jumpToFrame は gif_restarting で除く
+        if not page.gif_restarting and frame < page.gif_prev_frame:
+            page.gif_repeats_done += 1
+        page.gif_prev_frame = frame
+        page.gif_last_frame = max(page.gif_last_frame, frame)
+
     def _on_movie_error(self, page: _ImagePage, detail: str = "",
                         refresh: bool = True) -> None:
         if page not in self.pages or not page.animated:
@@ -867,11 +985,49 @@ class ImageViewerWidget(QWidget):
             self._refresh()
 
     def _on_movie_finished(self, page: _ImagePage) -> None:
-        # ループしないGIFは終わったら止める（リサイズ等の
-        # 再描画で勝手に最初から再生し直さない）
-        if page in self.pages:
+        # 正常終了。ループ指定が残っていれば最初から繰り返し、
+        # 無ければ最終フレームで止める。どちらもエラーではない
+        # ので「再生できませんでした」へは落とさない
+        if page not in self.pages or not page.animated:
+            return
+        movie = page.movie
+        if movie is not None:
+            page.gif_last_frame = max(
+                page.gif_last_frame,
+                movie.currentFrameNumber(), 0)
+        if movie is not None and not page.gif_paused and \
+                gif_should_repeat(page.gif_loop_count,
+                                  page.gif_repeats_done):
+            # QMovie が内部で回さなかった分を手動で繰り返す。
+            # 終端のまま start() だけでは再開できないことが
+            # あるため、先頭へ戻してから始める
+            page.gif_repeats_done += 1
+            page.gif_finished = False
             page.gif_frame = 0
-            page.gif_paused = True
+            page.gif_prev_frame = 0
+            page.movie_started = True
+            page.gif_restarting = True
+            try:
+                movie.jumpToFrame(0)
+                movie.start()
+            finally:
+                page.gif_restarting = False
+            if page.movie is not movie or not page.animated:
+                return  # 再開直後のエラーで静止画へ縮退済み
+            if not movie.isValid():
+                detail = ""
+                try:
+                    detail = movie.lastErrorString().strip()
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                self._on_movie_error(page, detail)
+                return
+            movie.setPaused(False)
+            return
+        page.gif_finished = True
+        page.movie_started = False
+        page.gif_frame = page.gif_last_frame
+        page.gif_paused = True
 
     def _show_movie(self, label, page: _ImagePage,
                     slot_width: int, viewport_height: int) -> bool:
@@ -891,8 +1047,21 @@ class ImageViewerWidget(QWidget):
         if label.movie() is not movie:
             label.setMovie(movie)
         if movie.state() == QMovie.MovieState.NotRunning:
+            if page.gif_finished:
+                # 正常終了済み。再描画で start() し直すと
+                # 終端から再開できずエラー表示へ落ちるため、
+                # 最終フレームのまま止めておく
+                if movie.currentFrameNumber() != page.gif_last_frame:
+                    page.gif_restarting = True
+                    try:
+                        movie.jumpToFrame(page.gif_last_frame)
+                    finally:
+                        page.gif_restarting = False
+                label.resize(size)
+                return True
             if gif_stopped_unexpectedly(
-                    page.movie_started, True, page.gif_paused):
+                    page.movie_started, True, page.gif_paused,
+                    page.gif_finished):
                 # エラーで止まったのに縮退できていない分。
                 # start()を繰り返すとエラー表示も繰り返すため
                 # ここで静止画へ落とす（外側の再描画で描く）
@@ -904,7 +1073,23 @@ class ImageViewerWidget(QWidget):
                 self._on_movie_error(page, detail, refresh=False)
                 return False
             page.movie_started = True
-            movie.start()
+            # 終了済みを再生し直す場合など、終端にいるまま
+            # start() すると再開できないことがあるため、
+            # 開始位置へ戻してから始める。位置復元の
+            # jumpToFrame を内部ループと数えない
+            page.gif_restarting = True
+            try:
+                if page.gif_frame:
+                    # 非表示で止めた続きから（開始後に位置へ）
+                    movie.start()
+                    movie.jumpToFrame(page.gif_frame)
+                else:
+                    if movie.currentFrameNumber() > 0:
+                        movie.jumpToFrame(0)
+                    movie.start()
+            finally:
+                page.gif_restarting = False
+            page.gif_prev_frame = max(movie.currentFrameNumber(), 0)
             if page.movie is not movie or not page.animated:
                 return False  # 開始直後のエラーで静止画へ縮退済み
             if not movie.isValid():
@@ -915,9 +1100,8 @@ class ImageViewerWidget(QWidget):
                     detail = ""
                 self._on_movie_error(page, detail, refresh=False)
                 return False
-            if page.gif_frame:
-                movie.jumpToFrame(page.gif_frame)
-        movie.setPaused(page.gif_paused)
+        if movie.state() != QMovie.MovieState.NotRunning:
+            movie.setPaused(page.gif_paused)
         label.resize(size)
         return True
 
@@ -929,9 +1113,13 @@ class ImageViewerWidget(QWidget):
                     page.movie.state() == \
                     QMovie.MovieState.NotRunning:
                 # 終了済みGIFの再生し直し。エラー停止と
-                # 誤判定しないよう開始済み印を戻す
+                # 誤判定しないよう開始済み印を戻し、ループ
+                # 回数も最初から数え直す
                 page.movie_started = False
                 page.gif_frame = 0
+                page.gif_finished = False
+                page.gif_repeats_done = 0
+                page.gif_prev_frame = 0
             self._refresh()
 
     # --- 表示 ---------------------------------------------------------

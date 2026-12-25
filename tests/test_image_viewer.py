@@ -218,6 +218,7 @@ def test_minimize_maximize_adjacent_wiring():
 def _gif_logic():
     tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
     names = {"_gif_skip_sub_blocks", "gif_info", "animated_gif_note",
+             "gif_loop_count", "gif_should_repeat",
              "gif_stopped_unexpectedly", "fit_size"}
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in names]
@@ -231,14 +232,15 @@ def _gif_logic():
     return namespace
 
 
-def _make_gif(frames):
+def _make_gif(frames, loop=0):
     import io
     from PIL import Image
     images = [Image.new("RGB", (8, 6), color)
               for color in ("red", "blue", "green")[:frames]]
     buf = io.BytesIO()
+    kwargs = {} if loop is None else {"loop": loop}
     images[0].save(buf, format="GIF", save_all=frames > 1,
-                   append_images=images[1:], duration=100, loop=0)
+                   append_images=images[1:], duration=100, **kwargs)
     return buf.getvalue()
 
 
@@ -306,6 +308,45 @@ def test_gif_error_slot_is_typed():
     logic = _gif_logic()
     stopped = logic["gif_stopped_unexpectedly"]
     assert stopped(True, True, False) is True    # エラー停止
-    assert stopped(True, True, True) is False    # 終了・一時停止保持
+    assert stopped(True, True, True) is False    # 一時停止保持
     assert stopped(False, True, False) is False  # 意図的な停止・未開始
     assert stopped(True, False, False) is False  # 再生中
+    # 正常終了はエラー停止ではない（再描画で再開して
+    # 「再生できませんでした」へ落とさない）
+    assert stopped(True, True, False, True) is False
+    assert stopped(True, True, True, True) is False
+
+
+def test_gif_loop_count_and_repeat():
+    logic = _gif_logic()
+    loop_count = logic["gif_loop_count"]
+    should_repeat = logic["gif_should_repeat"]
+    # NETSCAPE2.0: 0=無限、正=最初の再生のあとの繰り返し回数、
+    # 拡張なし=1回だけ
+    assert loop_count(_make_gif(3, loop=0)) == 0
+    assert loop_count(_make_gif(3, loop=1)) == 1
+    assert loop_count(_make_gif(3, loop=2)) == 2
+    assert loop_count(_make_gif(3, loop=None)) is None
+    assert loop_count(b"\x89PNG....") is None
+    assert loop_count(None) is None
+    # 無限は常に繰り返す
+    assert should_repeat(0, 0) is True
+    assert should_repeat(0, 100) is True
+    # 拡張なしは繰り返さない
+    assert should_repeat(None, 0) is False
+    # loop=1 は計2回（繰り返し1回まで）
+    assert should_repeat(1, 0) is True
+    assert should_repeat(1, 1) is False
+    # QMovie内部で回り切っていたら手動では繰り返さない
+    assert should_repeat(2, 2) is False
+    assert should_repeat(2, 1) is True
+    # 配線: finishedで繰り返し判定し、終了済みは再描画で
+    # start()し直さず最終フレームで止める
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    assert "gif_should_repeat(page.gif_loop_count," in viewer
+    assert "page.gif_finished = True" in viewer
+    assert "if page.gif_finished:" in viewer
+    assert "movie.jumpToFrame(page.gif_last_frame)" in viewer
+    assert "movie.frameChanged.connect(self._movie_frame_slot)" \
+        in viewer
+    assert "@Slot(int)" in viewer

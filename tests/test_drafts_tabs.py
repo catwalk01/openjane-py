@@ -187,9 +187,9 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QMediaPlayer/QVideoSink（QtMultimediaスタブで確認）
         "positionChanged", "durationChanged", "playbackStateChanged",
         "errorOccurred", "mediaStatusChanged", "videoFrameChanged",
-        # QMovie.error(QImageReader::ImageReaderError)／finished()
-        # （QtGuiスタブで確認）
-        "error", "finished",
+        # QMovie.error(QImageReader::ImageReaderError)／finished()／
+        # frameChanged(int)（QtGuiスタブで確認）
+        "error", "finished", "frameChanged",
         # asyncutil.Workerの自前Signal
         "done", "failed",
     }
