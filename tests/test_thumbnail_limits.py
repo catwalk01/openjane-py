@@ -201,3 +201,57 @@ def test_fetch_paths_go_through_bounded_queue():
     video = (SRC / "videoops.py").read_text(encoding="utf-8")
     # 動画待ち行列は上限判定の前と pump の両方で旧世代を捨てる
     assert video.count("self._prune_stale_frame_captures()") == 2
+
+
+def test_thumbnail_size_px_default_sanitize_and_box():
+    from openjane.thumblimits import (
+        sanitize_thumbnail_size_px, thumbnail_box,
+        thumbnail_size_from_settings)
+    assert Settings().thumbnail_size_px == 320
+    assert sanitize_thumbnail_size_px("480") == 320
+    assert sanitize_thumbnail_size_px(True) == 320
+    assert sanitize_thumbnail_size_px(float("nan")) == 320
+    assert sanitize_thumbnail_size_px(10) == 64
+    assert sanitize_thumbnail_size_px(480.9) == 480
+    assert sanitize_thumbnail_size_px(10 ** 9) == 1024
+    assert thumbnail_size_from_settings(SimpleNamespace()) == 320
+    assert thumbnail_size_from_settings(
+        SimpleNamespace(thumbnail_size_px=480)) == 480
+    # 既定は従来枠、変更時は高さ上限も従来比で追随する
+    assert thumbnail_box(320) == (320, 720)
+    assert thumbnail_box(320, "video") == (320, 240)
+    assert thumbnail_box(480) == (480, 1080)
+    assert thumbnail_box(480, "video") == (480, 360)
+    assert thumbnail_box(160) == (160, 360)
+
+
+def test_thumbnail_size_px_config_roundtrip(tmp_path):
+    path = tmp_path / "config.json"
+    settings = Settings()
+    settings.thumbnail_size_px = 480
+    settings.save(path)
+    assert Settings.load(path).thumbnail_size_px == 480
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["thumbnail_size_px"] = "大きい"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert Settings.load(path).thumbnail_size_px == 320
+
+
+def test_thumbnail_size_wiring():
+    # 画像・動画とも固定320で縮小せず設定の枠を使う
+    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    on_thumb = popup[popup.index("def _on_thumbnail"):]
+    assert "thumbnail_box(" in on_thumb
+    assert "pixmap.width() > 320" not in popup
+    video = (SRC / "videoops.py").read_text(encoding="utf-8")
+    assert video.count("thumbnail_box(") >= 2
+    assert "pixmap.width() > 320" not in video
+    # 設定画面の項目と保存、変更時の旧サイズ保持分の破棄
+    dialog = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "thumbnail_size_px_spin" in dialog
+    assert "サムネイルの表示サイズ" in dialog
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    assert "pts" in app
+    assert "_thumb_resized" in app
+    assert "_thumb_resized" in popup

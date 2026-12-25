@@ -31,6 +31,11 @@ MIN_VIDEO_CACHE = 60
 DEFAULT_GIF_THUMB_MAX_MB = 32
 MIN_GIF_THUMB_MAX_MB = 1
 MAX_GIF_THUMB_MAX_MB = 128
+# インラインサムネイルの表示サイズ（幅px）。既定320は従来値。
+# 高さ上限は種類ごとの従来比（画像720／動画240）を保って追随
+DEFAULT_THUMBNAIL_SIZE_PX = 320
+MIN_THUMBNAIL_SIZE_PX = 64
+MAX_THUMBNAIL_SIZE_PX = 1024
 
 
 def _sanitize(value, default: int, high: int) -> int:
@@ -57,6 +62,34 @@ def sanitize_be_icon_limit(value) -> int:
 
 def sanitize_video_limit(value) -> int:
     return _sanitize(value, DEFAULT_VIDEO_LIMIT, MAX_VIDEO_LIMIT)
+
+
+def sanitize_thumbnail_size_px(value) -> int:
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return DEFAULT_THUMBNAIL_SIZE_PX
+    if isinstance(value, float) and not math.isfinite(value):
+        return DEFAULT_THUMBNAIL_SIZE_PX
+    return max(MIN_THUMBNAIL_SIZE_PX,
+               min(MAX_THUMBNAIL_SIZE_PX, int(value)))
+
+
+def thumbnail_size_from_settings(settings) -> int:
+    return sanitize_thumbnail_size_px(
+        getattr(settings, "thumbnail_size_px",
+                DEFAULT_THUMBNAIL_SIZE_PX))
+
+
+def thumbnail_box(size_px, kind: str = "image") -> tuple:
+    """表示サイズ（幅）から縮小先の枠 (幅, 高さ上限) を返す。
+
+    画像・GIF・YouTubeは従来 320x720、動画フレームは
+    320x240 だった比を保つ。小さい原寸は拡大しない前提で、
+    呼び出し側は枠を超える場合だけ縮小する。
+    """
+    size = sanitize_thumbnail_size_px(size_px)
+    height_ratio = 240 if kind == "video" else 720
+    return size, max(1, round(size * height_ratio / 320))
 
 
 def sanitize_gif_thumb_max_mb(value) -> int:

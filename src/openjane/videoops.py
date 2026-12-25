@@ -367,16 +367,23 @@ class VideoOpsMixin:
 
     # --- 動画ファイルのフレームサムネイル ------------------------------
 
-    @staticmethod
-    def _video_placeholder_pixmap(url: str,
+    def _video_placeholder_pixmap(self, url: str,
                                   reason: str = "") -> QPixmap:
-        """フレーム取得前・失敗時のプレースホルダ（▶付き）。"""
-        pixmap = QPixmap(320, 180)
+        """フレーム取得前・失敗時のプレースホルダ（▶付き）。
+
+        表示サイズ設定に追随する（取得完了で差し替わるときに
+        高さが跳ねないよう、従来比 320x180 を保つ）。
+        """
+        from .thumblimits import thumbnail_size_from_settings
+        width = thumbnail_size_from_settings(
+            getattr(self, "settings", None))
+        height = max(1, round(width * 180 / 320))
+        pixmap = QPixmap(width, height)
         pixmap.fill(QColor("#20242b"))
         painter = QPainter(pixmap)
         painter.setPen(QColor("#cfd6df"))
         title = video_title(url, limit=36)
-        painter.drawText(10, 160, title)
+        painter.drawText(10, max(14, height - 20), title)
         if reason:
             painter.setPen(QColor("#ffab91"))
             text = f"サムネイル取得失敗（{reason}）"
@@ -448,6 +455,23 @@ class VideoOpsMixin:
                 cached = QPixmap(str(image_cache_path(
                     cache_dir, url + "#video-thumb")))
                 if not cached.isNull():
+                    # ファイルキャッシュは取得時のサイズで保存
+                    # されている。表示サイズを下げた場合は枠へ
+                    # 縮小して合わせる（上げた場合は原寸情報が
+                    # 無いため拡大せず、そのまま出す）
+                    from .thumblimits import (
+                        thumbnail_box,
+                        thumbnail_size_from_settings)
+                    box_w, box_h = thumbnail_box(
+                        thumbnail_size_from_settings(
+                            self.settings), "video")
+                    if cached.width() > box_w \
+                            or cached.height() > box_h:
+                        cached = cached.scaled(
+                            box_w, box_h,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode
+                            .SmoothTransformation)
                     cached = draw_play_badge(cached)
                     self._video_thumb_cache().put(url, cached)
                     self._queue_thumbnail(
@@ -620,9 +644,16 @@ class VideoOpsMixin:
             if image.isNull():
                 return
             pixmap = QPixmap.fromImage(image)
-            if pixmap.width() > 320 or pixmap.height() > 240:
+            from .thumblimits import (
+                thumbnail_box, thumbnail_size_from_settings)
+            box_w, box_h = thumbnail_box(
+                thumbnail_size_from_settings(self.settings),
+                "video")
+            if pixmap.width() > box_w \
+                    or pixmap.height() > box_h:
                 pixmap = pixmap.scaled(
-                    320, 240, Qt.AspectRatioMode.KeepAspectRatio,
+                    box_w, box_h,
+                    Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation)
             finish(pixmap)
 

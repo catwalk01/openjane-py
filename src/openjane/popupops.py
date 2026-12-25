@@ -2449,6 +2449,37 @@ class PopupOpsMixin:
                 view, url, target, cache_dir, cache_dir, proxy,
                 epoch, generation)
 
+    def _thumb_resized(
+            self, previous) -> None:
+        from .thumblimits import (
+            sanitize_thumbnail_size_px,
+            thumbnail_size_from_settings)
+        if sanitize_thumbnail_size_px(previous) == \
+                thumbnail_size_from_settings(self.settings):
+            return
+        """表示サイズ変更時に旧サイズの保持分を捨てる。
+
+        旧サイズで縮小済みのピクスマップが残ると再描画しても
+        表示サイズが変わらない。メモリキャッシュと表示待ち・
+        GIF再生entryを捨て、再描画でファイルキャッシュ／
+        再取得から新サイズで作り直す（GIF本文保持は残すため
+        clear_all ではなく再生entryだけ捨てる）。
+        """
+        for attr in ("_thumb_pixmap_cache",
+                     "_video_pixmap_cache"):
+            cache = getattr(self, attr, None)
+            if cache is not None:
+                cache.clear()
+        pending = getattr(self, "_pending_thumbnails", None)
+        if pending is not None:
+            pending.clear()
+        gif_player = getattr(self, "_gif_thumb_player", None)
+        if gif_player is not None:
+            gif_player.stop_all()
+            for _thread, view in list(
+                    getattr(self, "tabs", {}).values()):
+                gif_player.discard_view(view)
+
     def _thumbnail_pixmap_cache(self):
         cache = getattr(self, "_thumb_pixmap_cache", None)
         from .thumblimits import limits_from_settings
@@ -2738,12 +2769,16 @@ class PopupOpsMixin:
                 self._save_image_cache(
                     url, result.body, cache_dir, epoch=epoch,
                     cache_counter=cache_counter)
-        if pixmap.width() > 320 or pixmap.height() > 720:
-            # 縦長画像を幅320のまま保持するとキャッシュ180枚で
-            # メモリが膨らむので、高さも720で頭打ちにする
-            # （縦横比は保つ）
+        from .thumblimits import (thumbnail_box,
+                                  thumbnail_size_from_settings)
+        box_w, box_h = thumbnail_box(
+            thumbnail_size_from_settings(self.settings))
+        if pixmap.width() > box_w or pixmap.height() > box_h:
+            # 縦長画像を表示幅のまま保持するとキャッシュで
+            # メモリが膨らむので、高さも従来比で頭打ちにする
+            # （縦横比は保つ。小さい原寸は拡大しない）
             pixmap = pixmap.scaled(
-                320, 720, Qt.AspectRatioMode.KeepAspectRatio,
+                box_w, box_h, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation)
         if is_youtube_thumbnail_url(url):
             # クリックで再生できることが分かるよう▶を重ねる

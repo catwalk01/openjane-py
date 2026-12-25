@@ -876,10 +876,28 @@ class SettingsDialog(QDialog):
         self.gif_thumbnail_max_mb_spin.setToolTip(
             "これより大きいGIFサムネイルは再生せず静止画の"
             "ままにします。大きくすると重くなることがあります")
-        from .thumblimits import (MAX_BE_ICON_LIMIT,
+        from .thumblimits import (DEFAULT_THUMBNAIL_SIZE_PX,
+                                  MAX_BE_ICON_LIMIT,
                                   MAX_IMAGE_LIMIT,
+                                  MAX_THUMBNAIL_SIZE_PX,
                                   MAX_VIDEO_LIMIT,
-                                  limits_from_settings)
+                                  MIN_THUMBNAIL_SIZE_PX,
+                                  limits_from_settings,
+                                  sanitize_thumbnail_size_px)
+        self.thumbnail_size_px_spin = QSpinBox(self)
+        self.thumbnail_size_px_spin.setRange(
+            MIN_THUMBNAIL_SIZE_PX, MAX_THUMBNAIL_SIZE_PX)
+        self.thumbnail_size_px_spin.setSuffix(
+            f" px（既定{DEFAULT_THUMBNAIL_SIZE_PX}）")
+        self.thumbnail_size_px_spin.setValue(
+            sanitize_thumbnail_size_px(
+                getattr(settings, "thumbnail_size_px",
+                        DEFAULT_THUMBNAIL_SIZE_PX)))
+        self.thumbnail_size_px_spin.setToolTip(
+            "スレ内の画像・GIF・YouTube・動画サムネイルの"
+            "表示幅です。高さは縦横比を保って追随します。"
+            "BEアイコンは原寸のままです。大きくすると"
+            "表示とメモリが重くなることがあります")
         _thumb_limits = limits_from_settings(settings)
         self.thumbnail_image_limit_spin = QSpinBox(self)
         self.thumbnail_image_limit_spin.setRange(
@@ -916,6 +934,8 @@ class SettingsDialog(QDialog):
             ("", self.animate_gif_thumbnails_check),
             ("GIFサムネイルのサイズ上限",
              self.gif_thumbnail_max_mb_spin),
+            ("サムネイルの表示サイズ",
+             self.thumbnail_size_px_spin),
             ("画像サムネイルの上限",
              self.thumbnail_image_limit_spin),
             ("BEアイコンの上限",
@@ -2425,6 +2445,10 @@ self._selected_theme()]["MUTED"]
                 self.thumbnail_be_icon_limit_spin.value())
         settings.thumbnail_video_limit = sanitize_video_limit(
             self.thumbnail_video_limit_spin.value())
+        from .thumblimits import sanitize_thumbnail_size_px
+        settings.thumbnail_size_px = \
+            sanitize_thumbnail_size_px(
+                self.thumbnail_size_px_spin.value())
         from .colors import sanitize_area_styles
         settings.area_styles = sanitize_area_styles(self._area_styles)
         # 表示サイズと領域サイズが同値だった領域は、表示サイズの

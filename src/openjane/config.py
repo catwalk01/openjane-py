@@ -104,6 +104,9 @@ class Settings:
     animate_gif_thumbnails: bool = False
     # GIFサムネイル再生のサイズ上限（MB、設定で変更可）
     gif_thumbnail_max_mb: int = 32
+    # インラインサムネイルの表示サイズ（幅px、既定320=従来値。
+    # 画像・GIF・YouTube・動画フレーム共通。BEアイコンは原寸）
+    thumbnail_size_px: int = 320
     # 表示中レス分から取るサムネイル上限（種類ごとに別枠。
     # 0=その種類は取らない。既定は従来値）
     thumbnail_image_limit: int = 30     # 通常画像・YouTube
@@ -680,6 +683,9 @@ class Settings:
         from .thumblimits import sanitize_gif_thumb_max_mb
         obj.gif_thumbnail_max_mb = sanitize_gif_thumb_max_mb(
             obj.gif_thumbnail_max_mb)
+        from .thumblimits import sanitize_thumbnail_size_px
+        obj.thumbnail_size_px = sanitize_thumbnail_size_px(
+            obj.thumbnail_size_px)
         obj.be_last_occurrence = sanitize_int(
             obj.be_last_occurrence, 0, 0, 10000)
         # 設定バックアップは既定オン。明示的に False のとき

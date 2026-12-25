@@ -1058,7 +1058,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 self.statusBar().showMessage(
                     f"設定画面の大きさを保存できませんでした: {e}")
         if accepted:
-            memo_was_enabled = self._memo_panel_enabled()
+            memo_was_enabled = self._memo_panel_enabled(); pts = self.settings.thumbnail_size_px
             _prev_credential_storage = getattr(
                 self.settings, "credential_storage", "session")
             dialog.apply_to(self.settings)
@@ -1174,6 +1174,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     self.settings.image_right_to_left
                 self._image_viewer.fit = self.settings.image_fit
                 self._image_viewer._refresh()
+            self._thumb_resized(pts)
             # ImageViewURLReplace.dat は設定OKでも再読込する
             # （再描画はこの後の reload_skin がまとめて行う）
             self.ensure_image_replacer(

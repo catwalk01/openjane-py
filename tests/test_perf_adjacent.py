@@ -260,7 +260,7 @@ def test_thumbnail_flush_skips_closed_view():
     # 縦長画像でキャッシュが膨らまないよう高さも頭打ちにする
     on_thumb = _src("popupops.py")
     on_thumb = on_thumb[on_thumb.index("def _on_thumbnail"):]
-    assert "720" in on_thumb
+    assert "thumbnail_box(" in on_thumb
 
 
 def test_multi_row_signature_after_refresh_and_includes_lock():
