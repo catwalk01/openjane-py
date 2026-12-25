@@ -2,8 +2,7 @@
 
 板一覧（左ペイン）が閉じているとき、メイン窓の左端へ
 マウスを寄せると一時的に開き、離れると閉じる。縦バーが
-左にあるときは縦バーのボタンと競合しないよう、開く帯を
-縦バーの右隣（コンテンツの左端）へずらす。ピン留め
+左端にあるときは、開く帯も縦バーの左端に置く。ピン留め
 （固定表示）中は自動で閉じない。
 
 実際のドック表示・カーソル取得は boardhoverops が行う。
@@ -34,17 +33,17 @@ def sanitize_board_pinned(value: object) -> bool:
     return value is True
 
 
-def trigger_zone(vertical_right_edge: int | None) -> tuple[int, int]:
+def trigger_zone(vertical_left_edge: int | None) -> tuple[int, int]:
     """開く帯の [開始x, 終了x) をメイン窓座標で返す。
 
-    縦バーが左で見えているときはその右端から、そうでなければ
-    窓の左端から。縦バーのボタン上では開かない。
+    縦バーが左で見えているときはその左端から、そうでなければ
+    窓の左端から。縦バーの右隣（コンテンツ側）では開かない。
     """
     start = 0
-    if isinstance(vertical_right_edge, int) \
-            and not isinstance(vertical_right_edge, bool) \
-            and vertical_right_edge > 0:
-        start = vertical_right_edge
+    if isinstance(vertical_left_edge, int) \
+            and not isinstance(vertical_left_edge, bool) \
+            and vertical_left_edge > 0:
+        start = vertical_left_edge
     return start, start + EDGE_TRIGGER_WIDTH
 
 
