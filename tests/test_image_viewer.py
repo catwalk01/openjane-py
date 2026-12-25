@@ -219,7 +219,8 @@ def _gif_logic():
     tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
     names = {"_gif_skip_sub_blocks", "gif_info", "animated_gif_note",
              "gif_loop_count", "gif_should_repeat",
-             "gif_stopped_unexpectedly", "fit_size"}
+             "gif_error_is_fatal", "gif_stopped_unexpectedly",
+             "fit_size"}
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes} == names
@@ -350,3 +351,27 @@ def test_gif_loop_count_and_repeat():
     assert "movie.frameChanged.connect(self._movie_frame_slot)" \
         in viewer
     assert "@Slot(int)" in viewer
+
+
+def test_gif_loop_wrap_unknown_error_is_not_fatal():
+    # CacheNone再生ではループで先頭へ巻き戻るたびにQMovieが
+    # UnknownErrorを出す（Qt 6.12で実測、再生はそのまま続く）。
+    # これを失敗にするとビューアは1周で「再生できませんでした」
+    # 静止画へ落ち、サムネイルも1周で止まってしまう
+    logic = _gif_logic()
+    fatal = logic["gif_error_is_fatal"]
+    assert fatal(True, True) is False    # 巻き戻り時の見かけのエラー
+    assert fatal(False, True) is True    # InvalidData等の具体エラー
+    assert fatal(True, False) is True    # 妥当でなくなった
+    assert fatal(False, False) is True
+    # 配線: ビューア・サムネイル両方のエラー判定で使う
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    assert "gif_error_is_fatal(" in viewer
+    assert "UnknownError" in viewer
+    thumb = (SRC / "gifthumb.py").read_text(encoding="utf-8")
+    assert "gif_error_is_fatal(" in thumb
+    assert "UnknownError" in thumb
+    # バッファはmovieの子にして破棄を一緒に任せる（先にclose
+    # するとdeleteLater待ちのmovieが閉じたデバイスを読む）
+    assert "buffer.setParent(movie)" in viewer
+    assert "buffer.setParent(movie)" in thumb
