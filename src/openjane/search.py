@@ -131,18 +131,49 @@ class LogSearch:
             row = self.db.execute(
                 "SELECT value FROM meta WHERE key = 'log_root'"
             ).fetchone()
+            # 既定ログフォルダの Log→Logs リネームは同じ
+            # ログ置き場として扱い、索引を捨てて数GB分を
+            # 再索引しない。files の絶対パスだけ付け替える
+            sibling_name = {"log": "Logs", "logs": "Log"}.get(
+                self.log_root.name.casefold())
+            sibling_key = os.path.normcase(str(
+                self.log_root.with_name(sibling_name))) \
+                if sibling_name else None
+
+            def under(key: str, root: str) -> bool:
+                return key == root or key.startswith(root + os.sep)
+
+            renamed = False
             stale = False
             if row is not None:
-                stale = row[0] != root_key
+                renamed = sibling_key is not None \
+                    and row[0] == sibling_key
+                stale = row[0] != root_key and not renamed
             else:
                 sample = self.db.execute(
                     "SELECT path FROM files LIMIT 1").fetchone()
                 if sample is not None:
                     path_key = os.path.normcase(
                         os.path.abspath(sample[0]))
+                    renamed = sibling_key is not None \
+                        and Path(sample[0]).is_absolute() \
+                        and under(path_key, sibling_key)
                     stale = not Path(sample[0]).is_absolute() \
-                        or not (path_key == root_key or path_key
-                                .startswith(root_key + os.sep))
+                        or not (under(path_key, root_key)
+                                or renamed)
+            if renamed and not stale and sibling_key:
+                updates = []
+                for (path_text,) in self.db.execute(
+                        "SELECT path FROM files").fetchall():
+                    path_key = os.path.normcase(
+                        os.path.abspath(path_text))
+                    if under(path_key, sibling_key):
+                        updates.append((
+                            str(self.log_root) + path_text[
+                                len(sibling_key):], path_text))
+                self.db.executemany(
+                    "UPDATE files SET path = ? WHERE path = ?",
+                    updates)
             if stale:
                 self.db.execute("DELETE FROM files")
                 self.db.execute("DELETE FROM res_fts")
