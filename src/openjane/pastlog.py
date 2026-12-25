@@ -307,6 +307,78 @@ class PastLogOpsMixin:
         return {e.dat_name for e in parse_subject(raw)} if raw \
             else set()
 
+    def _past_log_off_hint(self) -> str:
+        """表示オフ案内（カスタムログ指定時のみ、毎回返す）。
+
+        セッション中1回だけだと、案内が他のステータス表示に
+        上書きされた後は理由が一切出ず「読み込まない」に
+        見えるため、板を開くたびの最終メッセージへ添える。
+        """
+        return past_log_off_hint(
+            getattr(self.settings, "log_dir_path", ""),
+            getattr(self.settings,
+                    "show_past_logs_in_list", False))
+
+    def _past_scan_pending(self, board) -> bool:
+        scanning = getattr(self, "_past_scanning", None)
+        if not isinstance(scanning, dict) or board is None:
+            return False
+        folder = str(self.board_log(
+            real_board_url(board.url)).folder)
+        return folder in scanning
+
+    def _past_status_note(self, board=None) -> str:
+        """最終ステータスへ添える過去ログの状態・理由。
+
+        走査中表示は板取得・subject取得完了のメッセージに
+        上書きされやすく、無表示だと未発火に見える。最終
+        メッセージ側で必ず添えるための材料。
+        """
+        if board is None:
+            board = getattr(self, "current_board", None)
+        if not getattr(self.settings,
+                       "show_past_logs_in_list", False):
+            return self._past_log_off_hint()
+        if board is not None and not is_past_board(board) \
+                and self._past_scan_pending(board):
+            return f"{board.name}: 過去ログを読み込み中…"
+        return ""
+
+    def _append_past_note(self, message: str) -> str:
+        """最終メッセージへ過去ログの状態・理由を添える。"""
+        note = self._past_status_note()
+        if note and note not in message:
+            return f"{message}／{note}"
+        return message
+
+    def _ensure_past_logs(self, board) -> str:
+        """過去ログ走査を確実に発火させ、状態の理由を返す。
+
+        subject が304・取得失敗で _show_subject が呼ばれない
+        経路でも走査が走るようにする。表示中のリストが
+        その板でないときは上書きせず、その理由を返す。
+        """
+        if board is None or is_past_board(board):
+            return ""
+        if not getattr(self.settings,
+                       "show_past_logs_in_list", False):
+            return self._past_log_off_hint()
+        current = getattr(self, "current_board", None)
+        if current is None or current.url != board.url:
+            return ""
+        source = getattr(self, "_thread_list_source", None)
+        if source is not None and source != board.url:
+            return ("過去ログは板タブの一覧で表示します"
+                    "（現在は別のリストを表示中）")
+        raw_cache = getattr(self, "_subject_raw_cache", None) or {}
+        raw = raw_cache.get(board.url)
+        if raw is None:
+            raw = self.board_log(board.url).load_subject()
+        # 現行一覧（無ければ空）と一緒に過去ログを足す。
+        # subject キャッシュが無くても走査は発火する
+        self._show_subject(board, raw or b"", display=True)
+        return self._past_status_note(board)
+
     def set_show_past_logs(self, on: bool) -> None:
         """スレ一覧に過去ログも表示する切替（即反映・保存）。"""
         self.settings.show_past_logs_in_list = bool(on)
@@ -319,16 +391,37 @@ class PastLogOpsMixin:
             error = ""
         except OSError as e:
             error = f"（設定を保存できませんでした: {e}）"
-        # 現在板の一覧を表示中のときだけ詰め直す。過去ログ
-        # タブ・お気に入り・ログ一覧表示中は上書きしない
-        # （_refresh_thread_list_for_ng 側の指紋で判定される）
-        refresh = getattr(self, "_refresh_thread_list_for_ng", None)
-        if refresh is not None:
-            refresh()
+        # オンにしたときは現在板の一覧を明示的に出し直して
+        # 走査を発火させる。お気に入り・ログ一覧表示中だと
+        # _refresh_thread_list_for_ng は何もせず、板タブを
+        # 押しても同一板では再読込されず未発火のままになる
+        note = ""
+        current = getattr(self, "current_board", None)
+        if self.settings.show_past_logs_in_list \
+                and current is not None \
+                and not is_past_board(current):
+            raw_cache = getattr(
+                self, "_subject_raw_cache", None) or {}
+            raw = raw_cache.get(current.url)
+            if raw is None:
+                raw = self.board_log(current.url).load_subject()
+            if raw:
+                self._show_subject(current, raw, display=True)
+                note = self._past_status_note(current)
+            else:
+                # subject 未取得でも板を開き直して走査を発火
+                self.load_board(current)
+                note = self._past_status_note(current)
+        else:
+            refresh = getattr(
+                self, "_refresh_thread_list_for_ng", None)
+            if refresh is not None:
+                refresh()
         self.statusBar().showMessage(
             ("スレ一覧に過去ログも表示します"
              if self.settings.show_past_logs_in_list else
-             "スレ一覧の過去ログ表示を解除しました") + error)
+             "スレ一覧の過去ログ表示を解除しました")
+            + (f"／{note}" if note else "") + error)
 
     def _past_log_off_hint_once(self) -> str:
         """表示オフ案内をセッション中1回だけ返す。"""

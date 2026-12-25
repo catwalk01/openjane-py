@@ -334,6 +334,13 @@ class BoardOpsMixin:
             if self.current_board is None or \
                     board.url != self.current_board.url:
                 self.load_board(board)
+            elif getattr(self, "_thread_list_source",
+                         None) != board.url:
+                # 現在板でも、お気に入り・ログ一覧等が一覧を
+                # 占めているときは板タブ選択で出し直す。
+                # 同一板として何もしないと過去ログ走査も
+                # 発火せず「読み込まない」ままになる
+                self.load_board(board)
 
     def reload_thread_list(self) -> None:
         if self.current_board is not None:
@@ -390,12 +397,25 @@ class BoardOpsMixin:
             self._show_subject(board, cached, display=True)
         if board.url in self._loading_boards:
             # タブ切替＋ダブルクリック等で二重取得しない
+            note = self._past_status_note(board)
             self.statusBar().showMessage(
-                f"{board.name} のスレッド一覧を更新中です")
+                f"{board.name} のスレッド一覧を更新中です"
+                + (f"／{note}" if note else ""))
             return
         self._loading_boards.add(board.url)
         self.refresh_tab_colors()
-        self.statusBar().showMessage(f"{board.name} のスレッド一覧を取得中…")
+        # キャッシュ表示で出した「過去ログを読み込み中…」や
+        # 表示オフ案内を、取得中メッセージで消さない
+        note = self._past_status_note(board)
+        if not cached and getattr(
+                self.settings, "show_past_logs_in_list", False):
+            # subject キャッシュが無いと _show_subject が
+            # 呼ばれず走査が発火しない。取得完了（304・
+            # 失敗含む）で発火させる旨を理由として出す
+            note = note or f"{board.name}: 過去ログは一覧取得後に読み込みます"
+        self.statusBar().showMessage(
+            f"{board.name} のスレッド一覧を取得中…"
+            + (f"／{note}" if note else ""))
         ims = (self.subject_modified.get(board.url)
                or self.board_log(board.url).subject_last_modified())
         seq = self._subject_fetch_begin(board.url)
@@ -425,8 +445,12 @@ class BoardOpsMixin:
     def _board_load_failed(self, board: Board, message: str) -> None:
         self._loading_boards.discard(board.url)
         self.refresh_tab_colors()
+        # 取得失敗でもローカル過去ログは表示できる。走査を
+        # 発火させ、理由を最終メッセージへ添える
+        note = self._ensure_past_logs(board)
         self.statusBar().showMessage(
-            f"{board.name} のスレッド一覧の更新に失敗しました: {message}")
+            f"{board.name} のスレッド一覧の更新に失敗しました: {message}"
+            + (f"／{note}" if note else ""))
 
     def on_subject(self, board: Board, result,
                    seq: int | None = None) -> None:
@@ -440,15 +464,20 @@ class BoardOpsMixin:
             return
         self._note_server_date(result.date)
         if result.status == 304:
-            hint = self._past_log_off_hint_once()
+            # キャッシュ無し＋304では _show_subject が一度も
+            # 呼ばれず過去ログ走査が発火しない。ここで発火
+            note = self._ensure_past_logs(board)
             self.statusBar().showMessage(
                 "スレッド一覧は更新されていません"
-                + (f"／{hint}" if hint else ""))
+                + (f"／{note}" if note else ""))
             return
         if result.status == 0:
-            # 接続失敗は移転ではないので移転確認はしない
+            # 接続失敗は移転ではないので移転確認はしない。
+            # ローカル過去ログは取得失敗でも表示できる
+            note = self._ensure_past_logs(board)
             self.statusBar().showMessage(
-                f"subject.txt の取得に失敗（{_fail_reason(result)}）")
+                f"subject.txt の取得に失敗（{_fail_reason(result)}）"
+                + (f"／{note}" if note else ""))
             return
         if result.status != 200:
             # 板移転の可能性: 板トップのHTMLに移転先が書いてある（仕様メモ）
@@ -463,9 +492,11 @@ class BoardOpsMixin:
             # 移転ページ等のHTMLが200で返った場合。キャッシュと
             # If-Modified-Since 用時刻を壊すと、次回304で空一覧
             # のまま戻らなくなるので保存せず失敗として扱う
+            note = self._ensure_past_logs(board)
             self.statusBar().showMessage(
                 "subject.txt を解析できませんでした"
-                "（移転の可能性）。前回の一覧を保持します")
+                "（移転の可能性）。前回の一覧を保持します"
+                + (f"／{note}" if note else ""))
             return
         if not self._subject_apply_fresh(board.url, seq):
             # 巡回・次スレ検索の新しい取得が既に反映済み。
@@ -478,12 +509,13 @@ class BoardOpsMixin:
         self._fetch_board_files(board, seq=seq)
         count = self._show_subject(board, result.body, fresh=True)
         self._play_sound("L_new")
-        # 過去ログ走査中／完了の表示を上書きしない。表示オフ
-        # の案内だけ、走査が走らない場合に1回添える
-        hint = self._past_log_off_hint_once()
+        # 過去ログ走査中の表示をこの最終メッセージで消さない。
+        # 表示オフ案内も毎回添える（1回だけだと上書き後に
+        # 理由が一切出ず未発火に見える）
+        note = self._past_status_note(board)
         self.statusBar().showMessage(
             f"スレッド {count} 件"
-            + (f"／{hint}" if hint else ""))
+            + (f"／{note}" if note else ""))
 
     def _fetch_board_files(self, board: Board,
                            seq: int | None = None) -> None:
@@ -522,8 +554,18 @@ class BoardOpsMixin:
             return
         cache = getattr(self, "_subject_raw_cache", None) or {}
         raw = cache.get(board.url) if board is not None else None
+        if board is not None and raw is None:
+            # 設定画面で過去ログをオンにした直後等、subject
+            # 生データが無いと何も起きず未発火になる。
+            # ディスクのキャッシュから出し直す
+            raw = self.board_log(board.url).load_subject() or None
         if board is not None and raw is not None:
             self._show_subject(board, raw)
+        elif board is not None and getattr(
+                self.settings, "show_past_logs_in_list", False):
+            note = self._ensure_past_logs(board)
+            if note:
+                self.statusBar().showMessage(note)
 
     def _list_meta_store(self) -> ListMetaStore:
         """増レス・最終書込推定・！の材料（板ごとスナップショット）。"""
@@ -632,11 +674,18 @@ class BoardOpsMixin:
                     current = getattr(self, "current_board", None)
                     if current is None \
                             or current.url != _board.url \
-                            or getattr(self, "_thread_list_source",
-                                       None) != _board.url \
                             or not getattr(
                                 self.settings,
                                 "show_past_logs_in_list", False):
+                        return
+                    if getattr(self, "_thread_list_source",
+                               None) != _board.url:
+                        # 別のリスト表示中で足せないときも
+                        # 無言で捨てず理由を出す
+                        self.statusBar().showMessage(
+                            f"{_board.name}: 過去ログ "
+                            f"{len(past)} 件あります"
+                            "（板タブの一覧で表示します）")
                         return
                     self._fill_thread_table(
                         list(self.board_threads) + list(past),

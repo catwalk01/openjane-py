@@ -1183,9 +1183,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 message = f"{keyconf_error}／{message}"
             if settings_error:
                 message = f"{settings_error}／{message}"
-            n = self._log_dir_note(prev_log); message = (n + "／" if n else "") + message
+            n = self._log_dir_note(prev_log); message = self._append_past_note((n + "／" if n else "") + message)
             self.statusBar().showMessage(message)
-            # 期間バックアップをオンにした直後にも判定する
             self.note_backup_settings_changed()
 
     def reload_skin(self) -> str:
