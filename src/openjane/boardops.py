@@ -1204,7 +1204,8 @@ class BoardOpsMixin:
                     delta = None
                     est = 0
                     new_mark = False
-                title_text = f"［過去］{t.title}" if past else t.title
+                # 過去ログも通常行として表示する
+                title_text = t.title
                 values = [str(row + 1), title_text,
                           str(t.res_count or ""),
                           str(read or ""), str(unread or ""), since_text,
@@ -1213,13 +1214,12 @@ class BoardOpsMixin:
                           (f"+{delta}" if delta > 0 else str(delta)),
                           format_epoch(last_fetch),
                           format_epoch(est),
-                          "過" if past else
-                          ("！" if new_mark else "")]
+                          "！" if new_mark else ""]
                 sort_values = [row + 1, None, t.res_count or 0, read or 0,
                                unread or 0, created, ikioi, None,
                                -1 if delta is None else delta,
                                last_fetch, est,
-                               2 if past else (1 if new_mark else 0)]
+                               1 if new_mark else 0]
                 # 過去ログは取得済み新着として上位・太字にしない
                 fetched_unread = not past and has_fetched_unread(
                     read, t.res_count or 0)
@@ -1230,8 +1230,6 @@ class BoardOpsMixin:
                     # 取得済み新着ありか（上位表示の判定。番号表示は
                     # 元の番号のまま、並び替えで振り直さない）
                     item.setData(Qt.ItemDataRole.UserRole + 3, fetched_unread)
-                    # 過去ログ行か（行色を灰色・斜体にする判定）
-                    item.setData(Qt.ItemDataRole.UserRole + 4, past)
                     if sort_values[col] is not None:
                         # 数値列は数値で並ぶよう比較値を保持する
                         # （文字列だと 9 > 10 になる）
@@ -1258,9 +1256,6 @@ class BoardOpsMixin:
                             "新規スレ、または作成から"
                             f"{getattr(self.settings, 'new_thread_mark_hours', 24)}"
                             "時間以内のスレ")
-                    if past and col in (1, 11):
-                        item.setToolTip(
-                            "過去ログ（dat落ち・ローカルdat）")
                     self.thread_table.setItem(row, col, item)
         finally:
             # 例外でも並べ替え無効のまま残さない
@@ -1415,10 +1410,6 @@ class BoardOpsMixin:
         unread_fg = QBrush(QColor(
             "#f2b8c6" if theme_name == "blackboard"
             else "#ff8a80" if theme_name == "dark" else "#c62828"))
-        # 過去ログ行は灰色で現行スレと見分ける
-        past_fg = QBrush(QColor(
-            "#8fa493" if theme_name == "blackboard"
-            else "#9e9e9e" if theme_name == "dark" else "#757575"))
         # 勢い着色（既定オン・10000以上・赤）。判定は表示用の
         # 丸め値でなくセルの比較値（生の勢い）で行う
         momentum_enabled = getattr(
@@ -1445,9 +1436,6 @@ class BoardOpsMixin:
             fetched_unread = bool(title_item is not None
                                   and title_item.data(
                                       Qt.ItemDataRole.UserRole + 3))
-            past_row = bool(title_item is not None
-                            and title_item.data(
-                                Qt.ItemDataRole.UserRole + 4))
             momentum_item = self.thread_table.item(
                 row, COL_MOMENTUM)
             momentum_hot = momentum_item is not None and \
@@ -1467,9 +1455,7 @@ class BoardOpsMixin:
                     fg = QBrush(QColor(filter_fg))
                 else:
                     bg = brush
-                    if past_row:
-                        fg = past_fg
-                    elif fetched_unread and col == 4:
+                    if fetched_unread and col == 4:
                         fg = unread_fg
                     elif momentum_hot and col == COL_MOMENTUM:
                         # 勢い着色。選択中は QSS の選択色が
@@ -1483,15 +1469,15 @@ class BoardOpsMixin:
                     item.setBackground(bg)
                 if item.foreground() != fg:
                     item.setForeground(fg)
-                if col in (1, 4, COL_MOMENTUM) or past_row:
-                    # 現在の表フォント基準で太字・斜体だけ切り替える
+                if col in (1, 4, COL_MOMENTUM):
+                    # 現在の表フォント基準で太字だけ切り替える
                     # （文字サイズ・種類の設定を凍らせない。
                     # 領域フォント自体が太字ならそれも保つ）
                     font = QFont(base_font)
                     font.setBold(base_font.bold() or (
                         momentum_hot if col == COL_MOMENTUM
                         else fetched_unread))
-                    font.setItalic(base_font.italic() or past_row)
+                    font.setItalic(base_font.italic())
                     if item.font() != font:
                         item.setFont(font)
                 if col == COL_MOMENTUM:

@@ -122,8 +122,10 @@ def test_mixed_display_keeps_current_materials_clean():
     assert "show_past" in show
     # 過去ログは新着上位・太字の材料にしない
     assert "fetched_unread = not past and" in boardops
-    assert '"［過去］{t.title}"' in boardops
-    assert '"過" if past' in boardops
+    # 過去ログも通常行（印・灰色斜体なし）
+    assert "［過去］" not in boardops
+    assert "past_fg" not in boardops
+    assert "past_row" not in boardops
 
 
 def test_past_tab_and_context_entries():

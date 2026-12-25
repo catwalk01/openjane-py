@@ -600,7 +600,7 @@ class SettingsDialog(QDialog):
             is True)
         column_rows.append(("", self.show_past_logs_check))
         column_rows.append(("", QLabel(
-            "過去ログは［過去］印と灰色斜体で表示します。", self)))
+            "過去ログも通常のスレと同じ見た目で表示します。", self)))
         # 勢い着色（閾値以上の勢いセルを着色＋太字）
         self.momentum_highlight_check = QCheckBox(
             "勢いの大きいスレを着色する", self)
