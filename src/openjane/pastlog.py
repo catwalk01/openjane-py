@@ -22,6 +22,17 @@ PAST_LOG_CATEGORY = "過去ログ"
 PAST_LOG_FRAGMENT = "#past-log"
 
 
+def past_log_off_hint(log_dir_path, show_past) -> str:
+    """既存Janeのログフォルダを指定したのに過去ログ表示が
+    オフのときの案内。指定しただけでは一覧に出ない（既定
+    オフ）ことに気づけるよう、理由とオンにする場所を出す。
+    既定フォルダのまま／表示オンでは空（案内しない）。"""
+    if show_past or not str(log_dir_path or "").strip():
+        return ""
+    return ("過去ログは表示オフです"
+            "（スレ覧→「スレ一覧に過去ログも表示する」でオン）")
+
+
 def is_past_board(board) -> bool:
     return board is not None and \
         getattr(board, "category", "") == PAST_LOG_CATEGORY and \
@@ -318,6 +329,34 @@ class PastLogOpsMixin:
             ("スレ一覧に過去ログも表示します"
              if self.settings.show_past_logs_in_list else
              "スレ一覧の過去ログ表示を解除しました") + error)
+
+    def _past_log_off_hint_once(self) -> str:
+        """表示オフ案内をセッション中1回だけ返す。"""
+        if getattr(self, "_past_log_off_hint_shown", False):
+            return ""
+        hint = past_log_off_hint(
+            getattr(self.settings, "log_dir_path", ""),
+            getattr(self.settings,
+                    "show_past_logs_in_list", False))
+        if hint:
+            self._past_log_off_hint_shown = True
+        return hint
+
+    def _log_dir_note(self, previous: str) -> str:
+        """設定でログフォルダを変えたときの案内。
+
+        指定しただけでは今のセッションに反映されず（再起動後）、
+        過去ログ表示も既定オフ。両方に気づけるよう出す。
+        """
+        current = getattr(self.settings, "log_dir_path", "")
+        if current == previous:
+            return ""
+        note = "ログフォルダの変更は再起動後に反映されます"
+        hint = past_log_off_hint(
+            current,
+            getattr(self.settings,
+                    "show_past_logs_in_list", False))
+        return f"{note}。{hint}" if hint else note
 
     def toggle_past_logs_action(self) -> None:
         self.set_show_past_logs(

@@ -1046,7 +1046,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 self.statusBar().showMessage(
                     f"設定画面の大きさを保存できませんでした: {e}")
         if accepted:
-            memo_was_enabled = self._memo_panel_enabled(); pts = self.settings.thumbnail_size_px
+            memo_was_enabled = self._memo_panel_enabled(); pts = self.settings.thumbnail_size_px; prev_log = self.settings.log_dir_path
             _prev_credential_storage = getattr(
                 self.settings, "credential_storage", "session")
             dialog.apply_to(self.settings)
@@ -1183,6 +1183,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 message = f"{keyconf_error}／{message}"
             if settings_error:
                 message = f"{settings_error}／{message}"
+            n = self._log_dir_note(prev_log); message = (n + "／" if n else "") + message
             self.statusBar().showMessage(message)
             # 期間バックアップをオンにした直後にも判定する
             self.note_backup_settings_changed()

@@ -440,7 +440,10 @@ class BoardOpsMixin:
             return
         self._note_server_date(result.date)
         if result.status == 304:
-            self.statusBar().showMessage("スレッド一覧は更新されていません")
+            hint = self._past_log_off_hint_once()
+            self.statusBar().showMessage(
+                "スレッド一覧は更新されていません"
+                + (f"／{hint}" if hint else ""))
             return
         if result.status == 0:
             # 接続失敗は移転ではないので移転確認はしない
@@ -475,7 +478,12 @@ class BoardOpsMixin:
         self._fetch_board_files(board, seq=seq)
         count = self._show_subject(board, result.body, fresh=True)
         self._play_sound("L_new")
-        self.statusBar().showMessage(f"スレッド {count} 件")
+        # 過去ログ走査中／完了の表示を上書きしない。表示オフ
+        # の案内だけ、走査が走らない場合に1回添える
+        hint = self._past_log_off_hint_once()
+        self.statusBar().showMessage(
+            f"スレッド {count} 件"
+            + (f"／{hint}" if hint else ""))
 
     def _fetch_board_files(self, board: Board,
                            seq: int | None = None) -> None:

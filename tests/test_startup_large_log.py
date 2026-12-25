@@ -239,3 +239,35 @@ def test_scan_past_threads_without_idx_streams_dat(tmp_path):
     threads = scan_past_threads(folder, BOARD_URL)
     assert [(t.title, t.res_count) for t in threads] == [
         ("タイトル", 5000)]
+
+
+def test_logs_direct_specification_reads_past_threads(tmp_path):
+    """実配置形（空白入り Jane Xeno/Logs 直指定）で読めること。
+
+    カテゴリ名違い＋正規の場所に subject.txt だけ保存された
+    状態でも、Logs/2ch 配下の dat が過去ログになる。
+    その上の Jane フォルダ指定でも同じ。
+    """
+    from openjane.loglayout import board_folder, find_board_folder
+    from openjane.pastlog import scan_past_threads
+    logs = tmp_path / "Jane Xeno" / "Logs"
+    real = logs / "2ch" / "実況" / "ニュー速(嫌儲)"
+    real.mkdir(parents=True)
+    line = ("名無し<>sage<>2026/01/01(木) 00:00:00 ID:x<> "
+            "本文 <>過去タイトル\n")
+    (real / "1700000000.dat").write_bytes(line.encode("cp932"))
+    (real / "1700000000.idx").write_bytes(
+        "過去タイトル\r\n\r\n1\r\n".encode("cp932"))
+    # 正規の場所（カテゴリ違い）へ subject.txt だけ保存済み
+    canon = board_folder(logs, "雑談系２", "ニュー速(嫌儲)",
+                         BOARD_URL)
+    canon.mkdir(parents=True)
+    (canon / "subject.txt").write_bytes(b"1800000000.dat<>x (1)\n")
+    for spec in (logs, logs.parent):
+        folder = find_board_folder(
+            spec, "雑談系２", "ニュー速(嫌儲)", BOARD_URL)
+        assert folder == real
+        threads = scan_past_threads(
+            folder, BOARD_URL, current_keys={"1800000000"})
+        assert [(t.title, t.res_count) for t in threads] == [
+            ("過去タイトル", 1)]

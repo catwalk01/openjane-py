@@ -141,3 +141,46 @@ def test_past_tab_and_context_entries():
         encoding="utf-8")
     assert "show_past_logs_check" in settings
     assert "settings.show_past_logs_in_list" in settings
+
+
+def test_past_log_off_hint_only_for_custom_log_dir():
+    """Logs指定＋表示オフ（既定）で案内が出ること。
+
+    指定しただけでは過去ログが一覧に出ないため、理由と
+    オンにする場所を出す。表示オン／既定フォルダでは無言。
+    """
+    from types import SimpleNamespace
+
+    from openjane.pastlog import PastLogOpsMixin, past_log_off_hint
+    hint = past_log_off_hint("F:/SOFT/Jane Xeno/Logs", False)
+    assert "過去ログは表示オフ" in hint
+    assert "スレ一覧に過去ログも表示する" in hint
+    assert past_log_off_hint("F:/SOFT/Jane Xeno/Logs", True) == ""
+    assert past_log_off_hint("", False) == ""
+    assert past_log_off_hint("  ", False) == ""
+
+    class _Window(PastLogOpsMixin):
+        pass
+
+    window = _Window()
+    window.settings = SimpleNamespace(
+        log_dir_path="F:/SOFT/Jane Xeno/Logs",
+        show_past_logs_in_list=False)
+    assert window._past_log_off_hint_once() == hint
+    # セッション中1回だけ（板を開くたび出さない）
+    assert window._past_log_off_hint_once() == ""
+    window.settings.show_past_logs_in_list = True
+    window._past_log_off_hint_shown = False
+    assert window._past_log_off_hint_once() == ""
+
+
+def test_past_log_off_guidance_wiring():
+    boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
+    assert boardops.count("_past_log_off_hint_once") >= 2
+    settings = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "既存Janeの Logs を指定しても" in settings
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    assert "_log_dir_note(prev_log)" in app
+    pastlog = (SRC / "pastlog.py").read_text(encoding="utf-8")
+    assert "ログフォルダの変更は再起動後に反映されます" in pastlog

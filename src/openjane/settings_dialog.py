@@ -543,6 +543,12 @@ class SettingsDialog(QDialog):
         portable_note = QLabel(
             "設定とログは実行ファイル直下に保存されます。プロファイルの作成・切り替えは「ツール→プロファイル」から。旧データを移す場合は config/ と Logs/ へ手動でコピーしてください。", self)
         portable_note.setWordWrap(True)
+        log_dir_note = QLabel(
+            "既存Janeの Logs を指定しても、過去ログは既定では"
+            "スレ一覧に出ません。スレ覧→「スレ一覧に過去ログも"
+            "表示する」をオンにしてください（ログフォルダの"
+            "変更は再起動後に反映されます）。", self)
+        log_dir_note.setWordWrap(True)
         add_page("機能", "接続", form_page([
             ("設定フォルダ", config_row),
             ("保存場所", portable_note),
@@ -550,6 +556,7 @@ class SettingsDialog(QDialog):
             ("外部ブラウザのパス", with_browse(self.external_browser)),
             ("ログフォルダのパス",
              with_browse(self.log_dir_path, directory=True)),
+            ("", log_dir_note),
             ("スキンフォルダ",
              with_browse(self.skin_path, directory=True)),
             ("画像キャッシュフォルダ",
