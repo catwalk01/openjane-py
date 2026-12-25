@@ -1,1 +1,289 @@
-IiIi55S75YOP44OT44Ol44O844Ki5ouh5by177yI44K/44OWL+imi+mWi+OBjS/jg5vjgqTjg7zjg6sv44Oh44OL44Ol44O877yJ44Gu44OG44K544OI44CCCgpRdFdpZGdldHMg44Gv44GT44GuVk3jgacgaW1wb3J0IOOBp+OBjeOBquOBhO+8iGxpYkVHTOOBquOBl++8ieOBn+OCgeOAgQrntJTnsovjg63jgrjjg4Pjgq/jga8gQVNUIOOBp+WIh+OCiuWHuuOBl+OBpuWun+ihjOOBl+OAgemFjee3muOBr+OCveODvOOCueaknOafu+OBmeOCi+OAggoiIiIKCmltcG9ydCBhc3QKZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCgpTUkMgPSBQYXRoKF9fZmlsZV9fKS5yZXNvbHZlKCkucGFyZW50LnBhcmVudCAvICJzcmMiIC8gIm9wZW5qYW5lIgoKCmRlZiBfbG9naWMoKToKICAgIHRyZWUgPSBhc3QucGFyc2UoKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikpCiAgICBuYW1lcyA9IHsic3ByZWFkX2luZGljZXMiLCAic3ByZWFkX3Nsb3Rfd2lkdGhzIiwKICAgICAgICAgICAgICJzcHJlYWRfYWxpZ25tZW50IiwgIndoZWVsX3N0ZXAiLCAibmV4dF9pbmRleCIsCiAgICAgICAgICAgICAidGFiX3RpdGxlIn0KICAgIG5vZGVzID0gW24gZm9yIG4gaW4gdHJlZS5ib2R5CiAgICAgICAgICAgICBpZiBpc2luc3RhbmNlKG4sIGFzdC5GdW5jdGlvbkRlZikgYW5kIG4ubmFtZSBpbiBuYW1lc10KICAgIGFzc2VydCB7bi5uYW1lIGZvciBuIGluIG5vZGVzfSA9PSBuYW1lcwogICAgbmFtZXNwYWNlOiBkaWN0ID0ge30KICAgIGV4ZWMoY29tcGlsZShhc3QuTW9kdWxlKGJvZHk9bm9kZXMsIHR5cGVfaWdub3Jlcz1bXSksCiAgICAgICAgICAgICAgICAgImltYWdlX3ZpZXdlcl9sb2dpYyIsICJleGVjIiksIG5hbWVzcGFjZSkKICAgIHJldHVybiBuYW1lc3BhY2UKCgpkZWYgdGVzdF9zcHJlYWRfaW5kaWNlcygpOgogICAgZiA9IF9sb2dpYygpWyJzcHJlYWRfaW5kaWNlcyJdCiAgICBhc3NlcnQgZigwLCAzLCBGYWxzZSwgVHJ1ZSkgPT0gKDAsIE5vbmUpICAgICAgICMg5Y2Y55S76Z2iCiAgICBhc3NlcnQgZigwLCAzLCBUcnVlLCBUcnVlKSA9PSAoMSwgMCkgICAgICAgICAgICMg5Y+z6ZaL44GNOiDnj77lnKjjgYzlj7MKICAgIGFzc2VydCBmKDAsIDMsIFRydWUsIEZhbHNlKSA9PSAoMCwgMSkgICAgICAgICAgIyDlt6bplovjgY06IOePvuWcqOOBjOW3pgogICAgYXNzZXJ0IGYoMiwgMywgVHJ1ZSwgVHJ1ZSkgPT0gKDIsIE5vbmUpICAgICAgICAjIOasoeOBjOeEoeOBhAogICAgYXNzZXJ0IGYoMCwgMSwgVHJ1ZSwgVHJ1ZSkgPT0gKDAsIE5vbmUpCiAgICBhc3NlcnQgZigtMSwgMCwgVHJ1ZSwgVHJ1ZSkgPT0gKC0xLCBOb25lKQoKCmRlZiB0ZXN0X3NwcmVhZF9jZW50ZXJfZ2FwX21pbmltaXplZCgpOgogICAgbG9naWMgPSBfbG9naWMoKQogICAgd2lkdGhzID0gbG9naWNbInNwcmVhZF9zbG90X3dpZHRocyJdCiAgICAjIOimi+mWi+OBjeaZguOBr+W3puWPs+WQiOioiOOBjOihqOekuuW5heOBoeOCh+OBhuOBqeOBp+S4reWkruS9meeZveOBquOBlwogICAgYXNzZXJ0IHdpZHRocygxMDAwLCBUcnVlKSA9PSAoNTAwLCA1MDApCiAgICBhc3NlcnQgd2lkdGhzKDEwMDEsIFRydWUpID09ICg1MDAsIDUwMSkKICAgIGFzc2VydCBzdW0od2lkdGhzKDk5OSwgVHJ1ZSkpID09IDk5OQogICAgIyDljZjnlLvpnaLjga/lvpPmnaXjga7lt6blj7PkvZnnmb3jgpLntq3mjIEKICAgIGFzc2VydCB3aWR0aHMoMTAwMCwgRmFsc2UpID09ICg5OTYsIDApCiAgICBhbGlnbiA9IGxvZ2ljWyJzcHJlYWRfYWxpZ25tZW50Il0KICAgICMg5bem44Oa44O844K444Gv5Y+z56uv44CB5Y+z44Oa44O844K444Gv5bem56uv44G45a+E44Gb44Gm5Lit5aSu44Gn5o6l44GZ44KLCiAgICBhc3NlcnQgYWxpZ24oMCwgVHJ1ZSkgPT0gInJpZ2h0IgogICAgYXNzZXJ0IGFsaWduKDEsIFRydWUpID09ICJsZWZ0IgogICAgYXNzZXJ0IGFsaWduKDAsIEZhbHNlKSA9PSAiY2VudGVyIgogICAgYXNzZXJ0IGFsaWduKDEsIEZhbHNlKSA9PSAiY2VudGVyIgogICAgdmlld2VyID0gKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgIGFzc2VydCAic2VsZi5faW1hZ2Vfcm93LnNldFNwYWNpbmcoMCBpZiBzcHJlYWQgZWxzZSAyKSIgaW4gdmlld2VyCiAgICBhc3NlcnQgImxhYmVsLnNldE1hcmdpbigwKSIgaW4gdmlld2VyCiAgICBhc3NlcnQgInNsb3Rfd2lkdGhzW3Nsb3RdIiBpbiB2aWV3ZXIKICAgICMg44OV44Kj44OD44OI5pmC44Gu5penIC00cHgg44Gv5Y2Y55S76Z2i5YG044Gu57SU57KL44Ot44K444OD44Kv44Gr44Gg44GR5q6L44KLCiAgICBhc3NlcnQgIm1heCh3aWR0aCAtIDQsIDEpLCBtYXgodmlld3BvcnQuaGVpZ2h0KCkiIG5vdCBpbiB2aWV3ZXIKICAgICMg44K544Ot44OD44OI5bmF44Gv44Op44OZ44Or5bmF44Go44GX44Gm44KC5by35Yi244GZ44KL77yI5by35Yi244GX44Gq44GE44Go5L2Z44KK6YWN5YiG44GnCiAgICAjIOe4puaoquavlOOBrumBleOBhjLmnprjg7vniYflgbTjg4bjgq3jgrnjg4jjga7ntpnjgY7nm67jgYzkuK3lpK7jgYvjgonjgZrjgozjgovvvInjgIIKICAgICMg5Y6f5a+444O75Y2Y55S76Z2i44Gn44Gv5Zu65a6a44KS5aSW44GX44Gm44K544Kv44Ot44O844Or77yP5Lit5aSu5a+E44Gb44Gr5oi744GZCiAgICBhc3NlcnQgImxhYmVsLnNldEZpeGVkV2lkdGgoc2xvdF93aWR0aHNbc2xvdF0pIiBpbiB2aWV3ZXIKICAgIGFzc2VydCAibGFiZWwuc2V0TWluaW11bVdpZHRoKDApIiBpbiB2aWV3ZXIKICAgIGFzc2VydCAibGFiZWwuc2V0TWF4aW11bVdpZHRoKDE2Nzc3MjE1KSIgaW4gdmlld2VyCiAgICAjIOmVt+OBhOWkseaVl+aWh+iogOOBp+OCs+ODs+ODhuODiuOCkuW6g+OBkuOBquOBhOOCiOOBhuaKmOOCiui/lOOBmQogICAgYXNzZXJ0ICJsYWJlbC5zZXRXb3JkV3JhcChUcnVlKSIgaW4gdmlld2VyCiAgICAjIOODquOCteOCpOOCuuODu+ihqOekuuODu3ZpZXdwb3J05aSJ5YyW44Gu55u05b6M44Gv44Os44Kk44Ki44Km44OI5pyq56K65a6a44GnCiAgICAjIOaXp+OCteOCpOOCuuOCkuiqreOCgOOBk+OBqOOBjOOBguOCi+OBn+OCgeOAgeeiuuWumuW+jOOBq+OCguW9k+OBpuebtOOBmQogICAgYXNzZXJ0ICJfZml0X3JlZnJlc2hfdGltZXIiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJfc2NoZWR1bGVfZml0X3JlZnJlc2giIGluIHZpZXdlcgogICAgYXNzZXJ0ICJRRXZlbnQuVHlwZS5SZXNpemUiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJkZWYgc2hvd0V2ZW50IiBpbiB2aWV3ZXIKCgpkZWYgdGVzdF93aGVlbF9hbmRfbmV4dF9pbmRleCgpOgogICAgbG9naWMgPSBfbG9naWMoKQogICAgYXNzZXJ0IGxvZ2ljWyJ3aGVlbF9zdGVwIl0oLTEyMCkgPT0gMQogICAgYXNzZXJ0IGxvZ2ljWyJ3aGVlbF9zdGVwIl0oMTIwKSA9PSAtMQogICAgYXNzZXJ0IGxvZ2ljWyJ3aGVlbF9zdGVwIl0oMCkgPT0gMAogICAgbnh0ID0gbG9naWNbIm5leHRfaW5kZXgiXQogICAgYXNzZXJ0IG54dCgwLCA1LCAxKSA9PSAxCiAgICBhc3NlcnQgbnh0KDAsIDUsIDEsIHR3b19wYWdlPVRydWUpID09IDIgICAgICAgICMg6KaL6ZaL44GN44GvMuaemuOBmuOBpAogICAgYXNzZXJ0IG54dCg0LCA1LCAxLCB0d29fcGFnZT1UcnVlKSA9PSA0ICAgICAgICAjIOerr+OBp+atouOBvuOCiwogICAgYXNzZXJ0IG54dCgzLCA1LCAxLCB0d29fcGFnZT1UcnVlKSA9PSA0CiAgICBhc3NlcnQgbnh0KDAsIDUsIC0xKSA9PSAwCiAgICBhc3NlcnQgbnh0KDAsIDAsIDEpID09IC0xCgoKZGVmIHRlc3RfdGFiX3RpdGxlKCk6CiAgICBmID0gX2xvZ2ljKClbInRhYl90aXRsZSJdCiAgICBhc3NlcnQgZigiaHR0cHM6Ly9leGFtcGxlLmNvbS9hL2IuanBnIikgPT0gImIuanBnIgogICAgYXNzZXJ0IGYoImh0dHBzOi8vZXhhbXBsZS5jb20vYS9iLmpwZz94PTEiKSA9PSAiYi5qcGciCiAgICBhc3NlcnQgbGVuKGYoImh0dHBzOi8vZXhhbXBsZS5jb20vIiArICJhIiAqIDQwICsgIi5qcGciKSkgPD0gMjQKCgpkZWYgdGVzdF9jb25maWdfcm91bmR0cmlwKHRtcF9wYXRoKToKICAgIGltcG9ydCBzeXMKICAgIHN5cy5wYXRoLmluc2VydCgwLCBzdHIoU1JDLnBhcmVudCkpCiAgICBmcm9tIG9wZW5qYW5lLmNvbmZpZyBpbXBvcnQgU2V0dGluZ3MKICAgIHNldHRpbmdzID0gU2V0dGluZ3MoKQogICAgYXNzZXJ0IHNldHRpbmdzLmltYWdlX3R3b19wYWdlIGlzIEZhbHNlCiAgICBhc3NlcnQgc2V0dGluZ3MuaW1hZ2VfcmlnaHRfdG9fbGVmdCBpcyBUcnVlCiAgICBhc3NlcnQgc2V0dGluZ3MuaW1hZ2VfZml0IGlzIFRydWUKICAgIHNldHRpbmdzLmltYWdlX3R3b19wYWdlID0gVHJ1ZQogICAgc2V0dGluZ3MuaW1hZ2VfcmlnaHRfdG9fbGVmdCA9IEZhbHNlCiAgICBzZXR0aW5ncy5pbWFnZV9maXQgPSBGYWxzZQogICAgcGF0aCA9IHRtcF9wYXRoIC8gImNvbmZpZy5qc29uIgogICAgc2V0dGluZ3Muc2F2ZShwYXRoKQogICAgbG9hZGVkID0gU2V0dGluZ3MubG9hZChwYXRoKQogICAgYXNzZXJ0IGxvYWRlZC5pbWFnZV90d29fcGFnZSBpcyBUcnVlCiAgICBhc3NlcnQgbG9hZGVkLmltYWdlX3JpZ2h0X3RvX2xlZnQgaXMgRmFsc2UKICAgIGFzc2VydCBsb2FkZWQuaW1hZ2VfZml0IGlzIEZhbHNlCgoKZGVmIHRlc3Rfd2lyaW5nX3NvdXJjZSgpOgogICAgdmlld2VyID0gKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgIGRpYWxvZ3MgPSAoU1JDIC8gImRpYWxvZ3MucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgIGFwcCA9IChTUkMgLyAicG9wdXBvcHMucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgICMg5pei5a2YaW1wb3J05LqS5o+b77yIZGlhbG9ncyDjgYvjgonlho3jgqjjgq/jgrnjg53jg7zjg4jvvIkKICAgIGFzc2VydCAiZnJvbSAuaW1hZ2Vfdmlld2VyIGltcG9ydCBJbWFnZVZpZXdlckRpYWxvZyIgaW4gZGlhbG9ncwogICAgYXNzZXJ0ICJjbGFzcyBJbWFnZVZpZXdlckRpYWxvZyIgbm90IGluIGRpYWxvZ3MKICAgICMg44K/44OW44O744Ob44Kk44O844Or44O744Oh44OL44Ol44O8CiAgICBhc3NlcnQgInRhYkNsb3NlUmVxdWVzdGVkLmNvbm5lY3Qoc2VsZi5jbG9zZV90YWIpIiBpbiB2aWV3ZXIKICAgIGFzc2VydCAiUUV2ZW50LlR5cGUuV2hlZWwiIGluIHZpZXdlcgogICAgZm9yIGxhYmVsIGluICgi5aSW6YOo44OW44Op44Km44K244Gn6ZaL44GPIiwgIlVSTOOCkuOCs+ODlOODvCIsICLnlLvlg4/jgpLkv53lrZgiLAogICAgICAgICAgICAgICAgICAi6KaL6ZaL44GN77yI5LqM55S76Z2i77yJIiwgIuWPs+mWi+OBje+8iOODnuODs+OCrOW8j++8iSIsCiAgICAgICAgICAgICAgICAgICLnlLvpnaLjgavjg5XjgqPjg4Pjg4giLCAi44GT44Gu44K/44OW44KS6ZaJ44GY44KLIiwKICAgICAgICAgICAgICAgICAgIuasoeOBrueUu+WDjyIsICLliY3jga7nlLvlg48iKToKICAgICAgICBhc3NlcnQgbGFiZWwgaW4gdmlld2VyLCBsYWJlbAogICAgIyB0YWJJbnNlcnRlZC90YWJSZW1vdmVkIOOBr+OCt+OCsOODiuODq+OBp+OBquOBhOOBruOBpyBjb25uZWN0IOOBl+OBquOBhAogICAgYXNzZXJ0ICJ0YWJJbnNlcnRlZC5jb25uZWN0IiBub3QgaW4gdmlld2VyCiAgICBhc3NlcnQgInRhYlJlbW92ZWQuY29ubmVjdCIgbm90IGluIHZpZXdlcgogICAgIyBhcHAg44Gv44OT44Ol44O844Ki44KSMeOBpOS/neaMgeOBl+OBpuOCv+ODlui/veWKoOOAgeODieODg+OCr+ihqOekuuOCgue2reaMgQogICAgYXNzZXJ0ICJfZW5zdXJlX2ltYWdlX3ZpZXdlciIgaW4gYXBwCiAgICBhc3NlcnQgInZpZXdlcl9kb2NrLnNldFdpZGdldCh2aWV3ZXIpIiBpbiBhcHAKICAgIGFzc2VydCAiX3NhdmVfaW1hZ2Vfdmlld2VyX3NldHRpbmdzIiBpbiBhcHAKICAgICMgVndDYWNoZSAvIOmdnuWQjOacn+WPluW+lyAvIGRlY29kZSDjgrPjg7zjg6vjg5Djg4Pjgq/ntq3mjIEKICAgIGFzc2VydCAiVndDYWNoZSIgaW4gYXBwCiAgICBhc3NlcnQgInJ1bl9hc3luYyIgaW4gdmlld2VyIGFuZCAiLnZjaCIgaW4gdmlld2VyCiAgICBhc3NlcnQgImRlY29kZV9pbWFnZSIgaW4gYXBwCgoKZGVmIF9sb2dpYzIoKToKICAgIHRyZWUgPSBhc3QucGFyc2UoKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikpCiAgICBuYW1lcyA9IHsicmVvcmRlciIsICJjbGFtcF9nZW9tZXRyeSJ9CiAgICBub2RlcyA9IFtuIGZvciBuIGluIHRyZWUuYm9keQogICAgICAgICAgICAgaWYgaXNpbnN0YW5jZShuLCBhc3QuRnVuY3Rpb25EZWYpIGFuZCBuLm5hbWUgaW4gbmFtZXNdCiAgICBhc3NlcnQge24ubmFtZSBmb3IgbiBpbiBub2Rlc30gPT0gbmFtZXMKICAgIG5hbWVzcGFjZTogZGljdCA9IHt9CiAgICBleGVjKGNvbXBpbGUoYXN0Lk1vZHVsZShib2R5PW5vZGVzLCB0eXBlX2lnbm9yZXM9W10pLAogICAgICAgICAgICAgICAgICJpbWFnZV92aWV3ZXJfbG9naWMyIiwgImV4ZWMiKSwgbmFtZXNwYWNlKQogICAgcmV0dXJuIG5hbWVzcGFjZQoKCmRlZiB0ZXN0X3RhYl9yZW9yZGVyX3N5bmNzX3BhZ2VzKCk6CiAgICByZW9yZGVyID0gX2xvZ2ljMigpWyJyZW9yZGVyIl0KICAgIGFzc2VydCByZW9yZGVyKFsiYSIsICJiIiwgImMiXSwgMCwgMikgPT0gWyJiIiwgImMiLCAiYSJdCiAgICBhc3NlcnQgcmVvcmRlcihbImEiLCAiYiIsICJjIl0sIDIsIDApID09IFsiYyIsICJhIiwgImIiXQogICAgYXNzZXJ0IHJlb3JkZXIoWyJhIl0sIDUsIDApID09IFsiYSJdCgoKZGVmIHRlc3RfY2xhbXBfZ2VvbWV0cnkoKToKICAgIGNsYW1wID0gX2xvZ2ljMigpWyJjbGFtcF9nZW9tZXRyeSJdCiAgICBzY3JlZW5zID0gWygwLCAwLCAxOTIwLCAxMDgwKV0KICAgIGFzc2VydCBjbGFtcChbMTAwLCAxMDAsIDkwMCwgNzAwXSwgc2NyZWVucykgPT0gKDEwMCwgMTAwLCA5MDAsIDcwMCkKICAgICMg44Oi44OL44K/44KS5aSW44GX44Gf5b6M44Gu55S76Z2i5aSW5L2N572u44Gv55S76Z2i5YaF44G45a+E44Gb44KLCiAgICBhc3NlcnQgY2xhbXAoWzMwMDAsIDEwMCwgOTAwLCA3MDBdLCBzY3JlZW5zKSA9PSAoMTAyMCwgMTAwLCA5MDAsIDcwMCkKICAgIGFzc2VydCBjbGFtcChbLTUwMCwgLTUwMCwgOTAwLCA3MDBdLCBzY3JlZW5zKSA9PSAoMCwgMCwgOTAwLCA3MDApCiAgICAjIOWjiuOCjOOBn+S/neWtmOWApOOBp+OBr+iQveOBoeOBquOBhAogICAgYXNzZXJ0IGNsYW1wKFtdLCBzY3JlZW5zKSBpcyBOb25lCiAgICBhc3NlcnQgY2xhbXAoWyJ4IiwgMCwgOTAwLCA3MDBdLCBzY3JlZW5zKSBpcyBOb25lCiAgICBhc3NlcnQgY2xhbXAoWzAsIDAsIDEwLCAxMF0sIHNjcmVlbnMpIGlzIE5vbmUKICAgIGFzc2VydCBjbGFtcChbMCwgMCwgOTAwLCA3MDBdLCBbXSkgaXMgTm9uZQoKCmRlZiB0ZXN0X2Z1bGxzY3JlZW5fdG9wX2dlb21ldHJ5X3dpcmluZygpOgogICAgdmlld2VyID0gKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgIGFwcCA9IChTUkMgLyAicG9wdXBvcHMucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgICMg44K/44OW5Lim44G55pu/44GI44GnIHBhZ2VzIOOCguWLleOBjwogICAgYXNzZXJ0ICJ0YWJNb3ZlZC5jb25uZWN0KHNlbGYuX29uX3RhYl9tb3ZlZCkiIGluIHZpZXdlcgogICAgIyDmnIDliY3pnaLliIfmm7/jgaflhajnlLvpnaLjg7vmnIDlpKfljJbjgpLlpLHjgo/jgarjgYQKICAgIGFzc2VydCAiV2luZG93RnVsbFNjcmVlbiIgaW4gdmlld2VyCiAgICBhc3NlcnQgInNlbGYuc2V0V2luZG93U3RhdGUoc3RhdGUpIiBpbiB2aWV3ZXIKICAgICMg5YWo55S76Z2i44Gu44G+44G+6ZaJ44GY44Gm44KC5YWD44Gu5L2N572u44O744K144Kk44K644KS5L+d5a2Y44CB56e75YuV44Gn44KC5L+d5a2YCiAgICBhc3NlcnQgIl9ub3JtYWxfZ2VvbWV0cnkiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJfZ2VvbWV0cnlfdGltZXIiIGluIHZpZXdlcgogICAgIyBFc2MvRjExIOOBr+ODk+ODpeODvOOCouWBtOOBp+OCguaLvuOBhu+8iOeqk+OBlOOBqOmWieOBmOOBquOBhO+8iQogICAgYXNzZXJ0ICJLZXlfRjExIiBpbiB2aWV3ZXIgYW5kICJLZXlfRXNjYXBlIiBpbiB2aWV3ZXIKICAgICMg5L+d5a2Y5L2N572u44Gv55S76Z2i5YaF44Gr5Y+O44KB44Gm44GL44KJ5b6p5YWD44CB44OJ44OD44Kv4oeU56qT44Gu5LuY44GR55u044GX44Gv6Kaq44Gn5Yik5a6aCiAgICBhc3NlcnQgImNsYW1wX2dlb21ldHJ5IiBpbiBhcHAKICAgIGFzc2VydCAidmlld2VyLnBhcmVudCgpIGlzIG5vdCBzZWxmLnZpZXdlcl9kb2NrIiBpbiBhcHAKICAgIGFzc2VydCAidmlld2VyLnBhcmVudCgpIGlzIG5vdCBzZWxmLl9pbWFnZV9kaWFsb2ciIGluIGFwcAoKCmRlZiB0ZXN0X21pbmltaXplX21heGltaXplX2FkamFjZW50X3dpcmluZygpOgogICAgdmlld2VyID0gKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgIGFwcCA9IChTUkMgLyAicG9wdXBvcHMucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgICMg5pyA5aSn5YyW44O75pyA5bCP5YyW44Oc44K/44Oz77yIZGlhbG9ndXRpbOWFsemAmuWMluOAguODkuODs+ODiOiHquS9k+OBrwogICAgIyBkaWFsb2d1dGls5YG044Gr44GC44KK44CB5Yid5Zue44K144Kk44K644KC55S76Z2i5YaF44G444Kv44Op44Oz44OX44GZ44KL77yJCiAgICBhc3NlcnQgIm1ha2VfZGlhbG9nX3Jlc2l6YWJsZShzZWxmLCBtaW5pbXVtPSgyMDAsIDE1MCkiIGluIHZpZXdlcgogICAgdXRpbCA9IChTUkMgLyAiZGlhbG9ndXRpbC5weSIpLnJlYWRfdGV4dChlbmNvZGluZz0idXRmLTgiKQogICAgYXNzZXJ0ICJXaW5kb3dNaW5pbWl6ZUJ1dHRvbkhpbnQiIGluIHV0aWwKICAgIGFzc2VydCAiV2luZG93TWF4aW1pemVCdXR0b25IaW50IiBpbiB1dGlsCiAgICAjIOacgOWwj+WMluS4reOBq+eUu+WDj+OCkumWi+OBhOOBn+OCieacgOWwj+WMluOBoOOBkeino+mZpOOBl+OBpuihqOekuuOBmeOCiwogICAgYXNzZXJ0ICJzZWxmLmlzTWluaW1pemVkKCkiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJ+UXQuV2luZG93U3RhdGUuV2luZG93TWluaW1pemVkIiBpbiB2aWV3ZXIKICAgICMg5pyA5aSn5YyW44O75YWo55S76Z2i44O75pyA5bCP5YyW5Lit44Gv6YCa5bi444K444Kq44Oh44OI44Oq44KS5L+d5a2Y44GZ44KLCiAgICAjIO+8iOenu+WLleebtOW+jOOBq+acgOWkp+WMluOBl+OBpumWieOBmOOBpuOCguacgOW+jOOBrumAmuW4uOS9jee9ruOCkuWkseOCj+OBquOBhO+8iQogICAgYXNzZXJ0ICJnZW8gPSBzZWxmLm5vcm1hbEdlb21ldHJ5KCkiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJzZWxmLl9ub3JtYWxfZ2VvbWV0cnkgPSBOb25lIiBpbiB2aWV3ZXIKICAgICMg5pyA5YmN6Z2i5YiH5pu/44Gn5pyA5aSn5YyW55+p5b2i44KS6YCa5bi444K144Kk44K644G454S844GN6L6844G+44Gq44GECiAgICBhc3NlcnQgInNlbGYubm9ybWFsR2VvbWV0cnkoKSBpZiBzdGF0ZSAmIiBpbiB2aWV3ZXIKICAgIGRpYWxvZ3MgPSAoU1JDIC8gImRpYWxvZ3MucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikKICAgIGFzc2VydCAid2luZG93Lm5vcm1hbEdlb21ldHJ5KCkgaWYgc3RhdGUgJiIgaW4gZGlhbG9ncwogICAgIyDjg4njg4Pjgq/jgbjnp7vjgZfjgZ/jgonnqbrjga7jg5Pjg6Xjg7zjgqLnqpPjgpLpmqDjgZkKICAgIGFzc2VydCAic2VsZi5faW1hZ2VfZGlhbG9nLmhpZGUoKSIgaW4gYXBwCgoKZGVmIF9naWZfbG9naWMoKToKICAgIHRyZWUgPSBhc3QucGFyc2UoKFNSQyAvICJpbWFnZV92aWV3ZXIucHkiKS5yZWFkX3RleHQoZW5jb2Rpbmc9InV0Zi04IikpCiAgICBuYW1lcyA9IHsiX2dpZl9za2lwX3N1Yl9ibG9ja3MiLCAiZ2lmX2luZm8iLCAiYW5pbWF0ZWRfZ2lmX25vdGUiLAogICAgICAgICAgICAgImZpdF9zaXplIn0KICAgIG5vZGVzID0gW24gZm9yIG4gaW4gdHJlZS5ib2R5CiAgICAgICAgICAgICBpZiBpc2luc3RhbmNlKG4sIGFzdC5GdW5jdGlvbkRlZikgYW5kIG4ubmFtZSBpbiBuYW1lc10KICAgIGFzc2VydCB7bi5uYW1lIGZvciBuIGluIG5vZGVzfSA9PSBuYW1lcwogICAgY29uc3RzID0gW24gZm9yIG4gaW4gdHJlZS5ib2R5IGlmIGlzaW5zdGFuY2UobiwgYXN0LkFzc2lnbikKICAgICAgICAgICAgICBhbmQgZ2V0YXR0cihuLnRhcmdldHNbMF0sICJpZCIsICIiKS5zdGFydHN3aXRoKAogICAgICAgICAgICAgICAgICAiTUFYX0FOSU1BVEVEX0dJRiIpXQogICAgbmFtZXNwYWNlOiBkaWN0ID0ge30KICAgIGV4ZWMoY29tcGlsZShhc3QuTW9kdWxlKGJvZHk9Y29uc3RzICsgbm9kZXMsIHR5cGVfaWdub3Jlcz1bXSksCiAgICAgICAgICAgICAgICAgImdpZl9sb2dpYyIsICJleGVjIiksIG5hbWVzcGFjZSkKICAgIHJldHVybiBuYW1lc3BhY2UKCgpkZWYgX21ha2VfZ2lmKGZyYW1lcyk6CiAgICBpbXBvcnQgaW8KICAgIGZyb20gUElMIGltcG9ydCBJbWFnZQogICAgaW1hZ2VzID0gW0ltYWdlLm5ldygiUkdCIiwgKDgsIDYpLCBjb2xvcikKICAgICAgICAgICAgICBmb3IgY29sb3IgaW4gKCJyZWQiLCAiYmx1ZSIsICJncmVlbiIpWzpmcmFtZXNdXQogICAgYnVmID0gaW8uQnl0ZXNJTygpCiAgICBpbWFnZXNbMF0uc2F2ZShidWYsIGZvcm1hdD0iR0lGIiwgc2F2ZV9hbGw9ZnJhbWVzID4gMSwKICAgICAgICAgICAgICAgICAgIGFwcGVuZF9pbWFnZXM9aW1hZ2VzWzE6XSwgZHVyYXRpb249MTAwLCBsb29wPTApCiAgICByZXR1cm4gYnVmLmdldHZhbHVlKCkKCgpkZWYgdGVzdF9hbmltYXRlZF9naWZfZGV0ZWN0aW9uKCk6CiAgICBsb2dpYyA9IF9naWZfbG9naWMoKQogICAgYW5pbWF0ZWQgPSBfbWFrZV9naWYoMykKICAgIGFzc2VydCBsb2dpY1siZ2lmX2luZm8iXShhbmltYXRlZCkgPT0gKDgsIDYsIDIpICAjIDLjgafmiZPjgaHliIfjgooKICAgIGFzc2VydCBsb2dpY1siYW5pbWF0ZWRfZ2lmX25vdGUiXShhbmltYXRlZCkgPT0gKFRydWUsICIiKQogICAgc3RhdGljID0gX21ha2VfZ2lmKDEpCiAgICBhc3NlcnQgbG9naWNbImdpZl9pbmZvIl0oc3RhdGljKSA9PSAoOCwgNiwgMSkKICAgIGFzc2VydCBsb2dpY1siYW5pbWF0ZWRfZ2lmX25vdGUiXShzdGF0aWMpID09IChGYWxzZSwgIiIpCiAgICAjIEdJRuOBp+OBquOBhOODu+WIh+OCjOOBn+ODh+ODvOOCv+OBr+WGjeeUn+OBl+OBquOBhAogICAgYXNzZXJ0IGxvZ2ljWyJnaWZfaW5mbyJdKGIiXHg4OVBORy4uLi4iKSBpcyBOb25lCiAgICBhc3NlcnQgbG9naWNbImFuaW1hdGVkX2dpZl9ub3RlIl0oYW5pbWF0ZWRbOjIwXSlbMF0gaXMgRmFsc2UKICAgIGFzc2VydCBsb2dpY1siYW5pbWF0ZWRfZ2lmX25vdGUiXShOb25lKSA9PSAoRmFsc2UsICIiKQogICAgIyDlpKfjgY3jgZnjgY7jgotHSUbjga/nkIbnlLHku5jjgY3jgafpnZnmraLnlLvooajnpLoKICAgIGJpZyA9IGJ5dGVhcnJheShhbmltYXRlZCkKICAgIGJpZ1s2OjEwXSA9ICg4MDAwKS50b19ieXRlcygyLCAibGl0dGxlIikgKyBcCiAgICAgICAgKDgwMDApLnRvX2J5dGVzKDIsICJsaXR0bGUiKQogICAgb2ssIG5vdGUgPSBsb2dpY1siYW5pbWF0ZWRfZ2lmX25vdGUiXShieXRlcyhiaWcpKQogICAgYXNzZXJ0IG9rIGlzIEZhbHNlIGFuZCAi6Z2Z5q2i55S7IiBpbiBub3RlCgoKZGVmIHRlc3RfZ2lmX2ZpdF9zaXplKCk6CiAgICBmaXQgPSBfZ2lmX2xvZ2ljKClbImZpdF9zaXplIl0KICAgIGFzc2VydCBmaXQoODAwLCA2MDAsIDQwMCwgNDAwKSA9PSAoNDAwLCAzMDApCiAgICBhc3NlcnQgZml0KDEwMCwgNTAsIDQwMCwgNDAwKSA9PSAoNDAwLCAyMDApICAjIOaLoeWkp+OCguOBmeOCiwogICAgYXNzZXJ0IGZpdCgwLCAwLCAwLCAwKSA9PSAoMSwgMSkKCgpkZWYgdGVzdF9hbmltYXRlZF9naWZfd2lyaW5nKCk6CiAgICB2aWV3ZXIgPSAoU1JDIC8gImltYWdlX3ZpZXdlci5weSIpLnJlYWRfdGV4dChlbmNvZGluZz0idXRmLTgiKQogICAgIyBRTW92aWXjgaflho3nlJ/jgZfjgIHlhajjg5Xjg6zjg7zjg6DjgpLmupzjgoHjgarjgYQKICAgIGFzc2VydCAiUU1vdmllKGJ1ZmZlciwgYlwiZ2lmXCIsIHNlbGYpIiBpbiB2aWV3ZXIKICAgIGFzc2VydCAiUU1vdmllLkNhY2hlTW9kZS5DYWNoZU5vbmUiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJsYWJlbC5zZXRNb3ZpZShtb3ZpZSkiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJtb3ZpZS5zZXRTY2FsZWRTaXplKHNpemUpIiBpbiB2aWV3ZXIKICAgICMg6Z2e6KGo56S644K/44OW44O76Zqg44KM44Gf56qT44Gn44Gv5q2i44KB44CB6ZaJ44GY44KLL+OCreODo+ODg+OCt+ODpeWJiumZpOOBp+aNqOOBpuOCiwogICAgYXNzZXJ0ICJfc3RvcF9tb3ZpZShwYWdlKSIgaW4gdmlld2VyCiAgICBhc3NlcnQgImRlZiBoaWRlRXZlbnQiIGluIHZpZXdlcgogICAgYXNzZXJ0IHZpZXdlci5jb3VudCgiX2Rpc2NhcmRfbW92aWUoIikgPj0gNAogICAgIyDkuIDmmYLlgZzmraLjga/jg6Hjg4vjg6Xjg7zjgahTcGFjZeOAgeOCs+ODlOODvOOBr+ihqOekuuS4reODleODrOODvOODoAogICAgYXNzZXJ0ICJHSUbjgpLkuIDmmYLlgZzmraIiIGluIHZpZXdlciBhbmQgIkdJRuOCkuWGjeeUnyIgaW4gdmlld2VyCiAgICBhc3NlcnQgIktleS5LZXlfU3BhY2UiIGluIHZpZXdlcgogICAgYXNzZXJ0ICJtb3ZpZS5jdXJyZW50UGl4bWFwKCkiIGluIHZpZXdlcgogICAgIyDjgqjjg6njg7zmmYLjga/pnZnmraLnlLvjgbjnuK7pgIDjgZfjgabnkIbnlLHjgpLlh7rjgZkKICAgIGFzc2VydCAibW92aWUuZXJyb3IuY29ubmVjdCIgaW4gdmlld2VyCiAgICBhc3NlcnQgIkdJRuOCkuWGjeeUn+OBp+OBjeOBvuOBm+OCk+OBp+OBl+OBn++8iOmdmeatoueUu+ihqOekuu+8iSIgaW4gdmlld2VyCg==
+"""画像ビューア拡張（タブ/見開き/ホイール/メニュー）のテスト。
+
+QtWidgets はこのVMで import できない（libEGLなし）ため、
+純粋ロジックは AST で切り出して実行し、配線はソース検査する。
+"""
+
+import ast
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent / "src" / "openjane"
+
+
+def _logic():
+    tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
+    names = {"spread_indices", "spread_slot_widths",
+             "spread_alignment", "wheel_step", "next_index",
+             "tab_title"}
+    nodes = [n for n in tree.body
+             if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in nodes} == names
+    namespace: dict = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]),
+                 "image_viewer_logic", "exec"), namespace)
+    return namespace
+
+
+def test_spread_indices():
+    f = _logic()["spread_indices"]
+    assert f(0, 3, False, True) == (0, None)       # 単画面
+    assert f(0, 3, True, True) == (1, 0)           # 右開き: 現在が右
+    assert f(0, 3, True, False) == (0, 1)          # 左開き: 現在が左
+    assert f(2, 3, True, True) == (2, None)        # 次が無い
+    assert f(0, 1, True, True) == (0, None)
+    assert f(-1, 0, True, True) == (-1, None)
+
+
+def test_spread_center_gap_minimized():
+    logic = _logic()
+    widths = logic["spread_slot_widths"]
+    # 見開き時は左右合計が表示幅ちょうどで中央余白なし
+    assert widths(1000, True) == (500, 500)
+    assert widths(1001, True) == (500, 501)
+    assert sum(widths(999, True)) == 999
+    # 単画面は従来の左右余白を維持
+    assert widths(1000, False) == (996, 0)
+    align = logic["spread_alignment"]
+    # 左ページは右端、右ページは左端へ寄せて中央で接する
+    assert align(0, True) == "right"
+    assert align(1, True) == "left"
+    assert align(0, False) == "center"
+    assert align(1, False) == "center"
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    assert "self._image_row.setSpacing(0 if spread else 2)" in viewer
+    assert "label.setMargin(0)" in viewer
+    assert "slot_widths[slot]" in viewer
+    # フィット時の旧 -4px は単画面側の純粋ロジックにだけ残る
+    assert "max(width - 4, 1), max(viewport.height()" not in viewer
+    # スロット幅はラベル幅としても強制する（強制しないと余り配分で
+    # 縦横比の違う2枚・片側テキストの継ぎ目が中央からずれる）。
+    # 原寸・単画面では固定を外してスクロール／中央寄せに戻す
+    assert "label.setFixedWidth(slot_widths[slot])" in viewer
+    assert "label.setMinimumWidth(0)" in viewer
+    assert "label.setMaximumWidth(16777215)" in viewer
+    # 長い失敗文言でコンテナを広げないよう折り返す
+    assert "label.setWordWrap(True)" in viewer
+    # リサイズ・表示・viewport変化の直後はレイアウト未確定で
+    # 旧サイズを読むことがあるため、確定後にも当て直す
+    assert "_fit_refresh_timer" in viewer
+    assert "_schedule_fit_refresh" in viewer
+    assert "QEvent.Type.Resize" in viewer
+    assert "def showEvent" in viewer
+
+
+def test_wheel_and_next_index():
+    logic = _logic()
+    assert logic["wheel_step"](-120) == 1
+    assert logic["wheel_step"](120) == -1
+    assert logic["wheel_step"](0) == 0
+    nxt = logic["next_index"]
+    assert nxt(0, 5, 1) == 1
+    assert nxt(0, 5, 1, two_page=True) == 2        # 見開きは2枚ずつ
+    assert nxt(4, 5, 1, two_page=True) == 4        # 端で止まる
+    assert nxt(3, 5, 1, two_page=True) == 4
+    assert nxt(0, 5, -1) == 0
+    assert nxt(0, 0, 1) == -1
+
+
+def test_tab_title():
+    f = _logic()["tab_title"]
+    assert f("https://example.com/a/b.jpg") == "b.jpg"
+    assert f("https://example.com/a/b.jpg?x=1") == "b.jpg"
+    assert len(f("https://example.com/" + "a" * 40 + ".jpg")) <= 24
+
+
+def test_config_roundtrip(tmp_path):
+    import sys
+    sys.path.insert(0, str(SRC.parent))
+    from openjane.config import Settings
+    settings = Settings()
+    assert settings.image_two_page is False
+    assert settings.image_right_to_left is True
+    assert settings.image_fit is True
+    settings.image_two_page = True
+    settings.image_right_to_left = False
+    settings.image_fit = False
+    path = tmp_path / "config.json"
+    settings.save(path)
+    loaded = Settings.load(path)
+    assert loaded.image_two_page is True
+    assert loaded.image_right_to_left is False
+    assert loaded.image_fit is False
+
+
+def test_wiring_source():
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    app = (SRC / "popupops.py").read_text(encoding="utf-8")
+    # 既存import互換（dialogs から再エクスポート）
+    assert "from .image_viewer import ImageViewerDialog" in dialogs
+    assert "class ImageViewerDialog" not in dialogs
+    # タブ・ホイール・メニュー
+    assert "tabCloseRequested.connect(self.close_tab)" in viewer
+    assert "QEvent.Type.Wheel" in viewer
+    for label in ("外部ブラウザで開く", "URLをコピー", "画像を保存",
+                  "見開き（二画面）", "右開き（マンガ式）",
+                  "画面にフィット", "このタブを閉じる",
+                  "次の画像", "前の画像"):
+        assert label in viewer, label
+    # tabInserted/tabRemoved はシグナルでないので connect しない
+    assert "tabInserted.connect" not in viewer
+    assert "tabRemoved.connect" not in viewer
+    # app はビューアを1つ保持してタブ追加、ドック表示も維持
+    assert "_ensure_image_viewer" in app
+    assert "viewer_dock.setWidget(viewer)" in app
+    assert "_save_image_viewer_settings" in app
+    # VwCache / 非同期取得 / decode コールバック維持
+    assert "VwCache" in app
+    assert "run_async" in viewer and ".vch" in viewer
+    assert "decode_image" in app
+
+
+def _logic2():
+    tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
+    names = {"reorder", "clamp_geometry"}
+    nodes = [n for n in tree.body
+             if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in nodes} == names
+    namespace: dict = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]),
+                 "image_viewer_logic2", "exec"), namespace)
+    return namespace
+
+
+def test_tab_reorder_syncs_pages():
+    reorder = _logic2()["reorder"]
+    assert reorder(["a", "b", "c"], 0, 2) == ["b", "c", "a"]
+    assert reorder(["a", "b", "c"], 2, 0) == ["c", "a", "b"]
+    assert reorder(["a"], 5, 0) == ["a"]
+
+
+def test_clamp_geometry():
+    clamp = _logic2()["clamp_geometry"]
+    screens = [(0, 0, 1920, 1080)]
+    assert clamp([100, 100, 900, 700], screens) == (100, 100, 900, 700)
+    # モニタを外した後の画面外位置は画面内へ寄せる
+    assert clamp([3000, 100, 900, 700], screens) == (1020, 100, 900, 700)
+    assert clamp([-500, -500, 900, 700], screens) == (0, 0, 900, 700)
+    # 壊れた保存値では落ちない
+    assert clamp([], screens) is None
+    assert clamp(["x", 0, 900, 700], screens) is None
+    assert clamp([0, 0, 10, 10], screens) is None
+    assert clamp([0, 0, 900, 700], []) is None
+
+
+def test_fullscreen_top_geometry_wiring():
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    app = (SRC / "popupops.py").read_text(encoding="utf-8")
+    # タブ並べ替えで pages も動く
+    assert "tabMoved.connect(self._on_tab_moved)" in viewer
+    # 最前面切替で全画面・最大化を失わない
+    assert "WindowFullScreen" in viewer
+    assert "self.setWindowState(state)" in viewer
+    # 全画面のまま閉じても元の位置・サイズを保存、移動でも保存
+    assert "_normal_geometry" in viewer
+    assert "_geometry_timer" in viewer
+    # Esc/F11 はビューア側でも拾う（窓ごと閉じない）
+    assert "Key_F11" in viewer and "Key_Escape" in viewer
+    # 保存位置は画面内に収めてから復元、ドック⇔窓の付け直しは親で判定
+    assert "clamp_geometry" in app
+    assert "viewer.parent() is not self.viewer_dock" in app
+    assert "viewer.parent() is not self._image_dialog" in app
+
+
+def test_minimize_maximize_adjacent_wiring():
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    app = (SRC / "popupops.py").read_text(encoding="utf-8")
+    # 最大化・最小化ボタン（dialogutil共通化。ヒント自体は
+    # dialogutil側にあり、初回サイズも画面内へクランプする）
+    assert "make_dialog_resizable(self, minimum=(200, 150)" in viewer
+    util = (SRC / "dialogutil.py").read_text(encoding="utf-8")
+    assert "WindowMinimizeButtonHint" in util
+    assert "WindowMaximizeButtonHint" in util
+    # 最小化中に画像を開いたら最小化だけ解除して表示する
+    assert "self.isMinimized()" in viewer
+    assert "~Qt.WindowState.WindowMinimized" in viewer
+    # 最大化・全画面・最小化中は通常ジオメトリを保存する
+    # （移動直後に最大化して閉じても最後の通常位置を失わない）
+    assert "geo = self.normalGeometry()" in viewer
+    assert "self._normal_geometry = None" in viewer
+    # 最前面切替で最大化矩形を通常サイズへ焼き込まない
+    assert "self.normalGeometry() if state &" in viewer
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    assert "window.normalGeometry() if state &" in dialogs
+    # ドックへ移したら空のビューア窓を隠す
+    assert "self._image_dialog.hide()" in app
+
+
+def _gif_logic():
+    tree = ast.parse((SRC / "image_viewer.py").read_text(encoding="utf-8"))
+    names = {"_gif_skip_sub_blocks", "gif_info", "animated_gif_note",
+             "fit_size"}
+    nodes = [n for n in tree.body
+             if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in nodes} == names
+    consts = [n for n in tree.body if isinstance(n, ast.Assign)
+              and getattr(n.targets[0], "id", "").startswith(
+                  "MAX_ANIMATED_GIF")]
+    namespace: dict = {}
+    exec(compile(ast.Module(body=consts + nodes, type_ignores=[]),
+                 "gif_logic", "exec"), namespace)
+    return namespace
+
+
+def _make_gif(frames):
+    import io
+    from PIL import Image
+    images = [Image.new("RGB", (8, 6), color)
+              for color in ("red", "blue", "green")[:frames]]
+    buf = io.BytesIO()
+    images[0].save(buf, format="GIF", save_all=frames > 1,
+                   append_images=images[1:], duration=100, loop=0)
+    return buf.getvalue()
+
+
+def test_animated_gif_detection():
+    logic = _gif_logic()
+    animated = _make_gif(3)
+    assert logic["gif_info"](animated) == (8, 6, 2)  # 2で打ち切り
+    assert logic["animated_gif_note"](animated) == (True, "")
+    static = _make_gif(1)
+    assert logic["gif_info"](static) == (8, 6, 1)
+    assert logic["animated_gif_note"](static) == (False, "")
+    # GIFでない・切れたデータは再生しない
+    assert logic["gif_info"](b"\x89PNG....") is None
+    assert logic["animated_gif_note"](animated[:20])[0] is False
+    assert logic["animated_gif_note"](None) == (False, "")
+    # 大きすぎるGIFは理由付きで静止画表示
+    big = bytearray(animated)
+    big[6:10] = (8000).to_bytes(2, "little") + \
+        (8000).to_bytes(2, "little")
+    ok, note = logic["animated_gif_note"](bytes(big))
+    assert ok is False and "静止画" in note
+
+
+def test_gif_fit_size():
+    fit = _gif_logic()["fit_size"]
+    assert fit(800, 600, 400, 400) == (400, 300)
+    assert fit(100, 50, 400, 400) == (400, 200)  # 拡大もする
+    assert fit(0, 0, 0, 0) == (1, 1)
+
+
+def test_animated_gif_wiring():
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    # QMovieで再生し、全フレームを溜めない
+    assert "QMovie(buffer, b\"gif\", self)" in viewer
+    assert "QMovie.CacheMode.CacheNone" in viewer
+    assert "label.setMovie(movie)" in viewer
+    assert "movie.setScaledSize(size)" in viewer
+    # 非表示タブ・隠れた窓では止め、閉じる/キャッシュ削除で捨てる
+    assert "_stop_movie(page)" in viewer
+    assert "def hideEvent" in viewer
+    assert viewer.count("_discard_movie(") >= 4
+    # 一時停止はメニューとSpace、コピーは表示中フレーム
+    assert "GIFを一時停止" in viewer and "GIFを再生" in viewer
+    assert "Key.Key_Space" in viewer
+    assert "movie.currentPixmap()" in viewer
+    # エラー時は静止画へ縮退して理由を出す
+    assert "movie.error.connect" in viewer
+    assert "GIFを再生できませんでした（静止画表示）" in viewer
