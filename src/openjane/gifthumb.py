@@ -19,7 +19,8 @@ from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject,
                             QSize, QTimer, QUrl, Slot)
 from PySide6.QtGui import QImageReader, QMovie, QTextCursor, QTextDocument
 
-from .image_viewer import gif_info, gif_loop_count, gif_should_repeat
+from .image_viewer import (gif_error_is_fatal, gif_info,
+                           gif_loop_count, gif_should_repeat)
 
 # 同時にアニメ再生するサムネイルの上限（分割両側・全タブ合計）
 MAX_ANIMATED_THUMBNAILS = 8
@@ -212,12 +213,12 @@ class GifThumbnailPlayer(QObject):
         entry.restarting = False
         if entry.movie is not None:
             entry.movie.stop()
+            # バッファは movie の子。先に close すると
+            # deleteLater 待ちの movie が閉じたデバイスを
+            # 読んで警告を出すため、破棄は一緒に任せる
             entry.movie.deleteLater()
             entry.movie = None
-        if entry.buffer is not None:
-            entry.buffer.close()
-            entry.buffer.deleteLater()
-            entry.buffer = None
+        entry.buffer = None
         entry.data = None
 
     def _stop(self, entry: _ThumbEntry) -> None:
@@ -322,7 +323,10 @@ class GifThumbnailPlayer(QObject):
             self._fail(entry)
             return None
         movie = QMovie(buffer, b"gif", self)
-        # 全フレームをメモリへ溜めない（大きなGIF対策）
+        buffer.setParent(movie)
+        # 全フレームをメモリへ溜めない（大きなGIF対策）。
+        # CacheNone ではループ巻き戻りごとに UnknownError が
+        # 出るが再生は続くので、エラー判定側で無視する
         movie.setCacheMode(QMovie.CacheMode.CacheNone)
         movie.setScaledSize(QSize(
             max(entry.static_pixmap.width(), 1),
@@ -392,10 +396,19 @@ class GifThumbnailPlayer(QObject):
             pass  # ビューが既に閉じられている
 
     @Slot(QImageReader.ImageReaderError)
-    def _movie_error_slot(self, _error) -> None:
-        entry = self._entry_for_movie(self.sender())
-        if entry is not None:
-            self._fail(entry)
+    def _movie_error_slot(self, error) -> None:
+        movie = self.sender()
+        entry = self._entry_for_movie(movie)
+        if entry is None:
+            return
+        if not gif_error_is_fatal(
+                error == QImageReader.ImageReaderError.UnknownError,
+                movie.isValid()):
+            # ループ巻き戻り時の見かけのエラー（ビューアと
+            # 同じ）。再生は続いているので失敗にしない。
+            # これを失敗にすると1周で静止画へ戻ってしまう
+            return
+        self._fail(entry)
 
     @Slot()
     def _movie_finished_slot(self) -> None:
