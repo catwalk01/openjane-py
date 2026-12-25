@@ -224,7 +224,7 @@ def test_portable_relative_paths_use_app_dir(tmp_path, monkeypatch):
     assert not (work / "config").exists()
     # 既定も cwd 基準ではない
     assert default_app_dir() == ROOT
-    assert default_log_dir() == ROOT / "Log"
+    assert default_log_dir() == ROOT / "Logs"
     assert default_config_dir() == ROOT / "config"
 
 

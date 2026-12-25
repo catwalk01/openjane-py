@@ -53,7 +53,7 @@ class LogCleanOpsMixin:
             self.statusBar().showMessage(
                 "datログ一括削除で失敗しました"
                 f"（一部削除済みの可能性があります）: {e}"
-                "（詳細は Log/crash.log）")
+                "（詳細はログフォルダの crash.log）")
 
     def _clean_all_logs_action_inner(self) -> None:
         """datログ一括削除ダイアログを開く。"""

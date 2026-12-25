@@ -27,7 +27,7 @@ python3 -m venv .venv
 PYTHONPATH=src .venv/bin/python -m openjane.app
 ```
 
-スレログ・検索索引・画像キャッシュは実行ファイル直下の `Log` フォルダ、
+スレログ・検索索引・画像キャッシュは実行ファイル直下の `Logs` フォルダ（旧既定 `Log` は起動時に `Logs` へ引き継ぐ）、
 設定・状態・Cookie は実行ファイル直下の `config` フォルダに保存されます。
 
 ### Windows 64bit 版 exe

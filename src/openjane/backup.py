@@ -10,7 +10,7 @@ BEIDList.txt、cookies.txt、DPAPI ストア）を除外する。
 対象は config/ 配下の設定・状態ファイル一式（config.json、
 MenuConfig.ini、keyconf.ini、mouse.dat、jane2ch.brd、NG・
 お気に入り・既読・下書き・command.dat・
-ImageViewURLReplace.dat、skin/・Sound/ 等）。Log/ の dat
+ImageViewURLReplace.dat、skin/・Sound/ 等）。Logs/ の dat
 ログは含めない。backups/ 自身、Susie/（プラグイン本体）、
 *.bak*（単体ファイルの世代）、*.tmp は含めない。
 

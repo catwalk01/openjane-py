@@ -481,7 +481,7 @@ class SettingsDialog(QDialog):
         self.skin_path.setPlaceholderText(
             "空欄で既定のスキン（保存で即反映）")
         self.log_dir_path.setPlaceholderText(
-            "空欄で実行ファイル直下の Log（再起動後に反映。"
+            "空欄で実行ファイル直下の Logs（再起動後に反映。"
             "Jane の Logs フォルダや Jane フォルダ自体でも可）")
         self.image_cache_path = QLineEdit(settings.image_cache_path, self)
         self.image_cache_path.setPlaceholderText(
@@ -541,7 +541,7 @@ class SettingsDialog(QDialog):
         open_config.clicked.connect(_open_config_dir)
         config_layout.addWidget(open_config)
         portable_note = QLabel(
-            "設定とログは実行ファイル直下に保存されます。プロファイルの作成・切り替えは「ツール→プロファイル」から。旧データを移す場合は config/ と Log/ へ手動でコピーしてください。", self)
+            "設定とログは実行ファイル直下に保存されます。プロファイルの作成・切り替えは「ツール→プロファイル」から。旧データを移す場合は config/ と Logs/ へ手動でコピーしてください。", self)
         portable_note.setWordWrap(True)
         add_page("機能", "接続", form_page([
             ("設定フォルダ", config_row),
@@ -2686,7 +2686,10 @@ self._selected_theme()]["MUTED"]
             self.ng_chain_depth.value())
         settings.proxy_url = self.proxy_url.text().strip()
         settings.external_browser = self.external_browser.text().strip()
-        settings.log_dir_path = self.log_dir_path.text().strip()
+        from .paths import normalized_log_dir_setting
+        settings.log_dir_path = normalized_log_dir_setting(
+            self.log_dir_path.text().strip(),
+            getattr(self._owner_window, "app_dir", None))
         settings.skin_path = self.skin_path.text().strip()
         settings.image_cache_path = self.image_cache_path.text().strip()
         settings.hidden_columns = [

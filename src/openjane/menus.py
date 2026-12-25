@@ -295,7 +295,7 @@ class MenuMixin:
                 getattr(self, "log_dir", None))
             self.statusBar().showMessage(
                 f"アクション {name} を実行できませんでした: {e}"
-                "（詳細は Log/crash.log）")
+                "（詳細はログフォルダの crash.log）")
 
     def _build_menus(self) -> None:
         """JaneXeno式メニュー: 板覧/スレ覧/スレ/お気に入り/検索/更新/

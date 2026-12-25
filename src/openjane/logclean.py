@@ -4,14 +4,14 @@
 何も入っていない（sample / packaging / CI artifact にも
 同梱していない）。既存の Log フォルダに残ったログを、
 ユーザーが確認したときだけ安全に消せるようにする。
-既定では exe直下の config/ と Log/ だけを読む（%APPDATA%・
+既定では exe直下の config/ と Logs/ だけを読む（%APPDATA%・
 ホーム・作業フォルダからは自動移行・自動探索しない）。
 
 安全策:
 - 対象は log_dir 配下の既知のログ／キャッシュファイルだけ。
   config 側の設定・お気に入り等には触らない（呼び出し側で
   選択した分だけ別途消す）。config フォルダが log_dir の
-  配下にある場合（--config-dir Log/config、log_dir=exe直下等）
+  配下にある場合（--config-dir Logs/config、log_dir=exe直下等）
   も、その配下は丸ごと対象外にする。
 - Log 直下の旧設定ファイル（mouse.dat 等）と、旧配置の
   Susie/Sound/skin フォルダはスレログではないので消さない。
@@ -284,7 +284,7 @@ def _safe_cache_dir(cache_dir: str | Path | None, root: Path,
         return None, "画像キャッシュの場所が危険なため対象外です"
     if config_dir:
         config = _resolved(config_dir)
-        # config==log の旧配置フォールバックでは Log/VwCache が
+        # config==log の旧配置フォールバックでは Logs/VwCache が
         # 既定キャッシュなので、その場合だけ重なりを許す
         if config is not None and config != root_resolved \
                 and (_is_within(config, resolved)

@@ -91,8 +91,8 @@ def test_create_separate_log_sets_log_dir_path(tmp_path):
     config = store.config_dir_for(profile)
     data = json.loads((config / "config.json").read_text(
         encoding="utf-8"))
-    assert data["log_dir_path"] == f"profiles/{profile.id}/Log"
-    assert (tmp_path / "profiles" / profile.id / "Log").is_dir()
+    assert data["log_dir_path"] == f"profiles/{profile.id}/Logs"
+    assert (tmp_path / "profiles" / profile.id / "Logs").is_dir()
 
 
 def test_broken_registry_falls_back_to_default(tmp_path):

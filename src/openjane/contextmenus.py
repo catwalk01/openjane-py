@@ -567,7 +567,7 @@ class ContextMenuMixin:
             self.statusBar().showMessage(
                 "ログ削除で失敗しました"
                 f"（一部削除済みの可能性があります）: {e}"
-                "（詳細は Log/crash.log）")
+                "（詳細はログフォルダの crash.log）")
             return False
 
     def _purge_thread_log(self, thread: Thread,
@@ -970,7 +970,7 @@ class ContextMenuMixin:
                 getattr(self, "log_dir", None))
             self.statusBar().showMessage(
                 f"ログを削除できませんでした: {e}"
-                "（詳細は Log/crash.log）")
+                "（詳細はログフォルダの crash.log）")
 
     def _delete_log_action_inner(self) -> None:
         source = self._action_context().get("source")
