@@ -114,11 +114,12 @@ def test_mixed_display_keeps_current_materials_clean():
     assert show.index("current_keys =") < show.index(
         "is_ng_thread")
     assert "self.board_threads = threads" in show
-    assert "display_threads = threads + self._past_threads_for(" \
-        in show
-    # 指紋に切替とローカルdat増減が入る（設定OK・削除で詰め直す）
-    assert "show_past_logs_in_list" in show
-    assert "past_signature" in show
+    assert "display_threads = threads + past_immediate" in show
+    # 過去ログ走査は同期実行しない（起動・板切替で固まらない）
+    assert "_past_log_signature" not in show
+    assert "_request_past_threads" in show
+    # 指紋に切替と表示中の過去ログが入る
+    assert "show_past" in show
     # 過去ログは新着上位・太字の材料にしない
     assert "fetched_unread = not past and" in boardops
     assert '"［過去］{t.title}"' in boardops

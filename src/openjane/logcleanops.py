@@ -279,6 +279,12 @@ class LogCleanOpsMixin:
             self.searcher.clear_all()
         except Exception as e:  # noqa: BLE001
             errors.append(f"検索索引を空にできませんでした: {e}")
+        # 過去ログの走査キャッシュ・走査中結果も捨てる
+        # （消したdatが一覧へ復活しないように）
+        invalidate_past = getattr(
+            self, "_invalidate_past_cache", None)
+        if invalidate_past is not None:
+            invalidate_past()
 
         # 既読・履歴・巡回・一覧メタ（消したログ由来の状態）
         try:

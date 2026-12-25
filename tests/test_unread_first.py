@@ -197,7 +197,7 @@ def test_no_scroll_jump_to_selection():
     show = boardops[boardops.index("def _show_subject"):]
     show = show[:show.index("def _thread_list_scroll")]
     assert "preserve_scroll=same_board" in show
-    app = _src("app.py")
+    app = _src("app.py") + _src("pastlog.py")  # ログ一覧は pastlog
     assert app.count("preserve_scroll=False") >= 2  # お気に入り/ログ
     filt = boardops[boardops.index("def _filter_thread_list"):]
     assert "self._restore_thread_list_scroll(pos)" in filt

@@ -601,10 +601,36 @@ class BoardOpsMixin:
             # 板タブ色の材料に過去ログを混ぜない）
             self.board_threads = threads
             display_threads = threads
-            past_signature = ()
-            if getattr(self.settings,
-                       "show_past_logs_in_list", False):
-                past_signature = self._past_log_signature(board)
+            # 過去ログ走査は同期実行しない（10GB級ログで
+            # 起動・板切替が固まる）。キャッシュがあれば即
+            # 足し、無ければ現行一覧を先に出して走査完了時に
+            # 足す。古いキャッシュでも裏で更新される
+            past_immediate = None
+            show_past = bool(getattr(
+                self.settings, "show_past_logs_in_list", False))
+            if show_past:
+                def _past_ready(past, _board=board):
+                    current = getattr(self, "current_board", None)
+                    if current is None \
+                            or current.url != _board.url \
+                            or getattr(self, "_thread_list_source",
+                                       None) != _board.url \
+                            or not getattr(
+                                self.settings,
+                                "show_past_logs_in_list", False):
+                        return
+                    self._fill_thread_table(
+                        list(self.board_threads) + list(past),
+                        preserve_scroll=True, source=_board.url)
+                    shown = getattr(
+                        self, "_shown_subject_fingerprint", None)
+                    if shown is not None and shown[0] == _board.url:
+                        self._shown_subject_fingerprint = (
+                            _board.url,
+                            shown[1][:-1] + (tuple(
+                                t.dat_name for t in past),))
+                past_immediate = self._request_past_threads(
+                    board, current_keys, on_ready=_past_ready)
             # 同じ板の再読み込みでは見ている位置を保ち、板切替では
             # 先頭から見せる（ChMate式に新着ありが上位にまとまる）
             same_board = getattr(
@@ -632,17 +658,16 @@ class BoardOpsMixin:
                 int(time_mod.time()) // 3600,
                 # ！マークの時間設定を変えたら詰め直す
                 getattr(self.settings, "new_thread_mark_hours", 24),
-                # 過去ログ表示のオン/オフとローカルdatの増減
-                bool(getattr(self.settings,
-                             "show_past_logs_in_list", False)),
-                past_signature,
+                # 過去ログ表示のオン/オフと表示中の過去ログ
+                show_past,
+                tuple(t.dat_name for t in past_immediate)
+                if past_immediate is not None else None,
             )
             shown = getattr(self, "_shown_subject_fingerprint", None)
             if same_board and shown == (board.url, fingerprint):
                 return len(entries)
-            if past_signature:
-                display_threads = threads + self._past_threads_for(
-                    board, current_keys)
+            if past_immediate:
+                display_threads = threads + past_immediate
             self._fill_thread_table(
                 display_threads, preserve_scroll=same_board,
                 source=board.url)

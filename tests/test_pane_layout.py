@@ -153,7 +153,8 @@ def test_pane_adjacent_wiring_static():
     # 自動寄せは app.py と入力/スレのミックスインに分散している
     combined = app + (ROOT / "src/openjane/inputops.py").read_text(
         encoding="utf-8") + (ROOT / "src/openjane/threadops.py").read_text(
-        encoding="utf-8")
+        encoding="utf-8") + (ROOT / "src/openjane/pastlog.py").read_text(
+        encoding="utf-8")  # ログ一覧は pastlog 側
     assert combined.count('show_pane_right_side("list")') >= 3
     assert combined.count('show_pane_right_side("review")') >= 6
     boardops = (ROOT / "src/openjane/boardops.py").read_text(

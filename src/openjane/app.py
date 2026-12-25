@@ -85,7 +85,6 @@ from .dialogs import (
 )
 from .paths import (default_app_dir,
                     default_log_dir as _paths_default_log_dir,
-                    is_non_log_path,
                     prepare_paths, resolve_configured_path)
 from .model import Board, Thread
 from .ng import NGFilter
@@ -871,21 +870,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self._fill_thread_table(
             threads, preserve_scroll=False, source="")
         self.statusBar().showMessage(f"お気に入り {len(entries)} 件")
-
-    def open_log_list(self) -> None:
-        """ログ一覧を開く（保存済み dat の一覧）。"""
-        self.show_pane_right_side("list")
-        threads: list[Thread] = []
-        for dat_file in sorted(self.log_dir.rglob("*.dat")):
-            if is_non_log_path(dat_file, self.log_dir,
-                               self.config_dir):
-                continue  # 旧設定・config配下のdatはスレログではない
-            threads.append(Thread(board_url="", dat_name=dat_file.stem,
-                                  title=str(dat_file.relative_to(
-                                      self.log_dir))))
-        self._fill_thread_table(threads, preserve_scroll=False,
-                                source="")
-        self.statusBar().showMessage(f"ログ {len(threads)} 件")
 
     def open_one_new(self) -> None:
         """新着のあるスレッドを一件開く（現在の板一覧から）。"""

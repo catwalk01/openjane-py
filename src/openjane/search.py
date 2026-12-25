@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -70,6 +71,8 @@ class LogSearch:
                 board TEXT, dat_name TEXT, title TEXT,
                 res_count INTEGER, board_path TEXT DEFAULT '',
                 PRIMARY KEY (board_path, dat_name));
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY, value TEXT);
             """)
         # 旧DBへの列追加
         cols = [r[1] for r in self.db.execute("PRAGMA table_info(res_meta)")]
@@ -116,28 +119,39 @@ class LogSearch:
             self.db.commit()
         # 別のログフォルダ用に作られた search.db を手動コピー
         # した場合、旧datの本文が検索ヒットとして残らないよう
-        # 索引を捨てる（実datから再索引される）。files の
-        # パスが現在の log_root 配下に無いものがあれば対象。
+        # 索引を捨てる（実datから再索引される）。
+        # 起動時に files 全行を resolve すると、10GB級ログ
+        # （数万dat）で数秒固まるため、判定は meta に記録した
+        # log_root との比較だけにする。meta の無い旧DBは
+        # files の先頭1件だけを文字列で照合して移行する
+        # （残りの孤児行は index_all が掃除する）。
         try:
-            root = self.log_root.resolve()
+            root_key = os.path.normcase(
+                str(self.log_root.resolve()))
+            row = self.db.execute(
+                "SELECT value FROM meta WHERE key = 'log_root'"
+            ).fetchone()
             stale = False
-            for (path_text,) in self.db.execute(
-                    "SELECT path FROM files").fetchall():
-                path = Path(path_text)
-                if not path.is_absolute():
-                    stale = True
-                    break
-                try:
-                    path.resolve().relative_to(root)
-                except (OSError, ValueError):
-                    stale = True
-                    break
+            if row is not None:
+                stale = row[0] != root_key
+            else:
+                sample = self.db.execute(
+                    "SELECT path FROM files LIMIT 1").fetchone()
+                if sample is not None:
+                    path_key = os.path.normcase(
+                        os.path.abspath(sample[0]))
+                    stale = not Path(sample[0]).is_absolute() \
+                        or not (path_key == root_key or path_key
+                                .startswith(root_key + os.sep))
             if stale:
                 self.db.execute("DELETE FROM files")
                 self.db.execute("DELETE FROM res_fts")
                 self.db.execute("DELETE FROM res_meta")
                 self.db.execute("DELETE FROM threads")
-                self.db.commit()
+            self.db.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('log_root', ?)",
+                (root_key,))
+            self.db.commit()
         except sqlite3.Error:
             self.db.rollback()
 
@@ -229,7 +243,13 @@ class LogSearch:
                        (path_text,))
             changed += 1
         seen_keys: set[tuple[str, str]] = set()
-        for dat_path in sorted(self.log_root.rglob("*.dat")):
+        # rglob の sorted は全datパスをリスト化する。10GB級では
+        # メモリと時間がかかるため os.walk で1件ずつ辿る
+        dat_paths = (
+            Path(dirpath) / name
+            for dirpath, _dirs, files in os.walk(self.log_root)
+            for name in files if name.lower().endswith(".dat"))
+        for dat_path in dat_paths:
             if is_non_log_path(dat_path, self.log_root,
                                self.config_dir):
                 continue  # 旧設定・config配下のdatはスレログではない

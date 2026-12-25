@@ -186,6 +186,33 @@ def _same(a: Path, b: Path) -> bool:
         return a == b
 
 
+_LEGACY_CONFIG_NAMES = frozenset(
+    name.casefold() for name in CONFIG_FILES)
+
+
+def _textual_key(path: str | Path) -> str:
+    """ファイルシステムを触らない正規化キー（abspath+normcase）。"""
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _textual_rel(path: str | Path,
+                 base: str | Path) -> tuple[str, ...] | None:
+    """base 配下なら相対パーツを返す（resolve しない）。
+
+    dat ごとに resolve() すると数万件で数秒かかるため、
+    通常経路（rglob/os.walk で得た log 配下パス）は
+    文字列照合だけで判定する。
+    """
+    path_key = _textual_key(path)
+    base_key = _textual_key(base)
+    if path_key == base_key:
+        return ()
+    prefix = base_key.rstrip(os.sep) + os.sep
+    if path_key.startswith(prefix):
+        return tuple(path_key[len(prefix):].split(os.sep))
+    return None
+
+
 def is_legacy_config_file(path: str | Path,
                           log_dir: str | Path) -> bool:
     """Log 直下に残った旧設定・状態ファイルか。
@@ -196,9 +223,13 @@ def is_legacy_config_file(path: str | Path,
     """
     path = Path(path)
     # Windows は大文字小文字を区別しないので Mouse.dat 等も旧設定
-    names = {name.casefold() for name in CONFIG_FILES}
-    return path.name.casefold() in names \
-        and _same(path.parent, Path(log_dir))
+    if path.name.casefold() not in _LEGACY_CONFIG_NAMES:
+        return False
+    if _textual_key(path.parent) == _textual_key(log_dir):
+        return True
+    # シンボリックリンク等の別表記だけ resolve で確かめる
+    # （名前が一致した少数件だけなので起動を塞がない）
+    return _same(path.parent, Path(log_dir))
 
 
 def is_non_log_path(path: str | Path, log_dir: str | Path,
@@ -214,18 +245,22 @@ def is_non_log_path(path: str | Path, log_dir: str | Path,
     log = Path(log_dir)
     if is_legacy_config_file(path, log):
         return True
-    try:
-        rel = path.resolve().relative_to(log.resolve())
-    except (OSError, ValueError):
-        rel = None
-    if rel is not None and rel.parts:
+    rel = _textual_rel(path, log)
+    if rel:
         legacy = {name.casefold() for name in CONFIG_DIRS} \
             | {"skin", "vwcache", "profiles"}
-        if rel.parts[0].casefold() in legacy:
+        if rel[0].casefold() in legacy:
             return True
     if config_dir:
         config = Path(config_dir)
-        if not _same(config, log):
+        if _textual_key(config) != _textual_key(log) \
+                and _textual_rel(path, config) is not None:
+            return True
+        # config がリンク経由で log 配下にある場合だけ
+        # resolve で確かめる（config が log 外なら通常の
+        # dat ごとに resolve しない）
+        config_rel = _textual_rel(config, log)
+        if config_rel:
             try:
                 path.resolve().relative_to(config.resolve())
                 return True
@@ -264,8 +299,9 @@ def _copy_tree_missing(src: Path, dest: Path) -> int:
     if not src.is_dir() or _same(src, dest):
         return 0
     count = 0
-    for path in sorted(src.rglob("*")):
-        if path.is_file():
+    for dirpath, _dirs, files in os.walk(src):
+        for name in files:
+            path = Path(dirpath) / name
             if _copy_missing(path, dest / path.relative_to(src)):
                 count += 1
     return count

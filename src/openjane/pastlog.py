@@ -11,6 +11,7 @@ board_url は実板URLのままなので、開く・ログ削除・既読等の
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -147,36 +148,118 @@ def folder_signature(folder) -> tuple:
 class PastLogOpsMixin:
     """過去ログ表示の切替と過去ログタブ（MainWindowミックスイン）。"""
 
-    def _past_threads_for(self, board: Board,
-                          current_keys=()) -> list[Thread]:
-        """板の過去ログ（NGThread・現行スレを除く）。
+    # 過去ログ走査は板フォルダの全dat/idxを stat・読みする。
+    # 10GB級ログでは起動時（選択中板の表示）に同期実行すると
+    # 数秒固まるため、キャッシュがあれば即返し、走査は
+    # バックグラウンドで行って完了時に一覧へ足す。
+    _PAST_SCAN_FRESH_SECONDS = 30.0
 
-        フォルダ走査は指紋キャッシュ付き。返す Thread は
-        毎回コピーする（開いたタブ側のレス数更新等で
-        キャッシュ側が汚れないように）。
-        """
-        real_url = real_board_url(board.url)
-        folder = self.board_log(real_url).folder
-        signature = folder_signature(folder)
+    def _past_cache(self) -> dict:
         cache = getattr(self, "_past_log_cache", None)
         if not isinstance(cache, dict):
             cache = self._past_log_cache = {}
-        cached = cache.get(str(folder))
-        if cached is not None and cached[0] == signature:
-            scanned = cached[1]
-        else:
-            scanned = scan_past_threads(folder, real_url)
-            cache[str(folder)] = (signature, scanned)
-            while len(cache) > 8:
-                cache.pop(next(iter(cache)))
+        return cache
+
+    def _filter_past(self, scanned, current_keys) -> list[Thread]:
         current = {str(k) for k in current_keys or ()}
         return [replace(t) for t in scanned
                 if t.dat_name not in current
                 and not self.ng_filter.is_ng_thread(t.title)]
 
-    def _past_log_signature(self, board: Board) -> tuple:
-        folder = self.board_log(real_board_url(board.url)).folder
-        return folder_signature(folder)
+    def _invalidate_past_cache(self, board_url: str = "") -> None:
+        """ログ削除等で過去ログキャッシュを捨てる。
+
+        走査中の結果も世代を進めて捨てる（消えたdatが
+        完了コールバックで復活しないように）。
+        """
+        cache = self._past_cache()
+        if not board_url:
+            cache.clear()
+            gens = getattr(self, "_past_scan_generations", None)
+            if isinstance(gens, dict):
+                for key in list(gens):
+                    gens[key] += 1
+            return
+        folder = str(self.board_log(
+            real_board_url(board_url)).folder)
+        cache.pop(folder, None)
+        gens = getattr(self, "_past_scan_generations", None)
+        if isinstance(gens, dict) and folder in gens:
+            gens[folder] += 1
+
+    def _request_past_threads(self, board: Board, current_keys=(),
+                              on_ready=None):
+        """過去ログを返す。キャッシュが無ければ None を返し、
+        バックグラウンド走査の完了時に on_ready(threads) を
+        GUIスレッドで呼ぶ。古いキャッシュがあればそれを即
+        返しつつ裏で更新し、完了時にも on_ready を呼ぶ。
+        """
+        real_url = real_board_url(board.url)
+        folder = self.board_log(real_url).folder
+        key = str(folder)
+        cache = self._past_cache()
+        entry = cache.get(key)
+        immediate = None
+        if entry is not None:
+            immediate = self._filter_past(
+                entry["threads"], current_keys)
+            if time.monotonic() - entry["at"] \
+                    < self._PAST_SCAN_FRESH_SECONDS:
+                return immediate
+        scanning = getattr(self, "_past_scanning", None)
+        if not isinstance(scanning, dict):
+            scanning = self._past_scanning = {}
+        callbacks = scanning.get(key)
+        if callbacks is not None:
+            if on_ready is not None:
+                callbacks.append((current_keys, on_ready))
+            return immediate
+        callbacks = scanning[key] = (
+            [(current_keys, on_ready)] if on_ready else [])
+        gens = getattr(self, "_past_scan_generations", None)
+        if not isinstance(gens, dict):
+            gens = self._past_scan_generations = {}
+        generation = gens.get(key, 0)
+
+        def work():
+            signature = folder_signature(folder)
+            cached = cache.get(key)
+            if cached is not None \
+                    and cached["signature"] == signature:
+                return signature, cached["threads"]
+            return signature, scan_past_threads(folder, real_url)
+
+        def done(result):
+            scanning.pop(key, None)
+            if gens.get(key, 0) != generation:
+                return  # 削除等で無効化済み。古い結果は捨てる
+            signature, scanned = result
+            cache[key] = {"signature": signature,
+                          "threads": scanned,
+                          "at": time.monotonic()}
+            while len(cache) > 8:
+                cache.pop(next(iter(cache)))
+            for keys, callback in callbacks:
+                callback(self._filter_past(scanned, keys))
+
+        def failed(message):
+            scanning.pop(key, None)
+            self.statusBar().showMessage(
+                f"過去ログを読み込めませんでした: {message}")
+
+        from .asyncutil import run_async
+        run_async(self, work, done, on_error=failed)
+        return immediate
+
+    def _past_threads_for(self, board: Board,
+                          current_keys=()) -> list[Thread]:
+        """同期版（キャッシュのみ。無ければ空）。
+
+        走査は _request_past_threads が裏で行うので、ここでは
+        GUIスレッドでフォルダを走査しない。
+        """
+        result = self._request_past_threads(board, current_keys)
+        return result if result is not None else []
 
     def _current_subject_keys(self, board: Board) -> set[str]:
         raw_cache = getattr(self, "_subject_raw_cache", None) or {}
@@ -290,30 +373,92 @@ class PastLogOpsMixin:
                 index, f"{virtual.name}\n{real_url}")
             self.board_tabs.setCurrentIndex(index)
         current_keys = self._current_subject_keys(virtual)
-        threads = self._past_threads_for(virtual, current_keys)
         # 新着1件開く・板タブ色の材料に過去ログを混ぜない
         self.board_threads = []
         same = getattr(self, "_thread_list_source", None) \
             == virtual.url
-        self._fill_thread_table(
-            threads, preserve_scroll=same, source=virtual.url)
-        self.refresh_tab_colors()
-        if not announce:
-            return
-        if threads:
-            note = "" if current_keys else \
-                "（現行一覧が未取得のためローカルログ全部）"
-            self.statusBar().showMessage(
-                f"{virtual.name}: 過去ログ {len(threads)} 件{note}")
+
+        def show(threads, announce=announce):
+            # 走査中に別の板へ移っていたら上書きしない
+            current = getattr(self, "current_board", None)
+            if current is None or current.url != virtual.url:
+                return
+            self._fill_thread_table(
+                threads, preserve_scroll=same, source=virtual.url)
+            self.refresh_tab_colors()
+            if not announce:
+                return
+            if threads:
+                note = "" if current_keys else \
+                    "（現行一覧が未取得のためローカルログ全部）"
+                self.statusBar().showMessage(
+                    f"{virtual.name}: 過去ログ {len(threads)} 件{note}")
+            else:
+                self.statusBar().showMessage(
+                    f"{virtual.name}: 過去ログはありません"
+                    "（dat落ちしたローカルdatが無いか、"
+                    "現行スレだけです）")
+
+        threads = self._request_past_threads(
+            virtual, current_keys, on_ready=show)
+        if threads is None:
+            # 空白のまま固まって見えないよう理由を出す
+            self._fill_thread_table(
+                [], preserve_scroll=same, source=virtual.url)
+            self.refresh_tab_colors()
+            if announce:
+                self.statusBar().showMessage(
+                    f"{virtual.name}: 過去ログを読み込み中…")
         else:
-            self.statusBar().showMessage(
-                f"{virtual.name}: 過去ログはありません"
-                "（dat落ちしたローカルdatが無いか、"
-                "現行スレだけです）")
+            show(threads)
+
+    def open_log_list(self) -> None:
+        """ログ一覧を開く（保存済み dat の一覧）。
+
+        全dat走査は10GB級ログで数秒かかるため裏で行い、
+        完了時に一覧へ出す（走査中に別のリストへ移って
+        いたら上書きしない）。
+        """
+        self.show_pane_right_side("list")
+        self._fill_thread_table([], preserve_scroll=False, source="")
+        self.statusBar().showMessage("ログ一覧を読み込み中…")
+        from .paths import is_non_log_path
+        log_dir, config_dir = self.log_dir, self.config_dir
+        generation = getattr(self, "_log_list_generation", 0) + 1
+        self._log_list_generation = generation
+
+        def work():
+            import os
+            threads: list[Thread] = []
+            for dirpath, _dirs, files in os.walk(log_dir):
+                for name in files:
+                    if not name.lower().endswith(".dat"):
+                        continue
+                    dat_file = Path(dirpath) / name
+                    if is_non_log_path(dat_file, log_dir, config_dir):
+                        continue
+                    threads.append(Thread(
+                        board_url="", dat_name=dat_file.stem,
+                        title=str(dat_file.relative_to(log_dir))))
+            threads.sort(key=lambda t: t.title)
+            return threads
+
+        def done(threads):
+            if getattr(self, "_log_list_generation", 0) != generation \
+                    or getattr(self, "_thread_list_source",
+                               None) != "":
+                return
+            self._fill_thread_table(threads, preserve_scroll=False,
+                                    source="")
+            self.statusBar().showMessage(f"ログ {len(threads)} 件")
+
+        from .asyncutil import run_async
+        run_async(self, work, done)
 
     def _refresh_past_logs_after_delete(
             self, board_url: str) -> None:
         """ログ削除後に表示中の一覧から消えた過去ログを外す。"""
+        self._invalidate_past_cache(board_url)
         source = getattr(self, "_thread_list_source", None)
         if source == past_board_url(board_url):
             current = getattr(self, "current_board", None)
