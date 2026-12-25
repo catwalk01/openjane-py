@@ -33,7 +33,7 @@ from .listcolumns import (COL_MOMENTUM, ListMetaStore, format_epoch,
                           is_new_mark, momentum_highlighted,
                           sanitize_momentum_color,
                           sanitize_momentum_threshold)
-from .loglayout import BoardLog, board_folder
+from .loglayout import BoardLog, find_board_folder
 from .model import Board, Thread, resolve_board
 from .net import fetch
 from .pastlog import is_past_board, real_board_url
@@ -178,7 +178,18 @@ class BoardOpsMixin:
                  self.current_board])
         category = board.category if board else ""
         name = board.name if board else ""
-        folder = board_folder(self.log_dir, category, name, board_url)
+        # 既存Janeのログフォルダ指定ではカテゴリ名違い等で
+        # 正規の場所が空のことがある。指定フォルダ内の実配置を
+        # 探し、結果は板ごとに覚える（毎回カテゴリを列挙しない）
+        cache = getattr(self, "_board_folder_cache", None)
+        if not isinstance(cache, dict):
+            cache = self._board_folder_cache = {}
+        cache_key = (str(self.log_dir), board_url, category, name)
+        folder = cache.get(cache_key)
+        if folder is None:
+            folder = find_board_folder(
+                self.log_dir, category, name, board_url)
+            cache[cache_key] = folder
         return BoardLog(folder, board_name=name, board_url=board_url)
 
     def _fill_board_tree(self, boards: list[Board]) -> None:
@@ -629,8 +640,22 @@ class BoardOpsMixin:
                             _board.url,
                             shown[1][:-1] + (tuple(
                                 t.dat_name for t in past),))
+                    if past:
+                        self.statusBar().showMessage(
+                            f"{_board.name}: 過去ログ "
+                            f"{len(past)} 件を一覧へ足しました")
+                    else:
+                        folder = self.board_log(_board.url).folder
+                        self.statusBar().showMessage(
+                            f"{_board.name}: 過去ログはありません"
+                            f"（確認先: {folder}）")
                 past_immediate = self._request_past_threads(
                     board, current_keys, on_ready=_past_ready)
+                if past_immediate is None:
+                    # 走査中であることを出す（無表示だと
+                    # 「読み込まない」ように見える）
+                    self.statusBar().showMessage(
+                        f"{board.name}: 過去ログを読み込み中…")
             # 同じ板の再読み込みでは見ている位置を保ち、板切替では
             # 先頭から見せる（ChMate式に新着ありが上位にまとまる）
             same_board = getattr(

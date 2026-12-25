@@ -64,21 +64,47 @@ def _idx_title_count(idx_path: Path) -> tuple[str, int]:
     return title, max(0, count)
 
 
-def _dat_title_count(dat_path: Path) -> tuple[str, int]:
+def _dat_title(dat_path: Path) -> str:
+    """dat先頭行だけ読んでタイトルを返す（全体は読まない）。"""
     try:
-        raw = dat_path.read_bytes()
+        with dat_path.open("rb") as fh:
+            first = fh.readline()
+    except OSError:
+        return ""
+    res = parse_dat_line(decode(first).rstrip("\r\n"), 1)
+    return res.title.strip() if res is not None else ""
+
+
+def _dat_title_count(dat_path: Path) -> tuple[str, int]:
+    # 10GB級ログで idx の無いdatを丸ごとメモリへ読まない。
+    # 先頭行＋改行数をチャンクで数える
+    title = ""
+    count = 0
+    has_content = False
+    last_byte = b""
+    try:
+        with dat_path.open("rb") as fh:
+            first = fh.readline()
+            if not first:
+                return "", 0
+            res = parse_dat_line(decode(first).rstrip("\r\n"), 1)
+            title = res.title.strip() if res is not None else ""
+            count = first.count(b"\n")
+            has_content = bool(first.strip())
+            last_byte = first[-1:]
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                count += chunk.count(b"\n")
+                has_content = has_content or bool(chunk.strip())
+                last_byte = chunk[-1:]
     except OSError:
         return "", 0
-    if not raw:
-        return "", 0
-    first = raw.split(b"\n", 1)[0]
-    res = parse_dat_line(decode(first).rstrip("\r"), 1)
-    title = res.title.strip() if res is not None else ""
-    count = raw.count(b"\n")
-    if not raw.endswith(b"\n"):
+    if last_byte != b"\n":
         count += 1
     # 空行だけのdatをレスありに数えない
-    if not raw.strip():
+    if not has_content:
         count = 0
     return title, count
 
@@ -114,7 +140,7 @@ def scan_past_threads(folder, board_url: str,
             # タイトルもdat側を正とする（文字化けを出さない）
             title, count = _dat_title_count(dat_path)
         elif not title:
-            title, _ = _dat_title_count(dat_path)
+            title = _dat_title(dat_path)
         if not count:
             continue
         threads.append(Thread(
@@ -394,10 +420,11 @@ class PastLogOpsMixin:
                 self.statusBar().showMessage(
                     f"{virtual.name}: 過去ログ {len(threads)} 件{note}")
             else:
+                folder = self.board_log(real_url).folder
                 self.statusBar().showMessage(
                     f"{virtual.name}: 過去ログはありません"
                     "（dat落ちしたローカルdatが無いか、"
-                    "現行スレだけです）")
+                    f"現行スレだけです。確認先: {folder}）")
 
         threads = self._request_past_threads(
             virtual, current_keys, on_ready=show)
@@ -427,7 +454,7 @@ class PastLogOpsMixin:
         generation = getattr(self, "_log_list_generation", 0) + 1
         self._log_list_generation = generation
 
-        def work():
+        def work(progress, _is_cancelled):
             import os
             threads: list[Thread] = []
             for dirpath, _dirs, files in os.walk(log_dir):
@@ -440,6 +467,8 @@ class PastLogOpsMixin:
                     threads.append(Thread(
                         board_url="", dat_name=dat_file.stem,
                         title=str(dat_file.relative_to(log_dir))))
+                    if len(threads) % 5000 == 0:
+                        progress(len(threads))
             threads.sort(key=lambda t: t.title)
             return threads
 
@@ -450,10 +479,24 @@ class PastLogOpsMixin:
                 return
             self._fill_thread_table(threads, preserve_scroll=False,
                                     source="")
-            self.statusBar().showMessage(f"ログ {len(threads)} 件")
+            if threads:
+                self.statusBar().showMessage(
+                    f"ログ {len(threads)} 件")
+            else:
+                self.statusBar().showMessage(
+                    "ログはありません"
+                    f"（確認先: {log_dir}）")
 
-        from .asyncutil import run_async
-        run_async(self, work, done)
+        def on_progress(count):
+            if getattr(self, "_log_list_generation", 0) == generation \
+                    and getattr(self, "_thread_list_source",
+                                None) == "":
+                self.statusBar().showMessage(
+                    f"ログ一覧を読み込み中… {count} 件")
+
+        from .asyncutil import run_async_cancellable
+        run_async_cancellable(self, work, done,
+                              on_progress=on_progress)
 
     def _refresh_past_logs_after_delete(
             self, board_url: str) -> None:

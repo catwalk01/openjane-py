@@ -140,3 +140,50 @@ def test_past_scan_is_background_and_cached(tmp_path, monkeypatch):
     # 削除で無効化するとキャッシュは捨てられる
     window._invalidate_past_cache(BOARD_URL)
     assert window._request_past_threads(board) is None
+
+
+def test_find_board_folder_discovers_existing_jane_layout(tmp_path):
+    from openjane.loglayout import board_folder, find_board_folder
+    url = BOARD_URL
+    # カテゴリ名違い
+    real = tmp_path / "2ch" / "旧カテゴリ" / "ニュー速(嫌儲)"
+    real.mkdir(parents=True)
+    (real / "1700000000.dat").write_bytes(b"x\n")
+    assert find_board_folder(
+        tmp_path, "実況", "ニュー速(嫌儲)", url) == real
+    # 2chフォルダ自体を指定
+    root2 = tmp_path / "only2ch"
+    real2 = root2 / "実況" / "板"
+    real2.mkdir(parents=True)
+    (real2 / "subject.txt").write_bytes(b"x")
+    assert find_board_folder(root2, "実況", "板", url) == real2
+    # Janeルート（Log/2ch）を指定
+    root3 = tmp_path / "jane"
+    real3 = root3 / "Log" / "2ch" / "実況" / "板"
+    real3.mkdir(parents=True)
+    (real3 / "1700000000.dat").write_bytes(b"x\n")
+    assert find_board_folder(root3, "実況", "板", url) == real3
+    # 正規の場所にログがあればそちら優先
+    canon = board_folder(tmp_path, "実況", "ニュー速(嫌儲)", url)
+    canon.mkdir(parents=True)
+    (canon / "1800000000.dat").write_bytes(b"x\n")
+    assert find_board_folder(
+        tmp_path, "実況", "ニュー速(嫌儲)", url) == canon
+    # 無ければ正規の場所（空理由表示の確認先になる）
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert find_board_folder(empty, "実況", "板", url) == \
+        board_folder(empty, "実況", "板", url)
+
+
+def test_scan_past_threads_without_idx_streams_dat(tmp_path):
+    from openjane.pastlog import scan_past_threads
+    folder = tmp_path / "board"
+    folder.mkdir()
+    line = ("名無し<>sage<>2026/01/01(木) 00:00:00 ID:x<> "
+            "本文 <>タイトル\n")
+    (folder / "1700000000.dat").write_bytes(
+        (line * 5000).encode("cp932"))
+    threads = scan_past_threads(folder, BOARD_URL)
+    assert [(t.title, t.res_count) for t in threads] == [
+        ("タイトル", 5000)]

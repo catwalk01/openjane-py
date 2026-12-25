@@ -446,7 +446,7 @@ class ContextMenuMixin:
         フォルダだけ見て「消した」つもりで実datが残る。
         同一板（正規化URL一致）の候補は全部見る。
         """
-        from .loglayout import board_folder
+        from .loglayout import board_folder, find_board_folder
         folders = []
         seen = set()
 
@@ -476,6 +476,9 @@ class ContextMenuMixin:
                     getattr(board, "url", ""), "")[0] != target:
                 continue
             add(board_folder(
+                self.log_dir, getattr(board, "category", "") or "",
+                getattr(board, "name", "") or "", thread.board_url))
+            add(find_board_folder(
                 self.log_dir, getattr(board, "category", "") or "",
                 getattr(board, "name", "") or "", thread.board_url))
         return folders

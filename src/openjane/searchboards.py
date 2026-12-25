@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .loglayout import board_folder
+from .loglayout import find_board_folder
 from .paths import is_non_log_path
 
 # 簡易選択のモード（Janeの1〜5に対応）
@@ -67,11 +67,12 @@ class BoardChoice:
 def choice_for_board(board, log_dir) -> BoardChoice:
     """Board（name/url/category）→ BoardChoice。
 
-    ログフォルダは boardops.board_log と同じ board_folder で
+    ログフォルダは boardops.board_log と同じ find_board_folder で
     決める。カテゴリ・正式名が欠けた仮Boardのまま呼ぶと
     フォルダがずれるので、呼び出し側で既知の板へ寄せておく。
     """
-    folder = board_folder(log_dir, board.category, board.name, board.url)
+    folder = find_board_folder(
+        log_dir, board.category, board.name, board.url)
     try:
         rel = folder.relative_to(Path(log_dir)).as_posix()
     except ValueError:

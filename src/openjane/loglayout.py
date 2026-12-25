@@ -36,6 +36,57 @@ def board_folder(log_dir: str | Path, category: str, board_name: str,
     return Path(log_dir) / "2ch" / cat / name
 
 
+def _folder_has_logs(folder: Path) -> bool:
+    try:
+        if (folder / "subject.txt").is_file():
+            return True
+        return any(folder.glob("[0-9]*.dat"))
+    except OSError:
+        return False
+
+
+def find_board_folder(log_dir: str | Path, category: str,
+                      board_name: str,
+                      board_url: str = "") -> Path:
+    """板のログフォルダを、指定フォルダ内の実配置から探す。
+
+    既存Janeのログフォルダを指定した場合、カテゴリ名が
+    現在の板一覧と違う・2chフォルダ自体を指定した・
+    Janeのルート（Log/2ch を含む）を指定した、のいずれでも
+    空フォルダを見て「ログが無い」にならないよう、指定
+    フォルダの中だけを探す。見つからなければ正規の場所。
+    """
+    canonical = board_folder(log_dir, category, board_name, board_url)
+    if _folder_has_logs(canonical):
+        return canonical
+    root = Path(log_dir)
+    cat = safe_name(category) if category else "外部板"
+    name = canonical.name
+    candidates = [
+        root / cat / name,                 # 2chフォルダ自体を指定
+        root / "Log" / "2ch" / cat / name,  # Janeルートを指定
+        root / "Logs" / "2ch" / cat / name,
+    ]
+    # カテゴリ名違い（板一覧更新でカテゴリが変わった等）
+    for base in (root / "2ch", root, root / "Log" / "2ch",
+                 root / "Logs" / "2ch"):
+        try:
+            candidates.extend(
+                child / name for child in sorted(base.iterdir())
+                if child.is_dir())
+        except OSError:
+            continue
+    seen = set()
+    for cand in candidates:
+        key = str(cand)
+        if key in seen or cand == canonical:
+            continue
+        seen.add(key)
+        if _folder_has_logs(cand):
+            return cand
+    return canonical
+
+
 def _write_lines(path: Path, lines: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(("\r\n".join(lines) + "\r\n").encode(
