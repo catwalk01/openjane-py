@@ -102,6 +102,8 @@ class Settings:
     # 重くなりやすいため既定オフ（明示的にオンにしたときだけ、
     # 表示中ビューポート内・同時再生上限つきで再生する）
     animate_gif_thumbnails: bool = False
+    # GIFサムネイル再生のサイズ上限（MB、設定で変更可）
+    gif_thumbnail_max_mb: int = 32
     # 表示中レス分から取るサムネイル上限（種類ごとに別枠。
     # 0=その種類は取らない。既定は従来値）
     thumbnail_image_limit: int = 30     # 通常画像・YouTube
@@ -675,6 +677,9 @@ class Settings:
             obj.thumbnail_be_icon_limit)
         obj.thumbnail_video_limit = sanitize_video_limit(
             obj.thumbnail_video_limit)
+        from .thumblimits import sanitize_gif_thumb_max_mb
+        obj.gif_thumbnail_max_mb = sanitize_gif_thumb_max_mb(
+            obj.gif_thumbnail_max_mb)
         obj.be_last_occurrence = sanitize_int(
             obj.be_last_occurrence, 0, 0, 10000)
         # 設定バックアップは既定オン。明示的に False のとき

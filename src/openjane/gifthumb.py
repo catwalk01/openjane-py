@@ -26,10 +26,18 @@ from .image_viewer import (gif_error_is_fatal, gif_info,
 
 # 同時にアニメ再生するサムネイルの上限（分割両側・全タブ合計）
 MAX_ANIMATED_THUMBNAILS = 8
-# サムネイル再生してよいGIFの上限（ビューアより厳しめ。
-# 大きいものは静止画のまま、クリックでビューア再生）
-MAX_THUMB_GIF_BYTES = 16 * 1024 * 1024
-MAX_THUMB_GIF_PIXELS = 8 * 1024 * 1024
+# サムネイル再生してよいGIFのサイズ上限は設定で変更できる
+# （既定32MB。以前の固定16MBでは17.1MB級が理由も出ず静止画
+# のままだった）。画素上限はビューアと同等。重さは同時再生
+# の総量（バイト・画素）でも抑える
+DEFAULT_THUMB_GIF_MAX_BYTES = 32 * 1024 * 1024
+MAX_THUMB_GIF_PIXELS = 16 * 1024 * 1024  # ビューアと同等
+# 同時再生するGIF本文・画素の合計上限。大きいGIFが表示中に
+# 複数あっても、合計がこれを超える分は静止画で待つ。サイズ
+# 上限を設定でこれより上げた場合は、1件は必ず再生できるよう
+# 合計上限もその値まで追随する
+MAX_ANIMATED_THUMB_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_ANIMATED_THUMB_TOTAL_PIXELS = 16 * 1024 * 1024
 # 保持するGIF本文の上限（件数と合計バイト。再描画時に
 # キャッシュファイルを読まず再生を再開するため）
 MAX_THUMB_GIF_BODIES = 24
@@ -41,7 +49,8 @@ MIN_FRAME_UPDATE_SECONDS = 0.05
 EVALUATE_INTERVAL_MS = 400
 
 
-def gif_thumbnail_candidate(body_len, info) -> bool:
+def gif_thumbnail_candidate(body_len, info,
+                            max_bytes=DEFAULT_THUMB_GIF_MAX_BYTES) -> bool:
     """サムネイル再生してよいアニメーションGIFか。
 
     info は gif_info の (幅, 高さ, フレーム数[2で打ち切り])。
@@ -54,8 +63,29 @@ def gif_thumbnail_candidate(body_len, info) -> bool:
         return False
     if not isinstance(body_len, int) or body_len <= 0:
         return False
-    return body_len <= MAX_THUMB_GIF_BYTES and \
+    return body_len <= max_bytes and \
         width * height <= MAX_THUMB_GIF_PIXELS
+
+
+def gif_thumbnail_static_reason(body_len, info,
+                                max_bytes=DEFAULT_THUMB_GIF_MAX_BYTES) -> str:
+    """上限で静止画になるアニメーションGIFの理由（無ければ空）。
+
+    静止画GIFやGIFでないものは理由なし（通常の静止画表示）。
+    """
+    if not info or len(info) < 3 or info[2] < 2:
+        return ""
+    if not isinstance(body_len, int) or body_len <= 0:
+        return ""
+    if body_len > max_bytes:
+        return ("大きなGIFのためサムネイルは静止画表示"
+                f"（{body_len / 1024 / 1024:.1f}MB、"
+                f"上限{max_bytes // 1024 // 1024}MB）")
+    if info[0] * info[1] > MAX_THUMB_GIF_PIXELS:
+        return ("大きなGIFのためサムネイルは静止画表示"
+                f"（{info[0]}×{info[1]}、上限約"
+                f"{MAX_THUMB_GIF_PIXELS // 10000 // 100}万画素）")
+    return ""
 
 
 def rect_intersects(a, b) -> bool:
@@ -64,12 +94,33 @@ def rect_intersects(a, b) -> bool:
         a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
-def select_animation_slots(visible_flags, limit=MAX_ANIMATED_THUMBNAILS):
-    """表示中のうち同時再生上限までを選ぶ（登録順を優先）。"""
+def select_animation_slots(visible_flags, limit=MAX_ANIMATED_THUMBNAILS,
+                           weights=None, total_byte_budget=None):
+    """表示中のうち同時再生上限までを選ぶ（登録順を優先）。
+
+    weights は各件の (本文バイト, 画素)。合計上限を超える分は
+    静止画で待ち、後ろの小さいGIFが入る余地があればそちらを
+    再生する。先頭の表示中GIFは合計上限内（候補上限＝合計
+    上限）なので必ず選ばれる。
+    """
+    if total_byte_budget is None:
+        total_byte_budget = MAX_ANIMATED_THUMB_TOTAL_BYTES
     selected = []
+    total_bytes = 0
+    total_pixels = 0
     for index, visible in enumerate(visible_flags):
-        if visible and len(selected) < max(int(limit), 0):
-            selected.append(index)
+        if not visible or len(selected) >= max(int(limit), 0):
+            continue
+        size, pixels = (weights[index] if weights is not None
+                        and index < len(weights) else (0, 0))
+        if selected and (
+                total_bytes + size > total_byte_budget
+                or total_pixels + pixels
+                > MAX_ANIMATED_THUMB_TOTAL_PIXELS):
+            continue
+        selected.append(index)
+        total_bytes += size
+        total_pixels += pixels
     return selected
 
 
@@ -90,6 +141,8 @@ class _ThumbEntry:
         self.body = body
         self.static_pixmap = static_pixmap
         self.generation = generation
+        info = gif_info(body)
+        self.pixels = info[0] * info[1] if info else 0
         self.loop_count = gif_loop_count(body)
         self.repeats_done = 0
         self.prev_frame = 0
@@ -112,10 +165,12 @@ class GifThumbnailPlayer(QObject):
     def __init__(self, parent=None, is_view_alive=None):
         super().__init__(parent)
         self.enabled = False
+        self.max_bytes = DEFAULT_THUMB_GIF_MAX_BYTES
         self._is_view_alive = is_view_alive
         self._entries: dict = {}
         self._bodies: OrderedDict = OrderedDict()
         self._known_gifs: set = set()
+        self._static_reason_notified: set = set()
         self._timer = QTimer(self)
         self._timer.setInterval(EVALUATE_INTERVAL_MS)
         self._timer.timeout.connect(self._evaluate_slot)
@@ -126,14 +181,16 @@ class GifThumbnailPlayer(QObject):
         """再生候補のGIF本文だけ保持する（再描画時の再開用）。"""
         if not url or not isinstance(body, (bytes, bytearray)):
             return False
-        if not gif_thumbnail_candidate(len(body), gif_info(body)):
+        if not gif_thumbnail_candidate(
+                len(body), gif_info(body), self.max_bytes):
             return False
         self._known_gifs.add(url)
         self._bodies[url] = bytes(body)
         self._bodies.move_to_end(url)
         total = sum(len(b) for b in self._bodies.values())
         while len(self._bodies) > MAX_THUMB_GIF_BODIES or \
-                total > MAX_THUMB_GIF_BODY_BYTES:
+                total > max(MAX_THUMB_GIF_BODY_BYTES,
+                            self.max_bytes):
             _old_url, old_body = self._bodies.popitem(last=False)
             total -= len(old_body)
         return True
@@ -147,7 +204,44 @@ class GifThumbnailPlayer(QObject):
     def is_known_gif(self, url: str) -> bool:
         return url in self._known_gifs
 
+    def take_static_reason(self, url: str, body) -> str:
+        """上限で静止画になる理由をURLごとに一度だけ返す。"""
+        if not url or url in self._static_reason_notified:
+            return ""
+        if not isinstance(body, (bytes, bytearray)):
+            return ""
+        reason = gif_thumbnail_static_reason(
+            len(body), gif_info(body), self.max_bytes)
+        if reason:
+            self._static_reason_notified.add(url)
+        return reason
+
     # --- 登録・破棄 ---------------------------------------------------
+
+    def set_max_bytes(self, max_bytes) -> None:
+        """設定のサイズ上限を反映する（変更時のみ掃除する）。
+
+        下げたら上限超えの再生・保持本文を捨てて静止画へ戻し、
+        上げたら理由通知を消して再描画で再生候補に戻す。
+        """
+        try:
+            max_bytes = int(max_bytes)
+        except (TypeError, ValueError):
+            return
+        if max_bytes <= 0 or max_bytes == self.max_bytes:
+            return
+        self.max_bytes = max_bytes
+        self._static_reason_notified.clear()
+        for url, body in list(self._bodies.items()):
+            if len(body) > max_bytes:
+                del self._bodies[url]
+                self._known_gifs.discard(url)
+        for key, entry in list(self._entries.items()):
+            if len(entry.body) > max_bytes:
+                self._show_pixmap(entry, entry.static_pixmap)
+                self._discard(entry)
+                del self._entries[key]
+        self._sync_timer()
 
     def discard_view(self, view) -> None:
         """そのビューの再生だけ捨てる（全体の設定は変えない）。
@@ -201,6 +295,7 @@ class GifThumbnailPlayer(QObject):
         for url in targets:
             self._bodies.pop(url, None)
             self._known_gifs.discard(url)
+            self._static_reason_notified.discard(url)
         for key, entry in list(self._entries.items()):
             if entry.url in targets:
                 self._discard(entry)
@@ -214,6 +309,7 @@ class GifThumbnailPlayer(QObject):
         self._entries.clear()
         self._bodies.clear()
         self._known_gifs.clear()
+        self._static_reason_notified.clear()
         self._sync_timer()
 
     def stop_all(self) -> None:
@@ -280,7 +376,12 @@ class GifThumbnailPlayer(QObject):
                 visible = False
             visible_flags.append(
                 visible and not entry.finished and not entry.failed)
-        selected = set(select_animation_slots(visible_flags))
+        selected = set(select_animation_slots(
+            visible_flags,
+            weights=[(len(entry.body), entry.pixels)
+                     for entry in entries],
+            total_byte_budget=max(
+                MAX_ANIMATED_THUMB_TOTAL_BYTES, self.max_bytes)))
         for index, entry in enumerate(entries):
             if index in selected:
                 self._start(entry)

@@ -26,6 +26,11 @@ MIN_VIDEO_QUEUE = 24
 # 上限を上げた分は保持できるよう追随させる
 MIN_IMAGE_CACHE = 180
 MIN_VIDEO_CACHE = 60
+# GIFサムネイル再生のサイズ上限（MB）。既定32MBは17.1MB級を
+# 通す。以前の固定16MBでは理由も出ず静止画のままだった
+DEFAULT_GIF_THUMB_MAX_MB = 32
+MIN_GIF_THUMB_MAX_MB = 1
+MAX_GIF_THUMB_MAX_MB = 128
 
 
 def _sanitize(value, default: int, high: int) -> int:
@@ -52,6 +57,16 @@ def sanitize_be_icon_limit(value) -> int:
 
 def sanitize_video_limit(value) -> int:
     return _sanitize(value, DEFAULT_VIDEO_LIMIT, MAX_VIDEO_LIMIT)
+
+
+def sanitize_gif_thumb_max_mb(value) -> int:
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return DEFAULT_GIF_THUMB_MAX_MB
+    if isinstance(value, float) and not math.isfinite(value):
+        return DEFAULT_GIF_THUMB_MAX_MB
+    return max(MIN_GIF_THUMB_MAX_MB,
+               min(MAX_GIF_THUMB_MAX_MB, int(value)))
 
 
 @dataclass(frozen=True)

@@ -14,14 +14,15 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "openjane"
 
 def _logic():
     tree = ast.parse((SRC / "gifthumb.py").read_text(encoding="utf-8"))
-    names = {"gif_thumbnail_candidate", "rect_intersects",
-             "select_animation_slots", "should_update_frame"}
+    names = {"gif_thumbnail_candidate", "gif_thumbnail_static_reason",
+             "rect_intersects", "select_animation_slots",
+             "should_update_frame"}
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes} == names
     consts = [n for n in tree.body if isinstance(n, ast.Assign)
               and getattr(n.targets[0], "id", "").startswith(
-                  ("MAX_", "MIN_"))]
+                  ("MAX_", "MIN_", "DEFAULT_"))]
     namespace: dict = {}
     exec(compile(ast.Module(body=consts + nodes, type_ignores=[]),
                  "gifthumb_logic", "exec"), namespace)
@@ -36,10 +37,24 @@ def test_candidate_caps():
     assert candidate(1000, None) is False
     assert candidate(0, (320, 240, 2)) is False
     assert candidate("1000", (320, 240, 2)) is False
-    # 大きすぎるGIFは静止画のまま（ビューアより厳しめ）
-    assert candidate(17 * 1024 * 1024, (320, 240, 2)) is False
-    assert candidate(1000, (4000, 3000, 2)) is False
-    assert candidate(16 * 1024 * 1024, (320, 240, 2)) is True
+    # 既定上限32MB: 17.1MB級は再生候補（旧固定16MBで
+    # 静止画のままだった実機報告の回帰防止）
+    assert candidate(int(17.1 * 1024 * 1024), (320, 240, 2)) is True
+    assert candidate(32 * 1024 * 1024, (320, 240, 2)) is True
+    assert candidate(33 * 1024 * 1024, (320, 240, 2)) is False
+    # サイズ上限は設定で変更できる
+    assert candidate(33 * 1024 * 1024, (320, 240, 2),
+                     max_bytes=64 * 1024 * 1024) is True
+    assert candidate(int(17.1 * 1024 * 1024), (320, 240, 2),
+                     max_bytes=16 * 1024 * 1024) is False
+    # 画素上限はビューアと同等（約1600万画素）
+    assert candidate(1000, (4000, 3000, 2)) is True
+    assert candidate(1000, (5000, 4000, 2)) is False
+    # 上限超えは理由が出る（静止画GIFには理由なし）
+    reason = _logic()["gif_thumbnail_static_reason"]
+    assert "32MB" in reason(33 * 1024 * 1024, (320, 240, 2))
+    assert reason(int(17.1 * 1024 * 1024), (320, 240, 2)) == ""
+    assert reason(1000, (320, 240, 1)) == ""
 
 
 def test_visible_selection_and_throttle():
@@ -53,6 +68,15 @@ def test_visible_selection_and_throttle():
     assert select([True, False, True, True], limit=2) == [0, 2]
     assert select([False, False]) == []
     assert select([True] * 20) == list(range(8))
+    # 大きいGIFが複数あっても同時再生の合計量で抑える
+    # （入らない分は待ち、後ろの小さい分は再生する）
+    mb = 1024 * 1024
+    assert select([True] * 4, weights=[(30 * mb, 0), (30 * mb, 0),
+                                       (30 * mb, 0), (1 * mb, 0)]
+                  ) == [0, 1, 3]
+    # サイズ上限を上げたら合計上限も追随して1件は必ず動く
+    assert select([True, True], weights=[(100 * mb, 0), (1 * mb, 0)],
+                  total_byte_budget=128 * mb) == [0, 1]
     update = logic["should_update_frame"]
     assert update(None, 0.0) is True
     assert update(1.0, 1.01) is False
@@ -72,6 +96,18 @@ def test_setting_default_off_and_roundtrip(tmp_path):
     data["animate_gif_thumbnails"] = "yes"
     path.write_text(json.dumps(data), encoding="utf-8")
     assert Settings.load(path).animate_gif_thumbnails is False
+    # サイズ上限は既定32MB・設定で変更・壊れた値は既定へ
+    assert Settings().gif_thumbnail_max_mb == 32
+    settings.gif_thumbnail_max_mb = 64
+    settings.save(path)
+    assert Settings.load(path).gif_thumbnail_max_mb == 64
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["gif_thumbnail_max_mb"] = "big"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert Settings.load(path).gif_thumbnail_max_mb == 32
+    data["gif_thumbnail_max_mb"] = 9999
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert Settings.load(path).gif_thumbnail_max_mb == 128
 
 
 def test_wiring():
@@ -79,6 +115,9 @@ def test_wiring():
     assert "animate_gif_thumbnails_check" in dialog
     assert "GIFサムネイルを再生する" in dialog
     assert "settings.animate_gif_thumbnails" in dialog
+    assert "gif_thumbnail_max_mb_spin" in dialog
+    assert "GIFサムネイルのサイズ上限" in dialog
+    assert "settings.gif_thumbnail_max_mb" in dialog
 
     player = (SRC / "gifthumb.py").read_text(encoding="utf-8")
     # 型宣言スロット（素のlambdaでは実機で列挙型を変換できない）
@@ -92,7 +131,9 @@ def test_wiring():
     assert "gif_should_repeat(" in player
     assert "entry.finished = True" in player
     # 表示中判定・同時上限・間引き
-    assert "select_animation_slots(visible_flags)" in player
+    assert "select_animation_slots(" in player
+    assert "def set_max_bytes" in player
+    assert "take_static_reason" in player
     assert "should_update_frame(" in player
     assert "isMinimized" in player
 
@@ -103,6 +144,10 @@ def test_wiring():
     # BEアイコン・YouTubeは静止画のまま、旧世代結果は当てない
     assert "is_be_icon_https_url(url)" in popup
     assert "_thumbnail_generation_current(view, generation)" in popup
+    # 設定の上限をプレイヤーとキャッシュ読み込みへ同期する
+    assert "player.set_max_bytes(" in popup
+    assert "path.stat().st_size > player.max_bytes" in popup
+    assert "take_static_reason(url, body)" in popup
 
     threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
     # サムネイル埋め込みオフでも再生が残らない

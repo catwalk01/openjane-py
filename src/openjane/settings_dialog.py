@@ -856,8 +856,26 @@ class SettingsDialog(QDialog):
             is True)
         self.animate_gif_thumbnails_check.setToolTip(
             "スレ内のアニメーションGIFサムネイルを再生します。"
-            "表示中のものだけ再生しますが、数が多いと重くなる"
-            "ことがあります")
+            "表示中のものだけ同時8件まで（大きいGIFは合計量で"
+            "制限）再生しますが、数が多いと重くなることが"
+            "あります。下のサイズ上限／約1600万画素を超える"
+            "GIFは静止画のままです")
+        from .thumblimits import (DEFAULT_GIF_THUMB_MAX_MB,
+                                  MAX_GIF_THUMB_MAX_MB,
+                                  MIN_GIF_THUMB_MAX_MB,
+                                  sanitize_gif_thumb_max_mb)
+        self.gif_thumbnail_max_mb_spin = QSpinBox(self)
+        self.gif_thumbnail_max_mb_spin.setRange(
+            MIN_GIF_THUMB_MAX_MB, MAX_GIF_THUMB_MAX_MB)
+        self.gif_thumbnail_max_mb_spin.setSuffix(
+            f" MB（既定{DEFAULT_GIF_THUMB_MAX_MB}）")
+        self.gif_thumbnail_max_mb_spin.setValue(
+            sanitize_gif_thumb_max_mb(
+                getattr(settings, "gif_thumbnail_max_mb",
+                        DEFAULT_GIF_THUMB_MAX_MB)))
+        self.gif_thumbnail_max_mb_spin.setToolTip(
+            "これより大きいGIFサムネイルは再生せず静止画の"
+            "ままにします。大きくすると重くなることがあります")
         from .thumblimits import (MAX_BE_ICON_LIMIT,
                                   MAX_IMAGE_LIMIT,
                                   MAX_VIDEO_LIMIT,
@@ -896,6 +914,8 @@ class SettingsDialog(QDialog):
             ("GIFのフレームレート", self.video_gif_fps_combo),
             ("GIFの幅", self.video_gif_width_combo),
             ("", self.animate_gif_thumbnails_check),
+            ("GIFサムネイルのサイズ上限",
+             self.gif_thumbnail_max_mb_spin),
             ("画像サムネイルの上限",
              self.thumbnail_image_limit_spin),
             ("BEアイコンの上限",
@@ -2394,6 +2414,10 @@ self._selected_theme()]["MUTED"]
                                   sanitize_video_limit)
         settings.animate_gif_thumbnails = \
             self.animate_gif_thumbnails_check.isChecked()
+        from .thumblimits import sanitize_gif_thumb_max_mb
+        settings.gif_thumbnail_max_mb = \
+            sanitize_gif_thumb_max_mb(
+                self.gif_thumbnail_max_mb_spin.value())
         settings.thumbnail_image_limit = sanitize_image_limit(
             self.thumbnail_image_limit_spin.value())
         settings.thumbnail_be_icon_limit = \

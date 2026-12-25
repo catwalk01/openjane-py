@@ -2278,6 +2278,13 @@ class PopupOpsMixin:
                 is_view_alive=lambda v: any(
                     view is v for _t, view in list(
                         getattr(self, "tabs", {}).values())))
+        if player is not None:
+            # 設定のサイズ上限を毎回同期する（設定OK後の再描画・
+            # 取得完了のどちらから来ても新しい上限で判定する）
+            from .thumblimits import sanitize_gif_thumb_max_mb
+            player.set_max_bytes(sanitize_gif_thumb_max_mb(
+                getattr(self.settings, "gif_thumbnail_max_mb",
+                        32)) * 1024 * 1024)
         return player
 
     def _register_gif_thumbnail(self, view, url, body, pixmap,
@@ -2290,7 +2297,12 @@ class PopupOpsMixin:
                 is_youtube_thumbnail_url(url):
             return  # BEアイコン・YouTubeは静止画のまま
         player = self._gif_thumbnail_player(create=True)
-        player.register(view, url, body, pixmap, generation)
+        if not player.register(view, url, body, pixmap, generation):
+            # 上限超えで静止画のままになる分は理由を一度だけ出す
+            # （理由なしの静止画は「設定が効いていない」に見える）
+            reason = player.take_static_reason(url, body)
+            if reason:
+                self.statusBar().showMessage(reason)
 
     def _cached_gif_body(self, url, cache_dir):
         """再描画時にGIF本文を取り戻す（保持分→キャッシュファイル）。"""
@@ -2305,11 +2317,10 @@ class PopupOpsMixin:
             return None
         if cache_dir is None:
             return None
-        from .gifthumb import MAX_THUMB_GIF_BYTES
         try:
             path = image_cache_path(cache_dir, url)
             if not path.exists() or \
-                    path.stat().st_size > MAX_THUMB_GIF_BYTES:
+                    path.stat().st_size > player.max_bytes:
                 return None
             return path.read_bytes()
         except OSError:
