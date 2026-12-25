@@ -46,7 +46,9 @@ def test_scan_past_threads_excludes_current_and_sorts_new_first(
         tmp_path, BOARD_URL,
         current_keys={"1800000000", "1900000000"})
     assert [(t.dat_name, t.title, t.res_count) for t in threads] == [
-        ("1750000000", "新しい過去ログ", 2),
+        # idx無しはスレタイだけ先頭行から取り、レス数は
+        # 数えない（dat本文を全部読まないため0＝空欄）
+        ("1750000000", "新しい過去ログ", 0),
         ("1700000000", "古い過去ログ", 3)]
     assert all(t.past_log and t.dat_dropped for t in threads)
     assert all(t.board_url == BOARD_URL for t in threads)
@@ -58,7 +60,8 @@ def test_scan_past_threads_idx_broken_falls_back_to_dat(tmp_path):
     threads = scan_past_threads(tmp_path, BOARD_URL)
     assert len(threads) == 1
     assert threads[0].title == "dat側タイトル"
-    assert threads[0].res_count == 4
+    # 壊れたidxでもdat本文は数えない
+    assert threads[0].res_count == 0
     assert scan_past_threads(tmp_path / "missing", BOARD_URL) == []
 
 
@@ -292,3 +295,18 @@ def test_past_status_not_overwritten_wiring():
     assert "板タブの一覧で表示します" in boardops
     app = (SRC / "app.py").read_text(encoding="utf-8")
     assert "_append_past_note(" in app
+
+
+def test_scan_past_threads_reports_progress(tmp_path):
+    """走査中も件数が進捗として出る（無言で固まって見えない）。"""
+    for i in range(2001):
+        _write_dat(tmp_path, str(1700000000 + i), f"題{i}", 1)
+    progress = []
+    threads = scan_past_threads(
+        tmp_path, BOARD_URL, progress=progress.append)
+    assert len(threads) == 2001
+    assert progress == [2000]
+    # dat本文を数える経路が戻っていないこと
+    pastlog = (SRC / "pastlog.py").read_text(encoding="utf-8")
+    assert "_dat_title_count" not in pastlog
+    assert "過去ログを読み込み中… " in pastlog

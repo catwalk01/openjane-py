@@ -11,6 +11,7 @@ board_url は実板URLのままなので、開く・ログ削除・既読等の
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -60,11 +61,14 @@ def make_past_board(board: Board) -> Board:
 
 
 def _idx_title_count(idx_path: Path) -> tuple[str, int]:
+    # 必要なのは先頭3行（スレタイ・Last-Modified・レス数）
+    # だけ。idx全体は読まない
     try:
-        lines = idx_path.read_bytes().decode(
-            "cp932", errors="replace").splitlines()
+        with idx_path.open("rb") as fh:
+            raw = fh.read(8192)
     except OSError:
         return "", 0
+    lines = raw.decode("cp932", errors="replace").splitlines()
     title = lines[0].strip() if lines else ""
     count = 0
     if len(lines) > 2:
@@ -86,99 +90,83 @@ def _dat_title(dat_path: Path) -> str:
     return res.title.strip() if res is not None else ""
 
 
-def _dat_title_count(dat_path: Path) -> tuple[str, int]:
-    # 10GB級ログで idx の無いdatを丸ごとメモリへ読まない。
-    # 先頭行＋改行数をチャンクで数える
-    title = ""
-    count = 0
-    has_content = False
-    last_byte = b""
-    try:
-        with dat_path.open("rb") as fh:
-            first = fh.readline()
-            if not first:
-                return "", 0
-            res = parse_dat_line(decode(first).rstrip("\r\n"), 1)
-            title = res.title.strip() if res is not None else ""
-            count = first.count(b"\n")
-            has_content = bool(first.strip())
-            last_byte = first[-1:]
-            while True:
-                chunk = fh.read(1024 * 1024)
-                if not chunk:
-                    break
-                count += chunk.count(b"\n")
-                has_content = has_content or bool(chunk.strip())
-                last_byte = chunk[-1:]
-    except OSError:
-        return "", 0
-    if last_byte != b"\n":
-        count += 1
-    # 空行だけのdatをレスありに数えない
-    if not has_content:
-        count = 0
-    return title, count
-
-
 def scan_past_threads(folder, board_url: str,
-                      current_keys=()) -> list[Thread]:
+                      current_keys=(), progress=None) -> list[Thread]:
     """板フォルダのローカルdatから過去ログスレを作る。
 
-    current_keys（現行subjectにあるキー）は除く。タイトル・
-    レス数は .idx を優先し、無い／壊れているときだけ dat を
-    読む。新しいスレ（キー降順）から並べる。
+    current_keys（現行subjectにあるキー）は除く。スレタイ・
+    レス数は .idx の先頭3行だけから取り、idxが無い／壊れて
+    いるときは dat の先頭行からスレタイだけ取る。dat本文は
+    一切読まない（レス数を数えるために全datを読みに行くと
+    10GB級で数十秒〜分単位かかり、一覧へ反映されない）。
+    idxでレス数が分からないスレはレス数0（空欄表示）で出す。
+    新しいスレ（キー降順）から並べる。
     """
     folder = Path(folder)
     current = {str(k) for k in current_keys or ()}
-    threads: list[Thread] = []
+    dats: list[tuple[str, int]] = []
+    idx_keys: set[str] = set()
     try:
-        dat_files = list(folder.glob("*.dat"))
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.endswith(".dat"):
+                    key = name[:-4]
+                    if not key.isdigit() or key in current:
+                        continue
+                    try:
+                        size = entry.stat().st_size
+                    except OSError:
+                        continue
+                    if size > 0:
+                        dats.append((key, size))
+                elif name.endswith(".idx"):
+                    idx_keys.add(name[:-4])
     except OSError:
         return []
-    for dat_path in dat_files:
-        key = dat_path.stem
-        if not key.isdigit() or key in current:
-            continue
-        try:
-            if dat_path.stat().st_size <= 0:
-                continue
-        except OSError:
-            continue
-        title, count = _idx_title_count(
-            folder / f"{key}.idx")
+    threads: list[Thread] = []
+    for done, (key, _size) in enumerate(dats, 1):
+        title, count = ("", 0)
+        if key in idx_keys:
+            title, count = _idx_title_count(folder / f"{key}.idx")
         if not count:
-            # レス数が読めないidxは壊れているとみなし、
-            # タイトルもdat側を正とする（文字化けを出さない）
-            title, count = _dat_title_count(dat_path)
-        elif not title:
-            title = _dat_title(dat_path)
-        if not count:
-            continue
+            # idxが無い／壊れている（レス数が読めない）ときは
+            # dat 先頭行のスレタイを正とする（本文は読まない）
+            title = _dat_title(folder / f"{key}.dat") or title
         threads.append(Thread(
             board_url=board_url, dat_name=key,
             title=title or key, res_count=count,
             dat_dropped=True, past_log=True))
+        if progress is not None and done % 2000 == 0:
+            progress(done)
     threads.sort(key=lambda t: int(t.dat_name), reverse=True)
     return threads
 
 
 def folder_signature(folder) -> tuple:
-    """dat/idx の名前・大きさ・更新時刻の指紋（キャッシュ用）。"""
-    folder = Path(folder)
+    """dat/idx の名前・大きさ・更新時刻の指紋（キャッシュ用）。
+
+    1回の scandir で集める（glob 2回＋stat連打だと、ファイル
+    数の多い板フォルダで走査そのものより重くなる）。
+    """
     items = []
     try:
-        paths = sorted(folder.glob("*.dat")) + \
-            sorted(folder.glob("*.idx"))
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if not (name.endswith(".dat")
+                        or name.endswith(".idx")):
+                    continue
+                if not name[:-4].isdigit():
+                    continue
+                try:
+                    stat = entry.stat()
+                except OSError:
+                    continue
+                items.append((name, stat.st_size, stat.st_mtime_ns))
     except OSError:
         return ()
-    for path in paths:
-        if not path.stem.isdigit():
-            continue
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
-        items.append((path.name, stat.st_size, stat.st_mtime_ns))
+    items.sort()
     return tuple(items)
 
 
@@ -258,13 +246,14 @@ class PastLogOpsMixin:
             gens = self._past_scan_generations = {}
         generation = gens.get(key, 0)
 
-        def work():
+        def work(progress, _is_cancelled):
             signature = folder_signature(folder)
             cached = cache.get(key)
             if cached is not None \
                     and cached["signature"] == signature:
                 return signature, cached["threads"]
-            return signature, scan_past_threads(folder, real_url)
+            return signature, scan_past_threads(
+                folder, real_url, progress=progress)
 
         def done(result):
             scanning.pop(key, None)
@@ -284,8 +273,19 @@ class PastLogOpsMixin:
             self.statusBar().showMessage(
                 f"過去ログを読み込めませんでした: {message}")
 
-        from .asyncutil import run_async
-        run_async(self, work, done, on_error=failed)
+        def on_progress(count):
+            # 走査が長引いても「読み込み中」のまま無言に
+            # ならないよう件数を出す（現在板のときだけ）
+            current = getattr(self, "current_board", None)
+            if current is not None and \
+                    real_board_url(current.url) == real_url:
+                self.statusBar().showMessage(
+                    f"{board.name}: 過去ログを読み込み中… "
+                    f"{count} 件")
+
+        from .asyncutil import run_async_cancellable
+        run_async_cancellable(self, work, done, on_error=failed,
+                              on_progress=on_progress)
         return immediate
 
     def _past_threads_for(self, board: Board,

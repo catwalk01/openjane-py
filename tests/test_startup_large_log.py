@@ -118,12 +118,14 @@ def test_past_scan_is_background_and_cached(tmp_path, monkeypatch):
         "過去タイトル\r\n\r\n1\r\n".encode("cp932"))
     captured = {}
 
-    def fake_run_async(parent, fn, callback, on_error=None):
+    def fake_run_async(parent, fn, callback, on_error=None,
+                       on_progress=None):
         captured["fn"] = fn
         captured["callback"] = callback
+        captured["on_progress"] = on_progress
 
     monkeypatch.setattr(
-        "openjane.asyncutil.run_async", fake_run_async)
+        "openjane.asyncutil.run_async_cancellable", fake_run_async)
     window = _FakeWindow(folder)
     board = Board(name="板", url=BOARD_URL, category="cat")
     ready = []
@@ -132,7 +134,8 @@ def test_past_scan_is_background_and_cached(tmp_path, monkeypatch):
         board, on_ready=ready.append) is None
     assert ready == []
     # ワーカー完了で初めて結果が届く
-    captured["callback"](captured["fn"]())
+    captured["callback"](
+        captured["fn"](lambda count: None, lambda: False))
     assert [t.title for t in ready[0]] == ["過去タイトル"]
     # 2回目はキャッシュから即返る
     again = window._request_past_threads(board)
@@ -228,7 +231,12 @@ def test_find_board_folder_logs_vs_log_and_subject_poisoning(
         ours / "Log", "実況", "板", url) == real3
 
 
-def test_scan_past_threads_without_idx_streams_dat(tmp_path):
+def test_scan_past_threads_without_idx_reads_title_only(tmp_path):
+    """idx無しでもdat本文を全部読まない（スレタイだけ）。
+
+    従来はレス数を数えるため全datを読みに行っており、
+    10GB級では走査が終わらず一覧へ反映されなかった。
+    """
     from openjane.pastlog import scan_past_threads
     folder = tmp_path / "board"
     folder.mkdir()
@@ -237,8 +245,9 @@ def test_scan_past_threads_without_idx_streams_dat(tmp_path):
     (folder / "1700000000.dat").write_bytes(
         (line * 5000).encode("cp932"))
     threads = scan_past_threads(folder, BOARD_URL)
+    # 5000レスあっても数えない。タイトルだけ先頭行から取る
     assert [(t.title, t.res_count) for t in threads] == [
-        ("タイトル", 5000)]
+        ("タイトル", 0)]
 
 
 def test_logs_direct_specification_reads_past_threads(tmp_path):

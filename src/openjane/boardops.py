@@ -1183,27 +1183,30 @@ class BoardOpsMixin:
                         "（過去ログ）")
                 else:
                     board_name = ""
-                # 増レス・最終書込（推定）・！は前回 subject との
-                # 差分材料から。材料が無ければ空欄（捏造しない）
-                meta = self._list_meta_store().meta(
-                    t.board_url, t.dat_name)
-                delta = meta.get("delta") if meta else None
-                est = meta.get("est", 0) if meta else 0
+                past = bool(getattr(t, "past_log", False))
                 last_fetch = self.read_state.opened_at(
                     t.board_url, t.dat_name)
-                new_mark = is_new_mark(
-                    meta, created, int(time_mod.time()),
-                    getattr(self.settings,
-                            "new_thread_mark_hours", 24))
-                past = bool(getattr(t, "past_log", False))
                 if past:
                     # 過去ログに勢い・増レス・最終書込推定・！は
-                    # 付けない（現行スレの材料ではない）
+                    # 付けない（現行スレの材料ではない）。材料の
+                    # 取得自体も省く（数万件の過去ログ行で
+                    # 捨てるだけの材料を引くと詰め直しが重い）
                     ikioi = 0.0
                     ikioi_text = ""
                     delta = None
                     est = 0
                     new_mark = False
+                else:
+                    # 増レス・最終書込（推定）・！は前回 subject
+                    # との差分材料から。材料が無ければ空欄
+                    meta = self._list_meta_store().meta(
+                        t.board_url, t.dat_name)
+                    delta = meta.get("delta") if meta else None
+                    est = meta.get("est", 0) if meta else 0
+                    new_mark = is_new_mark(
+                        meta, created, int(time_mod.time()),
+                        getattr(self.settings,
+                                "new_thread_mark_hours", 24))
                 # 過去ログも通常行として表示する
                 title_text = t.title
                 values = [str(row + 1), title_text,
@@ -1421,6 +1424,14 @@ class BoardOpsMixin:
             self.settings, "momentum_highlight_color", ""))))
         momentum_tip = f"勢い {momentum_threshold} 以上"
         base_font = self.thread_table.font()
+        bold_font = QFont(base_font)
+        bold_font.setBold(True)
+        bold_font.setItalic(base_font.italic())
+        plain_font = QFont(base_font)
+        plain_font.setBold(base_font.bold())
+        plain_font.setItalic(base_font.italic())
+        brush_cache: dict[str, QBrush] = {}
+        empty_brush = QBrush()
         visible_index = 0
         for row in range(self.thread_table.rowCount()):
             if self.thread_table.isRowHidden(row):
@@ -1431,7 +1442,9 @@ class BoardOpsMixin:
                 style, visible_index,
                 getattr(self.settings, "theme", "light"))
             visible_index += 1
-            brush = QBrush(QColor(color))
+            brush = brush_cache.get(color)
+            if brush is None:
+                brush = brush_cache[color] = QBrush(QColor(color))
             title_item = self.thread_table.item(row, 1)
             fetched_unread = bool(title_item is not None
                                   and title_item.data(
@@ -1462,7 +1475,7 @@ class BoardOpsMixin:
                         # セル文字色より優先されるので読める
                         fg = momentum_fg
                     else:
-                        fg = QBrush()
+                        fg = empty_brush
                 # 変わっていないセルは触らない（絞り込みの
                 # キー入力ごとに全セルへ当て直すと再描画が重い）
                 if item.background() != bg:
@@ -1473,11 +1486,10 @@ class BoardOpsMixin:
                     # 現在の表フォント基準で太字だけ切り替える
                     # （文字サイズ・種類の設定を凍らせない。
                     # 領域フォント自体が太字ならそれも保つ）
-                    font = QFont(base_font)
-                    font.setBold(base_font.bold() or (
-                        momentum_hot if col == COL_MOMENTUM
-                        else fetched_unread))
-                    font.setItalic(base_font.italic())
+                    font = bold_font if (
+                        base_font.bold() or (
+                            momentum_hot if col == COL_MOMENTUM
+                            else fetched_unread)) else plain_font
                     if item.font() != font:
                         item.setFont(font)
                 if col == COL_MOMENTUM:

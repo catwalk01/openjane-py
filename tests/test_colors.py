@@ -308,7 +308,7 @@ def test_row_color_refresh_keeps_filter_highlight():
     assert "if fetched_unread and col == 4:" in body
     assert "fg = unread_fg" in body
     assert "elif momentum_hot and col == COL_MOMENTUM:" in body
-    assert "fg = QBrush()" in body
+    assert "fg = empty_brush" in body  # 空ブラシ（使い回し）
     # 変わっていないセルは触らない（キー入力ごとの再描画対策）
     assert "if item.background() != bg:" in body
 
