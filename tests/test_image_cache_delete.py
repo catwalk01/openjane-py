@@ -112,6 +112,7 @@ def test_save_cache_blocked_for_fetch_started_before_delete(
 def test_delete_urls_counts_variants_and_invalidates(tmp_path):
     helpers = _cache_helpers()
     from openjane.video import (classify_video_url,
+                                video_thumbnail_resource,
                                 youtube_thumbnail_url)
     namespace = {
         "__name__": "openjane.popupops",
@@ -119,6 +120,9 @@ def test_delete_urls_counts_variants_and_invalidates(tmp_path):
         "Path": Path,
         "classify_video_url": classify_video_url,
         "youtube_thumbnail_url": youtube_thumbnail_url,
+        "video_thumbnail_resource": video_thumbnail_resource,
+        "QPixmap": object,
+        "QUrl": lambda url: url,
         "delete_image_cache_files":
             helpers["delete_image_cache_files"],
         "selected_image_urls": lambda text, classifier=None: [
@@ -167,7 +171,7 @@ def test_delete_urls_counts_variants_and_invalidates(tmp_path):
         fake, [original, missing, original])
     # 補正後キーで消えた分を対象1件として数える
     assert messages[-1].startswith(
-        "画像キャッシュを削除しました: 1件（対象2件）")
+        "画像・サムネイルキャッシュを削除しました: 1件（対象2件）")
     assert "キャッシュが無かった1件" in messages[-1]
     assert len(thumbs) == 0
     assert original in forgotten and corrected in forgotten
@@ -212,3 +216,136 @@ def test_wiring_menus_keyconf_and_viewer():
             in CONTEXT_CATALOG[kind]
         assert "この画像のキャッシュを削除" \
             in CONTEXT_CATALOG[kind]
+
+
+def test_delete_final_url_also_removes_thumbnail_cache(
+        tmp_path, monkeypatch):
+    """補正後・抽出最終URLから消しても元URLのサムネイルが残らない。
+
+    サムネイル（デコード済み・GIF本文・表示待ち・文書
+    リソース）はスレ本文の元URLキーで保持される。ビューア／
+    ポップアップの最終URLだけを対象にすると、ファイルだけ
+    消えてサムネイル表示が古いまま残っていた。
+    """
+    import sys
+    import types as _types
+    helpers = _cache_helpers()
+    from openjane.perfcache import BoundedCache
+    from openjane.video import (classify_video_url,
+                                video_thumbnail_resource,
+                                youtube_thumbnail_url)
+    namespace = {
+        "__name__": "openjane.popupops",
+        "__package__": "openjane",
+        "Path": Path,
+        "classify_video_url": classify_video_url,
+        "youtube_thumbnail_url": youtube_thumbnail_url,
+        "video_thumbnail_resource": video_thumbnail_resource,
+        "QPixmap": object,
+        "QUrl": lambda url: url,
+        "delete_image_cache_files":
+            helpers["delete_image_cache_files"],
+    }
+    _extract("popupops.py", "PopupOpsMixin",
+             {"_image_cache_counter",
+              "_forced_thumbnail_urls",
+              "_remember_image_cache_final",
+              "delete_image_cache_urls"}, namespace)
+    original = "https://example.com/page"
+    final = "https://cdn.example.com/anim.gif"
+    keep = "https://example.com/keep.gif"
+    for url in (original, final, keep):
+        helpers["image_cache_path"](
+            tmp_path, url).write_bytes(b"gif")
+    thumbs = BoundedCache(10)
+    thumbs.put(original, object())
+    thumbs.put(keep, object())
+    gif_forgotten = []
+    resources = {}
+    dirty = []
+
+    class _Doc:
+        def addResource(self, _kind, url, pixmap):
+            resources[url] = pixmap
+
+        def markContentsDirty(self, start, count):
+            dirty.append((start, count))
+
+        def characterCount(self):
+            return 10
+
+    view = SimpleNamespace(document=lambda: _Doc())
+    # 文書リソース差し替え用の QTextDocument は差し替える
+    # （このVMは libEGL なしで QtGui を import できない）
+    fake_qtgui = _types.ModuleType("PySide6.QtGui")
+    fake_qtgui.QTextDocument = SimpleNamespace(
+        ResourceType=SimpleNamespace(ImageResource=2))
+    monkeypatch.setitem(sys.modules, "PySide6.QtGui", fake_qtgui)
+    messages = []
+    fake = SimpleNamespace(
+        _image_cache_dir=lambda: tmp_path,
+        resolve_image_target=lambda url, _p: SimpleNamespace(
+            url=url, original_url=url, extracache=False),
+        _thumb_pixmap_cache=thumbs,
+        _gif_thumb_player=SimpleNamespace(
+            forget_urls=lambda urls: gif_forgotten.extend(urls)),
+        _pending_thumbnails={
+            id(view): [view, {original: object(),
+                              keep: object()}]},
+        tabs={"t": (object(), view)},
+        close_popups=lambda: None,
+        _rerender_all_tabs=lambda: None,
+        statusBar=lambda: SimpleNamespace(
+            showMessage=messages.append))
+    fake._image_cache_counter = lambda: namespace[
+        "_image_cache_counter"](fake)
+    fake._forced_thumbnail_urls = lambda: namespace[
+        "_forced_thumbnail_urls"](fake)
+    namespace["_remember_image_cache_final"](fake, original, final)
+    # ビューア側の最終URLだけを対象に削除する
+    namespace["delete_image_cache_urls"](fake, [final])
+    # ファイルは最終・元URLとも消え、無関係分は残る
+    assert not helpers["image_cache_path"](
+        tmp_path, final).exists()
+    assert not helpers["image_cache_path"](
+        tmp_path, original).exists()
+    assert helpers["image_cache_path"](tmp_path, keep).exists()
+    # デコード済み・GIF・表示待ち・文書リソースも元URL分が消える
+    assert original not in thumbs and keep in thumbs
+    assert original in gif_forgotten and final in gif_forgotten
+    pending = fake._pending_thumbnails[id(view)][1]
+    assert original not in pending and keep in pending
+    assert original in resources and final in resources
+    assert dirty
+    # 取り直し予約は元URLキーにも付き、上限を超えて再取得できる
+    assert original in fake._thumb_force_urls
+    assert "画像・サムネイルキャッシュを削除しました" \
+        in messages[-1]
+
+
+def test_thumbnail_queue_entry_deleted_while_waiting_not_started():
+    """待ちの間に削除されたサムネイル取得は開始しない。"""
+    namespace = {}
+    _extract("popupops.py", "PopupOpsMixin",
+             {"_thumbnail_fetch_current",
+              "_thumbnail_generation_current"}, namespace)
+    view = object()
+    fake = SimpleNamespace(
+        _thumb_generations={id(view): (view, 3)},
+        _image_cache_deleted_at={
+            "https://example.com/a.gif": 2},
+        tabs={"t": (object(), view)})
+    fake._thumbnail_generation_current = lambda v, g: namespace[
+        "_thumbnail_generation_current"](fake, v, g)
+    current = namespace["_thumbnail_fetch_current"]
+    entry = (view, "https://example.com/a.gif", None,
+             None, None, "", 0, 3, 1)
+    assert current(fake, entry) is False
+    # 削除後に並べ直した分（世代=削除世代）は開始できる
+    assert current(fake, entry[:8] + (2,)) is True
+    # 待ち行列ガードの配線（並べた時点で世代を刻む）
+    popup = _src("popupops.py")
+    assert "self._image_cache_counter()))" in popup
+    videoops = _src("videoops.py")
+    assert "待ちの間にキャッシュ削除された分は開始しない" \
+        in videoops

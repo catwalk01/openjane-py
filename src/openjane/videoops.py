@@ -533,10 +533,22 @@ class VideoOpsMixin:
             entry = queue.pop(0)
             view, url, cache_dir, epoch, generation = entry[:5]
             cache_counter = entry[5] if len(entry) > 5 else None
-            # 待ちの間に削除された分は、開始時点で新しい
-            # 取得として扱う（サムネイル待ち行列と同じ）
-            if hasattr(self, "_image_cache_counter"):
-                cache_counter = self._image_cache_counter()
+            if cache_counter is not None:
+                # 待ちの間にキャッシュ削除された分は開始しない
+                # （開始時点で新しい取得とみなすと、削除した
+                # 動画サムネイルを勝手に取り直して戻す。削除後
+                # に並べ直した待ち手は finish 側で拾う）
+                deleted_at = getattr(
+                    self, "_image_cache_deleted_at", {}) or {}
+                if max(deleted_at.get(url, 0),
+                       deleted_at.get(
+                           url + "#video-thumb", 0)) \
+                        > cache_counter:
+                    self._finish_frame_capture(
+                        view, url, None, "", cache_dir,
+                        announce=False, generation=generation,
+                        cache_counter=cache_counter)
+                    continue
             # 待ちの間にタブを閉じていたら取得しない
             tabs = getattr(self, "tabs", None)
             if tabs is not None and not any(

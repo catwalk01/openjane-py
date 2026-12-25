@@ -32,7 +32,8 @@ from .render import (be_icon_urls, body_to_html, image_urls,
                      is_be_icon_https_url, selected_image_urls,
                      selected_media_urls)
 from .video import (classify_video_url, is_video_url,
-                    is_youtube_thumbnail_url, video_urls,
+                    is_youtube_thumbnail_url,
+                    video_thumbnail_resource, video_urls,
                     youtube_thumbnail_url)
 from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
                    id_popup_html)
@@ -1629,6 +1630,18 @@ class PopupOpsMixin:
             return  # 既に別のリンクへ移動済み／閉じられている
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
+        if cache_counter is not None:
+            # 取得中にキャッシュ削除された旧結果は、保存も
+            # 表示もしない（閉じたポップアップへ古い画像を
+            # 戻して次回ホバーで残さない）
+            deleted_at = getattr(
+                self, "_image_cache_deleted_at", {}) or {}
+            keys = [url]
+            if final is not None:
+                keys.extend((final.url, final.original_url))
+            if any(deleted_at.get(key, 0) > cache_counter
+                   for key in keys if key):
+                return
         if final is not None and result.status == 200:
             self._remember_image_cache_final(url, final.url)
             self._remember_image_cache_final(
@@ -1836,8 +1849,11 @@ class PopupOpsMixin:
             rerender: bool = True) -> dict:
         """指定画像URLの VwCache を削除し、再取得できる状態へ。
 
-        補正後URL・元URLの両キー、デコード済みサムネイル、
-        ビューア保持画像まで一緒に捨てる。取得中の旧結果が
+        補正後URL・元URLの両キー、サムネイルのファイル／
+        デコード済み／GIF再生・保持本文／文書リソース、
+        ビューア保持画像まで一緒に捨てる。補正後・抽出最終
+        URLから消した場合も、元URLキーで保持している
+        サムネイルまで辿って消す。取得中の旧結果が
         完了時に書き戻さないよう削除世代も進める。ファイル
         キャッシュ無効時もメモリ上の保持分は捨てる。
         force_refetch では対象を「上限を超えて取り直す分」に
@@ -1858,53 +1874,79 @@ class PopupOpsMixin:
             return {"deleted": 0, "targets": 0, "missing": 0}
         cache_dir = self._image_cache_dir()
         # 元URL→キャッシュキー候補（補正後・元・抽出最終・
-        # 動画サムネイル）と $EXTRACACHE 判定
+        # 動画サムネイル）と $EXTRACACHE 判定。サムネイルは
+        # スレ本文の元URLキーで保持されるため、ビューア／
+        # ポップアップの補正後・最終URLから消すときは逆向き
+        # （最終→元）にも辿らないとサムネイルだけ残る
         variants: dict[str, list[str]] = {}
         extracache = 0
         finals = getattr(self, "_image_cache_final_urls", {}) or {}
+        reverse_finals: dict[str, set[str]] = {}
+        for original, final_urls in finals.items():
+            for final in final_urls or ():
+                reverse_finals.setdefault(final, set()).add(
+                    original)
+
+        def expand(keys):
+            """キー集合を補正・抽出・動画サムネイル分まで広げる。"""
+            expanded = list(dict.fromkeys(
+                key for key in keys if key))
+            seen = set(expanded)
+            is_extracache = False
+            changed = True
+            while changed:
+                changed = False
+                for key in list(expanded):
+                    candidates = []
+                    try:
+                        target = self.resolve_image_target(
+                            key, "open")
+                    except Exception:  # noqa: BLE001
+                        target = None
+                    if target is not None:
+                        candidates.extend(
+                            (target.url, target.original_url))
+                        if target.extracache:
+                            is_extracache = True
+                    candidates.extend(finals.get(key, ()))
+                    candidates.extend(
+                        reverse_finals.get(key, ()))
+                    # 動画URLが対象なら動画サムネイル／YouTube
+                    # サムネイルのキーも同じ対象として消す
+                    kind, video_id = classify_video_url(key)
+                    if kind == "youtube" and video_id:
+                        candidates.append(
+                            youtube_thumbnail_url(video_id))
+                    elif kind == "file":
+                        candidates.append(key + "#video-thumb")
+                    for candidate in candidates:
+                        if candidate and candidate not in seen:
+                            seen.add(candidate)
+                            expanded.append(candidate)
+                            changed = True
+            return expanded, is_extracache
+
         for url in targets:
-            keys = [url]
-            try:
-                target = self.resolve_image_target(url, "open")
-            except Exception:  # noqa: BLE001
-                target = None
-            if target is not None:
-                for key in (target.url, target.original_url):
-                    if key and key not in keys:
-                        keys.append(key)
-                if target.extracache:
-                    extracache += 1
-            for key in list(keys):
-                for final in finals.get(key, ()):
-                    if final not in keys:
-                        keys.append(final)
-            # 動画URLが対象なら動画サムネイル／YouTube
-            # サムネイルのキーも同じ対象として消す
-            kind, video_id = classify_video_url(url)
-            extra = []
-            if kind == "youtube" and video_id:
-                extra.append(youtube_thumbnail_url(video_id))
-            elif kind == "file":
-                extra.append(url + "#video-thumb")
-            for key in extra:
-                if key not in keys:
-                    keys.append(key)
+            keys, is_extracache = expand([url])
+            if is_extracache:
+                extracache += 1
             variants[url] = keys
         # ビューアで開いている分は、抽出で確定した最終URLも
-        # そのページから拾って一緒に消す
+        # そのページから拾って一緒に消す。拾ったキーから
+        # 元URL側へも改めて広げる
         viewer = getattr(self, "_image_viewer", None)
         if viewer is not None:
             for page in getattr(viewer, "pages", []) or []:
                 page_keys = {getattr(page, "url", ""),
                              getattr(page, "fetch_url", ""),
                              getattr(page, "key", "")}
-                for keys in variants.values():
+                for url, keys in list(variants.items()):
                     if page_keys & set(keys):
-                        for key in page_keys:
-                            if key and key not in keys:
-                                keys.append(key)
-        all_keys = [key for keys in variants.values()
-                    for key in keys]
+                        variants[url] = expand(
+                            keys + [key for key in page_keys
+                                    if key])[0]
+        all_keys = list(dict.fromkeys(
+            key for keys in variants.values() for key in keys))
         if cache_dir is None:
             deleted_keys, errors = set(), []
         else:
@@ -1929,6 +1971,41 @@ class PopupOpsMixin:
             if thumbs is not None:
                 for key in all_keys:
                     thumbs.discard(key)
+        # 60ms溜めて表示待ちのサムネイルも捨てる（残すと
+        # 削除直後の flush で古いピクスマップが文書へ戻る。
+        # 動画フレームは専用資源キーで溜まる）
+        resource_keys = set(all_keys) | {
+            video_thumbnail_resource(key) for key in all_keys}
+        pending = getattr(self, "_pending_thumbnails", None)
+        if pending:
+            for entry in list(pending.values()):
+                if len(entry) > 1 and isinstance(entry[1], dict):
+                    for key in resource_keys:
+                        entry[1].pop(key, None)
+        if rerender:
+            # 文書リソースは setHtml 後も残るため、再描画だけ
+            # では取り直し完了まで古いサムネイルが見え続ける。
+            # 表示中・非表示を問わず対象分だけ空へ戻す
+            tab_views = list(
+                getattr(self, "tabs", {}).values())
+            if tab_views:
+                from PySide6.QtGui import QTextDocument
+            seen_views = set()
+            for _thread, view in tab_views:
+                if id(view) in seen_views:
+                    continue
+                seen_views.add(id(view))
+                try:
+                    document = view.document()
+                    for key in resource_keys:
+                        document.addResource(
+                            QTextDocument.ResourceType
+                            .ImageResource,
+                            QUrl(key), QPixmap())
+                    document.markContentsDirty(
+                        0, document.characterCount())
+                except (AttributeError, RuntimeError):
+                    continue
         # ビューア保持画像を捨てて表示分を取り直す
         # （ビューアが無ければ作らない）
         if viewer is not None:
@@ -1947,13 +2024,12 @@ class PopupOpsMixin:
         if force_refetch:
             from .thumblimits import remember_forced_thumbnails
             forced = self._forced_thumbnail_urls()
-            remember_forced_thumbnails(forced, targets)
-            # YouTube はサムネイル画像URLが取得対象キー
+            # 対象だけでなく元URL・補正後・YouTubeサムネイル
+            # URLまで覚える。補正後URLから消したときに元URL
+            # キーのサムネイルが上限で取り直せない、を防ぐ
             remember_forced_thumbnails(forced, [
-                youtube_thumbnail_url(video_id)
-                for url in targets
-                for kind, video_id in [classify_video_url(url)]
-                if kind == "youtube" and video_id])
+                key for key in all_keys
+                if not key.endswith("#video-thumb")])
         # ポップアップの古い画像が残らないよう閉じ、
         # スレ表示のサムネイルは再描画で取り直す
         close_popups = getattr(self, "close_popups", None)
@@ -1978,8 +2054,8 @@ class PopupOpsMixin:
             notes += "（削除失敗: " + "／".join(errors[:3]) + "）"
         if announce:
             self.statusBar().showMessage(
-                f"画像キャッシュを削除しました: {deleted}件"
-                f"（対象{len(targets)}件）{notes}")
+                "画像・サムネイルキャッシュを削除しました: "
+                f"{deleted}件（対象{len(targets)}件）{notes}")
         return {"deleted": deleted, "targets": len(targets),
                 "missing": missing, "notes": notes}
 
@@ -2388,12 +2464,28 @@ class PopupOpsMixin:
 
         旧世代（再描画・上限変更前）と閉じたタブ分は開始
         しない（上限を0／小さくした直後に旧世代分を取り
-        続けて待ち行列を占めない）。
+        続けて待ち行列を占めない）。待ちの間にキャッシュ
+        削除された分も開始しない（開始時点で新しい取得と
+        みなすと、削除したはずのサムネイルを勝手に取り直して
+        キャッシュへ戻す。削除後の再描画で並べ直した分は
+        削除世代以降の刻みで開始できる）。
         """
         view, generation = entry[0], entry[7]
         if not self._thumbnail_generation_current(
                 view, generation):
             return False
+        if len(entry) > 8 and entry[8] is not None:
+            deleted_at = getattr(
+                self, "_image_cache_deleted_at", {}) or {}
+            keys = [entry[1]]
+            target = entry[2]
+            if target is not None:
+                keys.extend((getattr(target, "url", ""),
+                             getattr(target,
+                                     "original_url", "")))
+            if any(deleted_at.get(key, 0) > entry[8]
+                   for key in keys if key):
+                return False
         tabs = getattr(self, "tabs", None)
         return tabs is None or any(
             v is view for _t, v in list(tabs.values()))
@@ -2401,9 +2493,12 @@ class PopupOpsMixin:
     def _enqueue_thumbnail_fetch(self, view, url, target,
                                  save_cache_dir, fetch_cache_dir,
                                  proxy, epoch, generation) -> None:
+        # 削除世代は並べた時点で刻む（待ちの間の削除を
+        # 開始時に無かったことにしないため）
         self._thumbnail_fetch_queue().enqueue((
             view, url, target, save_cache_dir, fetch_cache_dir,
-            proxy, epoch, generation))
+            proxy, epoch, generation,
+            self._image_cache_counter()))
         self._pump_thumbnail_fetches()
 
     def _pump_thumbnail_fetches(self) -> None:
@@ -2426,9 +2521,8 @@ class PopupOpsMixin:
     def _start_thumbnail_fetch(self, entry) -> None:
         (_view, url, target, _save_dir, fetch_cache_dir, proxy,
          _epoch, _generation) = entry[:8]
-        # 削除世代は取得開始時点で刻む（待ち行列で待つ間に
-        # 削除された分は、開始後に読んだ新しい取得として扱う）
-        entry = entry[:8] + (self._image_cache_counter(),)
+        if len(entry) <= 8:
+            entry = entry[:8] + (self._image_cache_counter(),)
         run_async(
             self,
             lambda u=url, t=target, d=fetch_cache_dir, p=proxy:

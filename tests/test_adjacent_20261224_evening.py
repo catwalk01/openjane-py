@@ -132,6 +132,7 @@ def _cache_helpers():
 
 def _delete_fake(tmp_path, helpers, **overrides):
     from openjane.video import (classify_video_url,
+                                video_thumbnail_resource,
                                 youtube_thumbnail_url)
     namespace = {
         "__name__": "openjane.popupops",
@@ -139,6 +140,9 @@ def _delete_fake(tmp_path, helpers, **overrides):
         "Path": Path,
         "classify_video_url": classify_video_url,
         "youtube_thumbnail_url": youtube_thumbnail_url,
+        "video_thumbnail_resource": video_thumbnail_resource,
+        "QPixmap": object,
+        "QUrl": lambda url: url,
         "delete_image_cache_files":
             helpers["delete_image_cache_files"],
     }
