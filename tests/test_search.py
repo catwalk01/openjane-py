@@ -1,4 +1,4 @@
-"""Everything式検索・正規表現検索のテスト（datフォルダ内のみ）。"""
+"""ログ検索（演算子）・正規表現検索のテスト（datフォルダ内のみ）。"""
 
 import sys
 from pathlib import Path
