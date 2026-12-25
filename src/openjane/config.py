@@ -269,6 +269,8 @@ class Settings:
     memo_panel_height: int = 260      # メモ欄の高さpx（ドラッグで記憶）
     memo_panel_list_width: int = 260  # 下書き一覧の幅px
     memo_panel_kind: str = "reply"    # 最後に開いた下書きの種類
+    memo_window_geometry: list = field(default_factory=list)  # 切り離し窓 [x,y,w,h]
+    memo_window_always_on_top: bool = False  # 切り離し窓の最前面
     # スレビュー内検索・スレ一覧絞り込みで共有する検索オプション
     find_mode: str = "normal"       # normal/regex/migemo
     find_multiword: str = "and"     # and/or
@@ -577,6 +579,10 @@ class Settings:
         obj.memo_panel_list_width = sanitize_memo_list_width(
             obj.memo_panel_list_width)
         obj.memo_panel_kind = sanitize_memo_kind(obj.memo_panel_kind)
+        obj.memo_window_geometry = _sanitize_geometry(
+            obj.memo_window_geometry)
+        obj.memo_window_always_on_top = \
+            obj.memo_window_always_on_top is True
         # 誤爆防止確認は既定オン。明示的に False のときだけオフ
         obj.post_target_confirm = obj.post_target_confirm is not False
         # 簡易校正は既定オン。明示的に False のときだけオフ

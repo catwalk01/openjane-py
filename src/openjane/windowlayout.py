@@ -289,3 +289,5 @@ def reset_layout_settings(settings) -> None:
     settings.video_viewer_in_window = False
     settings.image_viewer_always_on_top = False
     settings.video_viewer_always_on_top = False
+    settings.memo_window_geometry = []
+    settings.memo_window_always_on_top = False

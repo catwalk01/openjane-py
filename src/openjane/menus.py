@@ -179,6 +179,7 @@ class MenuMixin:
             "drafts_memo": lambda: self.open_drafts("memo"),
             # triggered(bool) の bool を受け取らない
             "memo_panel_toggle": lambda: self.toggle_memo_panel(),
+            "memo_window_toggle": lambda: self.toggle_memo_window(),
             # triggered(bool) の bool を受け取らない
             "proofread_toggle": lambda: self.toggle_proofread(),
             "menu_customize": lambda: self.open_settings(),
@@ -335,6 +336,7 @@ class MenuMixin:
         thread_menu.addAction(a["drafts_thread"])
         thread_menu.addAction(a["drafts_memo"])
         thread_menu.addAction(a["memo_panel_toggle"])
+        thread_menu.addAction(a["memo_window_toggle"])
         self.proofread_action = a["proofread_toggle"]
         self.proofread_action.setCheckable(True)
         self.proofread_action.setChecked(

@@ -101,7 +101,8 @@ class WriteOpsMixin:
             show_kind_switch=True, close_on_escape=True,
             list_width=getattr(
                 self.settings, "memo_panel_list_width", 260),
-            on_list_width_changed=self._on_memo_list_width_changed)
+            on_list_width_changed=self._on_memo_list_width_changed,
+            on_detach_memo=self.detach_memo_window)
         dock.setWidget(editor)
         dock.setMinimumHeight(140)
         self.memo_dock = dock
@@ -175,6 +176,20 @@ class WriteOpsMixin:
             close()
         from .memopanel import (MEMO_KIND_LABELS, sanitize_memo_kind,
                                 sanitize_memo_panel_height)
+        requested = sanitize_memo_kind(
+            kind if kind is not None
+            else getattr(self.settings, "memo_panel_kind", "reply"))
+        memo_window = getattr(self, "_memo_window", None)
+        if requested == "memo" and memo_window is not None \
+                and memo_window.isVisible():
+            # 切り離し中は同じメモをパネルでも開かない
+            # （古い本文で自動保存して上書きしないため）
+            memo_window.refresh()
+            memo_window.raise_()
+            memo_window.activateWindow()
+            memo_window.focus_current()
+            self._sync_memo_panel_action()
+            return
         dock = self._ensure_memo_panel()
         kind = sanitize_memo_kind(
             kind if kind is not None
@@ -234,8 +249,15 @@ class WriteOpsMixin:
         dock = getattr(self, "memo_dock", None)
         if dock is not None and dock.isVisible():
             self.hide_memo_panel()
-        else:
-            self.show_memo_panel()
+            return
+        memo_window = getattr(self, "_memo_window", None)
+        if memo_window is not None and memo_window.isVisible() \
+                and getattr(self.settings, "memo_panel_kind",
+                            "reply") == "memo":
+            # メモを切り離し中なら、開閉操作でパネルへ戻す
+            self.reattach_memo_window()
+            return
+        self.show_memo_panel()
 
     def _on_memo_visibility(self, visible: bool) -> None:
         # ドックの×等、hide_memo_panel を通らない閉じ方でも
@@ -279,6 +301,127 @@ class WriteOpsMixin:
             editor.refresh_from_store()
             editor.focus_message()
 
+
+    # --- メモ欄の切り離しウィンドウ（簡易タブ型メモ帳） ---
+    def _ensure_memo_window(self):
+        window = getattr(self, "_memo_window", None)
+        if window is not None:
+            return window
+        from .memowindow import MemoWindow
+        window = MemoWindow(
+            self, self,
+            on_reattach=self.reattach_memo_window,
+            on_closed=self._on_memo_window_closed,
+            on_changed=self._on_memo_window_changed)
+        from PySide6.QtGui import QGuiApplication
+        from .image_viewer import clamp_geometry
+        screens = [(scr.availableGeometry().x(),
+                    scr.availableGeometry().y(),
+                    scr.availableGeometry().width(),
+                    scr.availableGeometry().height())
+                   for scr in QGuiApplication.screens()]
+        geometry = clamp_geometry(
+            getattr(self.settings, "memo_window_geometry", []),
+            screens)
+        if geometry is not None:
+            window.setGeometry(*geometry)
+        window._saved_geometry_values = list(
+            getattr(self.settings, "memo_window_geometry", [])
+            or [])
+        window._shown_geometry_values = \
+            list(geometry) if geometry is not None else None
+        if getattr(self.settings,
+                   "memo_window_always_on_top", False):
+            window.set_always_on_top(True)
+
+        def save_geometry(values):
+            self.settings.memo_window_geometry = values
+            try:
+                self.settings.save(self.config_dir / "config.json")
+            except OSError as e:
+                self.statusBar().showMessage(
+                    "メモ欄ウィンドウの位置・サイズを"
+                    f"保存できませんでした: {e}")
+
+        def save_top(on):
+            self.settings.memo_window_always_on_top = bool(on)
+            try:
+                self.settings.save(self.config_dir / "config.json")
+            except OSError as e:
+                self.statusBar().showMessage(
+                    "メモ欄ウィンドウの最前面設定を"
+                    f"保存できませんでした: {e}")
+
+        window._on_geometry_changed = save_geometry
+        window._on_always_on_top_changed = save_top
+        self._memo_window = window
+        return window
+
+    def detach_memo_window(self, select=None) -> None:
+        """メモ（宛先なし）だけを別ウィンドウへ切り離して開く。"""
+        close = getattr(self, "close_popups", None)
+        if close is not None:
+            close()
+        window = self._ensure_memo_window()
+        window.reattach_button.setText(
+            "パネルに戻す" if self._memo_panel_enabled()
+            else "下書きに戻す")
+        if select is not None and getattr(select, "kind", "") != "memo":
+            select = None
+        window.refresh(select=select)
+        window.apply_memo_style()
+        window.show()
+        if window.isMinimized():
+            window.setWindowState(
+                window.windowState()
+                & ~Qt.WindowState.WindowMinimized)
+        window.raise_()
+        window.activateWindow()
+        # パネルでメモ表示中なら二重編集を避けてパネルを閉じる。
+        # レス／スレ立て下書き表示中はそのまま残す
+        dock = getattr(self, "memo_dock", None)
+        editor = getattr(self, "memo_editor", None)
+        if dock is not None and dock.isVisible() and editor is not None \
+                and editor.kind == "memo":
+            self.hide_memo_panel()
+            window.raise_()
+            window.activateWindow()
+        window.focus_current()
+        self._sync_memo_panel_action()
+
+    def toggle_memo_window(self) -> None:
+        window = getattr(self, "_memo_window", None)
+        if window is not None and window.isVisible():
+            self.reattach_memo_window()
+        else:
+            self.detach_memo_window()
+
+    def reattach_memo_window(self) -> None:
+        """切り離し窓を閉じてメモ欄パネル（オフ時はダイアログ）へ戻す。"""
+        window = getattr(self, "_memo_window", None)
+        if window is not None and window.isVisible():
+            window.close()  # 位置・サイズは closeEvent で覚える
+        if self._memo_panel_enabled():
+            self.show_memo_panel("memo")
+        else:
+            self.open_drafts("memo")
+
+    def _on_memo_window_closed(self) -> None:
+        # パネル側が古いメモ本文を掴んだままにならないよう合わせる
+        editor = getattr(self, "memo_editor", None)
+        dock = getattr(self, "memo_dock", None)
+        if editor is not None and dock is not None \
+                and dock.isVisible() and editor.kind == "memo":
+            editor.refresh_from_store()
+        self._sync_memo_panel_action()
+
+    def _on_memo_window_changed(self) -> None:
+        editor = getattr(self, "memo_editor", None)
+        dock = getattr(self, "memo_dock", None)
+        if editor is not None and dock is not None \
+                and dock.isVisible() and editor.kind == "memo":
+            editor.refresh_from_store()
+
     def apply_memo_panel_setting(self, was_enabled: bool) -> None:
         """設定保存後にメモ欄のオン/オフを即反映する。"""
         self._update_status_bar_tooltip()
@@ -292,6 +435,11 @@ class WriteOpsMixin:
         editor = getattr(self, "memo_editor", None)
         if editor is not None:
             editor.apply_memo_style()
+        memo_window = getattr(self, "_memo_window", None)
+        if memo_window is not None:
+            memo_window.apply_memo_style()
+            memo_window.reattach_button.setText(
+                "パネルに戻す" if enabled else "下書きに戻す")
         self._sync_memo_panel_action()
 
     # --- 書き込み ---
@@ -301,6 +449,11 @@ class WriteOpsMixin:
         close = getattr(self, "close_popups", None)
         if close is not None:
             close()
+        memo_window = getattr(self, "_memo_window", None)
+        if kind == "memo" and memo_window is not None \
+                and memo_window.isVisible():
+            self.detach_memo_window()
+            return
         if self._memo_panel_enabled():
             # メモ欄オン時はダイアログでなく下部パネルで開く
             self.show_memo_panel(kind)

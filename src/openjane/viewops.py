@@ -1587,3 +1587,6 @@ class ViewOpsMixin:
         memo_editor = getattr(self, "memo_editor", None)
         if memo_editor is not None:
             memo_editor.apply_memo_style()
+        memo_window = getattr(self, "_memo_window", None)
+        if memo_window is not None:
+            memo_window.apply_memo_style()

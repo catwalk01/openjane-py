@@ -1163,7 +1163,8 @@ class WindowOpsMixin:
         for window in list(getattr(self, "detached_windows", [])):
             window.close()  # closeEvent でタブに戻る
         for dialog in (getattr(self, "_image_dialog", None),
-                       getattr(self, "_video_dialog", None)):
+                       getattr(self, "_video_dialog", None),
+                       getattr(self, "_memo_window", None)):
             if dialog is not None and dialog.isVisible():
                 dialog.close()
         from .windowlayout import (DEFAULT_WINDOW_SIZE,
@@ -1174,7 +1175,8 @@ class WindowOpsMixin:
         # 移動直後の位置保存タイマーが残っていると、初期化の
         # 後で旧位置を設定へ書き戻すので止める
         for dialog in (getattr(self, "_image_dialog", None),
-                       getattr(self, "_video_dialog", None)):
+                       getattr(self, "_video_dialog", None),
+                       getattr(self, "_memo_window", None)):
             if dialog is None:
                 continue
             timer = getattr(dialog, "_geometry_timer", None)
@@ -1182,23 +1184,35 @@ class WindowOpsMixin:
                 timer.stop()
             dialog._saved_geometry_values = None
             dialog._shown_geometry_values = None
-            dialog._normal_geometry = None
-            dialog._was_maximized = False
+            if hasattr(dialog, "_normal_geometry"):
+                dialog._normal_geometry = None
+            if hasattr(dialog, "_was_maximized"):
+                dialog._was_maximized = False
+            top_check = getattr(
+                dialog, "always_on_top_check", None)
+            if top_check is not None and top_check.isChecked():
+                top_check.blockSignals(True)
+                top_check.setChecked(False)
+                top_check.blockSignals(False)
             if dialog.windowFlags() & \
                     Qt.WindowType.WindowStaysOnTopHint:
                 dialog.set_always_on_top(False)
             dialog.setWindowState(Qt.WindowState.WindowNoState)
+            # メモ切り離し窓だけ既定が小さい
+            default_w, default_h = (640, 480) \
+                if dialog.objectName() == "memo_window" \
+                else (900, 700)
             screen = QApplication.primaryScreen()
             if screen is not None:
                 geo = screen.availableGeometry()
-                width = min(900, geo.width())
-                height = min(700, geo.height())
+                width = min(default_w, geo.width())
+                height = min(default_h, geo.height())
                 dialog.setGeometry(
                     geo.x() + (geo.width() - width) // 2,
                     geo.y() + (geo.height() - height) // 2,
                     width, height)
             else:
-                dialog.resize(900, 700)
+                dialog.resize(default_w, default_h)
         # ドックを結合して既定の場所へ
         self._applying_pane_layout = True
         try:

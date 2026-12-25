@@ -958,7 +958,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # メイン窓だけ消えてビューア窓が残る／終了を妨げる
         # 経路を Qt の子窓処理任せにしない
         for dialog in (getattr(self, "_video_dialog", None),
-                       getattr(self, "_image_dialog", None)):
+                       getattr(self, "_image_dialog", None),
+                       getattr(self, "_memo_window", None)):
             if dialog is not None and dialog.isVisible():
                 try:
                     dialog.close()

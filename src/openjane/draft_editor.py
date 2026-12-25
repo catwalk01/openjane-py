@@ -41,7 +41,8 @@ class DraftEditorWidget(QWidget):
                  show_kind_switch: bool = False,
                  close_on_escape: bool = False,
                  list_width: int = DEFAULT_MEMO_LIST_WIDTH,
-                 on_list_width_changed=None):
+                 on_list_width_changed=None,
+                 on_detach_memo=None):
         super().__init__(parent)
         self.window = window
         self.kind = sanitize_memo_kind(kind)
@@ -55,6 +56,7 @@ class DraftEditorWidget(QWidget):
         self._on_close = on_close
         self._close_on_escape = close_on_escape
         self._on_list_width_changed = on_list_width_changed
+        self._on_detach_memo = on_detach_memo
         self._current = None
 
         # 種類切替（メモ欄だけ。ダイアログは開いた種類で固定）
@@ -216,6 +218,17 @@ class DraftEditorWidget(QWidget):
             top_row = QHBoxLayout()
             top_row.addWidget(self.kind_combo)
             top_row.addStretch(1)
+            # メモ（宛先なし）だけ別ウィンドウへ切り離せる。
+            # レス／スレ立て下書きとBE欄はパネル側に残る
+            self.detach_memo_button = QPushButton(
+                "メモをウィンドウに切り離す", self)
+            self.detach_memo_button.setToolTip(
+                "メモ欄を別ウィンドウのタブ型メモ帳で開きます")
+            self.detach_memo_button.setAutoDefault(False)
+            self.detach_memo_button.setDefault(False)
+            self.detach_memo_button.clicked.connect(
+                lambda _checked=False: self._detach_memo())
+            top_row.addWidget(self.detach_memo_button)
             layout.addLayout(top_row)
         layout.addWidget(self.splitter, 1)
         self.apply_memo_style()
@@ -242,6 +255,18 @@ class DraftEditorWidget(QWidget):
                          self.mail_edit.lineEdit()))
         self._apply_kind_visibility()
         self._refresh(select=0)
+
+    def _detach_memo(self) -> None:
+        if getattr(self, "_direct_posting", False):
+            self.status_label.setText(
+                "送信中です（終わるまで切り離せません）")
+            return
+        # 入力は自動保存済みだが、切り離し先で古い本文を
+        # 開かないよう現在分を確定してから渡す
+        self._autosave()
+        if self._on_detach_memo is not None:
+            self._on_detach_memo(
+                self._current if self.kind == "memo" else None)
 
     def _apply_kind_visibility(self) -> None:
         """種類ごとの欄の出し分け。

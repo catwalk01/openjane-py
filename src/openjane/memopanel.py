@@ -27,6 +27,15 @@ MIN_MEMO_LIST_WIDTH = 140
 MAX_MEMO_LIST_WIDTH = 600
 
 
+def memo_tab_title(message: str) -> str:
+    """メモ本文から切り離し窓のタブ名を作る（最初の空でない行）。"""
+    for line in (message or "").splitlines():
+        text = " ".join(line.split())
+        if text:
+            return text[:24] + ("…" if len(text) > 24 else "")
+    return "(空のメモ)"
+
+
 def sanitize_memo_kind(value) -> str:
     """下書きの種類を reply/thread/memo へ寄せる。"""
     return value if value in MEMO_KINDS else "reply"
