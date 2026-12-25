@@ -85,7 +85,9 @@ from .dialogs import (
 )
 from .paths import (default_app_dir,
                     default_log_dir as _paths_default_log_dir,
-                    prepare_paths, resolve_configured_path)
+                    migrate_default_log_dir,
+                    normalized_log_dir_setting, prepare_paths,
+                    resolve_configured_path)
 from .model import Board, Thread
 from .ng import NGFilter
 from .post import Poster
@@ -123,9 +125,9 @@ def exe_skin_dir() -> Path:
 
 
 def default_log_dir() -> Path:
-    """既定のログ保存先。実行ファイル直下の Log フォルダ。
+    """既定のログ保存先。実行ファイル直下の Logs フォルダ。
 
-    設定・状態ファイルは config フォルダへ分離し、Log には
+    設定・状態ファイルは config フォルダへ分離し、Logs には
     スレログとログ寄りのキャッシュだけを置く（paths.py）。
     作業フォルダ（cwd）や %APPDATA% は見ない。
     """
@@ -196,7 +198,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self._launch_skin = ""
         self._update_profile_title()
         self.resize(1400, 900)
-        # 設定・状態は config/、スレログ・キャッシュは Log/。
+        # 設定・状態は config/、スレログ・キャッシュは Logs/。
         # 直接構築された場合も exe直下の旧配置から移行して
         # から読む。相対パスは作業フォルダではなく exe直下
         # 基準（prepare_paths が解決する）。
@@ -215,6 +217,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.skin_dir = skin_dir
         self.settings = Settings.load(
             self.config_dir / "config.json")
+        # 旧既定 Log を指す指定は Logs 表記へ寄せる
+        self.settings.log_dir_path = normalized_log_dir_setting(
+            self.settings.log_dir_path, self.app_dir)
         self.skin = Skin(skin_dir, theme=self.settings.theme)
         self.searcher = LogSearch(self.log_dir,
                                   self.log_dir / "search.db",
@@ -257,7 +262,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self.config_dir / "brdcustomize.ini")
         self.susie = SusieLoader(self.config_dir / "Susie",
                                  self.config_dir / "DeniedSPI.txt")
-        # bbsmenu キャッシュはログ寄りなので Log/2ch 側に残す
+        # bbsmenu キャッシュはログ寄りなので Logs/2ch 側に残す
         self.bbsmenu_store = BbsMenuStore(self.log_dir)
         # jane2ch.brd は config フォルダ（旧: 実行ファイル直下）
         self.brd_store = BrdStore(self.config_dir)
@@ -1017,12 +1022,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     continue
                 self.statusBar().showMessage(
                     f"設定画面を開けませんでした: {e}"
-                    "（詳細は Log/crash.log）")
+                    "（詳細はログフォルダの crash.log）")
                 from PySide6.QtWidgets import QMessageBox
                 QMessageBox.warning(
                     self, "設定",
                     f"設定画面を開けませんでした: {e}\n"
-                    "詳細は Log/crash.log に記録しました。")
+                    "詳細はログフォルダの crash.log に記録しました。")
                 return
         # 大きさと左ツリー幅はキャンセルでも覚える（次回も同じ
         # 大きさで開く。設定値そのものはキャンセルでは変えない）
@@ -1433,7 +1438,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.config_dir and (args.profile or args.choose_profile):
         parser.error("--config-dir と --profile / "
                      "--choose-profile は同時に指定できません")
-    # ポータブル徹底: 既定では exe直下の config/ と Log/ だけを
+    # ポータブル徹底: 既定では exe直下の config/ と Logs/ だけを
     # 読む。%APPDATA%・ホーム・作業フォルダ（cwd）からは
     # 自動移行も自動探索もしない（さらの exe が旧ログを
     # 勝手に拾わない）。明示指定の相対パスも作業フォルダ
@@ -1479,10 +1484,16 @@ def main(argv: list[str] | None = None) -> int:
         config_dir = resolve_configured_path(args.config_dir)
     log_dir = (resolve_configured_path(args.log_dir)
                if args.log_dir else default_log_dir())
+    # 旧既定 Log は Logs へ引き継いでから読む（旧Log直下の
+    # config.json のカスタム指定も拾う）。--log-dir は尊重
+    log_migration_errors: list[str] = []
+    if not args.log_dir:
+        log_dir, _notes, log_migration_errors = \
+            migrate_default_log_dir(log_dir)
     # カスタムログフォルダの指定は、状態を移行する前に読む。
-    # 先に既定Logの古い状態を config へ移すと、カスタム側の
+    # 先に既定Logsの古い状態を config へ移すと、カスタム側の
     # 新しい状態が「既にある」扱いで取り込まれず巻き戻る。
-    # 指定の置き場は config 側、無ければ既定Log直下の旧config。
+    # 指定の置き場は config 側、無ければ既定Logs直下の旧config。
     # 追加プロファイルでは旧config（既定プロファイルの
     # log_dir_path）を絶対に読まない
     migrate_legacy = not profile_managed or profile.is_default
@@ -1500,14 +1511,19 @@ def main(argv: list[str] | None = None) -> int:
                     if pointer:
                         break
             if pointer:
-                # 明示設定は尊重する。相対パスは exe直下基準
+                # 明示設定は尊重する。相対パスは exe直下基準。
+                # ただし旧既定（Log／profiles/<id>/Log）を指す
+                # 保存済み指定は Logs へ引き継いだ先を使う
                 custom_log = resolve_configured_path(pointer)
+                custom_log, _notes, errs = \
+                    migrate_default_log_dir(custom_log)
+                log_migration_errors += errs
                 if custom_log != log_dir:
                     extra_old = [log_dir]
                     log_dir = custom_log
         except Exception:  # noqa: BLE001
             pass
-    # 旧配置（exe直下のbrd/BEIDList、exe直下Logの設定・状態）を
+    # 旧配置（exe直下のbrd/BEIDList、旧Log直下の設定・状態）を
     # config へコピー移行してから設定を読む。元は消さない。
     # カスタムログ側を先に見るので新しい状態が優先される。
     # 追加プロファイルへは移行しない（中身が漏れるため）
@@ -1547,10 +1563,10 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
     if registry.error and profile_managed:
         window.statusBar().showMessage(registry.error)
-    elif paths.errors:
+    elif paths.errors or log_migration_errors:
         window.statusBar().showMessage(
             "設定フォルダへの移行で問題がありました: "
-            + "／".join(paths.errors))
+            + "／".join([*log_migration_errors, *paths.errors]))
     elif skin_message:
         window.statusBar().showMessage(skin_message)
     elif not window.skin.is_valid:
