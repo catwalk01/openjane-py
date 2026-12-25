@@ -176,6 +176,7 @@ class MenuMixin:
             "gesture_edit": self.edit_gestures,
             "drafts_reply": lambda: self.open_drafts("reply"),
             "drafts_thread": lambda: self.open_drafts("thread"),
+            "drafts_memo": lambda: self.open_drafts("memo"),
             # triggered(bool) の bool を受け取らない
             "memo_panel_toggle": lambda: self.toggle_memo_panel(),
             # triggered(bool) の bool を受け取らない
@@ -296,6 +297,7 @@ class MenuMixin:
         thread_menu.addAction(a["write"])
         thread_menu.addAction(a["drafts_reply"])
         thread_menu.addAction(a["drafts_thread"])
+        thread_menu.addAction(a["drafts_memo"])
         thread_menu.addAction(a["memo_panel_toggle"])
         self.proofread_action = a["proofread_toggle"]
         self.proofread_action.setCheckable(True)

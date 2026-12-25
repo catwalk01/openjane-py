@@ -148,6 +148,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "gesture_edit": ("", "マウスジェスチャ編集"),
     "drafts_reply": ("", "返信下書きを開く"),
     "drafts_thread": ("", "スレ立て下書きを開く"),
+    "drafts_memo": ("", "メモ欄を開く"),
     "memo_panel_toggle": ("", "メモ欄（下書き）の表示切替"),
     "proofread_toggle": ("", "簡易校正（書き込み欄・下書き）"),
     "menu_customize": ("", "メニューカスタマイズ（設定）"),

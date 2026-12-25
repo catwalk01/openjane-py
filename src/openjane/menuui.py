@@ -24,6 +24,7 @@ _ACTION_ICONS: dict[str, str] = {
     "favorites_check_cancel": "stop",
     "write": "pencil", "new_thread": "new",
     "drafts_reply": "pencil", "drafts_thread": "new",
+    "drafts_memo": "pencil",
     "memo_panel_toggle": "pencil", "proofread_toggle": "check",
     "favorite": "star", "favorites_board": "star",
     "open_next_new_favorite": "star", "open_one_new": "star",

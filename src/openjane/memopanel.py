@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import math
 
-MEMO_KINDS = ("reply", "thread")
-MEMO_KIND_LABELS = {"reply": "レス下書き", "thread": "スレ立て下書き"}
+MEMO_KINDS = ("reply", "thread", "memo")
+MEMO_KIND_LABELS = {"reply": "レス下書き",
+                    "thread": "スレ立て下書き",
+                    "memo": "メモ欄"}
 DEFAULT_MEMO_PANEL_HEIGHT = 260
 MIN_MEMO_PANEL_HEIGHT = 140
 MAX_MEMO_PANEL_HEIGHT = 800
@@ -26,7 +28,7 @@ MAX_MEMO_LIST_WIDTH = 600
 
 
 def sanitize_memo_kind(value) -> str:
-    """下書きの種類を reply/thread へ寄せる。"""
+    """下書きの種類を reply/thread/memo へ寄せる。"""
     return value if value in MEMO_KINDS else "reply"
 
 

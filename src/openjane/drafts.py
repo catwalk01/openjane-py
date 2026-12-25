@@ -10,7 +10,7 @@ from pathlib import Path
 
 @dataclass
 class Draft:
-    kind: str = "reply"          # "thread"（スレ立て）/ "reply"（レス）
+    kind: str = "reply"          # "thread"（スレ立て）/ "reply"（レス）/ "memo"（宛先なしメモ）
     subject: str = ""
     name: str = ""
     mail: str = ""
@@ -50,7 +50,7 @@ class Draft:
             value = getattr(self, field_name)
             setattr(self, field_name,
                     value if isinstance(value, str) else "")
-        if self.kind not in ("thread", "reply"):
+        if self.kind not in ("thread", "reply", "memo"):
             self.kind = "reply"
         self.name = normalize_name(self.name)
         self.mail = normalize_mail(self.mail)
@@ -79,6 +79,8 @@ class Draft:
         5chの板宛てになっていても気づけない。宛先が未指定・
         壊れている場合もそのまま表示して、勝手に直さない。
         """
+        if self.kind == "memo":
+            return "メモ欄（宛先なし・投稿しません）"
         board = self.board_name.strip()
         url = self.board_url.strip()
         if board and url:
@@ -99,6 +101,9 @@ class Draft:
 
     @property
     def label(self) -> str:
+        if self.kind == "memo":
+            body = self.message.replace("\n", " ").strip()[:40]
+            return body or "(空のメモ)"
         head = self.subject or self.thread_title or "(無題)"
         body = self.message.replace("\n", " ")[:30]
         return f"[{self.board_name}] {head} {body}".strip()

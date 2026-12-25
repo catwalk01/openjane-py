@@ -296,6 +296,8 @@ class WriteOpsMixin:
 
     # --- 書き込み ---
     def open_drafts(self, kind: str) -> None:
+        from .memopanel import sanitize_memo_kind
+        kind = sanitize_memo_kind(kind)
         close = getattr(self, "close_popups", None)
         if close is not None:
             close()
@@ -546,6 +548,10 @@ class WriteOpsMixin:
         if getattr(self, "_direct_posting_draft", None) is not None:
             on_done(False, "送信中です")
             return
+        if getattr(draft, "kind", "") == "memo":
+            on_done(False, "メモ欄は投稿しません"
+                    "（レス／スレ立て下書きへ切り替えてください）")
+            return
         board, thread, reason = self._resolve_draft_target(draft)
         if board is None:
             on_done(False, reason)
@@ -645,6 +651,12 @@ class WriteOpsMixin:
 
     def open_draft(self, draft,
                    anchor_number: int | None = None) -> None:
+        if getattr(draft, "kind", "") == "memo":
+            QMessageBox.information(
+                self, "メモ欄",
+                "メモ欄は投稿しません"
+                "（レス／スレ立て下書きへ切り替えてください）")
+            return
         if getattr(self, "_direct_posting_draft", None) is draft:
             # 直接投稿の送信中に別画面（メモ欄を隠して開いた
             # 下書きダイアログ等）から同じ下書きを開いて

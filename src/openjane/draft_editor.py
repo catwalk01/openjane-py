@@ -240,7 +240,26 @@ class DraftEditorWidget(QWidget):
             ime_widgets=(self.subject_edit, self.message_edit,
                          self.name_edit.lineEdit(),
                          self.mail_edit.lineEdit()))
+        self._apply_kind_visibility()
         self._refresh(select=0)
+
+    def _apply_kind_visibility(self) -> None:
+        """種類ごとの欄の出し分け。
+
+        メモ欄は宛先なし・投稿しない自由メモなので、名前・
+        メール・sage・BE・投稿ボタンは出さない。本文と校正、
+        一覧・新規・削除・閉じるだけにする。
+        """
+        memo = self.kind == "memo"
+        self.subject_edit.setVisible(self.kind == "thread")
+        for widget in (self.name_edit, self.mail_edit,
+                       self.sage_check, self.be_check,
+                       self.be_combo):
+            widget.setVisible(not memo)
+        self.direct_post_button.setVisible(not memo)
+        self.post_button.setVisible(not memo)
+        self.message_edit.setPlaceholderText(
+            "メモ（自動保存）" if memo else "本文（自動保存）")
 
     # --- 見た目・状態 ---
     def _post_label(self) -> str:
@@ -310,6 +329,10 @@ class DraftEditorWidget(QWidget):
             edit.blockSignals(False)
 
     def _update_target_label(self) -> None:
+        if self.kind == "memo":
+            self.target_label.setText(
+                "メモ欄（宛先なし・投稿しません）")
+            return
         draft = self._current
         if draft is None:
             self.target_label.setText(
@@ -333,7 +356,7 @@ class DraftEditorWidget(QWidget):
             # 入力は自動保存済みだが、念のため現在分を確定してから
             self._autosave()
             self.kind = kind
-            self.subject_edit.setVisible(kind == "thread")
+            self._apply_kind_visibility()
             self.post_button.setText(self._post_label())
             self.direct_post_button.setText(
                 self._direct_post_label())
@@ -632,7 +655,8 @@ class DraftEditorWidget(QWidget):
         applies = be_applies_to_board(board_url) \
             if board_url else True
         self._be_applies = applies
-        usable = bool(self.be_accounts) and applies
+        usable = bool(self.be_accounts) and applies \
+            and self.kind != "memo"
         self._be_usable = usable
         posting = getattr(self, "_direct_posting", False)
         self.be_check.setEnabled(usable and not posting)
@@ -691,7 +715,8 @@ class DraftEditorWidget(QWidget):
         アカウントが見つからず未選択のときも be_mail は残す。
         """
         draft = self._current
-        if draft is None or not getattr(self, "_be_usable", False):
+        if draft is None or self.kind == "memo" \
+                or not getattr(self, "_be_usable", False):
             return
         draft.be_on = self.be_check.isChecked()
         index = self.be_combo.currentIndex()
@@ -862,6 +887,11 @@ class DraftEditorWidget(QWidget):
         表示中がログ検索結果（local://）のときだけ、dat を
         固定せず現在の板を使う（混ざった宛先への誤投稿防止）。
         """
+        if self.kind == "memo":
+            # ただのメモ欄は宛先を持たない（表示中スレへ
+            # 勝手に紐付けない）
+            return {"board_url": "", "board_name": "",
+                    "dat_name": "", "thread_title": ""}
         board = getattr(self.window, "current_board", None)
         thread = getattr(self.window, "current_thread", None)
         # 2ペインでスレ一覧側を表示中など、スレビューが隠れて
@@ -1043,6 +1073,11 @@ class DraftEditorWidget(QWidget):
             self.status_label.setText(message)
 
     def _direct_post(self) -> None:
+        if self.kind == "memo":
+            self.status_label.setText(
+                "メモ欄は投稿しません"
+                "（レス／スレ立て下書きへ切り替えてください）")
+            return
         if self._direct_posting:
             return
         shortcut = getattr(self, "_post_shortcut", None)
@@ -1088,6 +1123,11 @@ class DraftEditorWidget(QWidget):
                         "（下書きは保持しています）")
 
     def _post(self) -> None:
+        if self.kind == "memo":
+            self.status_label.setText(
+                "メモ欄は投稿しません"
+                "（レス／スレ立て下書きへ切り替えてください）")
+            return
         if self._direct_posting:
             return
         if self._current is None:

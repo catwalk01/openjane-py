@@ -1495,7 +1495,8 @@ class DraftDialog(QDialog):
         self.kind = kind
         self.store = window.draft_store
         self.setWindowTitle(
-            "スレ立て下書き" if kind == "thread" else "レス下書き")
+            "スレ立て下書き" if kind == "thread"
+            else "メモ欄" if kind == "memo" else "レス下書き")
         make_dialog_resizable(self, minimum=(480, 360))
         resize_dialog_clamped(self, [640, 480], minimum=(480, 360))
         from .draft_editor import DraftEditorWidget
