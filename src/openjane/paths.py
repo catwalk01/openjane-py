@@ -1,4 +1,4 @@
-"""アプリのフォルダ構成 — config と Log の分離。
+"""アプリのフォルダ構成 — config と Logs の分離。
 
 実行ファイル直下は実行ファイルだけに近づける:
 
@@ -7,8 +7,8 @@
                     MenuConfig.ini, keyconf.ini, mouse.dat,
                     BEIDList.txt, お気に入り・既読・下書き・履歴・
                     NG・ReplaceStr・AAList・URLExec・外部コマンド等）
-    <exe>/Log/2ch/<カテゴリ>/<板名>/   スレログ（dat/idx/subject等）
-    <exe>/Log/      ログ寄りのキャッシュ（bbsmenu, search.db,
+    <exe>/Logs/2ch/<カテゴリ>/<板名>/   スレログ（dat/idx/subject等）
+    <exe>/Logs/     ログ寄りのキャッシュ（bbsmenu, search.db,
                     VwCache, crash.log）
 
 旧配置（exe直下の jane2ch.brd / BEIDList.txt、exe直下 Log の
@@ -20,10 +20,10 @@ exe直下の config/ のままで、旧設定がそのカスタムログ側に
 
 ポータブル徹底のため、既定では %APPDATA%・ホーム・作業
 フォルダ（cwd）からは自動移行も自動探索もしない。さらの
-exe を置いたフォルダの config/ と Log/ だけを読むので、
+exe を置いたフォルダの config/ と Logs/ だけを読むので、
 ショートカットの作業フォルダが旧 Jane フォルダでもそちらの
 設定・ログを拾わない。exe直下以外にある旧データを使いたい
-場合は config/・Log/ へ手動コピーする。設定や起動引数で
+場合は config/・Logs/ へ手動コピーする。設定や起動引数で
 相対パスを指定した場合は作業フォルダではなく exe直下を
 基準に解決する（明示した絶対パス・カスタムパスは尊重する）。
 
@@ -174,9 +174,22 @@ def default_config_dir(app_dir: str | Path | None = None) -> Path:
     return default_app_dir() / "config"
 
 
+# 既定ログフォルダ名。Jane の Logs に合わせる。旧既定は Log。
+DEFAULT_LOG_DIR_NAME = "Logs"
+LEGACY_LOG_DIR_NAME = "Log"
+
+
 def default_log_dir(app_dir: str | Path | None = None) -> Path:
     return resolve_configured_path(
-        "Log", app_dir) if app_dir else default_app_dir() / "Log"
+        DEFAULT_LOG_DIR_NAME, app_dir) if app_dir \
+        else default_app_dir() / DEFAULT_LOG_DIR_NAME
+
+
+def legacy_log_dir(app_dir: str | Path | None = None) -> Path:
+    """旧既定ログフォルダ（exe直下 Log）。"""
+    return resolve_configured_path(
+        LEGACY_LOG_DIR_NAME, app_dir) if app_dir \
+        else default_app_dir() / LEGACY_LOG_DIR_NAME
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -268,6 +281,139 @@ def is_non_log_path(path: str | Path, log_dir: str | Path,
                 pass
     return False
 
+
+def _default_log_form(path: Path, app: Path) -> Path | None:
+    """既定ログの置き場（exe直下／プロファイル分離）なら
+    Logs 側のパスを返す。カスタム指定は対象外で None。"""
+    rel = _textual_rel(path, app)
+    if not rel:
+        return None
+    folded = tuple(part.casefold() for part in rel)
+    if folded in (("log",), ("logs",)):
+        return app / DEFAULT_LOG_DIR_NAME
+    if len(rel) == 3 and folded[0] == "profiles" \
+            and folded[2] in ("log", "logs"):
+        return app / rel[0] / rel[1] / DEFAULT_LOG_DIR_NAME
+    return None
+
+
+def normalized_log_dir_setting(
+        value: str, app_dir: str | Path | None = None) -> str:
+    """設定のログフォルダ指定が旧既定 Log なら Logs 表記へ。
+
+    相対指定は相対のまま、絶対指定は絶対のまま返す。
+    カスタムフォルダ（既定の置き場でない Log 等）は不変。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return text
+    app = (resolve_configured_path(app_dir)
+           if app_dir else default_app_dir())
+    target = _default_log_form(
+        resolve_configured_path(text, app), app)
+    if target is None:
+        return text
+    if Path(text).expanduser().is_absolute():
+        return str(target)
+    return target.relative_to(app).as_posix()
+
+
+def _merge_missing_tree(src: Path, dest: Path) -> tuple[int, int]:
+    """src の中身を、dest に無いファイルだけ移動する。
+
+    同名ファイルは dest（Logs 側）を優先して src に残す。
+    戻り値は (移動件数, 残した件数)。空になったフォルダは
+    畳む。同一ボリューム内の rename だけなので数GBでも
+    コピーにはならない。
+    """
+    moved = kept = 0
+    for dirpath, dirnames, filenames in os.walk(src, topdown=False):
+        folder = Path(dirpath)
+        for name in filenames:
+            source = folder / name
+            target = dest / source.relative_to(src)
+            if target.exists() or target.is_symlink():
+                kept += 1
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, target)
+            moved += 1
+        for name in dirnames:
+            try:
+                (folder / name).rmdir()
+            except OSError:
+                pass
+    try:
+        src.rmdir()
+    except OSError:
+        pass
+    return moved, kept
+
+
+def migrate_default_log_dir(
+        log_dir: str | Path,
+        app_dir: str | Path | None = None,
+        translate_legacy: bool = True,
+) -> tuple[Path, list[str], list[str]]:
+    """旧既定 Log フォルダを Logs へ引き継ぐ。
+
+    対象は exe直下 Log と profiles/<id>/Log（および既に
+    Logs を指している場合の隣の Log）だけ。カスタム指定の
+    ログフォルダは触らない。Logs が無ければ Log をそのまま
+    リネームし、両方あれば Logs に無いファイルだけ移動する
+    （同名は Logs 優先で Log に残し、理由を errors に残す）。
+    失敗したら旧 Log をそのまま使い続ける（ログを読めなく
+    しない）。戻り値は (使うログフォルダ, 移行メモ, エラー)。
+    translate_legacy=False では Log を明示指定されたものと
+    みなしてそのまま使う（Logs 指定時の隣の Log 引き継ぎ
+    だけ行う）。--log-dir の明示指定を尊重するため。
+    """
+    app = (resolve_configured_path(app_dir)
+           if app_dir else default_app_dir())
+    log = resolve_configured_path(log_dir, app)
+    target = _default_log_form(log, app)
+    if target is None:
+        return log, [], []
+    if not translate_legacy and log.name.casefold() == "log":
+        return log, [], []
+    legacy = target.with_name(LEGACY_LOG_DIR_NAME)
+    if not legacy.exists() and not legacy.is_symlink():
+        return target, [], []
+    if _same(legacy, target):
+        return target, [], []
+    notes: list[str] = []
+    errors: list[str] = []
+    try:
+        if not target.exists():
+            # フォルダごとリネーム（リンクならリンク自体）
+            os.rename(legacy, target)
+            notes.append(
+                f"{legacy.name}/ を {target.name}/ へ移しました")
+            return target, notes, errors
+        if legacy.is_symlink() or not legacy.is_dir() \
+                or not target.is_dir():
+            errors.append(
+                f"旧ログフォルダ {legacy} と {target} の両方が"
+                "あるため自動ではまとめませんでした"
+                f"（{target} を使います）")
+            return target, notes, errors
+        moved, kept = _merge_missing_tree(legacy, target)
+        if moved:
+            notes.append(
+                f"旧 {legacy.name}/ から {moved} 件を "
+                f"{target.name}/ へ移しました")
+        if kept:
+            errors.append(
+                f"旧ログフォルダ {legacy} に同名ファイルが "
+                f"{kept} 件残っています（{target} 側を優先"
+                "しました。不要なら手動で整理してください）")
+        return target, notes, errors
+    except OSError as e:
+        # 移行できなくても旧 Log のまま読めるようにする
+        errors.append(
+            f"旧ログフォルダ {legacy} を {target} へ移せません"
+            f"でした: {e}（旧フォルダのまま使います）")
+        return legacy, notes, errors
 
 def _copy_missing(src: Path, dest: Path) -> bool:
     """dest が無ければ src をコピーする。元は消さない。
@@ -378,8 +524,21 @@ def migrate_to_config(config_dir: str | Path,
             f"{MIGRATION_MARKER} が壊れているため旧配置からの"
             "移行を止めました（取り込み直す場合はこのファイルを"
             "消して起動してください）"]
+    def source_done(path: Path, done: set[str]) -> bool:
+        # 旧既定 Log が Logs へリネームされても移行済み扱いを
+        # 引き継ぐ（config 側で消した設定が復活しないように）
+        if _source_key(path) in done:
+            return True
+        if path.name.casefold() in ("log", "logs"):
+            sibling = path.with_name(
+                LEGACY_LOG_DIR_NAME
+                if path.name.casefold() == "logs"
+                else DEFAULT_LOG_DIR_NAME)
+            return _source_key(sibling) in done
+        return False
+
     fresh_logs = [d for d in log_dirs
-                  if _source_key(d) not in done_sources]
+                  if not source_done(d, done_sources)]
     app_fresh = app is not None \
         and _source_key(app) not in done_sources
     # 後追加ファイルは、移行済みの旧配置からでも
@@ -387,7 +546,7 @@ def migrate_to_config(config_dir: str | Path,
     all_sources = list(log_dirs) + ([app] if app else [])
     late_todo = {
         name for name in _LATE_CONFIG_FILES
-        if any(_source_key(d) not in late_tried.get(name, set())
+        if any(not source_done(d, late_tried.get(name, set()))
                for d in all_sources)}
     if not fresh_logs and not app_fresh and not late_todo:
         return migrated, errors
@@ -406,9 +565,9 @@ def migrate_to_config(config_dir: str | Path,
         if is_late:
             tried = late_tried.get(base_name, set())
             name_logs = [d for d in log_dirs
-                         if _source_key(d) not in tried]
+                         if not source_done(d, tried)]
             name_app = app if app is not None \
-                and _source_key(app) not in tried else None
+                and not source_done(app, tried) else None
         else:
             name_logs = fresh_logs
             name_app = app if app_fresh else None
@@ -483,13 +642,15 @@ def prepare_paths(log_dir: str | Path,
                   app_dir: str | Path | None = None,
                   extra_old_log_dirs=(),
                   migrate_legacy: bool = True) -> AppPaths:
-    """config/Log の場所を決め、旧配置から移行して返す。
+    """config/Logs の場所を決め、旧配置から移行して返す。
 
     config フォルダを作れない場合は旧来どおり log_dir を
     設定置き場として使い、理由を errors に残す（起動は止めない）。
     migrate_legacy=False は追加プロファイル用で、旧配置
-    （exe直下・Log直下）の設定・状態を一切引き継がない
-    （既定プロファイルの中身が漏れないため）。
+    （exe直下・旧Log直下）の設定・状態を一切引き継がない
+    （既定プロファイルの中身が漏れないため）。ただし既定
+    ログフォルダ自体の Log→Logs 移行は共有ログでも行う
+    （設定の中身は移さず、フォルダ名だけ揃えるため）。
     """
     app = (resolve_configured_path(app_dir)
            if app_dir else default_app_dir())
@@ -497,8 +658,21 @@ def prepare_paths(log_dir: str | Path,
     log = resolve_configured_path(log_dir, app)
     config = (resolve_configured_path(config_dir, app)
               if config_dir else app / "config")
-    old_logs = [log, *[resolve_configured_path(d, app)
-                       for d in extra_old_log_dirs if d]]
+    # 旧既定 Log は Logs へ引き継いでから読む。移行元に
+    # 既定フォルダが含まれる場合（カスタム指定時の旧既定
+    # 等）も同じく揃える
+    log, log_notes, log_errors = migrate_default_log_dir(
+        log, app, translate_legacy=False)
+    extra_logs = []
+    for d in extra_old_log_dirs:
+        if d:
+            resolved, notes, errs = migrate_default_log_dir(
+                resolve_configured_path(d, app), app,
+                translate_legacy=False)
+            extra_logs.append(resolved)
+            log_notes += notes
+            log_errors += errs
+    old_logs = [log, *extra_logs]
     if migrate_legacy:
         migrated, errors = migrate_to_config(
             config, old_logs, app_dir=app)
@@ -508,6 +682,8 @@ def prepare_paths(log_dir: str | Path,
             config.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             errors = [f"configフォルダを作れませんでした: {e}"]
+    migrated = log_notes + migrated
+    errors = log_errors + errors
     if errors and not config.is_dir():
         # config が作れない環境では設定を失わないよう旧配置で動く
         return AppPaths(app_dir=app, config_dir=log, log_dir=log,
