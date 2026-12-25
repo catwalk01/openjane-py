@@ -220,7 +220,7 @@ def _gif_logic():
     names = {"_gif_skip_sub_blocks", "gif_info", "animated_gif_note",
              "gif_loop_count", "gif_should_repeat",
              "gif_error_is_fatal", "gif_stopped_unexpectedly",
-             "fit_size"}
+             "restart_gif_movie", "fit_size"}
     nodes = [n for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes} == names
@@ -347,7 +347,6 @@ def test_gif_loop_count_and_repeat():
     assert "gif_should_repeat(page.gif_loop_count," in viewer
     assert "page.gif_finished = True" in viewer
     assert "if page.gif_finished:" in viewer
-    assert "movie.jumpToFrame(page.gif_last_frame)" in viewer
     assert "movie.frameChanged.connect(self._movie_frame_slot)" \
         in viewer
     assert "@Slot(int)" in viewer
@@ -375,3 +374,53 @@ def test_gif_loop_wrap_unknown_error_is_not_fatal():
     # するとdeleteLater待ちのmovieが閉じたデバイスを読む）
     assert "buffer.setParent(movie)" in viewer
     assert "buffer.setParent(movie)" in thumb
+
+
+def test_gif_restart_after_hide_seeks_buffer_to_start():
+    # CacheNoneのQMovieはstop()後のstart()で入力位置が戻らず、
+    # 大きなGIFでは途中から読み直してInvalidDataになり静止画へ
+    # 落ちる（Qt 6.12で実測。ビューアを閉じて戻す／サムネイルが
+    # 表示外から戻る経路で再現）。非表示では一時停止で保持し、
+    # 止まったmovieの再開はバッファを先頭へ戻してからstart()する。
+    # 開始後のjumpToFrameも同じく再生を壊すため使わない
+    restart = _gif_logic()["restart_gif_movie"]
+    calls = []
+
+    class Buffer:
+        def seek(self, pos):
+            calls.append(("seek", pos))
+            return True
+
+    class Movie:
+        def start(self):
+            calls.append(("start",))
+
+    assert restart(Movie(), Buffer()) is True
+    assert calls == [("seek", 0), ("start",)]
+    assert restart(None, Buffer()) is False
+
+    class BadBuffer:
+        def seek(self, pos):
+            return False
+
+    calls.clear()
+    assert restart(Movie(), BadBuffer()) is False
+    assert calls == []  # 先頭へ戻せなければ開始しない
+
+    viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")
+    thumb = (SRC / "gifthumb.py").read_text(encoding="utf-8")
+    assert ".jumpToFrame(" not in viewer
+    assert ".jumpToFrame(" not in thumb
+    assert "restart_gif_movie(" in viewer
+    assert "restart_gif_movie(" in thumb
+    # 非表示・表示外ではstop()ではなく一時停止で保持する
+    stop_movie = viewer.split("def _stop_movie", 1)[1].split(
+        "def _movie_for", 1)[0]
+    assert "movie.setPaused(True)" in stop_movie
+    assert "movie.stop()" not in stop_movie
+    stop_thumb = thumb.split("def _stop", 1)[1].split(
+        "# --- 表示判定と再生", 1)[0]
+    assert "movie.setPaused(True)" in stop_thumb
+    assert "movie.stop()" not in stop_thumb
+    # 隠れている間の再描画で再生を始めない
+    assert "not self.isVisible()" in viewer
