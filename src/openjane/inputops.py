@@ -411,6 +411,8 @@ class InputOpsMixin:
                 order = Qt.SortOrder.DescendingOrder
             header.setSortIndicator(1, order)
             self.thread_table.sortItems(1, order)
+            # 過去ログは現行の下・日付順へ戻す（ソートに混ぜない）
+            self._apply_unread_first()
             # 表示順が変わるので行の偶奇色を当て直す
             self._refresh_thread_row_colors()
             return True

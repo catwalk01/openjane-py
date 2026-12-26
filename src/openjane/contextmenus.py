@@ -1602,10 +1602,13 @@ class ContextMenuMixin:
         copy_menu.addAction("URLをコピー", lambda:
                             self._copy_thread_url(thread))
         menu.addSeparator()
-        menu.addAction(
+        # ログ一覧等の board_url 空の行では現在板へ
+        # フォールバックさせない（別板を対象にしない）
+        past_list_act = menu.addAction(
             "過去ログ一覧を新しいタブで開く",
             lambda: self.open_past_log_list_new_tab(
                 board_url=thread.board_url))
+        past_list_act.setEnabled(bool(thread.board_url))
         past_toggle = menu.addAction(
             "スレ一覧に過去ログも表示する")
         past_toggle.setCheckable(True)
@@ -1614,10 +1617,11 @@ class ContextMenuMixin:
             is True)
         past_toggle.triggered.connect(
             lambda on: self.set_show_past_logs(on))
-        menu.addAction(
+        rebuild_act = menu.addAction(
             "ボードを再構成",
             lambda: self.rebuild_board_action(
                 board_url=thread.board_url))
+        rebuild_act.setEnabled(bool(thread.board_url))
         menu.addSeparator()
         self._add_next_thread_menu(menu, thread)
         # 外部コマンド（command.dat の % と無印。対象は右クリック行）

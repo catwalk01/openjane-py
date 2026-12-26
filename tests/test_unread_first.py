@@ -83,7 +83,7 @@ def test_apply_does_not_resort_away_partition():
     # 設定オフ時は現行の並びを変えない
     assert 'getattr(self.settings, "unread_first", False)' in body
     # 既に分割済みなら何もしない（選択を壊さない）
-    assert "if order == list(range(len(flags))):" in body
+    assert "if order == list(range(len(past_flags))):" in body
     # setSortingEnabled(True) の即時再ソートで分割が打ち消されないよう
     # インジケータを -1 に退避し、信号も止める
     assert "QSignalBlocker(header)" in body

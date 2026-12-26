@@ -17,6 +17,7 @@ Logs/2ch/<カテゴリ>/<板名>/
 
 from __future__ import annotations
 
+import os
 import re
 import time
 import unicodedata
@@ -51,6 +52,45 @@ def _folder_has_logs(folder: Path) -> bool:
         return _folder_has_dat(folder)
     except OSError:
         return False
+
+
+def _folder_board_url_mismatch(folder: Path,
+                               board_url: str) -> bool:
+    """idx に記録された板URLが別の板を指すフォルダか。
+
+    同名板（カテゴリ・ホスト違い）のフォルダを実配置として
+    拾うと、別板の過去ログ表示・再構成・削除になる。
+    idx が無い／板URL行が空なら判定材料が無いので False
+    （従来どおり候補にする）。
+    """
+    if not board_url:
+        return False
+    wanted = board_url.rstrip("/")
+    sampled = 0
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if sampled >= 20:
+                    break
+                if not entry.name.endswith(".idx") \
+                        or not entry.name[:-4].isdigit():
+                    continue
+                try:
+                    if not entry.is_file():
+                        continue
+                    with open(entry.path, "rb") as fh:
+                        raw = fh.read(65536)
+                except OSError:
+                    continue
+                lines = raw.decode(
+                    "cp932", errors="replace").splitlines()
+                if len(lines) > 5 and lines[5].strip():
+                    sampled += 1
+                    if lines[5].strip().rstrip("/") == wanted:
+                        return False
+    except OSError:
+        return False
+    return sampled > 0
 
 
 def _normalized_folder_name(name: str) -> str:
@@ -92,6 +132,8 @@ def find_board_folder(log_dir: str | Path, category: str,
         if key in seen:
             return None
         seen.add(key)
+        if _folder_board_url_mismatch(cand, board_url):
+            return None
         if _folder_has_dat(cand):
             return cand
         if subject_only is None and _folder_has_logs(cand):

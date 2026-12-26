@@ -60,12 +60,17 @@ def make_past_board(board: Board) -> Board:
                  category=PAST_LOG_CATEGORY)
 
 
+_IDX_HEAD_BYTES = 65536
+_DAT_FIRST_LINE_BYTES = 1024 * 1024
+
+
 def _idx_title_count(idx_path: Path) -> tuple[str, int]:
     # 必要なのは先頭3行（スレタイ・Last-Modified・レス数）
-    # だけ。idx全体は読まない
+    # だけ。idx全体は読まない。長いスレタイでも3行目へ
+    # 届くよう上限は広めに取る（それでも有界）
     try:
         with idx_path.open("rb") as fh:
-            raw = fh.read(8192)
+            raw = fh.read(_IDX_HEAD_BYTES)
     except OSError:
         return "", 0
     lines = raw.decode("cp932", errors="replace").splitlines()
@@ -76,17 +81,31 @@ def _idx_title_count(idx_path: Path) -> tuple[str, int]:
             count = int(lines[2].strip())
         except ValueError:
             count = 0
-    return title, max(0, count)
+    # 壊れたidxの異常なレス数（桁数だけ巨大等）を一覧へ
+    # そのまま出さない。subject.txt 側の上限と揃える
+    if not 0 <= count <= 999_999_999:
+        count = 0
+    return title, count
 
 
 def _dat_title(dat_path: Path) -> str:
-    """dat先頭行だけ読んでタイトルを返す（全体は読まない）。"""
+    """dat先頭行だけ読んでタイトルを返す（全体は読まない）。
+
+    改行の無い巨大dat（壊れたファイル等）で readline() が
+    全体を読みに行かないよう上限付きで読む。上限を超えて
+    先頭行が終わらない場合は、途中で切れたタイトルを
+    正として idx へ書き戻さないよう空を返す。
+    """
     try:
         with dat_path.open("rb") as fh:
-            first = fh.readline()
+            raw = fh.read(_DAT_FIRST_LINE_BYTES + 1)
     except OSError:
         return ""
-    res = parse_dat_line(decode(first).rstrip("\r\n"), 1)
+    newline = raw.find(b"\n")
+    if newline < 0 and len(raw) > _DAT_FIRST_LINE_BYTES:
+        return ""
+    first = raw if newline < 0 else raw[:newline]
+    res = parse_dat_line(decode(first).rstrip("\r"), 1)
     return res.title.strip() if res is not None else ""
 
 
@@ -115,15 +134,25 @@ def scan_past_threads(folder, board_url: str,
                     if not key.isdigit() or key in current:
                         continue
                     try:
+                        # 123.dat という名のフォルダ等を
+                        # スレとして出さない
+                        if not entry.is_file():
+                            continue
                         size = entry.stat().st_size
                     except OSError:
                         continue
                     if size > 0:
                         dats.append((key, size))
                 elif name.endswith(".idx"):
-                    idx_keys.add(name[:-4])
-    except OSError:
+                    try:
+                        if entry.is_file():
+                            idx_keys.add(name[:-4])
+                    except OSError:
+                        continue
+    except FileNotFoundError:
         return []
+    # 権限エラー等は「過去ログはありません」に化けさせず
+    # 呼び出し側の失敗表示（理由付き）へ回す
     threads: list[Thread] = []
     for done, (key, _size) in enumerate(dats, 1):
         title, count = ("", 0)
@@ -139,7 +168,8 @@ def scan_past_threads(folder, board_url: str,
             dat_dropped=True, past_log=True))
         if progress is not None and done % 2000 == 0:
             progress(done)
-    threads.sort(key=lambda t: int(t.dat_name), reverse=True)
+    threads.sort(key=lambda t: (int(t.dat_name), t.dat_name),
+                 reverse=True)
     return threads
 
 
@@ -168,18 +198,21 @@ def rebuild_board_index(folder, board_url: str = "",
                 if not key.isdigit():
                     continue
                 try:
-                    if entry.stat().st_size > 0:
+                    if entry.is_file() \
+                            and entry.stat().st_size > 0:
                         keys.append(key)
                 except OSError:
                     continue
-    except OSError:
+    except FileNotFoundError:
         return {"total": 0, "created": 0, "repaired": 0,
                 "kept": 0, "skipped": 0, "cancelled": False,
-                "folder": str(folder)}
-    keys.sort(key=int, reverse=True)
+                "error": "", "folder": str(folder)}
+    # 権限エラー等は「datがありません」に化けさせず、
+    # 呼び出し側の失敗表示（理由付き）へ回す
+    keys.sort(key=lambda k: (int(k), k), reverse=True)
     result = {"total": len(keys), "created": 0, "repaired": 0,
               "kept": 0, "skipped": 0, "cancelled": False,
-              "folder": str(folder)}
+              "error": "", "folder": str(folder)}
     now = int(time.time())
     for done, key in enumerate(keys, 1):
         if is_cancelled is not None and is_cancelled():
@@ -200,12 +233,16 @@ def rebuild_board_index(folder, board_url: str = "",
             title = dat_title or title
             if not title:
                 result["skipped"] += 1
+                if not result["error"]:
+                    result["error"] = (
+                        f"{key}.dat の先頭行からスレタイを"
+                        "読めませんでした")
             else:
                 last_modified = ""
                 if existed:
                     try:
                         with idx_path.open("rb") as fh:
-                            raw = fh.read(8192)
+                            raw = fh.read(_IDX_HEAD_BYTES)
                         lines = raw.decode(
                             "cp932", errors="replace").splitlines()
                         if len(lines) > 1:
@@ -215,14 +252,21 @@ def rebuild_board_index(folder, board_url: str = "",
                 lines = [title, last_modified, str(count), "0", "",
                          str(board_url or "").rstrip("/"),
                          "0", "0", "", "", str(now), str(now), "0"]
-                tmp = folder / f"{key}.idx.tmp"
+                # 既存Janeフォルダ側の同名ファイルや並行実行と
+                # 衝突しない一時名にする（datは触らずidxだけ）
+                tmp = folder / (
+                    f"{key}.idx.tmp-{os.getpid()}-"
+                    f"{time.time_ns()}")
                 try:
                     tmp.write_bytes(("\r\n".join(lines) + "\r\n")
                                     .encode("cp932",
                                             errors="replace"))
                     os.replace(tmp, idx_path)
-                except OSError:
+                except OSError as e:
                     result["skipped"] += 1
+                    if not result["error"]:
+                        result["error"] = (
+                            f"{key}.idx を書けませんでした: {e}")
                     try:
                         tmp.unlink()
                     except OSError:
@@ -253,6 +297,8 @@ def folder_signature(folder) -> tuple:
                 if not name[:-4].isdigit():
                     continue
                 try:
+                    if not entry.is_file():
+                        continue
                     stat = entry.stat()
                 except OSError:
                     continue
@@ -278,9 +324,15 @@ class PastLogOpsMixin:
             cache = self._past_log_cache = {}
         return cache
 
-    def _filter_past(self, scanned, current_keys) -> list[Thread]:
+    def _filter_past(self, scanned, current_keys,
+                     board_url: str = "") -> list[Thread]:
         current = {str(k) for k in current_keys or ()}
-        return [replace(t) for t in scanned
+        # キャッシュはフォルダ単位。同名板・移転前後等で
+        # 同じフォルダを別URLの板が共有しても、行の宛先は
+        # 今表示する板のURLへ付け替える（開く・削除が
+        # 別板へ向かないように）
+        return [replace(t, board_url=board_url or t.board_url)
+                for t in scanned
                 if t.dat_name not in current
                 and not self.ng_filter.is_ng_thread(t.title)]
 
@@ -320,7 +372,7 @@ class PastLogOpsMixin:
         immediate = None
         if entry is not None:
             immediate = self._filter_past(
-                entry["threads"], current_keys)
+                entry["threads"], current_keys, real_url)
             if time.monotonic() - entry["at"] \
                     < self._PAST_SCAN_FRESH_SECONDS:
                 return immediate
@@ -330,10 +382,12 @@ class PastLogOpsMixin:
         callbacks = scanning.get(key)
         if callbacks is not None:
             if on_ready is not None:
-                callbacks.append((current_keys, on_ready))
+                callbacks.append(
+                    (current_keys, on_ready, real_url))
             return immediate
         callbacks = scanning[key] = (
-            [(current_keys, on_ready)] if on_ready else [])
+            [(current_keys, on_ready, real_url)]
+            if on_ready else [])
         gens = getattr(self, "_past_scan_generations", None)
         if not isinstance(gens, dict):
             gens = self._past_scan_generations = {}
@@ -358,13 +412,14 @@ class PastLogOpsMixin:
                           "at": time.monotonic()}
             while len(cache) > 8:
                 cache.pop(next(iter(cache)))
-            for keys, callback in callbacks:
-                callback(self._filter_past(scanned, keys))
+            for keys, callback, url in callbacks:
+                callback(self._filter_past(scanned, keys, url))
 
         def failed(message):
             scanning.pop(key, None)
             self.statusBar().showMessage(
-                f"過去ログを読み込めませんでした: {message}")
+                f"{board.name}: 過去ログを読み込めませんでした"
+                f": {message}（確認先: {folder}）")
 
         def on_progress(count):
             # 走査が長引いても「読み込み中」のまま無言に
@@ -516,6 +571,18 @@ class PastLogOpsMixin:
              "スレ一覧の過去ログ表示を解除しました")
             + (f"／{note}" if note else "") + error)
 
+    def _past_turned_on_from_settings(self) -> None:
+        """設定画面でオフ→オンにした直後の走査発火。
+
+        設定反映だけでは、お気に入り等の別リスト表示中に
+        走査が走らず同一板タブを押しても再読込されない。
+        メニュー切替と同じ set_show_past_logs 経路へ寄せる。
+        """
+        if getattr(self.settings, "_past_turned_on", False):
+            self.settings._past_turned_on = False
+            if self.settings.show_past_logs_in_list is True:
+                self.set_show_past_logs(True)
+
     def _past_log_off_hint_once(self) -> str:
         """表示オフ案内をセッション中1回だけ返す。"""
         if getattr(self, "_past_log_off_hint_shown", False):
@@ -629,7 +696,19 @@ class PastLogOpsMixin:
                 f"{real.name}: ログフォルダがありません"
                 f"（確認先: {folder}）")
             return
+        # 同名板・移転前後等で同じフォルダを共有する別URLの
+        # 再構成と並行させない（idxの書き合い防止）
+        if str(folder) in running:
+            self.statusBar().showMessage(
+                f"{real.name}: ボードを再構成中です")
+            return
         running.add(real.url)
+        running.add(str(folder))
+        # 完了時に表示を奪ってよいかは開始時点の現在板で決める。
+        # 再構成中に別板へ移っていたら、そちらを上書きしない
+        start_current = getattr(self, "current_board", None)
+        start_current_url = start_current.url \
+            if start_current is not None else ""
         from PySide6.QtWidgets import QProgressDialog
         dialog = QProgressDialog(
             f"{real.name}: ボードを再構成中…", "キャンセル",
@@ -659,6 +738,7 @@ class PastLogOpsMixin:
 
         def finish(result):
             running.discard(real.url)
+            running.discard(str(folder))
             dialog.close()
             # 作り直した idx で過去ログを読み直す
             self._invalidate_past_cache(real.url)
@@ -671,18 +751,36 @@ class PastLogOpsMixin:
                 + (f"・読めず {result['skipped']}"
                    if result["skipped"] else "")
                 + "）")
+            if result.get("error"):
+                summary += f"／{result['error']}" \
+                    f"（確認先: {folder}）"
             if result["cancelled"]:
-                summary = (
+                # キャンセル時は表示切替・表示オン化まで
+                # 進めない（済んだ分のidxだけ有効）
+                self.statusBar().showMessage(
                     f"{real.name}: ボードの再構成を"
-                    "キャンセルしました（済んだ分は有効です）")
+                    "キャンセルしました（済んだ分は有効です）"
+                    + (f"／{result['error']}"
+                       if result.get("error") else ""))
+                return
             if not result["total"]:
                 self.statusBar().showMessage(
                     f"{real.name}: 再構成するdatがありません"
                     f"（確認先: {folder}）")
                 return
+            # 再構成中に別板へ移っていたら表示を奪わない。
+            # 結果だけ知らせ、次にその板を開いたとき出る
+            current = getattr(self, "current_board", None)
+            current_url = current.url \
+                if current is not None else ""
+            if current_url != start_current_url \
+                    and real_board_url(current_url) != real.url:
+                self.statusBar().showMessage(
+                    f"{summary}／次に{real.name}を開いたとき"
+                    "過去ログを読み込みます")
+                return
             # 再構成した過去ログが一覧に出るよう表示を
             # オンにして、その板の一覧を出し直す
-            current = getattr(self, "current_board", None)
             if current is not None and is_past_board(current) \
                     and real_board_url(current.url) == real.url:
                 self._show_past_log_list(current)
@@ -700,6 +798,7 @@ class PastLogOpsMixin:
 
         def failed(message):
             running.discard(real.url)
+            running.discard(str(folder))
             dialog.close()
             self.statusBar().showMessage(
                 f"{real.name}: ボードを再構成できませんでした"

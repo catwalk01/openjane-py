@@ -28,7 +28,8 @@ from .dat import (
     parse_subject,
 )
 from .favorites import Favorite
-from .list_order import has_fetched_unread, unread_first_order
+from .list_order import (current_then_past, has_fetched_unread,
+                         list_row_order, past_log_date_key)
 from .listcolumns import (COL_MOMENTUM, ListMetaStore, format_epoch,
                           is_new_mark, momentum_highlighted,
                           sanitize_momentum_color,
@@ -904,24 +905,33 @@ class BoardOpsMixin:
             self._restore_thread_list_scroll(pos)
 
     def _apply_unread_first(self) -> bool:
-        """取得済み新着ありスレを上位へ安定分割する（設定オン時のみ）。
+        """一覧の最終順を当てる: 現行（新着上位は設定オン時）→過去ログ。
 
-        現在の並びを各グループ内で保つので、番号/勢い等のソートは
-        副キーとして効き、降順でも新着ありが上に来る。行の移動は
+        Jane式に、dat落ち過去ログは現行スレのソートへ混ぜず
+        現行一覧の下へ付け、日付の新しい順に固定する。現行
+        グループ内では現在の並び（番号/勢い等のソート結果）を
+        保ち、新着上位オン時はその中で安定分割する。行の移動は
         セルごと行うので番号表示・タイトル等の対応は崩れない。
-        既に分割済みなら何もしない（選択を無駄に壊さない）。
+        既にこの順なら何もしない（選択を無駄に壊さない）。
         呼び出し側で絞り込み・選択復元・行色の当て直しを行うこと。
         """
-        if not getattr(self.settings, "unread_first", False):
-            return False
         table = self.thread_table
-        flags = []
+        past_flags = []
+        unread_flags = []
+        date_keys = []
         for row in range(table.rowCount()):
             item = table.item(row, 1)
-            flags.append(bool(item is not None and item.data(
+            thread = item.data(0x0100) if item is not None else None
+            past_flags.append(bool(
+                getattr(thread, "past_log", False)))
+            unread_flags.append(bool(item is not None and item.data(
                 Qt.ItemDataRole.UserRole + 3)))
-        order = unread_first_order(flags)
-        if order == list(range(len(flags))):
+            date_keys.append(past_log_date_key(
+                getattr(thread, "dat_name", "")))
+        order = list_row_order(
+            past_flags, unread_flags, date_keys,
+            bool(getattr(self.settings, "unread_first", False)))
+        if order == list(range(len(past_flags))):
             return False
         # 移動中に並べ替えが割り込むと行が壊れるので止める。
         # ただし setSortingEnabled(True) は現在のソート列で即座に
@@ -974,6 +984,8 @@ class BoardOpsMixin:
             self.thread_table.sortItems(
                 header.sortIndicatorSection(),
                 header.sortIndicatorOrder())
+            # ソートで過去ログが現行へ混ざらないよう下へ戻す
+            self._apply_unread_first()
         search = getattr(self, "list_search", None)
         if search is not None:
             self._filter_thread_list(search.currentText())
@@ -1140,6 +1152,10 @@ class BoardOpsMixin:
         selected_current = self._table_thread(selected_row) \
             if selected_row >= 0 else None
         selected_col = self.thread_table.currentColumn()
+        # Jane式: 過去ログは現行の下へ日付順（新しい順）に付け、
+        # 現行のソートへ混ぜない。番号は現行スレだけに振る
+        threads = current_then_past(threads)
+        current_number = 0
         # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
         self.thread_table.setSortingEnabled(False)
         try:
@@ -1207,9 +1223,16 @@ class BoardOpsMixin:
                         meta, created, int(time_mod.time()),
                         getattr(self.settings,
                                 "new_thread_mark_hours", 24))
-                # 過去ログも通常行として表示する
+                # 過去ログも通常行として表示するが、番号は振らない
                 title_text = t.title
-                values = [str(row + 1), title_text,
+                if past:
+                    number_text = ""
+                    number_value = None
+                else:
+                    current_number += 1
+                    number_text = str(current_number)
+                    number_value = current_number
+                values = [number_text, title_text,
                           str(t.res_count or ""),
                           str(read or ""), str(unread or ""), since_text,
                           ikioi_text, board_name,
@@ -1218,7 +1241,7 @@ class BoardOpsMixin:
                           format_epoch(last_fetch),
                           format_epoch(est),
                           "！" if new_mark else ""]
-                sort_values = [row + 1, None, t.res_count or 0, read or 0,
+                sort_values = [number_value, None, t.res_count or 0, read or 0,
                                unread or 0, created, ikioi, None,
                                -1 if delta is None else delta,
                                last_fetch, est,

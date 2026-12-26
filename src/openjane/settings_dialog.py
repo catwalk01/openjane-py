@@ -2704,6 +2704,11 @@ self._selected_theme()]["MUTED"]
             if not check.isChecked()]
         settings.new_thread_mark_hours = sanitize_new_mark_hours(
             self.new_thread_mark_hours.value())
+        # オフ→オンの遷移は設定保存後に共通経路で走査を
+        # 発火させるため印を付ける（app側で消費する）
+        settings._past_turned_on = (
+            settings.show_past_logs_in_list is not True
+            and self.show_past_logs_check.isChecked())
         settings.show_past_logs_in_list = \
             self.show_past_logs_check.isChecked()
         settings.momentum_highlight_enabled = \

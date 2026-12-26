@@ -381,3 +381,161 @@ def test_board_rebuild_entries():
     assert "QProgressDialog" in pastlog
     assert "set_show_past_logs(True)" in pastlog
     assert "_invalidate_past_cache(real.url)" in pastlog
+
+
+def test_scan_skips_dat_named_folder_and_huge_first_line(tmp_path):
+    """123.dat というフォルダや改行なし巨大datで固まらない。"""
+    (tmp_path / "1700000000.dat").mkdir()
+    _write_dat(tmp_path, "1750000000", "通常", 1, idx=False)
+    # 先頭行が上限超え（改行なし）: タイトルは切れた分を
+    # 正にせずキー表示に落とす（全体は読まない）
+    (tmp_path / "1800000000.dat").write_bytes(
+        b"a<>b<>c<> " + b"x" * (2 * 1024 * 1024))
+    threads = scan_past_threads(tmp_path, BOARD_URL)
+    assert [(t.dat_name, t.title) for t in threads] == [
+        ("1800000000", "1800000000"),
+        ("1750000000", "通常")]
+
+
+def test_scan_permission_error_is_not_empty(tmp_path, monkeypatch):
+    """権限エラーは「過去ログはありません」に化けない。"""
+    import openjane.pastlog as pastlog
+
+    def denied(folder):
+        raise PermissionError(13, "Permission denied", str(folder))
+
+    monkeypatch.setattr(pastlog.os, "scandir", denied)
+    try:
+        scan_past_threads(tmp_path, BOARD_URL)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("PermissionError が伝わっていない")
+    try:
+        pastlog.rebuild_board_index(tmp_path, BOARD_URL)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("PermissionError が伝わっていない")
+
+
+def test_rebuild_reports_write_error_reason(tmp_path, monkeypatch):
+    """idxを書けないとき理由が結果に残る（無言の読めずにしない）。"""
+    import openjane.pastlog as pastlog
+    _write_dat(tmp_path, "1700000000", "題", 1, idx=False)
+    real_replace = pastlog.os.replace
+
+    def denied(src, dst):
+        raise PermissionError(13, "Permission denied", str(dst))
+
+    monkeypatch.setattr(pastlog.os, "replace", denied)
+    result = pastlog.rebuild_board_index(tmp_path, BOARD_URL)
+    monkeypatch.setattr(pastlog.os, "replace", real_replace)
+    assert result["skipped"] == 1
+    assert "書けませんでした" in result["error"]
+    # 一時ファイルが残らない
+    assert not list(tmp_path.glob("*.tmp*"))
+
+
+def test_past_cache_threads_rebound_to_board_url(tmp_path):
+    """同じフォルダを共有する別URLの板でも行の宛先が付く。"""
+    from types import SimpleNamespace
+
+    from openjane.model import Thread
+    from openjane.pastlog import PastLogOpsMixin
+
+    class _Window(PastLogOpsMixin):
+        ng_filter = SimpleNamespace(is_ng_thread=lambda t: False)
+
+    window = _Window()
+    scanned = [Thread(board_url="https://old.example/board/",
+                      dat_name="1700000000", title="題",
+                      past_log=True)]
+    out = window._filter_past(scanned, (), BOARD_URL)
+    assert out[0].board_url == BOARD_URL
+    assert scanned[0].board_url != BOARD_URL
+
+
+def test_board_rebuild_menu_catalog_and_settings_wiring():
+    from openjane.menuconfig import CONTEXT_CATALOG
+    assert "ボードを再構成" in CONTEXT_CATALOG["context.board_tab"]
+    assert "ボードを再構成" in CONTEXT_CATALOG["context.thread_list"]
+    app = (SRC / "app.py").read_text(encoding="utf-8")
+    # 設定画面でオンにした直後も共通経路で走査を発火させる
+    assert "self._past_turned_on_from_settings()" in app
+    settings = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "_past_turned_on" in settings
+    context = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    # ログ一覧行（board_url空）で現在板を対象にしない
+    assert "rebuild_act.setEnabled(bool(thread.board_url))" in context
+    assert "past_list_act.setEnabled(bool(thread.board_url))" in context
+
+
+def test_find_board_folder_skips_other_board_same_name(tmp_path):
+    """同名板のフォルダ（idxの板URLが別）を実配置にしない。"""
+    from openjane.loglayout import find_board_folder
+    other = tmp_path / "2ch" / "別カテゴリ" / "同名板"
+    _write_dat(other, "1700000000", "別板のスレ", 1)
+    # _write_dat の idx は BOARD_URL を指すので、別板URLで
+    # 探すとこのフォルダは候補から外れる
+    found = find_board_folder(
+        tmp_path, "カテゴリ", "同名板",
+        "https://example.com/other/")
+    assert found != other
+    found = find_board_folder(
+        tmp_path, "カテゴリ", "同名板", BOARD_URL)
+    assert found == other
+
+
+def test_past_turned_on_from_settings_fires_once():
+    from types import SimpleNamespace
+
+    from openjane.pastlog import PastLogOpsMixin
+
+    calls = []
+
+    class _Window(PastLogOpsMixin):
+        def set_show_past_logs(self, on):
+            calls.append(on)
+
+    window = _Window()
+    window.settings = SimpleNamespace(
+        show_past_logs_in_list=True, _past_turned_on=True)
+    window._past_turned_on_from_settings()
+    window._past_turned_on_from_settings()
+    assert calls == [True]
+
+
+def test_past_logs_below_current_in_date_order_not_numbered():
+    """Jane式: 過去ログは番号なし・現行の下・日付順で、
+
+    現行スレのソート（行順が変わっても）へ混ざらない。
+    """
+    from types import SimpleNamespace
+
+    from openjane.list_order import current_then_past, list_row_order
+
+    def t(key, past=False):
+        return SimpleNamespace(dat_name=key, past_log=past)
+
+    mixed = [t("1700000000", past=True), t("1900000000"),
+             t("1800000000", past=True), t("1850000000")]
+    ordered = current_then_past(mixed)
+    assert [x.dat_name for x in ordered] == [
+        "1900000000", "1850000000",          # 現行は元の順
+        "1800000000", "1700000000"]          # 過去は日付の新しい順
+
+    # 現行をタイトル等でソートした後の行順でも、過去は下へ戻る
+    past_flags = [True, False, True, False]
+    unread = [False, False, False, True]
+    dates = [1700000000, 1900000000, 1800000000, 1850000000]
+    assert list_row_order(past_flags, unread, dates, False) == [1, 3, 2, 0]
+    # 新着上位は現行グループ内だけに効く
+    assert list_row_order(past_flags, unread, dates, True) == [3, 1, 2, 0]
+
+    boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
+    assert "threads = current_then_past(threads)" in boardops
+    assert 'number_text = ""' in boardops
+    inputops = (SRC / "inputops.py").read_text(encoding="utf-8")
+    assert inputops.count("_apply_unread_first()") >= 1

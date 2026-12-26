@@ -116,3 +116,28 @@ def test_search_index_survives_rename(tmp_path):
         "SELECT path FROM files").fetchall()
     assert rows and all("Logs" in row[0] for row in rows)
     searcher.db.close()
+
+
+def test_deleted_logs_file_not_resurrected_from_legacy(tmp_path):
+    """Logs側で消した同名ファイルが旧Logから復活しない。"""
+    _dat(tmp_path / "Log", "1.dat", b"old-only")
+    _dat(tmp_path / "Log", "2.dat", b"old")
+    _dat(tmp_path / "Logs", "2.dat", b"new")
+    log, _notes, errors = migrate_default_log_dir(
+        tmp_path / "Logs", tmp_path)
+    assert errors
+    board = tmp_path / "Logs" / "2ch" / "cat" / "board"
+    assert (board / "1.dat").exists()
+    # Logs側で消して再起動（引き継ぎ再実行）しても戻らない
+    (board / "2.dat").unlink()
+    log, notes, errors = migrate_default_log_dir(
+        tmp_path / "Logs", tmp_path)
+    assert not (board / "2.dat").exists()
+    assert (tmp_path / "Log" / "2ch" / "cat" / "board"
+            / "2.dat").read_bytes() == b"old"
+    # 記録済みの同名は毎回エラーにしない
+    assert errors == []
+    # 旧Logへ後から増えた新規ファイルは引き継ぐ
+    _dat(tmp_path / "Log", "3.dat", b"later")
+    migrate_default_log_dir(tmp_path / "Logs", tmp_path)
+    assert (board / "3.dat").read_bytes() == b"later"

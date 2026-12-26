@@ -318,22 +318,46 @@ def normalized_log_dir_setting(
     return target.relative_to(app).as_posix()
 
 
+_LOG_MERGE_MARKER = ".openjane-log-merge-v1.json"
+
+
 def _merge_missing_tree(src: Path, dest: Path) -> tuple[int, int]:
     """src の中身を、dest に無いファイルだけ移動する。
 
     同名ファイルは dest（Logs 側）を優先して src に残す。
-    戻り値は (移動件数, 残した件数)。空になったフォルダは
-    畳む。同一ボリューム内の rename だけなので数GBでも
-    コピーにはならない。
+    戻り値は (移動件数, 新たに残した件数)。空になった
+    フォルダは畳む。同一ボリューム内の rename だけなので
+    数GBでもコピーにはならない。
+
+    残した同名ファイルは dest 側のマーカーへ記録する。
+    記録しないと、Logs 側で消したログが次回起動の引き継ぎで
+    旧 Log から復活してしまう。記録済みの分は dest が
+    無くても移動せず、毎回のエラー表示もしない。
     """
+    marker = dest / _LOG_MERGE_MARKER
+    known_kept: set[str] = set()
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(
+                data.get("kept"), list):
+            known_kept = {str(p) for p in data["kept"]}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        pass
     moved = kept = 0
+    newly_kept: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(src, topdown=False):
         folder = Path(dirpath)
         for name in filenames:
             source = folder / name
+            rel = source.relative_to(src).as_posix()
+            if rel == _LOG_MERGE_MARKER:
+                continue
+            if rel in known_kept:
+                continue
             target = dest / source.relative_to(src)
             if target.exists() or target.is_symlink():
                 kept += 1
+                newly_kept.add(rel)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(source, target)
@@ -343,6 +367,15 @@ def _merge_missing_tree(src: Path, dest: Path) -> tuple[int, int]:
                 (folder / name).rmdir()
             except OSError:
                 pass
+    if newly_kept:
+        try:
+            atomic_write_bytes(marker, json.dumps(
+                {"kept": sorted(known_kept | newly_kept)},
+                ensure_ascii=False).encode("utf-8"))
+        except OSError:
+            # 記録できなくても今回の引き継ぎ自体は有効。
+            # 次回また同名として残る（エラーは呼び出し側）
+            pass
     try:
         src.rmdir()
     except OSError:

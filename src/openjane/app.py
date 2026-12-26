@@ -1145,6 +1145,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # ！マークの時間設定等を現在の一覧へ即反映する
             # （指紋に時間が入っているので変わったときだけ詰め直す）
             self._refresh_thread_list_for_ng()
+            self._past_turned_on_from_settings()
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page
                 self._image_viewer.right_to_left = \
