@@ -20,7 +20,7 @@ provider が初回アクセス時に作ってキャッシュする。絞り込�
 
 from __future__ import annotations
 
-from PySide6.QtCore import (QAbstractTableModel,
+from PySide6.QtCore import (QAbstractTableModel, QItemSelection,
                             QItemSelectionModel, QModelIndex, Qt)
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import QTableView
@@ -95,7 +95,6 @@ class ThreadListModel(QAbstractTableModel):
         self._header_tips = {}
         self._records: list[ThreadListRow] = []
         self._visible: list[int] = []
-        self._visible_pos: dict[int, int] | None = None
         self._by_key: dict[tuple, list[ThreadListRow]] | None = None
         self._hidden_count = 0
         self._partitioned = False
@@ -105,6 +104,10 @@ class ThreadListModel(QAbstractTableModel):
         self._provider = lambda row: (
             [""] * len(self._columns),
             [None] * len(self._columns), {})
+        # ソート値だけを材料生成なしで引く任意の provider。
+        # ログ一覧のように現行扱いが19万件ある一覧をソートすると
+        # 全件の表示材料（日時文字列等）生成で固まるため
+        self._sort_provider = None
         # 行色まわり（_refresh_thread_row_colors が当てる）
         self._style: dict = {}
         self._theme = "light"
@@ -171,8 +174,6 @@ class ThreadListModel(QAbstractTableModel):
     def visible_row_of(self, record):
         if record is None or record.hidden:
             return -1
-        if self._visible_pos is not None:
-            return self._visible_pos.get(id(record), -1)
         # 19万件の辞書は作らず、少数件の問い合わせは
         # C実装の index 探索で済ませる
         try:
@@ -184,24 +185,26 @@ class ThreadListModel(QAbstractTableModel):
         return index - sum(
             1 for r in self._records[:index] if r.hidden)
 
-    def build_lookup_indexes(self):
-        """大量選択の復元用に表示位置・キー索引を一括構築する。
+    def visible_candidates_for_keys(self, keys):
+        """指定キー群の表示行候補を1回の走査で集める。
 
-        1件ずつの visible_row_of 線形走査だと、19万件選択の
-        復元が二乗コストになる。辞書1個で済ませる。
+        大量選択の復元用。全件のキー索引を構築・保持すると
+        19万件で数百msと数十MBかかるため、欲しいキーだけを
+        表示行の走査で拾い、結果は呼び出し側で捨てる。
+        返り値は {キー: [(表示行, レコード), ...]}。
         """
-        if self._visible_pos is None:
-            self._visible_pos = {
-                id(self._records[i]): pos
-                for pos, i in enumerate(self._visible)}
-        if self._by_key is None:
-            by_key: dict[tuple, list[ThreadListRow]] = {}
-            for record in self._records:
-                thread = record.thread
-                key = (getattr(thread, "board_url", ""),
-                       getattr(thread, "dat_name", ""))
-                by_key.setdefault(key, []).append(record)
-            self._by_key = by_key
+        wanted = set(keys)
+        result: dict[tuple, list] = {}
+        if not wanted:
+            return result
+        for pos, i in enumerate(self._visible):
+            record = self._records[i]
+            thread = record.thread
+            key = (getattr(thread, "board_url", ""),
+                   getattr(thread, "dat_name", ""))
+            if key in wanted:
+                result.setdefault(key, []).append((pos, record))
+        return result
 
     def find_records(self, board_url, dat_name):
         if self._by_key is None:
@@ -221,15 +224,19 @@ class ThreadListModel(QAbstractTableModel):
             self._by_key = by_key
         return list(self._by_key.get((board_url, dat_name), ()))
 
-    def set_rows(self, rows, provider, current_count=None):
+    def set_rows(self, rows, provider, current_count=None,
+                 sort_provider=None):
         """全件を差し替える（セルは作らない）。
 
         current_count を渡すと「現行→過去ログ（日付降順）」に
         分割済みとして扱い、ソート時の再判定を省く。
+        sort_provider(record, column) はソート値だけを材料生成
+        なしで返す任意の関数（None を返した列は材料から引く）。
         """
         self.beginResetModel()
         self._records = list(rows)
         self._provider = provider
+        self._sort_provider = sort_provider
         self._by_key = None
         self._find_calls = 0
         self._hidden_count = 0
@@ -251,7 +258,6 @@ class ThreadListModel(QAbstractTableModel):
             self._visible = [
                 i for i, record in enumerate(self._records)
                 if not record.hidden]
-        self._visible_pos = None
 
     def _layout_change(self, mutate):
         """並び・表示行の変更で選択（persistent index）を保つ。"""
@@ -264,12 +270,26 @@ class ThreadListModel(QAbstractTableModel):
         mutate()
         self._rebuild_visible()
         if persistent:
+            # persistent index は選択セル数分（行×列）作られる。
+            # 1件ごとに visible_row_of の線形走査をすると
+            # 「選択行数×全件数」の二乗コストになり、19万件
+            # 一覧で100行選択してソートするだけで数秒固まる。
+            # 多いときは表示位置の辞書を1回だけ作って引く
+            pos_by_id = None
+            if len(persistent) > 32:
+                pos_by_id = {
+                    id(self._records[i]): pos
+                    for pos, i in enumerate(self._visible)}
             new_indexes = []
             for index in persistent:
                 record = old_visible[index.row()] \
                     if 0 <= index.row() < len(old_visible) else None
-                pos = self.visible_row_of(record) \
-                    if record is not None else -1
+                if record is None or record.hidden:
+                    pos = -1
+                elif pos_by_id is not None:
+                    pos = pos_by_id.get(id(record), -1)
+                else:
+                    pos = self.visible_row_of(record)
                 new_indexes.append(
                     self.index(pos, index.column())
                     if pos >= 0 else QModelIndex())
@@ -360,6 +380,14 @@ class ThreadListModel(QAbstractTableModel):
                 return -1 if value is None else value
             if column == 1:
                 return record.title
+            if record._cache is None \
+                    and self._sort_provider is not None:
+                # 材料未生成の行はソート値だけ引く（全件の
+                # 表示材料生成とキャッシュ保持を避ける）。
+                # 生成済みの行は当て直し済みキャッシュを正とする
+                value = self._sort_provider(record, column)
+                if value is not None:
+                    return value
             values, sort_values, _tips = record.materialize(
                 self._provider)
             if column == 7:
@@ -626,6 +654,95 @@ class ThreadListView(QTableView):
         self.thread_model = ThreadListModel(columns, self)
         self.setModel(self.thread_model)
         self._wheel_scroll_remainder = 0.0
+        self._large_selection_snapshot = None
+        # Qt の persistent index による選択保持は、選択が
+        # 大きいと範囲の角だけに切り替わり、絞り込みで角の
+        # 行が隠れると選択全体が消えてしまう（実Qtで確認:
+        # 90行前後以上の選択＋角を隠す絞り込み）。大きい
+        # 選択だけレコード基準で覚えて付け替える
+        self.thread_model.layoutAboutToBeChanged.connect(
+            self._snapshot_large_selection)
+        self.thread_model.layoutChanged.connect(
+            self._restore_large_selection)
+        self.thread_model.modelReset.connect(
+            self._discard_large_selection_snapshot)
+
+    def _discard_large_selection_snapshot(self):
+        self._large_selection_snapshot = None
+
+    def _snapshot_large_selection(self):
+        self._large_selection_snapshot = None
+        selection = self.selectionModel()
+        if selection is None:
+            return
+        ranges = list(selection.selection())
+        total = sum(rng.bottom() - rng.top() + 1
+                    for rng in ranges)
+        if total <= 64:
+            return
+        model = self.thread_model
+        records = []
+        for rng in ranges:
+            for row in range(rng.top(), rng.bottom() + 1):
+                record = model.record_at(row)
+                if record is not None:
+                    records.append(record)
+        current_row = self.currentRow()
+        current = model.record_at(current_row) \
+            if current_row >= 0 else None
+        self._large_selection_snapshot = (
+            records, current, self.currentColumn())
+
+    def _restore_large_selection(self):
+        snapshot = self._large_selection_snapshot
+        self._large_selection_snapshot = None
+        if snapshot is None:
+            return
+        records, current, column = snapshot
+        model = self.thread_model
+        pos_by_id = {id(model.records[i]): pos
+                     for pos, i in enumerate(model._visible)}
+        positions = sorted(
+            pos for record in records
+            if (pos := pos_by_id.get(id(record))) is not None)
+        selection = self.selectionModel()
+        if selection is None:
+            return
+        self.clearSelection()
+        if positions:
+            # 連続区間へまとめて1回で選択する（1行ずつの
+            # select は選択モデル側で二乗コストになる）
+            item_selection = QItemSelection()
+            last_col = model.columnCount() - 1
+            start = prev = positions[0]
+            for pos in positions[1:]:
+                if pos == prev + 1:
+                    prev = pos
+                    continue
+                item_selection.select(
+                    model.index(start, 0),
+                    model.index(prev, last_col))
+                start = prev = pos
+            item_selection.select(
+                model.index(start, 0),
+                model.index(prev, last_col))
+            selection.select(
+                item_selection,
+                QItemSelectionModel.SelectionFlag.Select)
+        current_pos = pos_by_id.get(id(current)) \
+            if current is not None else None
+        if current_pos is not None:
+            self.setCurrentCell(
+                current_pos, column if column >= 0 else 1,
+                QItemSelectionModel.SelectionFlag.NoUpdate)
+        else:
+            # 現在行が隠れた場合は現在行なしに戻す
+            # （小さい選択の persistent index 付け替えと同じ）。
+            # ビューの setCurrentIndex は選択まで消すので、
+            # 選択モデルへ NoUpdate で直接当てる
+            selection.setCurrentIndex(
+                QModelIndex(),
+                QItemSelectionModel.SelectionFlag.NoUpdate)
 
     # --- QTableWidget 互換 ---
     def rowCount(self):

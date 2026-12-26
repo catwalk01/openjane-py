@@ -442,10 +442,12 @@ class LogCleanOpsMixin:
         table = getattr(self, "thread_table", None)
         if table is not None and table.rowCount():
             source = getattr(self, "_thread_list_source", None)
-            rows = [self._table_thread(r)
-                    for r in range(table.rowCount())]
-            log_list = bool(rows) and all(
-                t is not None and not t.board_url for t in rows)
+            # ログ一覧かどうかは板URL空の行だけかで判定する。
+            # 19万件一覧で全行の代理を作らないよう短絡する
+            log_list = all(
+                (t := self._table_thread(r)) is not None
+                and not t.board_url
+                for r in range(table.rowCount()))
             if source or clear_favorites or log_list:
                 self._fill_thread_table(
                     [], preserve_scroll=False, source="")

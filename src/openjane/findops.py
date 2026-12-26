@@ -648,9 +648,35 @@ class FindOpsMixin:
     def _on_find_extract_toggled(self, mode: str, checked: bool) -> None:
         self.set_find_extract(mode if checked else "none")
 
+    def _cancel_list_filter_debounce(self) -> None:
+        timer = getattr(self, "_list_filter_debounce", None)
+        if timer is not None:
+            timer.stop()
+
     def _on_list_search_text_changed(self, text: str) -> None:
-        if self.find_options().incremental:
+        if not self.find_options().incremental:
+            return
+        # 過去ログ19万件の一覧では1キー入力ごとの全件走査が
+        # 100ms超かかり、打鍵に追いつかなくなる。大きい一覧
+        # だけ少し待って最後の語で絞り込む（通常の板一覧と
+        # 語の消去は今まで通り即時）
+        table = getattr(self, "thread_table", None)
+        records = table.thread_model.records \
+            if table is not None else []
+        if not text.strip() or len(records) <= 20000:
             self._filter_thread_list(text, announce=True)
+            return
+        self._list_filter_pending_text = text
+        timer = getattr(self, "_list_filter_debounce", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(
+                lambda: self._filter_thread_list(
+                    getattr(self, "_list_filter_pending_text", ""),
+                    announce=True))
+            self._list_filter_debounce = timer
+        timer.start(150)
 
     def _on_list_search_committed(self) -> None:
         text = self.list_search.currentText()

@@ -196,6 +196,9 @@ def test_no_connect_to_nonexistent_qt_signals():
         "error", "finished", "frameChanged",
         # asyncutil.Workerの自前Signal
         "done", "failed",
+        # QAbstractItemModel（実Qtで発火確認。スレ一覧の
+        # 大きい選択の付け替え用）
+        "layoutAboutToBeChanged", "layoutChanged", "modelReset",
     }
     used = set()
     for path in (ROOT / "src" / "openjane").glob("*.py"):

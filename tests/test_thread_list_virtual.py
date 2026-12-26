@@ -129,6 +129,8 @@ def test_keyboard_search_title_only_and_bulk_index():
     threadlist = _src("threadlist.py")
     assert "def keyboardSearch(self, search):" in threadlist
     assert "record.title.casefold().startswith(needle)" in threadlist
-    assert "def build_lookup_indexes(self):" in threadlist
+    # 大量選択の復元は全件索引を保持せず、欲しいキーだけ
+    # 1回の走査で集める
+    assert "def visible_candidates_for_keys(self, keys):" in threadlist
     boardops = _src("boardops.py")
-    assert "build_lookup_indexes()" in boardops
+    assert "visible_candidates_for_keys(keys)" in boardops

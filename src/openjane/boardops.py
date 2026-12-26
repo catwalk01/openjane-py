@@ -4,6 +4,7 @@ from __future__ import annotations
 
 
 from PySide6.QtCore import (
+    QItemSelection,
     QItemSelectionModel,
     QSignalBlocker,
     Qt,
@@ -765,18 +766,30 @@ class BoardOpsMixin:
         table.horizontalScrollBar().setValue(pos[1])
 
     def _selected_table_threads(self) -> list[Thread]:
-        """選択中のスレを表示順に返す（隠れた行・重複は除く）。"""
+        """選択中のスレを表示順に返す（隠れた行・重複は除く）。
+
+        selectedRows() は選択セル全部（行×列）を展開して
+        モデルへ問い合わせるため、19万件全選択では十数秒
+        固まる。選択範囲から行番号だけを引く。
+        """
         model = self.thread_table.selectionModel()
-        rows = sorted({index.row() for index in model.selectedRows()}) \
-            if model is not None else []
+        rows: list[int] = []
+        if model is not None:
+            for rng in sorted(model.selection(),
+                              key=lambda r: r.top()):
+                rows.extend(range(rng.top(), rng.bottom() + 1))
         threads: list[Thread] = []
         seen: set[tuple[str, str]] = set()
+        record_at = self.thread_table.thread_model.record_at
         for row in rows:
-            if self.thread_table.isRowHidden(row):
+            record = record_at(row)
+            if record is None:
                 continue
-            thread = self._table_thread(row)
-            if thread is None:
-                continue
+            thread = record.thread
+            if not isinstance(thread, Thread):
+                thread = self._table_thread(row)
+                if thread is None:
+                    continue
             key = (thread.board_url, thread.dat_name)
             if key not in seen:
                 seen.add(key)
@@ -828,28 +841,67 @@ class BoardOpsMixin:
         """
         col = column if 0 <= column < self.thread_table.columnCount() \
             else 1
-        if threads is not None and len(threads) > 32:
-            # 大量選択の復元が二乗コストにならないよう索引を作る
-            self.thread_table.thread_model.build_lookup_indexes()
+        threads = list(threads or [])
+        if len(threads) > 32:
+            # 大量選択の復元は、欲しいキーだけを1回の走査で
+            # 集める（1件ずつの探索も全件索引の保持もしない）
+            keys = [(t.board_url, t.dat_name) for t in threads]
+            if current is not None:
+                keys.append((current.board_url, current.dat_name))
+            candidates = self.thread_table.thread_model \
+                .visible_candidates_for_keys(keys)
+
+            def find_row(thread):
+                if thread is None:
+                    return -1
+                found = candidates.get(
+                    (thread.board_url, thread.dat_name))
+                if not found:
+                    return -1
+                # 同じキーが複数ある場合（ログ一覧等）は
+                # タイトル一致を優先（_find_thread_row と同じ）
+                return next(
+                    (pos for pos, record in found
+                     if record.thread is thread
+                     or record.thread.title == thread.title),
+                    found[0][0])
+        else:
+            find_row = self._find_thread_row
         rows = []
         seen_rows: set[int] = set()
-        for thread in threads or []:
-            row = self._find_thread_row(thread)
+        for thread in threads:
+            row = find_row(thread)
             if row >= 0 and row not in seen_rows:
                 seen_rows.add(row)
                 rows.append(row)
-        current_row = self._find_thread_row(current)
+        current_row = find_row(current)
         if not rows and current_row < 0:
             return False
         pos = None if scroll else self._thread_list_scroll()
         self.thread_table.clearSelection()
         model = self.thread_table.selectionModel()
-        flags = (QItemSelectionModel.SelectionFlag.Select
-                 | QItemSelectionModel.SelectionFlag.Rows)
-        for row in rows:
-            if model is not None:
-                model.select(
-                    self.thread_table.model().index(row, 0), flags)
+        if model is not None and rows:
+            # 連続区間へまとめて1回で選択する。1行ずつの
+            # select は選択モデル側で二乗コストになり、
+            # 大量選択の復元が終わらなくなる
+            item_selection = QItemSelection()
+            last_col = self.thread_table.columnCount() - 1
+            ordered = sorted(rows)
+            start = prev = ordered[0]
+            for row in ordered[1:]:
+                if row == prev + 1:
+                    prev = row
+                    continue
+                item_selection.select(
+                    self.thread_table.model().index(start, 0),
+                    self.thread_table.model().index(prev, last_col))
+                start = prev = row
+            item_selection.select(
+                self.thread_table.model().index(start, 0),
+                self.thread_table.model().index(prev, last_col))
+            model.select(
+                item_selection,
+                QItemSelectionModel.SelectionFlag.Select)
         if current_row < 0:
             current_row = rows[0]
         # NoUpdate で複数選択を潰さず現在行だけ移す
@@ -1081,39 +1133,36 @@ class BoardOpsMixin:
         finally:
             self.thread_table.setUpdatesEnabled(True)
 
-    def _thread_row_material(self, record):
-        """行の表示材料を作る（表示・ソートで必要な行だけ）。
+    def _thread_row_sort_material(self, record):
+        """ソート値の材料（日時文字列等の表示材料は作らない）。
 
-        仮想化モデルの provider。過去ログ19万件でも、見えて
-        いる行とソート対象の現行スレ分しか呼ばれない。
+        ログ一覧のように現行扱いが19万件ある一覧のソートで
+        全件の表示材料を生成・保持しないよう、表示材料
+        （_thread_row_material）とソート値だけを引く経路
+        （_thread_row_sort_value）で共用する。
         """
         import time as time_mod
         t = record.thread
         read = self.read_state.read_count(t.board_url, t.dat_name)
         unread = max(0, t.res_count - read) if read else 0
         # since: スレキー（作成時刻）から、勢い: レス/日
-        since_text = ""
-        ikioi_text = ""
         created = 0
         ikioi = 0.0
         if t.dat_name.isdigit():
             created = int(t.dat_name)
             try:
-                since_text = time_mod.strftime(
-                    "%y/%m/%d %H:%M", time_mod.localtime(created))
+                time_mod.localtime(created)
             except (OverflowError, OSError, ValueError):
                 # 外部板などキー体系の違う板では桁数の大きい数字が
                 # 来ることがあり、localtime が例外を投げて一覧表示
                 # ごと落ちる。日時として扱えないキーは空欄にする
                 # （検索側 _res_date と同じ扱い）
                 created = 0
-                since_text = ""
             if created:
                 days = max((time_mod.time() - created) / 86400, 0.01)
                 # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
                 # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
                 ikioi = t.res_count / days
-                ikioi_text = f"{ikioi:.1f}"
         # 板名は現在の板だけでなく板レジストリから引く。
         # お気に入り一覧のように複数板が混ざる表示で
         # 「板」列が空になり、並べ替えも効かなかった
@@ -1134,7 +1183,6 @@ class BoardOpsMixin:
             # 過去ログに勢い・増レス・最終書込推定・！は
             # 付けない（現行スレの材料ではない）
             ikioi = 0.0
-            ikioi_text = ""
             delta = None
             est = 0
             new_mark = False
@@ -1149,6 +1197,49 @@ class BoardOpsMixin:
                 meta, created, int(time_mod.time()),
                 getattr(self.settings,
                         "new_thread_mark_hours", 24))
+        sort_values = [record.number, None, t.res_count or 0,
+                       read or 0, unread or 0, created, ikioi, None,
+                       -1 if delta is None else delta,
+                       last_fetch, est,
+                       1 if new_mark else 0]
+        return {
+            "read": read, "unread": unread, "created": created,
+            "ikioi": ikioi, "board_name": board_name,
+            "last_fetch": last_fetch, "delta": delta, "est": est,
+            "new_mark": new_mark, "past": past,
+            "sort_values": sort_values,
+        }
+
+    def _thread_row_sort_value(self, record, column):
+        """ソート値だけを引く（表示材料を作らない）。"""
+        material = self._thread_row_sort_material(record)
+        if column == 7:
+            return material["board_name"]
+        return material["sort_values"][column]
+
+    def _thread_row_material(self, record):
+        """行の表示材料を作る（表示で必要な行だけ）。
+
+        仮想化モデルの provider。過去ログ19万件でも、見えて
+        いる行分しか呼ばれない（ソートは sort provider 側）。
+        """
+        import time as time_mod
+        t = record.thread
+        material = self._thread_row_sort_material(record)
+        read = material["read"]
+        unread = material["unread"]
+        created = material["created"]
+        ikioi = material["ikioi"]
+        board_name = material["board_name"]
+        last_fetch = material["last_fetch"]
+        delta = material["delta"]
+        est = material["est"]
+        new_mark = material["new_mark"]
+        past = material["past"]
+        since_text = time_mod.strftime(
+            "%y/%m/%d %H:%M", time_mod.localtime(created)) \
+            if created else ""
+        ikioi_text = f"{ikioi:.1f}" if created and not past else ""
         # 過去ログも通常行として表示するが、番号は振らない
         number_text = "" if past else str(record.number)
         values = [number_text, record.title,
@@ -1160,11 +1251,7 @@ class BoardOpsMixin:
                   format_epoch(last_fetch),
                   format_epoch(est),
                   "！" if new_mark else ""]
-        sort_values = [record.number, None, t.res_count or 0,
-                       read or 0, unread or 0, created, ikioi, None,
-                       -1 if delta is None else delta,
-                       last_fetch, est,
-                       1 if new_mark else 0]
+        sort_values = material["sort_values"]
         tooltips = {}
         if est:
             tooltips[10] = (
@@ -1229,7 +1316,8 @@ class BoardOpsMixin:
             try:
                 self.thread_table.thread_model.set_rows(
                     rows, self._thread_row_material,
-                    current_count=current_number)
+                    current_count=current_number,
+                    sort_provider=self._thread_row_sort_value)
             finally:
                 # 例外でも並べ替え無効のまま残さない
                 self.thread_table.setSortingEnabled(True)
@@ -1400,6 +1488,12 @@ class BoardOpsMixin:
         仮想化モデル側で隠れた行はモデル行として存在しないので、
         過去ログ19万件でも全件が対象になる（表示上限の外も含む）。
         """
+        # 入力デバウンスで保留中の絞り込みが、詰め直し・
+        # ソート等の当て直しの後から古い語で上書きしない
+        cancel = getattr(self, "_cancel_list_filter_debounce",
+                         None)
+        if cancel is not None:
+            cancel()
         pos = self._thread_list_scroll()
         matcher = self._find_matcher(text)
         if matcher.error and announce:
@@ -1429,12 +1523,12 @@ class BoardOpsMixin:
         # 先頭へ移す（Enter等が見えないスレを開かないため）
         model = self.thread_table.selectionModel()
         if self.thread_table.currentRow() < 0 and model is not None:
-            remaining = sorted(
-                {index.row() for index in model.selectedRows()})
+            # selectedRows() の全セル展開を避け、範囲の先頭だけ見る
+            remaining = [rng.top() for rng in model.selection()]
             if remaining:
                 col = self.thread_table.currentColumn()
                 self.thread_table.setCurrentCell(
-                    remaining[0], col if col >= 0 else 1,
+                    min(remaining), col if col >= 0 else 1,
                     QItemSelectionModel.SelectionFlag.NoUpdate)
         # 隠れた行を除いた表示順で偶奇色（と一致ハイライト）を当てる
         self._refresh_thread_row_colors(text)

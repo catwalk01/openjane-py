@@ -78,14 +78,18 @@ def test_multi_selection_survives_sort_refill_filter():
     # 選択全部を表示順・重複なし・隠れた行除きで覚える
     body = _body(boardops, "def _selected_table_threads",
                  "def _remember_thread_selection")
-    assert "model.selectedRows()" in body
-    assert "isRowHidden(row)" in body
+    # selectedRows() の全セル展開は19万件全選択で十数秒
+    # 固まるため、選択範囲から行番号だけを引く
+    assert "model.selection()" in body
+    assert "model.selectedRows()" not in body
+    assert "record_at(row)" in body
     assert "key not in seen" in body
     # 復元は複数行を選択し、現在行は NoUpdate で移す（選択を潰さない）
     body = _body(boardops, "def _restore_thread_selections",
                  "def _restore_thread_selection(")
     assert "SelectionFlag.Select" in body
-    assert "SelectionFlag.Rows" in body
+    # 1行ずつの select は二乗コストになるため区間一括で選ぶ
+    assert "QItemSelection()" in body
     assert "SelectionFlag.NoUpdate" in body
     # 絞り込みでは隠れた選択だけ外れる（モデル側の
     # persistent index 付け替え）。現在行は残った選択へ移す

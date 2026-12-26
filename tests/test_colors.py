@@ -275,7 +275,9 @@ def test_thread_table_row_color_wiring():
     assert "def _refresh_thread_row_colors" in boardops
     # 絞り込み・再読み込みの後に表示順で当て直す
     assert boardops.count("_refresh_thread_row_colors") >= 3
-    assert "isRowHidden" in boardops  # 隠れた行は偶奇に数えない
+    # 隠れた行はモデル行として存在せず、偶奇は表示行番号基準
+    threadlist = _source("threadlist.py")
+    assert "index.row() % 2" in threadlist
     app = _source("app.py")
     assert "self.thread_table.setShowGrid(True)" in app
     # Sキーソート後も当て直す
