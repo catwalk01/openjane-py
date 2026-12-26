@@ -37,7 +37,7 @@ class PastLogCancelled(Exception):
     """過去ログDB構築のキャンセル。"""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PastLogRecord:
     dat_key: str
     title: str
@@ -88,6 +88,18 @@ def _idx_title_count(idx_path: Path) -> tuple[str, int]:
     return title, count
 
 
+def idx_title_broken(title: str) -> bool:
+    """idxスレタイが壊れているか（空・置換文字・私用領域）。
+
+    cp932で読めないバイト列は置換文字でなく私用領域の文字に
+    なることがある（0xFF等）。そのまま一覧へ出さず dat 先頭行
+    へ落とすための判定。
+    """
+    return not title or any(
+        ch == "\ufffd" or "\ue000" <= ch <= "\uf8ff"
+        for ch in title)
+
+
 def _dat_title(dat_path: Path) -> str:
     """dat先頭行だけ読んでタイトルを返す（全体は読まない）。
 
@@ -110,7 +122,8 @@ def _dat_title(dat_path: Path) -> str:
 
 
 def scan_past_records(folder, progress=None,
-                      is_cancelled=None) -> list[PastLogRecord]:
+                      is_cancelled=None,
+                      existing=None) -> list[PastLogRecord]:
     """板フォルダのローカルdatを走査してレコード化する。
 
     スレタイ・レス数は .idx の先頭3行だけから取り、idxが
@@ -118,13 +131,26 @@ def scan_past_records(folder, progress=None,
     取る。dat本文は一切読まない。progress(done, total)。
     キャンセル時は PastLogCancelled（途中結果は返さない。
     半端な一覧をDBへ保存して固定しないため）。
+    existing（datキー→PastLogRecord、DBの前回分）があれば、
+    dat/idx の大きさ・更新時刻が同じスレは idx/dat を開かず
+    前回のスレタイ・レス数を再利用する（19万件級で1件追加
+    しただけの再構築が全件読み直しにならないため）。
     """
     folder = Path(folder)
     dats: dict[str, tuple[int, int]] = {}
     idx_stats: dict[str, tuple[int, int]] = {}
+    seen = 0
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
+                seen += 1
+                if seen % 5000 == 0:
+                    # 列挙だけでも19万件級では時間がかかる。
+                    # 進捗とキャンセルをこの段階でも効かせる
+                    if is_cancelled is not None and is_cancelled():
+                        raise PastLogCancelled
+                    if progress is not None:
+                        progress(0, 0)
                 name = entry.name
                 if name.endswith(".dat"):
                     key = name[:-4]
@@ -162,15 +188,27 @@ def scan_past_records(folder, progress=None,
             dats, key=lambda k: (int(k), k), reverse=True), 1):
         if is_cancelled is not None and is_cancelled():
             raise PastLogCancelled
+        dat_size, dat_mtime = dats[key]
+        idx_size, idx_mtime = idx_stats.get(key, (0, 0))
+        old = existing.get(key) if existing else None
+        if old is not None and old.dat_size == dat_size \
+                and old.dat_mtime_ns == dat_mtime \
+                and old.idx_size == idx_size \
+                and old.idx_mtime_ns == idx_mtime:
+            records.append(old)
+            if progress is not None and (done % 2000 == 0
+                                         or done == total):
+                progress(done, total)
+            continue
         title, count = ("", 0)
         if key in idx_stats:
             title, count = _idx_title_count(folder / f"{key}.idx")
-        if not count:
-            # idxが無い／壊れている（レス数が読めない）ときは
-            # dat 先頭行のスレタイを正とする（本文は読まない）
+        if idx_title_broken(title):
+            # idxが無い／壊れているときだけ dat 先頭行の
+            # スレタイを正とする（本文は読まない）。レス数が
+            # 読めない（0）だけでは dat を開かない（再構成済み
+            # idx が数万件あると全 dat オープンで固まる）
             title = _dat_title(folder / f"{key}.dat") or title
-        dat_size, dat_mtime = dats[key]
-        idx_size, idx_mtime = idx_stats.get(key, (0, 0))
         records.append(PastLogRecord(
             dat_key=key, title=title or key, res_count=count,
             thread_date=int(key), dat_size=dat_size,
@@ -235,8 +273,12 @@ class PastLogDatabase:
             row = conn.execute(
                 "SELECT value FROM meta WHERE key = 'log_root'"
             ).fetchone()
+            index = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' "
+                "AND name = 'threads_board_date'").fetchone()
             if version == _SCHEMA_VERSION and row is not None \
-                    and row[0] == self._root_key():
+                    and row[0] == self._root_key() \
+                    and index is not None:
                 return
         except sqlite3.Error:
             pass
@@ -257,6 +299,9 @@ class PastLogDatabase:
                 dat_size INTEGER, dat_mtime_ns INTEGER,
                 idx_size INTEGER, idx_mtime_ns INTEGER,
                 PRIMARY KEY (board_key, dat_key));
+            CREATE INDEX IF NOT EXISTS threads_board_date
+                ON threads (board_key, thread_date DESC,
+                            dat_key DESC);
             """)
         version = conn.execute(
             "PRAGMA user_version").fetchone()[0]
@@ -324,9 +369,28 @@ class PastLogDatabase:
                 "SELECT dat_key, title, res_count, thread_date, "
                 "dat_size, dat_mtime_ns, idx_size, idx_mtime_ns "
                 "FROM threads WHERE board_key = ? "
-                "ORDER BY CAST(dat_key AS INTEGER) DESC, "
-                "dat_key DESC", (key,)).fetchall()
+                "ORDER BY thread_date DESC, dat_key DESC",
+                (key,)).fetchall()
             return [PastLogRecord(*row) for row in rows]
+        finally:
+            conn.close()
+
+    def load_any(self, folder) -> dict:
+        """指紋が合わなくても前回分を datキー→レコードで返す。
+
+        再構築時に変わっていないスレを読み直さないための
+        再利用材料。無ければ空。
+        """
+        conn = self._connect(create=False)
+        if conn is None:
+            return {}
+        try:
+            key = self.board_key(folder)
+            rows = conn.execute(
+                "SELECT dat_key, title, res_count, thread_date, "
+                "dat_size, dat_mtime_ns, idx_size, idx_mtime_ns "
+                "FROM threads WHERE board_key = ?", (key,)).fetchall()
+            return {row[0]: PastLogRecord(*row) for row in rows}
         finally:
             conn.close()
 
@@ -350,10 +414,10 @@ class PastLogDatabase:
                 conn.executemany(
                     "INSERT INTO threads VALUES "
                     "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [(key, r.dat_key, r.title, r.res_count,
+                    ((key, r.dat_key, r.title, r.res_count,
                       r.thread_date, r.dat_size, r.dat_mtime_ns,
                       r.idx_size, r.idx_mtime_ns)
-                     for r in records])
+                     for r in records))
                 conn.execute(
                     "INSERT OR REPLACE INTO boards VALUES "
                     "(?, ?, ?, ?, ?, ?)",
@@ -391,8 +455,14 @@ class PastLogDatabase:
         if progress is not None:
             progress(0, 0)
         scan_started = time.time_ns()
+        existing = {}
+        try:
+            existing = self.load_any(folder)
+        except (sqlite3.Error, OSError):
+            existing = {}
         records = scan_past_records(
-            folder, progress=progress, is_cancelled=is_cancelled)
+            folder, progress=progress, is_cancelled=is_cancelled,
+            existing=existing)
         after = folder_fingerprint(folder)
         if after is not None and after == fingerprint:
             try:

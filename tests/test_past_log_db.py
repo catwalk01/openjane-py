@@ -262,3 +262,58 @@ def test_db_hit_is_fast(tmp_path):
     assert source == "db" and len(records) == 2000
     # 走査より十分速いこと（絶対値は環境依存なので比で見る）
     assert hit < build
+
+
+def test_scan_reuses_unchanged_records(tmp_path):
+    """再構築時は変わっていないスレを読み直さない。"""
+    import os
+
+    from openjane.pastdb import scan_past_records
+    folder = tmp_path / "board"
+    _write_dat(folder, "1700000000", "元の題", 5)
+    first = scan_past_records(folder)
+    existing = {r.dat_key: r for r in first}
+    idx = folder / "1700000000.idx"
+    stat = idx.stat()
+    # 同じ大きさ・更新時刻のまま中身だけ変えても再利用される
+    # （＝idxを開いていない）。更新時刻が変われば読み直す
+    raw = idx.read_bytes().replace(
+        "元の題".encode("cp932"), "別の題".encode("cp932"))
+    assert len(raw) == stat.st_size
+    idx.write_bytes(raw)
+    os.utime(idx, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    reused = scan_past_records(folder, existing=existing)
+    assert reused[0].title == "元の題"
+    os.utime(idx, ns=(stat.st_atime_ns,
+                      stat.st_mtime_ns + 1_000_000_000))
+    reread = scan_past_records(folder, existing=existing)
+    assert reread[0].title == "別の題"
+
+
+def test_scan_count_zero_idx_title_without_dat(tmp_path):
+    """レス数0でもスレタイが読めるidxではdatを開かない。"""
+    from openjane.pastdb import scan_past_records
+    folder = tmp_path / "board"
+    _write_dat(folder, "1700000000", "dat側の題", 3)
+    (folder / "1700000000.idx").write_bytes(
+        "idx側の題\r\n\r\n0\r\n".encode("cp932"))
+    records = scan_past_records(folder)
+    assert records[0].title == "idx側の題"
+    assert records[0].res_count == 0
+
+
+def test_db_load_any_and_date_index(tmp_path):
+    import sqlite3
+    folder = tmp_path / "board"
+    _write_dat(folder, "1700000000", "古い", 1)
+    _write_dat(folder, "1800000000", "新しい", 2)
+    db = PastLogDatabase(tmp_path)
+    db.load_or_build(folder, BOARD_URL)
+    assert set(db.load_any(folder)) == {"1700000000", "1800000000"}
+    conn = sqlite3.connect(str(db.path))
+    try:
+        names = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+    finally:
+        conn.close()
+    assert "threads_board_date" in names

@@ -28,8 +28,10 @@ from .dat import (
     parse_subject,
 )
 from .favorites import Favorite
-from .list_order import (current_then_past, has_fetched_unread,
-                         list_row_order, past_log_date_key)
+from .list_order import (DISPLAY_ROW_LIMIT, current_then_past,
+                         display_limit_note, has_fetched_unread,
+                         limit_for_display, list_row_order,
+                         past_log_date_key)
 from .listcolumns import (COL_MOMENTUM, ListMetaStore, format_epoch,
                           is_new_mark, momentum_highlighted,
                           sanitize_momentum_color,
@@ -696,12 +698,17 @@ class BoardOpsMixin:
                     if shown is not None and shown[0] == _board.url:
                         self._shown_subject_fingerprint = (
                             _board.url,
-                            shown[1][:-1] + (tuple(
-                                t.dat_name for t in past),))
+                            shown[1][:-1] + ((
+                                len(past),
+                                past[0].dat_name if past else "",
+                                past[-1].dat_name if past else ""),))
                     if past:
+                        limit_note = self._display_limit_note()
                         self.statusBar().showMessage(
                             f"{_board.name}: 過去ログ "
-                            f"{len(past)} 件を一覧へ足しました")
+                            f"{len(past)} 件を一覧へ足しました"
+                            + (f"／{limit_note}"
+                               if limit_note else ""))
                     else:
                         folder = self.board_log(_board.url).folder
                         self.statusBar().showMessage(
@@ -743,7 +750,11 @@ class BoardOpsMixin:
                 getattr(self.settings, "new_thread_mark_hours", 24),
                 # 過去ログ表示のオン/オフと表示中の過去ログ
                 show_past,
-                tuple(t.dat_name for t in past_immediate)
+                # 19万件のキー列を指紋にしない（件数と両端で足りる。
+                # 中身が変われば走査完了側で詰め直される）
+                (len(past_immediate),
+                 past_immediate[0].dat_name if past_immediate else "",
+                 past_immediate[-1].dat_name if past_immediate else "")
                 if past_immediate is not None else None,
             )
             shown = getattr(self, "_shown_subject_fingerprint", None)
@@ -1123,17 +1134,40 @@ class BoardOpsMixin:
         self._restore_thread_list_scroll(pos)
         return True
 
+    def _display_limit_note(self) -> str:
+        """表示上限で切り取っているときの理由（無ければ空）。"""
+        return display_limit_note(
+            getattr(self, "_thread_list_display_total", 0),
+            getattr(self, "_thread_list_shown_count", 0))
+
     def _fill_thread_table(self, threads: list[Thread],
                            preserve_scroll: bool = True,
-                           source: str | None = None) -> None:
+                           source: str | None = None,
+                           _full: bool = True) -> None:
         # 一覧の中身が変わったら古いホイール端数を混ぜない
         self.thread_table._wheel_scroll_remainder = 0.0
-        # 詰める間は再描画を止める（600行×12列のセル差し替えで
-        # 描画が何度も走らないように。例外でも必ず戻す）
+        if _full:
+            # 全件は絞り込み検索用に保持する。セルを作るのは
+            # 表示上限まで（19万行×12列で固まらないため）
+            self._thread_list_all = list(threads)
+            self._thread_list_filtered_query = None
+        display = threads
+        search = getattr(self, "list_search", None)
+        query = search.currentText() if search is not None else ""
+        if _full and query.strip() \
+                and len(threads) > DISPLAY_ROW_LIMIT:
+            # 絞り込み中は表示上限の外も含め全件から探して出す
+            matcher = self._find_matcher(query)
+            if not matcher.error:
+                display = [t for t in threads
+                           if matcher.matches(t.title)]
+                self._thread_list_filtered_query = query
+        # 詰める間は再描画を止める（セル差し替えで描画が
+        # 何度も走らないように。例外でも必ず戻す）
         self.thread_table.setUpdatesEnabled(False)
         try:
             self._fill_thread_table_rows(
-                threads, preserve_scroll=preserve_scroll,
+                display, preserve_scroll=preserve_scroll,
                 source=source)
         finally:
             self.thread_table.setUpdatesEnabled(True)
@@ -1155,6 +1189,9 @@ class BoardOpsMixin:
         # Jane式: 過去ログは現行の下へ日付順（新しい順）に付け、
         # 現行のソートへ混ぜない。番号は現行スレだけに振る
         threads = current_then_past(threads)
+        self._thread_list_display_total = len(threads)
+        threads = limit_for_display(threads)
+        self._thread_list_shown_count = len(threads)
         current_number = 0
         # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
         self.thread_table.setSortingEnabled(False)
@@ -1295,9 +1332,11 @@ class BoardOpsMixin:
         # 不整合を避けるため、絞り込みを掛け直す。空の場合も
         # 前回の隠れた行が残らないよう全行表示に戻す
         search = getattr(self, "list_search", None)
-        if search is not None:
+        if search is not None and search.currentText() != getattr(
+                self, "_thread_list_filtered_query", None):
             self._filter_thread_list(search.currentText())
         else:
+            # 全件から絞り込み済みの表示（表示行は全て一致）
             self._refresh_thread_row_colors()
         if (selected or selected_current is not None) and not \
                 self._restore_thread_selections(
@@ -1529,6 +1568,37 @@ class BoardOpsMixin:
         全半角一致）はスレビュー内検索と共有する。不正な正規表現
         のときは理由を表示して絞り込みを掛けない（全件表示）。
         """
+        # 表示上限を超える一覧（過去ログ19万件級）は、表示中の
+        # 行を隠すのではなく全件から探して詰め直す。表示外の
+        # 古いスレも絞り込みで見つかるようにするため
+        all_threads = getattr(self, "_thread_list_all", None)
+        if all_threads is not None \
+                and len(all_threads) > DISPLAY_ROW_LIMIT \
+                and text != getattr(
+                    self, "_thread_list_filtered_query", None):
+            matcher = self._find_matcher(text)
+            if matcher.error:
+                if announce:
+                    self.statusBar().showMessage(matcher.error)
+                return
+            if text.strip():
+                matches = [t for t in all_threads
+                           if matcher.matches(t.title)]
+            else:
+                matches = all_threads
+            self._thread_list_filtered_query = text
+            self._fill_thread_table(
+                matches, preserve_scroll=True,
+                source=getattr(self, "_thread_list_source", None),
+                _full=False)
+            if announce and text.strip():
+                limit_note = self._display_limit_note()
+                self.statusBar().showMessage(
+                    f"スレ一覧絞り込み「{text.strip()}」: "
+                    f"{len(matches)} 件"
+                    + ("（一致なし）" if not matches else "")
+                    + (f"／{limit_note}" if limit_note else ""))
+            return
         pos = self._thread_list_scroll()
         matcher = self._find_matcher(text)
         if matcher.error and announce:

@@ -35,12 +35,49 @@ def current_then_past(threads):
     Jane式: dat落ち過去ログは現行一覧のソートへ混ぜず、
     現行スレの下へそのまま付け、日付順に並べる。
     """
-    current = [t for t in threads
-               if not getattr(t, "past_log", False)]
-    past = [t for t in threads if getattr(t, "past_log", False)]
-    past.sort(key=lambda t: past_log_date_key(t.dat_name),
-              reverse=True)
+    current = []
+    past = []
+    for t in threads:
+        (past if getattr(t, "past_log", False)
+         else current).append(t)
+    # DB経由の過去ログは日付降順で来る。19万件を毎回
+    # ソートし直さないよう、既に降順ならそのまま使う
+    keys = [past_log_date_key(t.dat_name) for t in past]
+    if any(a < b for a, b in zip(keys, keys[1:])):
+        past = [t for _k, t in sorted(
+            zip(keys, past), key=lambda pair: pair[0],
+            reverse=True)]
     return current + past
+
+
+# 一覧へ実際にセルを作る行数の上限。過去ログ19万件を
+# QTableWidget へ全行詰めると 19万×12列のセル生成・行色・
+# 絞り込みの全行走査で数十秒固まる（実機報告）。表示は
+# 現行スレ全部＋過去ログの新しい順にこの上限までとし、
+# 全件はメモリに保持して絞り込み検索の対象にする。
+DISPLAY_ROW_LIMIT = 3000
+
+
+def limit_for_display(threads, limit: int = DISPLAY_ROW_LIMIT):
+    """current_then_past 済み一覧を表示上限まで切り取る。
+
+    現行スレは全部残し、過去ログは新しい順に上限の残り枠
+    まで。過去ログが無い一覧（ログ一覧等）は先頭から上限
+    まで。切り取った分は絞り込みで全件から検索できる。
+    """
+    if len(threads) <= limit:
+        return list(threads)
+    # current_then_past 済み（現行→過去ログ新しい順）なら
+    # 先頭 limit 件がそのまま「現行全部＋過去ログ最新分」
+    return list(threads[:limit])
+
+
+def display_limit_note(total: int, shown: int) -> str:
+    """表示上限で切り取ったときの理由表示（空なら切り取り無し）。"""
+    if total <= shown:
+        return ""
+    return (f"表示は{shown}件まで（全{total}件。"
+            "絞り込みで全件から検索できます）")
 
 
 def list_row_order(past_flags, unread_flags, date_keys,

@@ -129,9 +129,10 @@ def test_refill_keeps_selection_and_clears_stale_hidden_rows():
     # 再読み込みで選択が消えない
     assert "selected = self._selected_table_threads()" in body
     assert "self._restore_thread_selections(" in body
-    # 絞り込みが空でも前回の隠れた行を残さない
-    assert "if search is not None:\n" \
-        "            self._filter_thread_list(search.currentText())" in body
+    # 絞り込みが空でも前回の隠れた行を残さない（全件から
+    # 絞り込み済みの表示だけは二重に掛けない）
+    assert "_thread_list_filtered_query" in body
+    assert "self._filter_thread_list(search.currentText())" in body
 
 
 def test_refill_clears_selection_when_thread_gone_or_hidden():

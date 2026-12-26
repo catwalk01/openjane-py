@@ -540,3 +540,44 @@ def test_past_logs_below_current_in_date_order_not_numbered():
     assert 'number_text = ""' in boardops
     inputops = (SRC / "inputops.py").read_text(encoding="utf-8")
     assert inputops.count("_apply_unread_first()") >= 1
+
+
+def test_display_limit_caps_rows_but_keeps_current():
+    """19万件級でもセルを作る行は上限まで（現行は全部残る）。"""
+    from types import SimpleNamespace
+
+    from openjane.list_order import (DISPLAY_ROW_LIMIT,
+                                     current_then_past,
+                                     display_limit_note,
+                                     limit_for_display)
+
+    def t(key, past=False):
+        return SimpleNamespace(dat_name=str(key), past_log=past)
+
+    threads = [t(1900000000 + i) for i in range(600)]
+    threads += [t(1700000000 + i, past=True) for i in range(20000)]
+    shown = limit_for_display(current_then_past(threads))
+    assert len(shown) == DISPLAY_ROW_LIMIT
+    assert sum(1 for x in shown if not x.past_log) == 600
+    # 過去ログは新しい順の先頭分だけ
+    assert shown[600].dat_name == str(1700000000 + 19999)
+    note = display_limit_note(len(threads), len(shown))
+    assert "20600" in note and "絞り込み" in note
+    assert display_limit_note(10, 10) == ""
+    # 絞り込みは表示外も含め全件から探す配線
+    boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
+    assert "_thread_list_all" in boardops
+    assert "len(all_threads) > DISPLAY_ROW_LIMIT" in boardops
+    assert "limit_for_display(threads)" in boardops
+
+
+def test_rebuild_keeps_valid_idx_without_opening_dat(tmp_path):
+    """スレタイが読めるidxはdatを開かずそのまま（19万件対策）。"""
+    from openjane.pastlog import rebuild_board_index
+    _write_dat(tmp_path, "1700000000", "dat側の題", 3)
+    idx = tmp_path / "1700000000.idx"
+    idx.write_bytes("idx側の題\r\n\r\n0\r\n".encode("cp932"))
+    before = idx.read_bytes()
+    result = rebuild_board_index(tmp_path, BOARD_URL)
+    assert result["kept"] == 1
+    assert idx.read_bytes() == before

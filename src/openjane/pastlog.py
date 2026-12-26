@@ -20,7 +20,8 @@ from .dat import parse_subject
 from .model import Board, Thread
 from .pastdb import (PastLogCancelled, PastLogDatabase,
                      PastLogRecord, _dat_title, _idx_title_count,
-                     folder_fingerprint, scan_past_records)
+                     folder_fingerprint, idx_title_broken,
+                     scan_past_records)
 
 PAST_LOG_CATEGORY = "過去ログ"
 PAST_LOG_FRAGMENT = "#past-log"
@@ -101,9 +102,17 @@ def rebuild_board_index(folder, board_url: str = "",
     """
     folder = Path(folder)
     keys: list[str] = []
+    seen = 0
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
+                seen += 1
+                if seen % 5000 == 0 and is_cancelled is not None \
+                        and is_cancelled():
+                    return {"total": 0, "created": 0,
+                            "repaired": 0, "kept": 0,
+                            "skipped": 0, "cancelled": True,
+                            "error": "", "folder": str(folder)}
                 name = entry.name
                 if not name.endswith(".dat"):
                     continue
@@ -135,15 +144,15 @@ def rebuild_board_index(folder, board_url: str = "",
         existed = idx_path.is_file()
         title, count = _idx_title_count(idx_path) if existed \
             else ("", 0)
-        dat_title = _dat_title(folder / f"{key}.dat")
-        # スレタイがdat先頭行と一致するidxは正常（レス数0は
-        # 「分からない」として再生成しない。毎回書き直すと
-        # 数万datで無駄になる）
-        if existed and title and (not dat_title
-                                  or title == dat_title):
+        # スレタイが読めるidxは正常として dat を開かない
+        # （19万件級で全dat先頭行オープンが再構成の主コストに
+        # なる。レス数0は「分からない」として再生成しない）。
+        # idxが無い／壊れている（空・置換文字入り）ときだけ
+        # dat 先頭行を読む
+        if existed and not idx_title_broken(title):
             result["kept"] += 1
         else:
-            title = dat_title or title
+            title = _dat_title(folder / f"{key}.dat") or title
             if not title:
                 result["skipped"] += 1
                 if not result["error"]:
@@ -243,11 +252,22 @@ class PastLogOpsMixin:
         # キャッシュはフォルダ単位。同名板・移転前後等で
         # 同じフォルダを別URLの板が共有しても、行の宛先は
         # 今表示する板のURLへ付け替える（開く・削除が
-        # 別板へ向かないように）
-        return [replace(t, board_url=board_url or t.board_url)
-                for t in scanned
-                if t.dat_name not in current
-                and not self.ng_filter.is_ng_thread(t.title)]
+        # 別板へ向かないように）。19万件級では全件 replace と
+        # NG判定の全ルール走査がGUIスレッドで効くので、
+        # 同じURLなら付け替えず、NGThread が無ければ判定しない
+        rules = getattr(self.ng_filter, "rules", None)
+        patterns = [r.pattern for r in rules
+                    if r.kind == "thread"] if rules else []
+        result = []
+        for t in scanned:
+            if t.dat_name in current:
+                continue
+            if patterns and any(p in t.title for p in patterns):
+                continue
+            if board_url and t.board_url != board_url:
+                t = replace(t, board_url=board_url)
+            result.append(t)
+        return result
 
     def _past_database(self, folder=None) -> PastLogDatabase:
         log_dir = getattr(self, "log_dir", None)
@@ -916,8 +936,12 @@ class PastLogOpsMixin:
             if threads:
                 note = "" if current_keys else \
                     "（現行一覧が未取得のためローカルログ全部）"
+                limit_note = self._display_limit_note() \
+                    if hasattr(self, "_display_limit_note") else ""
                 self.statusBar().showMessage(
-                    f"{virtual.name}: 過去ログ {len(threads)} 件{note}")
+                    f"{virtual.name}: 過去ログ {len(threads)} 件"
+                    f"{note}"
+                    + (f"／{limit_note}" if limit_note else ""))
             else:
                 folder = self.board_log(real_url).folder
                 self.statusBar().showMessage(
@@ -979,8 +1003,11 @@ class PastLogOpsMixin:
             self._fill_thread_table(threads, preserve_scroll=False,
                                     source="")
             if threads:
+                limit_note = self._display_limit_note() \
+                    if hasattr(self, "_display_limit_note") else ""
                 self.statusBar().showMessage(
-                    f"ログ {len(threads)} 件")
+                    f"ログ {len(threads)} 件"
+                    + (f"／{limit_note}" if limit_note else ""))
             else:
                 self.statusBar().showMessage(
                     "ログはありません"
