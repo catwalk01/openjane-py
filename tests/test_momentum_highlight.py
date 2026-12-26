@@ -89,14 +89,14 @@ def test_settings_load_sanitize_and_roundtrip(tmp_path):
 
 
 def test_row_color_wiring_and_priority():
-    boardops = _src("boardops.py")
+    threadlist = _src("threadlist.py")
     # 生の勢い（比較値）で判定し、勢い列だけ着色＋太字
-    assert "momentum_highlighted(" in boardops
-    assert "Qt.ItemDataRole.UserRole + 1" in boardops
-    assert "col == COL_MOMENTUM" in boardops
-    assert "momentum_fg" in boardops
+    assert "momentum_highlighted(" in threadlist
+    assert "Qt.ItemDataRole.UserRole + 1" in threadlist
+    assert "col == COL_MOMENTUM" in threadlist
+    assert "_momentum_fg" in threadlist
     # 絞り込み一致はタイトル列だけ（勢い列と競合しない）
-    assert "col == 1 and matcher is not None" in boardops
+    assert "col == 1 and self._matcher is not None" in threadlist
     # 選択色は QSS 側がセル文字色より優先（選択中でも読める）
     colors = _src("colors.py")
     assert "::item:selected" in colors
@@ -110,6 +110,7 @@ def test_row_color_wiring_and_priority():
                        "list")
     qss = thread_table_qss(style, "light")
     assert "QTableWidget::item{" not in qss
+    assert "QTableView::item{" not in qss
     assert "color:#111111" not in qss
     # 設定保存・テーマ切替は apply_area_styles 経由で当て直す
     assert "_refresh_thread_row_colors" in _src("viewops.py")

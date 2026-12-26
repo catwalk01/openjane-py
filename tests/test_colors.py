@@ -298,19 +298,20 @@ def test_row_color_refresh_keeps_filter_highlight():
     # Sキーから呼んでも一致ハイライトだけ消えない
     assert "query: str | None = None" in body
     assert "search.currentText()" in body
-    # ハイライトは設定色（未指定はテーマ既定）で、解除時は
-    # 前景ブラシを外してテーマ／設定色へ戻す
-    assert "list_filter_match_colors" in body
-    assert "QBrush(QColor(filter_bg))" in body
-    assert "QBrush(QColor(filter_fg))" in body
-    # 新着列のアクセント色・勢い着色以外は前景ブラシを外して
+    # 行色材料は仮想化モデルへ渡し、表示行だけ描画時に作る
+    assert "thread_model.set_row_style(" in body
+    assert "viewport().update()" in body
+    threadlist = _source("threadlist.py")
+    # ハイライトは設定色（未指定はテーマ既定）
+    assert "list_filter_match_colors" in threadlist
+    assert "QBrush(QColor(filter_bg))" in threadlist
+    assert "QBrush(QColor(filter_fg))" in threadlist
+    # 新着列のアクセント色・勢い着色以外は前景を返さず
     # テーマ／設定色へ
-    assert "if fetched_unread and col == 4:" in body
-    assert "fg = unread_fg" in body
-    assert "elif momentum_hot and col == COL_MOMENTUM:" in body
-    assert "fg = empty_brush" in body  # 空ブラシ（使い回し）
-    # 変わっていないセルは触らない（キー入力ごとの再描画対策）
-    assert "if item.background() != bg:" in body
+    assert "record.fetched_unread and col == 4" in threadlist
+    assert "return self._unread_fg" in threadlist
+    assert "col == COL_MOMENTUM and self._momentum_hot(record)" \
+        in threadlist
 
 
 def test_list_selected_and_filter_colors_sanitize():
@@ -371,7 +372,8 @@ def test_thread_table_qss_selected_custom():
     assert "selection-color:#ffffff" in qss
     assert "QTableWidget::item:selected," in qss
     assert "QTableWidget::item:selected:!active," in qss
-    assert "QTableWidget::item:selected:disabled{" in qss
+    assert "QTableWidget::item:selected:disabled," in qss
+    assert "QTableView::item:selected:disabled{" in qss
     assert "background:#123456;color:#ffffff" in qss
     # 絞り込み一致色だけの指定では選択 QSS は出さない
     # （一致色はセル背景側で当てる。テーマ既定の選択色のまま）
@@ -480,8 +482,8 @@ def test_resolved_row_background_and_auto_foreground():
     assert resolved_row_background(even_only, 1, "light") == "#eeeeee"
     assert resolved_row_background(even_only, 2, "dark") == "#1f2126"
     assert resolved_row_background({}, 1, "dark") == "#23262c"
-    boardops = _source("boardops.py")
-    assert "resolved_row_background(" in boardops
+    threadlist = _source("threadlist.py")
+    assert "resolved_row_background(" in threadlist
     assert "setAlternatingRowColors(False)" in _source("colors.py")
     # 背景だけ指定時の中間色はコントラスト比で暗色を選ぶ
     style = area_style(

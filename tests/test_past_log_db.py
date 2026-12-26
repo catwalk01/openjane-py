@@ -57,9 +57,9 @@ def test_db_build_then_hit_without_rescan(tmp_path):
     assert source == "db"
     assert [(r.title, r.res_count) for r in records] == [
         ("新しい", 2), ("古い", 3)]
-    # ファイル指紋も保持している
-    assert records[0].dat_size > 0
-    assert records[0].idx_mtime_ns > 0
+    # ファイル指紋は再構築用 load_any 側で保持している
+    assert db.load_any(folder)[records[0].dat_key].dat_size > 0
+    assert db.load_any(folder)[records[0].dat_key].idx_mtime_ns > 0
     assert records[0].thread_date == 1750000000
 
     # dat追加でフォルダmtimeが変われば作り直す
@@ -317,3 +317,23 @@ def test_db_load_any_and_date_index(tmp_path):
     finally:
         conn.close()
     assert "threads_board_date" in names
+    assert "threads_board_list" in names
+
+
+def test_db_load_threads_direct_and_light_columns(tmp_path):
+    folder = tmp_path / "board"
+    _write_dat(folder, "1700000000", "古い", 1)
+    _write_dat(folder, "1800000000", "新しい", 2)
+    db = PastLogDatabase(tmp_path)
+    threads, source, _ = db.load_or_build_threads(folder, BOARD_URL)
+    assert source == "scan"
+    assert [t.title for t in threads] == ["新しい", "古い"]
+    threads, source, _ = db.load_or_build_threads(folder, BOARD_URL)
+    assert source == "db"
+    assert [(t.dat_name, t.res_count, t.past_log)
+            for t in threads] == [("1800000000", 2, True),
+                                  ("1700000000", 1, True)]
+    # 一覧用loadは指紋列を持ち帰らない
+    records = db.load(folder)
+    assert records[0].dat_size == 0
+    assert db.load_any(folder)["1800000000"].dat_size > 0

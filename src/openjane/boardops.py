@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QMessageBox,
     QPlainTextEdit,
-    QTableWidgetItem,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -28,43 +27,18 @@ from .dat import (
     parse_subject,
 )
 from .favorites import Favorite
-from .list_order import (DISPLAY_ROW_LIMIT, current_then_past,
-                         display_limit_note, has_fetched_unread,
-                         limit_for_display, list_row_order,
-                         past_log_date_key)
-from .listcolumns import (COL_MOMENTUM, ListMetaStore, format_epoch,
-                          is_new_mark, momentum_highlighted,
+from .list_order import current_then_past, has_fetched_unread
+from .listcolumns import (ListMetaStore, format_epoch,
+                          is_new_mark,
                           sanitize_momentum_color,
                           sanitize_momentum_threshold)
 from .loglayout import BoardLog, find_board_folder
 from .model import Board, Thread, resolve_board
 from .net import fetch
 from .pastlog import is_past_board, real_board_url
+from .threadlist import ThreadListRow
 
 BBSMENU_URL = "https://menu.5ch.io/bbsmenu.html"
-
-
-class _SortItem(QTableWidgetItem):
-    """数値列を数値で並べ替えるセル（UserRole+1 に比較値）。
-
-    同値のときは元の行順（UserRole+2）で決める。Qt の並べ替えは
-    安定とは限らないので、同値が多い新着0・勢い同値などで
-    押すたび順序がばらつくのを防ぐ。
-    """
-
-    def __lt__(self, other):
-        mine = self.data(Qt.ItemDataRole.UserRole + 1)
-        theirs = other.data(Qt.ItemDataRole.UserRole + 1)
-        if mine is not None and theirs is not None:
-            if mine != theirs:
-                return mine < theirs
-        elif self.text() != other.text():
-            return self.text() < other.text()
-        my_tie = self.data(Qt.ItemDataRole.UserRole + 2)
-        their_tie = other.data(Qt.ItemDataRole.UserRole + 2)
-        if my_tie is not None and their_tie is not None:
-            return my_tie < their_tie
-        return False
 
 
 class BoardOpsMixin:
@@ -819,24 +793,27 @@ class BoardOpsMixin:
             self._thread_list_scroll())
 
     def _find_thread_row(self, thread) -> int:
-        """同じスレ（板URL+キー）の表示中の行。無ければ -1。"""
+        """同じスレ（板URL+キー）の表示中の行。無ければ -1。
+
+        仮想化モデル側の索引で引くので、過去ログ19万件でも
+        全行走査しない。絞り込みで隠れた行は -1。
+        """
         if thread is None:
             return -1
-        matches = []
-        for row in range(self.thread_table.rowCount()):
-            item = self.thread_table.item(row, 1)
-            cand = item.data(0x0100) if item is not None else None
-            if isinstance(cand, Thread) and \
-                    cand.board_url == thread.board_url and \
-                    cand.dat_name == thread.dat_name:
-                matches.append((row, cand))
-        if not matches:
+        model = self.thread_table.thread_model
+        candidates = []
+        for record in model.find_records(
+                thread.board_url, thread.dat_name):
+            pos = model.visible_row_of(record)
+            if pos >= 0:
+                candidates.append((pos, record.thread))
+        if not candidates:
             return -1
         # 同じキーが複数ある場合（ログ一覧等）はタイトル一致を優先
-        row = next((r for r, cand in matches
-                    if cand is thread or cand.title == thread.title),
-                   matches[0][0])
-        return -1 if self.thread_table.isRowHidden(row) else row
+        return next(
+            (pos for pos, cand in candidates
+             if cand is thread or cand.title == thread.title),
+            candidates[0][0])
 
     def _restore_thread_selections(self, threads, current=None,
                                    column: int = 1,
@@ -851,6 +828,9 @@ class BoardOpsMixin:
         """
         col = column if 0 <= column < self.thread_table.columnCount() \
             else 1
+        if threads is not None and len(threads) > 32:
+            # 大量選択の復元が二乗コストにならないよう索引を作る
+            self.thread_table.thread_model.build_lookup_indexes()
         rows = []
         seen_rows: set[int] = set()
         for thread in threads or []:
@@ -921,59 +901,13 @@ class BoardOpsMixin:
         Jane式に、dat落ち過去ログは現行スレのソートへ混ぜず
         現行一覧の下へ付け、日付の新しい順に固定する。現行
         グループ内では現在の並び（番号/勢い等のソート結果）を
-        保ち、新着上位オン時はその中で安定分割する。行の移動は
-        セルごと行うので番号表示・タイトル等の対応は崩れない。
+        保ち、新着上位オン時はその中で安定分割する。行レコードの
+        並べ替えだけなので、過去ログ19万件でもセル移動は起きない。
         既にこの順なら何もしない（選択を無駄に壊さない）。
         呼び出し側で絞り込み・選択復元・行色の当て直しを行うこと。
         """
-        table = self.thread_table
-        past_flags = []
-        unread_flags = []
-        date_keys = []
-        for row in range(table.rowCount()):
-            item = table.item(row, 1)
-            thread = item.data(0x0100) if item is not None else None
-            past_flags.append(bool(
-                getattr(thread, "past_log", False)))
-            unread_flags.append(bool(item is not None and item.data(
-                Qt.ItemDataRole.UserRole + 3)))
-            date_keys.append(past_log_date_key(
-                getattr(thread, "dat_name", "")))
-        order = list_row_order(
-            past_flags, unread_flags, date_keys,
+        return self.thread_table.thread_model.apply_list_order(
             bool(getattr(self.settings, "unread_first", False)))
-        if order == list(range(len(past_flags))):
-            return False
-        # 移動中に並べ替えが割り込むと行が壊れるので止める。
-        # ただし setSortingEnabled(True) は現在のソート列で即座に
-        # 並べ直して分割を打ち消すため、再有効化の間だけソート
-        # インジケータを -1（並べ替えなし）に退避して戻す。
-        # 退避は行を動かす前に行う（途中で例外が出ても、finally の
-        # 再有効化が半端に移動した行を再ソートしないため）。
-        # インジケータ変更で後始末が二重に走らないよう信号も止める
-        header = table.horizontalHeader()
-        section = header.sortIndicatorSection()
-        sort_order = header.sortIndicatorOrder()
-        sorting = table.isSortingEnabled()
-        with QSignalBlocker(header):
-            table.setSortingEnabled(False)
-            header.setSortIndicator(-1, sort_order)
-            try:
-                rows = []
-                for row in range(table.rowCount()):
-                    rows.append((table.isRowHidden(row),
-                                 [table.takeItem(row, col)
-                                  for col in range(table.columnCount())]))
-                for new_row, old_row in enumerate(order):
-                    hidden, items = rows[old_row]
-                    for col, item in enumerate(items):
-                        if item is not None:
-                            table.setItem(new_row, col, item)
-                    table.setRowHidden(new_row, hidden)
-            finally:
-                table.setSortingEnabled(sorting)
-                header.setSortIndicator(section, sort_order)
-        return True
 
     def set_unread_first(self, on: bool) -> None:
         """表示→取得済み新着スレを上位に並べる（即反映・保存）。"""
@@ -1030,15 +964,9 @@ class BoardOpsMixin:
         table = getattr(self, "thread_table", None)
         if table is None:
             return False
-        rows = []
-        for row in range(table.rowCount()):
-            item = table.item(row, 1)
-            cand = item.data(0x0100) if item is not None else None
-            if isinstance(cand, Thread) and \
-                    cand.board_url == thread.board_url and \
-                    cand.dat_name == thread.dat_name:
-                rows.append((row, cand))
-        if not rows:
+        records = table.thread_model.find_records(
+            thread.board_url, thread.dat_name)
+        if not records:
             return False
         read = self.read_state.read_count(thread.board_url,
                                           thread.dat_name)
@@ -1059,14 +987,14 @@ class BoardOpsMixin:
             table.setSortingEnabled(False)
             header.setSortIndicator(-1, sort_order)
             try:
-                for row, cand in rows:
+                for record in records:
+                    cand = record.thread
                     # レス数が分からない経路（未読として閉じる等）では
                     # 一覧に出ているレス数をそのまま使う
-                    res_item = table.item(row, 2)
-                    known = res_item.data(
-                        Qt.ItemDataRole.UserRole + 1) \
-                        if res_item is not None else None
-                    res_count = thread.res_count or known or 0
+                    known = record._cache[1][2] \
+                        if record._cache is not None else None
+                    res_count = thread.res_count or known \
+                        or cand.res_count or 0
                     if res_count:
                         cand.res_count = res_count
                     unread = max(0, res_count - read) if read else 0
@@ -1095,17 +1023,15 @@ class BoardOpsMixin:
                                 (time_mod.time() - created) / 86400, 0.01)
                             ikioi = res_count / days
                             values[6] = (f"{ikioi:.1f}", ikioi)
-                    for col in range(table.columnCount()):
-                        item = table.item(row, col)
-                        if item is None:
-                            continue
-                        item.setData(Qt.ItemDataRole.UserRole + 3,
-                                     fetched_unread)
-                        if col in values:
-                            text, sort_value = values[col]
-                            item.setText(text)
-                            item.setData(
-                                Qt.ItemDataRole.UserRole + 1, sort_value)
+                    record.fetched_unread = fetched_unread
+                    if record._cache is not None:
+                        # 材料生成済みの行だけ当て直す。未生成の行は
+                        # 表示時に最新材料で作られる
+                        for col, (text, sort_value) in \
+                                values.items():
+                            record._cache[0][col] = text
+                            record._cache[1][col] = sort_value
+                    table.thread_model.update_record(record)
             finally:
                 table.setSortingEnabled(sorting)
                 header.setSortIndicator(section, sort_order)
@@ -1135,10 +1061,8 @@ class BoardOpsMixin:
         return True
 
     def _display_limit_note(self) -> str:
-        """表示上限で切り取っているときの理由（無ければ空）。"""
-        return display_limit_note(
-            getattr(self, "_thread_list_display_total", 0),
-            getattr(self, "_thread_list_shown_count", 0))
+        """表示上限の理由。仮想化で全件表示になったので常に空。"""
+        return ""
 
     def _fill_thread_table(self, threads: list[Thread],
                            preserve_scroll: bool = True,
@@ -1147,35 +1071,117 @@ class BoardOpsMixin:
         # 一覧の中身が変わったら古いホイール端数を混ぜない
         self.thread_table._wheel_scroll_remainder = 0.0
         if _full:
-            # 全件は絞り込み検索用に保持する。セルを作るのは
-            # 表示上限まで（19万行×12列で固まらないため）
             self._thread_list_all = list(threads)
             self._thread_list_filtered_query = None
-        display = threads
-        search = getattr(self, "list_search", None)
-        query = search.currentText() if search is not None else ""
-        if _full and query.strip() \
-                and len(threads) > DISPLAY_ROW_LIMIT:
-            # 絞り込み中は表示上限の外も含め全件から探して出す
-            matcher = self._find_matcher(query)
-            if not matcher.error:
-                display = [t for t in threads
-                           if matcher.matches(t.title)]
-                self._thread_list_filtered_query = query
-        # 詰める間は再描画を止める（セル差し替えで描画が
-        # 何度も走らないように。例外でも必ず戻す）
         self.thread_table.setUpdatesEnabled(False)
         try:
             self._fill_thread_table_rows(
-                display, preserve_scroll=preserve_scroll,
+                threads, preserve_scroll=preserve_scroll,
                 source=source)
         finally:
             self.thread_table.setUpdatesEnabled(True)
 
+    def _thread_row_material(self, record):
+        """行の表示材料を作る（表示・ソートで必要な行だけ）。
+
+        仮想化モデルの provider。過去ログ19万件でも、見えて
+        いる行とソート対象の現行スレ分しか呼ばれない。
+        """
+        import time as time_mod
+        t = record.thread
+        read = self.read_state.read_count(t.board_url, t.dat_name)
+        unread = max(0, t.res_count - read) if read else 0
+        # since: スレキー（作成時刻）から、勢い: レス/日
+        since_text = ""
+        ikioi_text = ""
+        created = 0
+        ikioi = 0.0
+        if t.dat_name.isdigit():
+            created = int(t.dat_name)
+            try:
+                since_text = time_mod.strftime(
+                    "%y/%m/%d %H:%M", time_mod.localtime(created))
+            except (OverflowError, OSError, ValueError):
+                # 外部板などキー体系の違う板では桁数の大きい数字が
+                # 来ることがあり、localtime が例外を投げて一覧表示
+                # ごと落ちる。日時として扱えないキーは空欄にする
+                # （検索側 _res_date と同じ扱い）
+                created = 0
+                since_text = ""
+            if created:
+                days = max((time_mod.time() - created) / 86400, 0.01)
+                # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
+                # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
+                ikioi = t.res_count / days
+                ikioi_text = f"{ikioi:.1f}"
+        # 板名は現在の板だけでなく板レジストリから引く。
+        # お気に入り一覧のように複数板が混ざる表示で
+        # 「板」列が空になり、並べ替えも効かなかった
+        board = getattr(self, "board_registry", {}).get(t.board_url)
+        if board is not None:
+            board_name = board.name
+        elif self.current_board and \
+                t.board_url == real_board_url(
+                    self.current_board.url):
+            board_name = self.current_board.name.removesuffix(
+                "（過去ログ）")
+        else:
+            board_name = ""
+        past = record.past
+        last_fetch = self.read_state.opened_at(
+            t.board_url, t.dat_name)
+        if past:
+            # 過去ログに勢い・増レス・最終書込推定・！は
+            # 付けない（現行スレの材料ではない）
+            ikioi = 0.0
+            ikioi_text = ""
+            delta = None
+            est = 0
+            new_mark = False
+        else:
+            # 増レス・最終書込（推定）・！は前回 subject
+            # との差分材料から。材料が無ければ空欄
+            meta = self._list_meta_store().meta(
+                t.board_url, t.dat_name)
+            delta = meta.get("delta") if meta else None
+            est = meta.get("est", 0) if meta else 0
+            new_mark = is_new_mark(
+                meta, created, int(time_mod.time()),
+                getattr(self.settings,
+                        "new_thread_mark_hours", 24))
+        # 過去ログも通常行として表示するが、番号は振らない
+        number_text = "" if past else str(record.number)
+        values = [number_text, record.title,
+                  str(t.res_count or ""),
+                  str(read or ""), str(unread or ""), since_text,
+                  ikioi_text, board_name,
+                  "" if delta is None else
+                  (f"+{delta}" if delta > 0 else str(delta)),
+                  format_epoch(last_fetch),
+                  format_epoch(est),
+                  "！" if new_mark else ""]
+        sort_values = [record.number, None, t.res_count or 0,
+                       read or 0, unread or 0, created, ikioi, None,
+                       -1 if delta is None else delta,
+                       last_fetch, est,
+                       1 if new_mark else 0]
+        tooltips = {}
+        if est:
+            tooltips[10] = (
+                "推定値です。レス数の増加を検知した時刻で、"
+                "実際の最終書込時刻ではありません")
+        if delta is not None:
+            tooltips[8] = "前回の一覧取得からの増減"
+        if new_mark:
+            tooltips[11] = (
+                "新規スレ、または作成から"
+                f"{getattr(self.settings, 'new_thread_mark_hours', 24)}"
+                "時間以内のスレ")
+        return values, sort_values, tooltips
+
     def _fill_thread_table_rows(self, threads: list[Thread],
                                 preserve_scroll: bool = True,
                                 source: str | None = None) -> None:
-        import time as time_mod
         if source is not None:
             self._thread_list_source = source
         # 再読み込みで選択と見ている位置が消えないよう先に覚える。
@@ -1190,139 +1196,47 @@ class BoardOpsMixin:
         # 現行のソートへ混ぜない。番号は現行スレだけに振る
         threads = current_then_past(threads)
         self._thread_list_display_total = len(threads)
-        threads = limit_for_display(threads)
         self._thread_list_shown_count = len(threads)
-        current_number = 0
-        # 並べ替え中にセルが動くと行が壊れるので、詰める間は止める
-        self.thread_table.setSortingEnabled(False)
-        try:
-            self.thread_table.setRowCount(len(threads))
-            for row, t in enumerate(threads):
-                read = self.read_state.read_count(t.board_url, t.dat_name)
-                unread = max(0, t.res_count - read) if read else 0
-                # since: スレキー（作成時刻）から、勢い: レス/日
-                since_text = ""
-                ikioi_text = ""
-                created = 0
-                ikioi = 0.0
-                if t.dat_name.isdigit():
-                    created = int(t.dat_name)
-                    try:
-                        since_text = time_mod.strftime(
-                            "%y/%m/%d %H:%M", time_mod.localtime(created))
-                    except (OverflowError, OSError, ValueError):
-                        # 外部板などキー体系の違う板では桁数の大きい数字が
-                        # 来ることがあり、localtime が例外を投げて一覧表示
-                        # ごと落ちる。日時として扱えないキーは空欄にする
-                        # （検索側 _res_date と同じ扱い）
-                        created = 0
-                        since_text = ""
-                    if created:
-                        days = max((time_mod.time() - created) / 86400, 0.01)
-                        # 並べ替えは表示用の小数1桁に丸めた値でなく生の値で。
-                        # 丸めると 10.04 と 10.01 が同値になって順序が崩れる
-                        ikioi = t.res_count / days
-                        ikioi_text = f"{ikioi:.1f}"
-                # 板名は現在の板だけでなく板レジストリから引く。
-                # お気に入り一覧のように複数板が混ざる表示で
-                # 「板」列が空になり、並べ替えも効かなかった
-                board = getattr(self, "board_registry", {}).get(t.board_url)
-                if board is not None:
-                    board_name = board.name
-                elif self.current_board and \
-                        t.board_url == real_board_url(
-                            self.current_board.url):
-                    board_name = self.current_board.name.removesuffix(
-                        "（過去ログ）")
-                else:
-                    board_name = ""
-                past = bool(getattr(t, "past_log", False))
-                last_fetch = self.read_state.opened_at(
-                    t.board_url, t.dat_name)
-                if past:
-                    # 過去ログに勢い・増レス・最終書込推定・！は
-                    # 付けない（現行スレの材料ではない）。材料の
-                    # 取得自体も省く（数万件の過去ログ行で
-                    # 捨てるだけの材料を引くと詰め直しが重い）
-                    ikioi = 0.0
-                    ikioi_text = ""
-                    delta = None
-                    est = 0
-                    new_mark = False
-                else:
-                    # 増レス・最終書込（推定）・！は前回 subject
-                    # との差分材料から。材料が無ければ空欄
-                    meta = self._list_meta_store().meta(
-                        t.board_url, t.dat_name)
-                    delta = meta.get("delta") if meta else None
-                    est = meta.get("est", 0) if meta else 0
-                    new_mark = is_new_mark(
-                        meta, created, int(time_mod.time()),
-                        getattr(self.settings,
-                                "new_thread_mark_hours", 24))
-                # 過去ログも通常行として表示するが、番号は振らない
-                title_text = t.title
-                if past:
-                    number_text = ""
-                    number_value = None
-                else:
-                    current_number += 1
-                    number_text = str(current_number)
-                    number_value = current_number
-                values = [number_text, title_text,
-                          str(t.res_count or ""),
-                          str(read or ""), str(unread or ""), since_text,
-                          ikioi_text, board_name,
-                          "" if delta is None else
-                          (f"+{delta}" if delta > 0 else str(delta)),
-                          format_epoch(last_fetch),
-                          format_epoch(est),
-                          "！" if new_mark else ""]
-                sort_values = [number_value, None, t.res_count or 0, read or 0,
-                               unread or 0, created, ikioi, None,
-                               -1 if delta is None else delta,
-                               last_fetch, est,
-                               1 if new_mark else 0]
-                # 過去ログは取得済み新着として上位・太字にしない
-                fetched_unread = not past and has_fetched_unread(
-                    read, t.res_count or 0)
-                for col, value in enumerate(values):
-                    item = _SortItem(value)
-                    # 同値時のタイブレーク用に元の行順を持たせる
-                    item.setData(Qt.ItemDataRole.UserRole + 2, row)
-                    # 取得済み新着ありか（上位表示の判定。番号表示は
-                    # 元の番号のまま、並び替えで振り直さない）
-                    item.setData(Qt.ItemDataRole.UserRole + 3, fetched_unread)
-                    if sort_values[col] is not None:
-                        # 数値列は数値で並ぶよう比較値を保持する
-                        # （文字列だと 9 > 10 になる）
-                        item.setData(Qt.ItemDataRole.UserRole + 1,
-                                     sort_values[col])
-                    if col == 1:
-                        item.setData(0x0100, t)
-                    if col in (0, 2, 3, 4, 6, 8):
-                        item.setTextAlignment(
-                            Qt.AlignmentFlag.AlignRight
-                            | Qt.AlignmentFlag.AlignVCenter)
-                    if col == 11:
-                        item.setTextAlignment(
-                            Qt.AlignmentFlag.AlignCenter
-                            | Qt.AlignmentFlag.AlignVCenter)
-                    if col == 10 and est:
-                        item.setToolTip(
-                            "推定値です。レス数の増加を検知した時刻で、"
-                            "実際の最終書込時刻ではありません")
-                    if col == 8 and delta is not None:
-                        item.setToolTip("前回の一覧取得からの増減")
-                    if col == 11 and new_mark:
-                        item.setToolTip(
-                            "新規スレ、または作成から"
-                            f"{getattr(self.settings, 'new_thread_mark_hours', 24)}"
-                            "時間以内のスレ")
-                    self.thread_table.setItem(row, col, item)
-        finally:
-            # 例外でも並べ替え無効のまま残さない
-            self.thread_table.setSortingEnabled(True)
+        # 仮想化: 全件を軽い行レコードで保持し、セル文字列は
+        # 表示行についてだけ作る（19万件でも固まらない）
+        # current_then_past 済みなので現行は先頭の連続区間。
+        # 過去ログ区間はリスト内包で一括生成し、既読材料は
+        # 引かない（全件分の引き当てを避ける）
+        current_number = next(
+            (i for i, t in enumerate(threads) if t.past_log),
+            len(threads))
+        read_count = self.read_state.read_count
+        rows = [ThreadListRow(
+                    t, i + 1, i,
+                    has_fetched_unread(
+                        read_count(t.board_url, t.dat_name),
+                        t.res_count or 0), False)
+                for i, t in enumerate(threads[:current_number])]
+        rows += [ThreadListRow(t, None, tie, False, True)
+                 for tie, t in enumerate(
+                     threads[current_number:],
+                     start=current_number)]
+        # 詰める間は並べ替えを止める。再有効化の即時再ソートは
+        # インジケータ退避で避け、番号昇順以外だった場合だけ
+        # 自前で並べ直す（過去ログは下・日付順に固定される）。
+        # 番号昇順は詰めた順そのものなので19万件を触らない
+        header = self.thread_table.horizontalHeader()
+        section = header.sortIndicatorSection()
+        sort_order = header.sortIndicatorOrder()
+        with QSignalBlocker(header):
+            self.thread_table.setSortingEnabled(False)
+            header.setSortIndicator(-1, sort_order)
+            try:
+                self.thread_table.thread_model.set_rows(
+                    rows, self._thread_row_material,
+                    current_count=current_number)
+            finally:
+                # 例外でも並べ替え無効のまま残さない
+                self.thread_table.setSortingEnabled(True)
+                header.setSortIndicator(section, sort_order)
+        if section > 0 or (section == 0 and sort_order
+                           == Qt.SortOrder.DescendingOrder):
+            self.thread_table.sortItems(section, sort_order)
         # 現在のソート（起動時は番号昇順）で並んだ後、新着ありを上へ
         self._apply_unread_first()
         # 列幅は初期化時の固定値＋タイトル列Stretchに任せる。
@@ -1332,11 +1246,9 @@ class BoardOpsMixin:
         # 不整合を避けるため、絞り込みを掛け直す。空の場合も
         # 前回の隠れた行が残らないよう全行表示に戻す
         search = getattr(self, "list_search", None)
-        if search is not None and search.currentText() != getattr(
-                self, "_thread_list_filtered_query", None):
+        if search is not None:
             self._filter_thread_list(search.currentText())
         else:
-            # 全件から絞り込み済みの表示（表示行は全て一致）
             self._refresh_thread_row_colors()
         if (selected or selected_current is not None) and not \
                 self._restore_thread_selections(
@@ -1438,126 +1350,44 @@ class BoardOpsMixin:
         dialog.exec()
 
     def _refresh_thread_row_colors(self, query: str | None = None) -> None:
-        """スレ一覧の行背景を、見えている順の偶奇で当て直す。
+        """スレ一覧の行色材料をモデルへ当て直す。
 
-        QSS の alternate-background-color は行番号基準なので、
-        絞り込みで隠れた行があると見えている行同士で色が連続して
-        しまう。セル背景で表示順基準に当てることで、ソート・
-        絞り込み・再読み込みの後も偶奇が保たれる。未指定の行は
-        ブラシを外してテーマの偶奇色分けに任せる。表示の優先順位は
+        仮想化モデルは表示行についてだけ背景・前景・フォントを
+        作るので、ここでは材料（偶奇色・絞り込み一致色・勢い
+        着色・新着太字）をモデルへ渡して viewport を描き直す
+        だけにする。全行走査はしない。表示の優先順位は
         選択行（QSS の ::item:selected とパレット）＞ 絞り込み一致
         タイトル（設定色、未指定はテーマ既定）＞ 勢い着色
         （閾値以上の勢いセルだけ文字色＋太字）＞ 行の偶奇色。
-        選択中は選択色で読め、勢い・新着の太字は保たれる。
-        絞り込み一致はタイトル列だけなので勢い列とは競合しない。
-        お気に入り一覧も同じ表・同じ経路なので同様に効く。
+        偶奇は表示順（絞り込み後の行番号）基準。
 
         query 省略時は絞り込み欄の現在値を使う。テーマ切替や
         設定保存（apply_area_styles）・Sキーソートから呼ぶときに
         ハイライトだけ消えて絞り込みと食い違わないようにするため。
         """
-        from PySide6.QtGui import QBrush, QColor, QFont
-
-        from .colors import (area_style, list_filter_match_colors,
-                             resolved_row_background)
+        from .colors import area_style
         style = area_style(
             getattr(self.settings, "area_styles", {}), "list")
-        filter_bg, filter_fg = list_filter_match_colors(
-            style, getattr(self.settings, "theme", "light"))
         if query is None:
             search = getattr(self, "list_search", None)
             query = search.currentText() if search is not None else ""
         matcher = self._find_matcher(query) if query.strip() else None
-        # 取得済み新着ありは ChMate 式にタイトル太字＋新着列を
-        # アクセント色にして、上位グループでなくても一目で分かる
-        # ようにする。行背景・絞り込みハイライト・選択色は従来通り
-        theme_name = getattr(self.settings, "theme", "light")
-        unread_fg = QBrush(QColor(
-            "#f2b8c6" if theme_name == "blackboard"
-            else "#ff8a80" if theme_name == "dark" else "#c62828"))
+        if matcher is not None and matcher.error:
+            matcher = None
         # 勢い着色（既定オン・10000以上・赤）。判定は表示用の
-        # 丸め値でなくセルの比較値（生の勢い）で行う
+        # 丸め値でなく生の勢い値で行う（モデル側）
         momentum_enabled = getattr(
             self.settings, "momentum_highlight_enabled", True) \
             is not False
         momentum_threshold = sanitize_momentum_threshold(getattr(
             self.settings, "momentum_highlight_threshold", 10000))
-        momentum_fg = QBrush(QColor(sanitize_momentum_color(getattr(
-            self.settings, "momentum_highlight_color", ""))))
-        momentum_tip = f"勢い {momentum_threshold} 以上"
-        base_font = self.thread_table.font()
-        bold_font = QFont(base_font)
-        bold_font.setBold(True)
-        bold_font.setItalic(base_font.italic())
-        plain_font = QFont(base_font)
-        plain_font.setBold(base_font.bold())
-        plain_font.setItalic(base_font.italic())
-        brush_cache: dict[str, QBrush] = {}
-        empty_brush = QBrush()
-        visible_index = 0
-        for row in range(self.thread_table.rowCount()):
-            if self.thread_table.isRowHidden(row):
-                continue
-            # 未指定パリティもテーマ既定で確定色を塗る
-            # （空ブラシだと物理行基準の alternate とずれる）
-            color = resolved_row_background(
-                style, visible_index,
-                getattr(self.settings, "theme", "light"))
-            visible_index += 1
-            brush = brush_cache.get(color)
-            if brush is None:
-                brush = brush_cache[color] = QBrush(QColor(color))
-            title_item = self.thread_table.item(row, 1)
-            fetched_unread = bool(title_item is not None
-                                  and title_item.data(
-                                      Qt.ItemDataRole.UserRole + 3))
-            momentum_item = self.thread_table.item(
-                row, COL_MOMENTUM)
-            momentum_hot = momentum_item is not None and \
-                momentum_highlighted(
-                    momentum_item.data(
-                        Qt.ItemDataRole.UserRole + 1),
-                    momentum_enabled, momentum_threshold)
-            for col in range(self.thread_table.columnCount()):
-                item = self.thread_table.item(row, col)
-                if item is None:
-                    continue
-                if col == 1 and matcher is not None \
-                        and matcher.matches(item.text()):
-                    # 絞り込み一致色（設定色、未指定はテーマ既定。
-                    # 背景だけ指定時は読める文字色を自動で選ぶ）
-                    bg = QBrush(QColor(filter_bg))
-                    fg = QBrush(QColor(filter_fg))
-                else:
-                    bg = brush
-                    if fetched_unread and col == 4:
-                        fg = unread_fg
-                    elif momentum_hot and col == COL_MOMENTUM:
-                        # 勢い着色。選択中は QSS の選択色が
-                        # セル文字色より優先されるので読める
-                        fg = momentum_fg
-                    else:
-                        fg = empty_brush
-                # 変わっていないセルは触らない（絞り込みの
-                # キー入力ごとに全セルへ当て直すと再描画が重い）
-                if item.background() != bg:
-                    item.setBackground(bg)
-                if item.foreground() != fg:
-                    item.setForeground(fg)
-                if col in (1, 4, COL_MOMENTUM):
-                    # 現在の表フォント基準で太字だけ切り替える
-                    # （文字サイズ・種類の設定を凍らせない。
-                    # 領域フォント自体が太字ならそれも保つ）
-                    font = bold_font if (
-                        base_font.bold() or (
-                            momentum_hot if col == COL_MOMENTUM
-                            else fetched_unread)) else plain_font
-                    if item.font() != font:
-                        item.setFont(font)
-                if col == COL_MOMENTUM:
-                    tip = momentum_tip if momentum_hot else ""
-                    if item.toolTip() != tip:
-                        item.setToolTip(tip)
+        momentum_color = sanitize_momentum_color(getattr(
+            self.settings, "momentum_highlight_color", ""))
+        self.thread_table.thread_model.set_row_style(
+            style, getattr(self.settings, "theme", "light"),
+            matcher, self.thread_table.font(),
+            momentum_enabled, momentum_threshold, momentum_color)
+        self.thread_table.viewport().update()
 
     # --- 過去ログ検索 ---
     def _filter_thread_list(self, text: str,
@@ -1567,77 +1397,47 @@ class BoardOpsMixin:
         検索オプション（通常/正規表現/migemo・マルチワード・
         全半角一致）はスレビュー内検索と共有する。不正な正規表現
         のときは理由を表示して絞り込みを掛けない（全件表示）。
+        仮想化モデル側で隠れた行はモデル行として存在しないので、
+        過去ログ19万件でも全件が対象になる（表示上限の外も含む）。
         """
-        # 表示上限を超える一覧（過去ログ19万件級）は、表示中の
-        # 行を隠すのではなく全件から探して詰め直す。表示外の
-        # 古いスレも絞り込みで見つかるようにするため
-        all_threads = getattr(self, "_thread_list_all", None)
-        if all_threads is not None \
-                and len(all_threads) > DISPLAY_ROW_LIMIT \
-                and text != getattr(
-                    self, "_thread_list_filtered_query", None):
-            matcher = self._find_matcher(text)
-            if matcher.error:
-                if announce:
-                    self.statusBar().showMessage(matcher.error)
-                return
-            if text.strip():
-                matches = [t for t in all_threads
-                           if matcher.matches(t.title)]
-            else:
-                matches = all_threads
-            self._thread_list_filtered_query = text
-            self._fill_thread_table(
-                matches, preserve_scroll=True,
-                source=getattr(self, "_thread_list_source", None),
-                _full=False)
-            if announce and text.strip():
-                limit_note = self._display_limit_note()
-                self.statusBar().showMessage(
-                    f"スレ一覧絞り込み「{text.strip()}」: "
-                    f"{len(matches)} 件"
-                    + ("（一致なし）" if not matches else "")
-                    + (f"／{limit_note}" if limit_note else ""))
-            return
         pos = self._thread_list_scroll()
         matcher = self._find_matcher(text)
         if matcher.error and announce:
             self.statusBar().showMessage(matcher.error)
-        visible = 0
-        for row in range(self.thread_table.rowCount()):
-            item = self.thread_table.item(row, 1)
-            title = item.text() if item else ""
-            match = not text.strip() or matcher.error \
-                or matcher.matches(title)
-            self.thread_table.setRowHidden(row, not match)
-            visible += 1 if match else 0
+        records = self.thread_table.thread_model.records
+        if not text.strip() or matcher.error:
+            visible = len(records)
+            if not self.thread_table.thread_model._hidden_count:
+                # 既に全件表示なら19万件のフラグ走査をしない
+                self._thread_list_filtered_query = text
+                self._refresh_thread_row_colors(text)
+                self._restore_thread_list_scroll(pos)
+                return
+            flags = [False] * len(records)
+        else:
+            flags = [not matcher.matches(record.title)
+                     for record in records]
+            visible = flags.count(False)
+        self.thread_table.thread_model.set_hidden_flags(flags)
+        self._thread_list_filtered_query = text
         if announce and text.strip() and not matcher.error:
             self.statusBar().showMessage(
                 f"スレ一覧絞り込み「{text.strip()}」: {visible} 件"
                 + ("（一致なし）" if visible == 0 else ""))
-        # 絞り込みで隠れた行の選択だけ外す（見えている複数選択は
-        # 残す）。隠れたまま残ると Enter 等が見えないスレを開いて
-        # しまう（ソート後・再読み込み後の後始末と同じ扱い）
+        # 絞り込みで隠れた行の選択はモデル側の persistent index
+        # 付け替えで外れる。現在行だけ消えた場合は残った選択の
+        # 先頭へ移す（Enter等が見えないスレを開かないため）
         model = self.thread_table.selectionModel()
-        if model is not None:
-            flags = (QItemSelectionModel.SelectionFlag.Deselect
-                     | QItemSelectionModel.SelectionFlag.Rows)
-            for index in model.selectedRows():
-                if self.thread_table.isRowHidden(index.row()):
-                    model.select(index, flags)
-        current = self.thread_table.currentRow()
-        if current >= 0 and self.thread_table.isRowHidden(current):
+        if self.thread_table.currentRow() < 0 and model is not None:
             remaining = sorted(
-                {index.row() for index in model.selectedRows()}
-                if model is not None else [])
+                {index.row() for index in model.selectedRows()})
             if remaining:
+                col = self.thread_table.currentColumn()
                 self.thread_table.setCurrentCell(
-                    remaining[0], self.thread_table.currentColumn(),
+                    remaining[0], col if col >= 0 else 1,
                     QItemSelectionModel.SelectionFlag.NoUpdate)
-            else:
-                self.thread_table.clearSelection()
-                self.thread_table.setCurrentCell(-1, -1)
         # 隠れた行を除いた表示順で偶奇色（と一致ハイライト）を当てる
         self._refresh_thread_row_colors(text)
         # 絞り込み・現在行整理で選択行へ飛ばないよう位置を保つ
         self._restore_thread_list_scroll(pos)
+

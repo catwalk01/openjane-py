@@ -87,10 +87,10 @@ def test_multi_selection_survives_sort_refill_filter():
     assert "SelectionFlag.Select" in body
     assert "SelectionFlag.Rows" in body
     assert "SelectionFlag.NoUpdate" in body
-    # 絞り込みでは隠れた選択だけ外す
-    body = _body(boardops, "def _filter_thread_list",
-                 "def _refresh_thread_row_colors") \
-        if "def _refresh_thread_row_colors" in \
-        boardops[boardops.index("def _filter_thread_list"):] \
-        else boardops[boardops.index("def _filter_thread_list"):]
-    assert "SelectionFlag.Deselect" in body
+    # 絞り込みでは隠れた選択だけ外れる（モデル側の
+    # persistent index 付け替え）。現在行は残った選択へ移す
+    body = boardops[boardops.index("def _filter_thread_list"):]
+    assert "set_hidden_flags(flags)" in body
+    assert "currentRow() < 0" in body
+    threadlist = _src("threadlist.py")
+    assert "changePersistentIndexList" in threadlist

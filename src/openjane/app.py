@@ -30,7 +30,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QTabWidget,
-    QTableWidget,
     QToolBar,
     QTreeWidget,
     QVBoxLayout,
@@ -54,6 +53,7 @@ from .popupops import PopupOpsMixin
 from .resurlops import ResUrlOpsMixin
 from .popup_widget import HoverPopupBrowser, HoverPopupLabel
 from .threadops import ThreadOpsMixin
+from .threadlist import ThreadListView
 from .writeops import WriteOpsMixin
 from .findops import FindOpsMixin
 from .favpatrolops import FavPatrolMixin
@@ -374,7 +374,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.board_tabs.tabBarDoubleClicked.connect(
             self._on_board_tab_double_clicked)
         self.open_boards: list[Board] = []
-        self.thread_table = QTableWidget(0, len(THREAD_COLUMNS), self)
+        self.thread_table = ThreadListView(THREAD_COLUMNS, self)
         self.thread_table.setHorizontalHeaderLabels(THREAD_COLUMNS)
         # 最終書込は subject から取れない推定値であることを
         # 見出しツールチップでも明記する（実測に見せない）
@@ -391,12 +391,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.thread_table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers)
         self.thread_table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows)
-        # Shift/Ctrlで複数選択できる（右クリックで選択分を全部
-        # タブで開くため）。ソート・再読み込み・絞り込みでの
-        # 選択保持は行番号でなくスレ（板URL+キー）基準で行う
+            QAbstractItemView.SelectionBehavior.SelectRows)
+        # Shift/Ctrlで複数選択できる。選択保持はスレ基準で行う
         self.thread_table.setSelectionMode(
-            QTableWidget.SelectionMode.ExtendedSelection)
+            QAbstractItemView.SelectionMode.ExtendedSelection)
         self.thread_table.verticalHeader().setVisible(False)
         self.thread_table.setSortingEnabled(True)
         header = self.thread_table.horizontalHeader()

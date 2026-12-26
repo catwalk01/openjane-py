@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import html as _html
 
-from PySide6.QtWidgets import (QDialog, QMessageBox, QTabWidget,
-                               QTableWidgetItem)
+from PySide6.QtWidgets import QDialog, QMessageBox, QTabWidget
 
 from .asyncutil import _fail_reason, run_async
 from .dat import parse_dat, split_incomplete_dat_tail
@@ -678,7 +677,7 @@ class ThreadOpsMixin:
         self.statusBar().showMessage(
             f"{len(targets)}件のスレをタブで開きました{note}")
 
-    def on_thread_chosen(self, item: QTableWidgetItem) -> None:
+    def on_thread_chosen(self, item) -> None:
         thread = self._table_thread(item.row())
         if thread is not None and thread.board_url and thread.dat_name:
             self._open_thread_from_list(thread)

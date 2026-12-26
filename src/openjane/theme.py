@@ -35,15 +35,15 @@ QPushButton { background: #ffffff; border: 1px solid #d8dce3;
               border-radius: 8px; padding: 7px 16px; }
 QPushButton:hover { background: #eef1f6; }
 QPushButton:default { background: #2f6fed; color: #ffffff; border: none; }
-QTreeWidget, QTableWidget, QListWidget {
+QTreeWidget, QTableWidget, QTableView, QListWidget {
     background: #ffffff; border: none; outline: none;
     alternate-background-color: #f8f9fb; }
 QTreeWidget::item, QListWidget::item { padding: 4px 6px; border-radius: 6px; }
 QTreeWidget::item:selected, QListWidget::item:selected {
     background: #e3ebfd; color: #1c1e21; }
-QTableWidget { gridline-color: #d8dce3; }
-QTableWidget::item { padding: 2px 4px; }
-QTableWidget::item:selected { background: #e3ebfd; color: #1c1e21; }
+QTableWidget, QTableView { gridline-color: #d8dce3; }
+QTableWidget::item, QTableView::item { padding: 2px 4px; }
+QTableWidget::item:selected, QTableView::item:selected { background: #e3ebfd; color: #1c1e21; }
 QHeaderView { background: #f0f2f5; }
 QHeaderView::section { background: #f0f2f5; border: none;
     border-bottom: 1px solid #e2e4e9; padding: 2px 4px;
@@ -99,15 +99,15 @@ QPushButton { background: #2a2e35; border: 1px solid #3a3f48;
               border-radius: 8px; padding: 7px 16px; }
 QPushButton:hover { background: #333842; }
 QPushButton:default { background: #2f6fed; color: #ffffff; border: none; }
-QTreeWidget, QTableWidget, QListWidget {
+QTreeWidget, QTableWidget, QTableView, QListWidget {
     background: #1f2126; border: none; outline: none;
     alternate-background-color: #23262c; }
 QTreeWidget::item, QListWidget::item { padding: 4px 6px; border-radius: 6px; }
 QTreeWidget::item:selected, QListWidget::item:selected {
     background: #2c3a57; color: #ffffff; }
-QTableWidget { gridline-color: #33373f; }
-QTableWidget::item { padding: 2px 4px; }
-QTableWidget::item:selected { background: #2c3a57; color: #ffffff; }
+QTableWidget, QTableView { gridline-color: #33373f; }
+QTableWidget::item, QTableView::item { padding: 2px 4px; }
+QTableWidget::item:selected, QTableView::item:selected { background: #2c3a57; color: #ffffff; }
 QHeaderView { background: #23262c; }
 QHeaderView::section { background: #23262c; border: none;
     border-bottom: 1px solid #33373f; padding: 2px 4px;

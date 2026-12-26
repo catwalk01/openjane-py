@@ -390,17 +390,15 @@ class PastLogOpsMixin:
 
         def work(progress, is_cancelled):
             try:
-                records, source, db_error = \
-                    database.load_or_build(
+                threads, source, db_error = \
+                    database.load_or_build_threads(
                         folder, real_url,
                         progress=lambda done, total: progress(
                             (done, total)),
                         is_cancelled=is_cancelled)
             except PastLogCancelled:
                 return {"cancelled": True}
-            return {"cancelled": False,
-                    "threads": [r.to_thread(real_url)
-                                for r in records],
+            return {"cancelled": False, "threads": threads,
                     "source": source, "db_error": db_error}
 
         def done(result):

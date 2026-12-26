@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
-@dataclass
+@dataclass(slots=True)
 class Res:
     """1つのレス。dat の1行に対応する。"""
 
@@ -24,7 +24,7 @@ class Res:
         return "sage" in self.mail.lower()
 
 
-@dataclass
+@dataclass(slots=True)
 class Thread:
     """スレッド。datName はスレッドキー（作成時刻のUNIX時間）。"""
 
@@ -68,7 +68,7 @@ class Thread:
         return [f"{base}.dat.gz", f"{base}.dat"]
 
 
-@dataclass
+@dataclass(slots=True)
 class Board:
     name: str
     url: str  # 末尾スラッシュ付き。例: https://hayabusa9.5ch.io/news4vip/

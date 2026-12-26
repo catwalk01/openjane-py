@@ -275,7 +275,7 @@ class PastLogDatabase:
             ).fetchone()
             index = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'index' "
-                "AND name = 'threads_board_date'").fetchone()
+                "AND name = 'threads_board_list'").fetchone()
             if version == _SCHEMA_VERSION and row is not None \
                     and row[0] == self._root_key() \
                     and index is not None:
@@ -302,6 +302,11 @@ class PastLogDatabase:
             CREATE INDEX IF NOT EXISTS threads_board_date
                 ON threads (board_key, thread_date DESC,
                             dat_key DESC);
+            -- 一覧表示に要る列だけのカバリングインデックス。
+            -- 19万行でもテーブル本体を引かず索引だけで読める
+            CREATE INDEX IF NOT EXISTS threads_board_list
+                ON threads (board_key, thread_date DESC,
+                            dat_key DESC, title, res_count);
             """)
         version = conn.execute(
             "PRAGMA user_version").fetchone()[0]
@@ -350,6 +355,37 @@ class PastLogDatabase:
             except OSError:
                 pass
 
+    def load_threads(self, folder, board_url: str):
+        """指紋が一致すれば一覧用Threadを直接作って返す。
+
+        中間のレコード生成を挟まない分、19万件級の再起動後
+        読み込みが速い。無ければ None。
+        """
+        fingerprint = folder_fingerprint(folder)
+        if fingerprint is None:
+            return None
+        conn = self._connect(create=False)
+        if conn is None:
+            return None
+        try:
+            key = self.board_key(folder)
+            row = conn.execute(
+                "SELECT folder_mtime_ns FROM boards "
+                "WHERE board_key = ?", (key,)).fetchone()
+            if row is None or row[0] != fingerprint:
+                return None
+            cursor = conn.execute(
+                "SELECT dat_key, title, res_count "
+                "FROM threads WHERE board_key = ? "
+                "ORDER BY thread_date DESC, dat_key DESC",
+                (key,))
+            return [Thread(board_url=board_url, dat_name=r[0],
+                           title=r[1] or r[0], res_count=r[2],
+                           dat_dropped=True, past_log=True)
+                    for r in cursor]
+        finally:
+            conn.close()
+
     def load(self, folder) -> list[PastLogRecord] | None:
         """指紋が一致すればDBから返す。無ければ None。"""
         fingerprint = folder_fingerprint(folder)
@@ -365,13 +401,15 @@ class PastLogDatabase:
                 "WHERE board_key = ?", (key,)).fetchone()
             if row is None or row[0] != fingerprint:
                 return None
-            rows = conn.execute(
-                "SELECT dat_key, title, res_count, thread_date, "
-                "dat_size, dat_mtime_ns, idx_size, idx_mtime_ns "
+            # 一覧に要る最小メタデータだけを索引から読む。
+            # 指紋列（再構築時の再利用材料）は load_any 側だけ
+            cursor = conn.execute(
+                "SELECT dat_key, title, res_count, thread_date "
                 "FROM threads WHERE board_key = ? "
                 "ORDER BY thread_date DESC, dat_key DESC",
-                (key,)).fetchall()
-            return [PastLogRecord(*row) for row in rows]
+                (key,))
+            return [PastLogRecord(row[0], row[1], row[2], row[3],
+                                  0, 0, 0, 0) for row in cursor]
         finally:
             conn.close()
 
@@ -482,6 +520,24 @@ class PastLogDatabase:
             except OSError as e:
                 db_error = str(e)
         return records, "scan", db_error
+
+    def load_or_build_threads(self, folder, board_url: str,
+                              progress=None, is_cancelled=None,
+                              force: bool = False):
+        """load_or_build の一覧表示用。DBヒット時はThreadを
+        直接作り、走査時はレコードから変換する。"""
+        if not force:
+            try:
+                threads = self.load_threads(folder, board_url)
+            except (sqlite3.Error, OSError):
+                threads = None
+            if threads is not None:
+                return threads, "db", ""
+        records, source, db_error = self.load_or_build(
+            folder, board_url, progress=progress,
+            is_cancelled=is_cancelled, force=force)
+        return ([r.to_thread(board_url) for r in records],
+                source, db_error)
 
     def invalidate(self, folder=None) -> str:
         """板（または全部）のDB行を捨てる。理由があれば返す。"""

@@ -124,7 +124,7 @@ def test_mixed_display_keeps_current_materials_clean():
     # 指紋に切替と表示中の過去ログが入る
     assert "show_past" in show
     # 過去ログは新着上位・太字の材料にしない
-    assert "fetched_unread = not past and" in boardops
+    assert "ThreadListRow(t, None, tie, False, True)" in boardops
     # 過去ログも通常行（印・灰色斜体なし）
     assert "［過去］" not in boardops
     assert "past_fg" not in boardops
@@ -542,33 +542,29 @@ def test_past_logs_below_current_in_date_order_not_numbered():
     assert inputops.count("_apply_unread_first()") >= 1
 
 
-def test_display_limit_caps_rows_but_keeps_current():
-    """19万件級でもセルを作る行は上限まで（現行は全部残る）。"""
+def test_virtual_list_keeps_all_rows_without_display_limit():
+    """19万件級でも表示上限で切らず、全件を仮想化モデルで保持する。"""
     from types import SimpleNamespace
 
-    from openjane.list_order import (DISPLAY_ROW_LIMIT,
-                                     current_then_past,
-                                     display_limit_note,
-                                     limit_for_display)
+    from openjane.list_order import current_then_past
 
     def t(key, past=False):
         return SimpleNamespace(dat_name=str(key), past_log=past)
 
     threads = [t(1900000000 + i) for i in range(600)]
     threads += [t(1700000000 + i, past=True) for i in range(20000)]
-    shown = limit_for_display(current_then_past(threads))
-    assert len(shown) == DISPLAY_ROW_LIMIT
-    assert sum(1 for x in shown if not x.past_log) == 600
-    # 過去ログは新しい順の先頭分だけ
-    assert shown[600].dat_name == str(1700000000 + 19999)
-    note = display_limit_note(len(threads), len(shown))
-    assert "20600" in note and "絞り込み" in note
-    assert display_limit_note(10, 10) == ""
-    # 絞り込みは表示外も含め全件から探す配線
+    ordered = current_then_past(threads)
+    assert len(ordered) == 20600
+    assert sum(1 for x in ordered if not x.past_log) == 600
+    assert ordered[600].dat_name == str(1700000000 + 19999)
     boardops = (SRC / "boardops.py").read_text(encoding="utf-8")
-    assert "_thread_list_all" in boardops
-    assert "len(all_threads) > DISPLAY_ROW_LIMIT" in boardops
-    assert "limit_for_display(threads)" in boardops
+    # 表示上限の切り取りは無く、全件を行レコードで渡す
+    assert "DISPLAY_ROW_LIMIT" not in boardops
+    assert "limit_for_display" not in boardops
+    assert "thread_model.set_rows(" in boardops
+    assert "current_count=current_number" in boardops
+    # 絞り込みは全件レコードが対象（表示外の古いスレも見つかる）
+    assert "for record in records" in boardops
 
 
 def test_rebuild_keeps_valid_idx_without_opening_dat(tmp_path):

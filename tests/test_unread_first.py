@@ -72,8 +72,9 @@ def test_apply_after_sort_and_fill():
         fill.index("self._apply_unread_first()")
     # 新着判定は既存の read/unread 計算と同じ材料を使う
     # 過去ログ行だけ新着判定から外す
-    assert "fetched_unread = not past and has_fetched_unread(" in fill
-    assert "UserRole + 3" in fill
+    assert "ThreadListRow(t, None, tie, False, True)" in fill
+    assert "has_fetched_unread(" in fill
+    assert "UserRole + 3" in _src("threadlist.py")
 
 
 def test_apply_does_not_resort_away_partition():
@@ -82,28 +83,26 @@ def test_apply_does_not_resort_away_partition():
     body = body[:body.index("def set_unread_first")]
     # 設定オフ時は現行の並びを変えない
     assert 'getattr(self.settings, "unread_first", False)' in body
-    # 既に分割済みなら何もしない（選択を壊さない）
-    assert "if order == list(range(len(past_flags))):" in body
-    # setSortingEnabled(True) の即時再ソートで分割が打ち消されないよう
-    # インジケータを -1 に退避し、信号も止める
-    assert "QSignalBlocker(header)" in body
-    assert "header.setSortIndicator(-1, sort_order)" in body
-    assert "header.setSortIndicator(section, sort_order)" in body
-    # 隠れた行の状態も行と一緒に運ぶ（絞り込みと食い違わない）
-    assert "table.isRowHidden(row)" in body
-    assert "table.setRowHidden(new_row, hidden)" in body
+    assert "apply_list_order(" in body
+    threadlist = _src("threadlist.py")
+    # 既に分割済み・新着上位オフなら何もしない（選択を壊さない）
+    assert "if not unread_first and self._partitioned" in threadlist
+    # 行レコードの並べ替えだけ（セル移動なし）。隠れた状態は
+    # レコードに付いて運ばれる
+    assert "def reorder(self, order" in threadlist
+    assert "takeItem" not in boardops
 
 
 def test_indicator_shelved_before_moving_rows():
-    # 行移動の途中で例外が出ても、finally の再有効化が半端に
-    # 移動した行を再ソートしないよう、退避は takeItem より前
+    # 既読同期でセル材料を当て直す間、再有効化の即時再ソートに
+    # 割り込まれないようインジケータを退避する
     boardops = _src("boardops.py")
-    body = boardops[boardops.index("def _apply_unread_first"):]
-    body = body[:body.index("def set_unread_first")]
+    body = boardops[boardops.index("def _sync_thread_list_row"):]
+    body = body[:body.index("def _fill_thread_table")]
     assert body.index("header.setSortIndicator(-1, sort_order)") < \
-        body.index("table.takeItem(row, col)")
+        body.index("record.fetched_unread = fetched_unread")
     assert body.index("table.setSortingEnabled(False)") < \
-        body.index("table.takeItem(row, col)")
+        body.index("record.fetched_unread = fetched_unread")
 
 
 def test_read_change_syncs_list_row():
@@ -134,10 +133,10 @@ def test_sync_row_repartitions_without_scrolling():
     body = body[:body.index("def _fill_thread_table")]
     # 板URL/キーなし（ログ一覧等）と一覧に居ないスレは何もしない
     assert "not thread.board_url or not thread.dat_name" in body
-    assert "if not rows:" in body
+    assert "if not records:" in body
     # 取得・新着・判定を当て直す（判定は fill と同じ材料）
     assert "has_fetched_unread(read, res_count)" in body
-    assert "Qt.ItemDataRole.UserRole + 3" in body
+    assert "record.fetched_unread = fetched_unread" in body
     # オフのときは並びを変えない
     off = body.index(
         'if not getattr(self.settings, "unread_first", False):')
@@ -206,21 +205,18 @@ def test_no_scroll_jump_to_selection():
 def test_fetched_unread_emphasis():
     # ChMate式: 取得済み新着ありはタイトル太字＋新着列アクセント色。
     # 行背景・絞り込みハイライトは従来通り優先される
-    boardops = _src("boardops.py")
-    body = boardops[boardops.index(
-        "def _refresh_thread_row_colors"):]
-    body = body[:body.index("def _filter_thread_list")]
-    assert "Qt.ItemDataRole.UserRole + 3" in body
+    threadlist = _src("threadlist.py")
+    assert "Qt.ItemDataRole.UserRole + 3" in threadlist
     # 太字は新着（タイトル・新着列）と勢い着色で共通処理
-    assert "momentum_hot if col == COL_MOMENTUM" in body
-    assert "else fetched_unread" in body
-    assert "if fetched_unread and col == 4:" in body
-    assert "fg = unread_fg" in body
+    assert "self._momentum_hot(record)" in threadlist
+    assert "else record.fetched_unread" in threadlist
+    assert "record.fetched_unread and col == 4" in threadlist
+    assert "return self._unread_fg" in threadlist
     # ダーク/ライトで読める色に切り替える
-    assert "#ff8a80" in body and "#c62828" in body
-    # 絞り込みハイライトが新着色より優先（if 側にある）
-    assert body.index("QColor(filter_bg)") < \
-        body.index("fg = unread_fg")
+    assert "#ff8a80" in threadlist and "#c62828" in threadlist
+    # 絞り込みハイライトが新着色より優先（先に判定する）
+    assert threadlist.index("return self._filter_fg") < \
+        threadlist.index("return self._unread_fg")
     # 文字サイズ変更でも太字が表フォントに追随する
     viewops = _src("viewops.py")
     apply_fonts = viewops[viewops.index("def apply_font_sizes"):]

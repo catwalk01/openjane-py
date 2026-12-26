@@ -1,0 +1,730 @@
+"""スレ一覧の仮想化（QTableView＋モデル）。
+
+基ソース（Delphi OpenJane）は OwnerData の仮想リストで
+見えている行だけ文字列を作る。ここも同じ形にする:
+全件は軽い行レコードで保持し、セル文字列・色・フォントは
+モデルが表示中の行についてだけ作る。過去ログ19万件でも
+セルを19万×12個作らないので、起動・板オープン・描画が
+件数に引きずられない。
+
+行レコードの表示材料（values / sort_values / tooltips）は
+provider が初回アクセス時に作ってキャッシュする。絞り込みは
+タイトルだけ、ソートは現行グループだけ材料を引くので、
+過去ログ全件の材料生成は起きない。
+
+既存コードが QTableWidget 前提で使っていた API
+（item / currentRow / setCurrentCell / sortItems 等）は
+ビュー側の互換メソッドで受ける。行番号は常に「表示中の
+行」（絞り込みで隠れた行はモデル行として存在しない）。
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import (QAbstractTableModel,
+                            QItemSelectionModel, QModelIndex, Qt)
+from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtWidgets import QTableView
+
+from .listcolumns import COL_MOMENTUM, momentum_highlighted
+from .list_order import past_log_date_key
+
+_ALIGN_RIGHT = (Qt.AlignmentFlag.AlignRight
+                | Qt.AlignmentFlag.AlignVCenter)
+_ALIGN_CENTER = (Qt.AlignmentFlag.AlignCenter
+                 | Qt.AlignmentFlag.AlignVCenter)
+_ALIGN_LEFT = (Qt.AlignmentFlag.AlignLeft
+               | Qt.AlignmentFlag.AlignVCenter)
+
+
+class ThreadListRow:
+    """一覧1行分の軽いレコード（セルは作らない）。
+
+    19万件作るのでフィールドは最小限にし、表示材料・上書きは
+    必要になった行だけ _cache / _extra に持つ。
+    """
+
+    __slots__ = ("thread", "number", "tie", "fetched_unread",
+                 "past", "hidden", "_cache", "_extra")
+
+    def __init__(self, thread, number, tie, fetched_unread=False,
+                 past=None):
+        self.thread = thread
+        self.number = number
+        self.tie = tie
+        self.fetched_unread = fetched_unread
+        self.past = bool(getattr(thread, "past_log", False)) \
+            if past is None else past
+        self.hidden = False
+        self._cache = None
+        self._extra = None
+
+    @property
+    def date_key(self) -> int:
+        """過去ログの日付順キー（ソート判定時だけ計算）。"""
+        return past_log_date_key(
+            getattr(self.thread, "dat_name", "")) if self.past else 0
+
+    @property
+    def title(self) -> str:
+        if self._extra is not None:
+            override = self._extra.get("title")
+            if override is not None:
+                return override
+        return getattr(self.thread, "title", "") or ""
+
+    def materialize(self, provider):
+        """表示材料を作ってキャッシュする（表示・ソート時だけ）。"""
+        if self._cache is None:
+            values, sort_values, tooltips = provider(self)
+            values = list(values)
+            if self._extra is not None:
+                override = self._extra.get("title")
+                if override is not None:
+                    values[1] = override
+            self._cache = (values, list(sort_values),
+                           dict(tooltips or {}))
+        return self._cache
+
+
+class ThreadListModel(QAbstractTableModel):
+    """全件保持・表示行だけ描画するスレ一覧モデル。"""
+
+    def __init__(self, columns, parent=None):
+        super().__init__(parent)
+        self._columns = list(columns)
+        self._header_tips = {}
+        self._records: list[ThreadListRow] = []
+        self._visible: list[int] = []
+        self._visible_pos: dict[int, int] | None = None
+        self._by_key: dict[tuple, list[ThreadListRow]] | None = None
+        self._hidden_count = 0
+        self._partitioned = False
+        self._current_count = 0
+        self._past_sorted = False
+        self._find_calls = 0
+        self._provider = lambda row: (
+            [""] * len(self._columns),
+            [None] * len(self._columns), {})
+        # 行色まわり（_refresh_thread_row_colors が当てる）
+        self._style: dict = {}
+        self._theme = "light"
+        self._matcher = None
+        self._base_font = None
+        self._bold_font = None
+        self._plain_font = None
+        self._parity_brushes: list[QBrush] = []
+        self._filter_bg = None
+        self._filter_fg = None
+        self._unread_fg = None
+        self._momentum_enabled = True
+        self._momentum_threshold = 10000
+        self._momentum_fg = None
+        self._momentum_tip = ""
+
+    # --- 基本 ---
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._visible)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._columns)
+
+    def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        return (Qt.ItemFlag.ItemIsEnabled
+                | Qt.ItemFlag.ItemIsSelectable)
+
+    def headerData(self, section, orientation,
+                   role=Qt.ItemDataRole.DisplayRole):
+        if orientation != Qt.Orientation.Horizontal:
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
+            if 0 <= section < len(self._columns):
+                return self._columns[section]
+        elif role == Qt.ItemDataRole.ToolTipRole:
+            return self._header_tips.get(section)
+        return None
+
+    def set_header_labels(self, labels):
+        self._columns = list(labels)
+        self.headerDataChanged.emit(
+            Qt.Orientation.Horizontal, 0, len(self._columns) - 1)
+
+    def set_header_tooltip(self, section, tip):
+        self._header_tips[section] = tip
+        self.headerDataChanged.emit(
+            Qt.Orientation.Horizontal, section, section)
+
+    def header_tooltip(self, section):
+        return self._header_tips.get(section, "")
+
+    # --- 行の保持 ---
+    @property
+    def records(self):
+        return self._records
+
+    def record_at(self, visible_row):
+        if 0 <= visible_row < len(self._visible):
+            return self._records[self._visible[visible_row]]
+        return None
+
+    def visible_row_of(self, record):
+        if record is None or record.hidden:
+            return -1
+        if self._visible_pos is not None:
+            return self._visible_pos.get(id(record), -1)
+        # 19万件の辞書は作らず、少数件の問い合わせは
+        # C実装の index 探索で済ませる
+        try:
+            index = self._records.index(record)
+        except ValueError:
+            return -1
+        if not self._hidden_count:
+            return index
+        return index - sum(
+            1 for r in self._records[:index] if r.hidden)
+
+    def build_lookup_indexes(self):
+        """大量選択の復元用に表示位置・キー索引を一括構築する。
+
+        1件ずつの visible_row_of 線形走査だと、19万件選択の
+        復元が二乗コストになる。辞書1個で済ませる。
+        """
+        if self._visible_pos is None:
+            self._visible_pos = {
+                id(self._records[i]): pos
+                for pos, i in enumerate(self._visible)}
+        if self._by_key is None:
+            by_key: dict[tuple, list[ThreadListRow]] = {}
+            for record in self._records:
+                thread = record.thread
+                key = (getattr(thread, "board_url", ""),
+                       getattr(thread, "dat_name", ""))
+                by_key.setdefault(key, []).append(record)
+            self._by_key = by_key
+
+    def find_records(self, board_url, dat_name):
+        if self._by_key is None:
+            self._find_calls += 1
+            if self._find_calls < 3:
+                # 少数回の問い合わせは全件索引を作らず走査で済ます
+                # （再fill時の選択復元1件で19万件辞書を作らない）
+                return [record for record in self._records
+                        if record.thread.board_url == board_url
+                        and record.thread.dat_name == dat_name]
+            by_key: dict[tuple, list[ThreadListRow]] = {}
+            for record in self._records:
+                thread = record.thread
+                key = (getattr(thread, "board_url", ""),
+                       getattr(thread, "dat_name", ""))
+                by_key.setdefault(key, []).append(record)
+            self._by_key = by_key
+        return list(self._by_key.get((board_url, dat_name), ()))
+
+    def set_rows(self, rows, provider, current_count=None):
+        """全件を差し替える（セルは作らない）。
+
+        current_count を渡すと「現行→過去ログ（日付降順）」に
+        分割済みとして扱い、ソート時の再判定を省く。
+        """
+        self.beginResetModel()
+        self._records = list(rows)
+        self._provider = provider
+        self._by_key = None
+        self._find_calls = 0
+        self._hidden_count = 0
+        if current_count is None:
+            self._partitioned = False
+            self._current_count = 0
+            self._past_sorted = False
+        else:
+            self._partitioned = True
+            self._current_count = current_count
+            self._past_sorted = True
+        self._rebuild_visible()
+        self.endResetModel()
+
+    def _rebuild_visible(self):
+        if not self._hidden_count:
+            self._visible = list(range(len(self._records)))
+        else:
+            self._visible = [
+                i for i, record in enumerate(self._records)
+                if not record.hidden]
+        self._visible_pos = None
+
+    def _layout_change(self, mutate):
+        """並び・表示行の変更で選択（persistent index）を保つ。"""
+        old_visible = [self._records[i] for i in self._visible]
+        self.layoutAboutToBeChanged.emit()
+        # 選択モデルの persistent index はこのシグナルを受けて
+        # 作られる。emit 前に取得すると複数選択が付け替え対象に
+        # 入らず、絞り込み・ソートで選択が消える／ずれる
+        persistent = self.persistentIndexList()
+        mutate()
+        self._rebuild_visible()
+        if persistent:
+            new_indexes = []
+            for index in persistent:
+                record = old_visible[index.row()] \
+                    if 0 <= index.row() < len(old_visible) else None
+                pos = self.visible_row_of(record) \
+                    if record is not None else -1
+                new_indexes.append(
+                    self.index(pos, index.column())
+                    if pos >= 0 else QModelIndex())
+            self.changePersistentIndexList(persistent, new_indexes)
+        self.layoutChanged.emit()
+
+    def reorder(self, order, preserve_partition=False):
+        """records の並びを order（旧位置の列）へ変える。"""
+        if order == list(range(len(self._records))):
+            return False
+        old = self._records
+        self._layout_change(
+            lambda: setattr(self, "_records",
+                            [old[i] for i in order]))
+        if not preserve_partition:
+            self._partitioned = False
+            self._past_sorted = False
+        return True
+
+    def apply_list_order(self, unread_first):
+        """現行（新着上位は設定オン時）→過去ログ日付順へ寄せる。"""
+        if not unread_first and self._partitioned \
+                and self._past_sorted:
+            return False
+        if unread_first and self._partitioned \
+                and self._past_sorted:
+            # 現行区間だけ安定分割し、過去ログ区間は触らない
+            current = self._records[:self._current_count]
+            order = ([i for i, r in enumerate(current)
+                      if r.fetched_unread]
+                     + [i for i, r in enumerate(current)
+                        if not r.fetched_unread]
+                     + list(range(self._current_count,
+                                  len(self._records))))
+            return self.reorder(order, preserve_partition=True)
+        from .list_order import list_row_order
+        order = list_row_order(
+            [record.past for record in self._records],
+            [record.fetched_unread for record in self._records],
+            [record.date_key for record in self._records],
+            bool(unread_first))
+        changed = self.reorder(order, preserve_partition=True)
+        self._partitioned = True
+        self._current_count = sum(
+            1 for record in self._records if not record.past)
+        self._past_sorted = True
+        return changed
+
+    def set_hidden_flags(self, flags):
+        """絞り込み: records 順の隠す／出すを一括で当てる。"""
+        if len(flags) != len(self._records):
+            return False
+        if all(record.hidden == bool(flag)
+               for record, flag in zip(self._records, flags)):
+            return False
+
+        def mutate():
+            for record, flag in zip(self._records, flags):
+                record.hidden = bool(flag)
+            self._hidden_count = sum(1 for flag in flags if flag)
+        self._layout_change(mutate)
+        return True
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """現行グループだけ並べ替え、過去ログは下・日付順に固定。
+
+        Jane式に dat落ち過去ログは現行のソートへ混ぜない。
+        同値は元の行順（tie）で決め、降順でも tie は昇順に保つ
+        （押すたび順序がばらつかないため）。
+        """
+        if not (0 <= column < len(self._columns)):
+            return
+        if self._partitioned:
+            current = self._records[:self._current_count]
+            past = self._records[self._current_count:]
+        else:
+            current = [r for r in self._records if not r.past]
+            past = [r for r in self._records if r.past]
+        if not self._past_sorted:
+            keys = [r.date_key for r in past]
+            if any(a < b for a, b in zip(keys, keys[1:])):
+                past.sort(key=lambda r: r.date_key, reverse=True)
+            self._past_sorted = True
+
+        def sort_key(record):
+            if column == 0:
+                value = record.number
+                return -1 if value is None else value
+            if column == 1:
+                return record.title
+            values, sort_values, _tips = record.materialize(
+                self._provider)
+            if column == 7:
+                return values[7]
+            value = sort_values[column]
+            if value is None:
+                # 数値列の空欄（番号なし等）は最下位側へ
+                return -1
+            return value
+
+        current.sort(key=lambda r: r.tie)
+        current.sort(
+            key=sort_key,
+            reverse=order == Qt.SortOrder.DescendingOrder)
+        new_records = current + past
+        self._partitioned = True
+        self._current_count = len(current)
+        if new_records == self._records:
+            return
+        self._layout_change(
+            lambda: setattr(self, "_records", new_records))
+
+    def update_record(self, record):
+        pos = self.visible_row_of(record)
+        if pos >= 0:
+            self.dataChanged.emit(
+                self.index(pos, 0),
+                self.index(pos, len(self._columns) - 1))
+
+    # --- 行色・フォント（表示行についてだけ作る） ---
+    def set_row_style(self, style, theme, matcher, base_font,
+                      momentum_enabled, momentum_threshold,
+                      momentum_color):
+        from .colors import (list_filter_match_colors,
+                             resolved_row_background)
+        self._style = dict(style or {})
+        self._theme = theme or "light"
+        self._matcher = matcher
+        self._parity_brushes = [
+            QBrush(QColor(resolved_row_background(
+                self._style, parity, self._theme)))
+            for parity in (0, 1)]
+        filter_bg, filter_fg = list_filter_match_colors(
+            self._style, self._theme)
+        self._filter_bg = QBrush(QColor(filter_bg))
+        self._filter_fg = QBrush(QColor(filter_fg))
+        self._unread_fg = QBrush(QColor(
+            "#f2b8c6" if self._theme == "blackboard"
+            else "#ff8a80" if self._theme == "dark" else "#c62828"))
+        self._momentum_enabled = momentum_enabled
+        self._momentum_threshold = momentum_threshold
+        self._momentum_fg = QBrush(QColor(momentum_color))
+        self._momentum_tip = f"勢い {momentum_threshold} 以上"
+        if base_font is not None:
+            self._base_font = QFont(base_font)
+            bold = QFont(base_font)
+            bold.setBold(True)
+            bold.setItalic(base_font.italic())
+            self._bold_font = bold
+            plain = QFont(base_font)
+            plain.setBold(base_font.bold())
+            plain.setItalic(base_font.italic())
+            self._plain_font = plain
+
+    def _momentum_hot(self, record):
+        _values, sort_values, _tips = record.materialize(
+            self._provider)
+        return momentum_highlighted(
+            sort_values[COL_MOMENTUM], self._momentum_enabled,
+            self._momentum_threshold)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        record = self.record_at(index.row())
+        if record is None:
+            return None
+        col = index.column()
+        if record._extra is not None:
+            overrides = record._extra.get("overrides")
+            if overrides:
+                cell = overrides.get(col)
+                if cell is not None and role in cell:
+                    return cell[role]
+        if role == Qt.ItemDataRole.DisplayRole:
+            if col == 1:
+                return record.title
+            values, _sort, _tips = record.materialize(
+                self._provider)
+            return values[col]
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            if col in (0, 2, 3, 4, 6, 8):
+                return _ALIGN_RIGHT
+            if col == 11:
+                return _ALIGN_CENTER
+            return _ALIGN_LEFT
+        if role == Qt.ItemDataRole.ToolTipRole:
+            if col == COL_MOMENTUM and self._momentum_hot(record):
+                return self._momentum_tip
+            _values, _sort, tips = record.materialize(
+                self._provider)
+            return tips.get(col)
+        if role == Qt.ItemDataRole.UserRole:
+            return record.thread if col == 1 else None
+        if role == Qt.ItemDataRole.UserRole + 1:
+            _values, sort_values, _tips = record.materialize(
+                self._provider)
+            return sort_values[col]
+        if role == Qt.ItemDataRole.UserRole + 2:
+            return record.tie
+        if role == Qt.ItemDataRole.UserRole + 3:
+            return record.fetched_unread
+        if role == Qt.ItemDataRole.BackgroundRole:
+            if col == 1 and self._matcher is not None \
+                    and self._matcher.matches(record.title):
+                return self._filter_bg
+            if self._parity_brushes:
+                return self._parity_brushes[index.row() % 2]
+            return None
+        if role == Qt.ItemDataRole.ForegroundRole:
+            if col == 1 and self._matcher is not None \
+                    and self._matcher.matches(record.title):
+                return self._filter_fg
+            if record.fetched_unread and col == 4:
+                return self._unread_fg
+            if col == COL_MOMENTUM and self._momentum_hot(record):
+                return self._momentum_fg
+            return None
+        if role == Qt.ItemDataRole.FontRole:
+            if col not in (1, 4, COL_MOMENTUM) \
+                    or self._base_font is None:
+                return None
+            hot = self._momentum_hot(record) \
+                if col == COL_MOMENTUM else record.fetched_unread
+            if self._base_font.bold() or hot:
+                return self._bold_font
+            return self._plain_font
+        return None
+
+
+class _ItemProxy:
+    """QTableWidgetItem 互換の軽い代理（セル実体は作らない）。"""
+
+    __slots__ = ("_view", "_row", "_col")
+
+    def __init__(self, view, row, col):
+        self._view = view
+        self._row = row
+        self._col = col
+
+    def row(self):
+        return self._row
+
+    def column(self):
+        return self._col
+
+    def _record(self):
+        return self._view.thread_model.record_at(self._row)
+
+    def text(self):
+        value = self._view.thread_model.data(
+            self._view.thread_model.index(self._row, self._col),
+            Qt.ItemDataRole.DisplayRole)
+        return "" if value is None else str(value)
+
+    def data(self, role):
+        return self._view.thread_model.data(
+            self._view.thread_model.index(self._row, self._col),
+            role)
+
+    def setText(self, text):
+        record = self._record()
+        if record is None:
+            return
+        if self._col == 1:
+            if record._extra is None:
+                record._extra = {}
+            record._extra["title"] = text
+        # 未生成の行でも捨てられないよう、その行だけ材料を作る
+        record.materialize(self._view.thread_model._provider)
+        record._cache[0][self._col] = text
+        self._view.thread_model.update_record(record)
+
+    def setData(self, role, value):
+        record = self._record()
+        if record is None:
+            return
+        model = self._view.thread_model
+        if role == Qt.ItemDataRole.UserRole + 3:
+            record.fetched_unread = bool(value)
+        elif role == Qt.ItemDataRole.UserRole + 1:
+            record.materialize(model._provider)
+            record._cache[1][self._col] = value
+        elif role == Qt.ItemDataRole.UserRole and self._col == 1:
+            record.thread = value
+        else:
+            if record._extra is None:
+                record._extra = {}
+            overrides = record._extra.setdefault("overrides", {})
+            overrides.setdefault(self._col, {})[role] = value
+        model.update_record(record)
+
+    def toolTip(self):
+        value = self.data(Qt.ItemDataRole.ToolTipRole)
+        return "" if value is None else str(value)
+
+    def setToolTip(self, tip):
+        record = self._record()
+        if record is None:
+            return
+        record.materialize(self._view.thread_model._provider)
+        if tip:
+            record._cache[2][self._col] = tip
+        else:
+            record._cache[2].pop(self._col, None)
+        self._view.thread_model.update_record(record)
+
+    def background(self):
+        return self.data(Qt.ItemDataRole.BackgroundRole) or QBrush()
+
+    def foreground(self):
+        return self.data(Qt.ItemDataRole.ForegroundRole) or QBrush()
+
+    def font(self):
+        return self.data(Qt.ItemDataRole.FontRole) \
+            or self._view.font()
+
+    def setBackground(self, brush):
+        self.setData(Qt.ItemDataRole.BackgroundRole, brush)
+
+    def setForeground(self, brush):
+        self.setData(Qt.ItemDataRole.ForegroundRole, brush)
+
+    def setFont(self, font):
+        self.setData(Qt.ItemDataRole.FontRole, font)
+
+    def setTextAlignment(self, alignment):
+        self.setData(Qt.ItemDataRole.TextAlignmentRole, alignment)
+
+
+class _HeaderItemProxy:
+    __slots__ = ("_model", "_section")
+
+    def __init__(self, model, section):
+        self._model = model
+        self._section = section
+
+    def text(self):
+        return self._model.headerData(
+            self._section, Qt.Orientation.Horizontal) or ""
+
+    def toolTip(self):
+        return self._model.header_tooltip(self._section)
+
+    def setToolTip(self, tip):
+        self._model.set_header_tooltip(self._section, tip)
+
+
+class ThreadListView(QTableView):
+    """QTableWidget 互換 API を持つ仮想化スレ一覧。"""
+
+    def __init__(self, columns, parent=None):
+        super().__init__(parent)
+        self.thread_model = ThreadListModel(columns, self)
+        self.setModel(self.thread_model)
+        self._wheel_scroll_remainder = 0.0
+
+    # --- QTableWidget 互換 ---
+    def rowCount(self):
+        return self.thread_model.rowCount()
+
+    def columnCount(self):
+        return self.thread_model.columnCount()
+
+    def item(self, row, col):
+        if 0 <= row < self.rowCount() \
+                and 0 <= col < self.columnCount():
+            return _ItemProxy(self, row, col)
+        return None
+
+    def itemAt(self, pos):
+        index = self.indexAt(pos)
+        if not index.isValid():
+            return None
+        return _ItemProxy(self, index.row(), index.column())
+
+    def currentRow(self):
+        return self.currentIndex().row()
+
+    def currentColumn(self):
+        return self.currentIndex().column()
+
+    def setCurrentCell(self, row, col, flags=None):
+        if row < 0 or col < 0:
+            self.setCurrentIndex(QModelIndex())
+            return
+        index = self.thread_model.index(row, col)
+        if flags is None:
+            flags = (QItemSelectionModel.SelectionFlag.ClearAndSelect
+                     | QItemSelectionModel.SelectionFlag.Rows)
+        selection = self.selectionModel()
+        if selection is not None:
+            selection.setCurrentIndex(index, flags)
+        else:
+            self.setCurrentIndex(index)
+
+    def isRowHidden(self, row):
+        # 表示行はモデル行として存在する。隠れた行は行番号を
+        # 持たないので、表示行については常に False
+        return not (0 <= row < self.rowCount())
+
+    def setRowHidden(self, row, hidden):
+        record = self.thread_model.record_at(row)
+        if record is None or record.hidden == bool(hidden):
+            return
+        flags = [r.hidden for r in self.thread_model.records]
+        # record は表示行なので records 内の位置を探す
+        for i, cand in enumerate(self.thread_model.records):
+            if cand is record:
+                flags[i] = bool(hidden)
+                break
+        self.thread_model.set_hidden_flags(flags)
+
+    def sortItems(self, column, order=Qt.SortOrder.AscendingOrder):
+        self.thread_model.sort(column, order)
+
+    def setHorizontalHeaderLabels(self, labels):
+        self.thread_model.set_header_labels(labels)
+
+    def horizontalHeaderItem(self, section):
+        if 0 <= section < self.columnCount():
+            return _HeaderItemProxy(self.thread_model, section)
+        return None
+
+    def scrollToItem(self, item):
+        if item is None:
+            return
+        self.scrollTo(self.thread_model.index(
+            item.row(), item.column()))
+
+    def keyboardSearch(self, search):
+        """文字入力ジャンプはタイトル列だけを探す。
+
+        Qt既定は現在列の DisplayRole を全行引くため、番号列等
+        では19万件全部の材料生成が走ってしまう。タイトルは
+        材料生成なしで引ける。
+        """
+        if not search:
+            return
+        model = self.thread_model
+        total = model.rowCount()
+        if not total:
+            return
+        needle = search.casefold()
+        start = self.currentRow() + 1
+        for offset in range(total):
+            row = (start + offset) % total
+            record = model.record_at(row)
+            if record is not None and \
+                    record.title.casefold().startswith(needle):
+                self.setCurrentCell(row, 1)
+                self.scrollTo(model.index(row, 1))
+                return
+
+    def setRowCount(self, count):
+        if count == 0:
+            self.thread_model.set_rows(
+                [], self.thread_model._provider)

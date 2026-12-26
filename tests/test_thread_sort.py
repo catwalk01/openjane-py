@@ -28,14 +28,12 @@ def test_ikioi_sort_uses_raw_value_not_rounded_text():
 
 
 def test_sort_tie_breaks_by_original_row():
-    boardops = _src("boardops.py")
-    sort_item = boardops[boardops.index("class _SortItem"):]
-    sort_item = sort_item[:sort_item.index("class BoardOpsMixin")]
-    # 同値では元の行順（UserRole+2）で決める
-    assert "UserRole + 2" in sort_item
-    assert "if mine != theirs" in sort_item
-    # 詰める側が全セルに元の行順を持たせる
-    assert "item.setData(Qt.ItemDataRole.UserRole + 2, row)" in _fill_body()
+    threadlist = _src("threadlist.py")
+    # 同値では元の行順（tie）で決める。降順でも tie は昇順
+    assert "current.sort(key=lambda r: r.tie)" in threadlist
+    assert "UserRole + 2" in threadlist
+    # 詰める側が行レコードへ元の行順を持たせる
+    assert "for tie, t in enumerate(" in _fill_body()
 
 
 def test_board_column_uses_registry():
@@ -118,10 +116,10 @@ def test_sort_keeps_filter_and_selection():
     assert "self._restore_thread_selections(" in after
     restore = boardops[boardops.index("def _find_thread_row"):]
     restore = restore[:restore.index("def _on_thread_sort_changed")]
-    # 同じスレを板URL+キーで探し、隠れた行は選択しない
-    assert "cand.board_url == thread.board_url" in restore
-    assert "cand.dat_name == thread.dat_name" in restore
-    assert "isRowHidden(row)" in restore
+    # 同じスレを板URL+キーの索引で探し、隠れた行は選択しない
+    assert "model.find_records(" in restore
+    assert "thread.board_url, thread.dat_name" in restore
+    assert "visible_row_of(record)" in restore
 
 
 def test_refill_keeps_selection_and_clears_stale_hidden_rows():
@@ -129,9 +127,7 @@ def test_refill_keeps_selection_and_clears_stale_hidden_rows():
     # 再読み込みで選択が消えない
     assert "selected = self._selected_table_threads()" in body
     assert "self._restore_thread_selections(" in body
-    # 絞り込みが空でも前回の隠れた行を残さない（全件から
-    # 絞り込み済みの表示だけは二重に掛けない）
-    assert "_thread_list_filtered_query" in body
+    # 絞り込みが空でも前回の隠れた行を残さない
     assert "self._filter_thread_list(search.currentText())" in body
 
 
@@ -147,18 +143,18 @@ def test_refill_clears_selection_when_thread_gone_or_hidden():
 def test_filter_clears_hidden_current_row():
     boardops = _src("boardops.py")
     body = boardops[boardops.index("def _filter_thread_list"):]
-    # 絞り込みで選択行が隠れたら選択を外す（Enterで見えない
-    # スレを開かない）
-    assert "isRowHidden(current)" in body
-    assert "self.thread_table.clearSelection()" in body
-    assert "self.thread_table.setCurrentCell(-1, -1)" in body
+    # 絞り込みで選択行が隠れたら現在行を外す／残った選択へ移す
+    # （Enterで見えないスレを開かない）
+    assert "set_hidden_flags(flags)" in body
+    assert "currentRow() < 0" in body
+    assert "SelectionFlag.NoUpdate" in body
 
 
 def test_thread_table_extended_selection():
     app = _src("app.py")
     # Shift/Ctrlで複数選択でき、選択保持はスレ基準（板URL+キー）で
     # ソート後に選択が別のスレへずれない
-    assert "QTableWidget.SelectionMode.ExtendedSelection" in app
+    assert "QAbstractItemView.SelectionMode.ExtendedSelection" in app
     boardops = _src("boardops.py")
     assert "def _selected_table_threads" in boardops
     assert "def _restore_thread_selections" in boardops

@@ -491,9 +491,9 @@ def list_text_color(style: dict, theme: str = "light") -> str:
 
 
 def thread_table_qss(style: dict, theme: str = "light") -> str:
-    """スレ一覧（QTableWidget）用 QSS。
+    """スレ一覧（QTableView、設定プレビューはQTableWidget）用 QSS。
 
-    背景は QTableWidget 自体（奇数行）と alternate-background-color
+    背景は表自体（奇数行）と alternate-background-color
     （偶数行）へ入れ、::item には背景・文字色・フォントを入れない。
     ::item に入れると偶奇色分け・選択ハイライトに加え、セルの
     前景ブラシ（勢い着色・新着列アクセント・絞り込み一致の文字色）
@@ -526,11 +526,15 @@ def thread_table_qss(style: dict, theme: str = "light") -> str:
     # 描画経路・非フォーカス時の保険）
     table_rules.append(f"selection-background-color:{selected_bg}")
     table_rules.append(f"selection-color:{selected_fg}")
-    parts = ["QTableWidget{" + ";".join(table_rules) + "}"]
+    parts = ["QTableWidget, QTableView{"
+             + ";".join(table_rules) + "}"]
     parts.append(
         "QTableWidget::item:selected,"
         "QTableWidget::item:selected:!active,"
-        "QTableWidget::item:selected:disabled{"
+        "QTableWidget::item:selected:disabled,"
+        "QTableView::item:selected,"
+        "QTableView::item:selected:!active,"
+        "QTableView::item:selected:disabled{"
         f"background:{selected_bg};color:{selected_fg}" + "}")
     return "".join(parts)
 
