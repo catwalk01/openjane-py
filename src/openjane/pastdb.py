@@ -1,0 +1,494 @@
+"""過去ログ一覧のデータベースキャッシュ。
+
+板フォルダの dat/idx を毎回走査せず、板ごとのスレタイ・
+レス数・日付・ファイル指紋を SQLite に保持する。DB は
+ログフォルダ直下の ``OpenJaneBoard.db``（既存Janeの
+BoardDB.db とは別名。Jane側のファイルを上書きしない）。
+プロファイルでログを分ければ DB も分かれ、ログを共有
+すれば DB も共有される。カスタムログフォルダ指定時は
+そのフォルダ直下に置く。
+
+変更検知は板フォルダの更新時刻（mtime）だけを見る。
+dat の追加・削除・リネームではフォルダの mtime が変わる
+ため再構築される。既存 dat/idx の中身だけを外部で書き
+換えた場合は検知できないので、そのときは「ボードを
+再構成」で作り直す（自前で保存した dat は upsert で
+DB へ反映する）。
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .dat import decode, parse_dat_line
+from .model import Thread
+
+DB_FILENAME = "OpenJaneBoard.db"
+_SCHEMA_VERSION = 1
+_IDX_HEAD_BYTES = 65536
+_DAT_FIRST_LINE_BYTES = 1024 * 1024
+
+
+class PastLogCancelled(Exception):
+    """過去ログDB構築のキャンセル。"""
+
+
+@dataclass(frozen=True)
+class PastLogRecord:
+    dat_key: str
+    title: str
+    res_count: int
+    thread_date: int
+    dat_size: int
+    dat_mtime_ns: int
+    idx_size: int
+    idx_mtime_ns: int
+
+    def to_thread(self, board_url: str) -> Thread:
+        return Thread(
+            board_url=board_url, dat_name=self.dat_key,
+            title=self.title or self.dat_key,
+            res_count=self.res_count,
+            dat_dropped=True, past_log=True)
+
+
+def folder_fingerprint(folder) -> int | None:
+    """板フォルダの更新時刻（変更検知用）。無ければ None。"""
+    try:
+        return Path(folder).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _idx_title_count(idx_path: Path) -> tuple[str, int]:
+    # 必要なのは先頭3行（スレタイ・Last-Modified・レス数）
+    # だけ。idx全体は読まない。長いスレタイでも3行目へ
+    # 届くよう上限は広めに取る（それでも有界）
+    try:
+        with idx_path.open("rb") as fh:
+            raw = fh.read(_IDX_HEAD_BYTES)
+    except OSError:
+        return "", 0
+    lines = raw.decode("cp932", errors="replace").splitlines()
+    title = lines[0].strip() if lines else ""
+    count = 0
+    if len(lines) > 2:
+        try:
+            count = int(lines[2].strip())
+        except ValueError:
+            count = 0
+    # 壊れたidxの異常なレス数（桁数だけ巨大等）を一覧へ
+    # そのまま出さない。subject.txt 側の上限と揃える
+    if not 0 <= count <= 999_999_999:
+        count = 0
+    return title, count
+
+
+def _dat_title(dat_path: Path) -> str:
+    """dat先頭行だけ読んでタイトルを返す（全体は読まない）。
+
+    改行の無い巨大dat（壊れたファイル等）で readline() が
+    全体を読みに行かないよう上限付きで読む。上限を超えて
+    先頭行が終わらない場合は、途中で切れたタイトルを
+    正として idx へ書き戻さないよう空を返す。
+    """
+    try:
+        with dat_path.open("rb") as fh:
+            raw = fh.read(_DAT_FIRST_LINE_BYTES + 1)
+    except OSError:
+        return ""
+    newline = raw.find(b"\n")
+    if newline < 0 and len(raw) > _DAT_FIRST_LINE_BYTES:
+        return ""
+    first = raw if newline < 0 else raw[:newline]
+    res = parse_dat_line(decode(first).rstrip("\r"), 1)
+    return res.title.strip() if res is not None else ""
+
+
+def scan_past_records(folder, progress=None,
+                      is_cancelled=None) -> list[PastLogRecord]:
+    """板フォルダのローカルdatを走査してレコード化する。
+
+    スレタイ・レス数は .idx の先頭3行だけから取り、idxが
+    無い／壊れているときは dat の先頭行からスレタイだけ
+    取る。dat本文は一切読まない。progress(done, total)。
+    キャンセル時は PastLogCancelled（途中結果は返さない。
+    半端な一覧をDBへ保存して固定しないため）。
+    """
+    folder = Path(folder)
+    dats: dict[str, tuple[int, int]] = {}
+    idx_stats: dict[str, tuple[int, int]] = {}
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.endswith(".dat"):
+                    key = name[:-4]
+                    if not key.isdigit():
+                        continue
+                    try:
+                        # 123.dat という名のフォルダ等を
+                        # スレとして出さない
+                        if not entry.is_file():
+                            continue
+                        stat = entry.stat()
+                    except OSError:
+                        continue
+                    if stat.st_size > 0:
+                        dats[key] = (stat.st_size,
+                                     stat.st_mtime_ns)
+                elif name.endswith(".idx"):
+                    key = name[:-4]
+                    if not key.isdigit():
+                        continue
+                    try:
+                        if entry.is_file():
+                            stat = entry.stat()
+                            idx_stats[key] = (stat.st_size,
+                                              stat.st_mtime_ns)
+                    except OSError:
+                        continue
+    except FileNotFoundError:
+        return []
+    # 権限エラー等は「過去ログはありません」に化けさせず
+    # 呼び出し側の失敗表示（理由付き）へ回す
+    records: list[PastLogRecord] = []
+    total = len(dats)
+    for done, key in enumerate(sorted(
+            dats, key=lambda k: (int(k), k), reverse=True), 1):
+        if is_cancelled is not None and is_cancelled():
+            raise PastLogCancelled
+        title, count = ("", 0)
+        if key in idx_stats:
+            title, count = _idx_title_count(folder / f"{key}.idx")
+        if not count:
+            # idxが無い／壊れている（レス数が読めない）ときは
+            # dat 先頭行のスレタイを正とする（本文は読まない）
+            title = _dat_title(folder / f"{key}.dat") or title
+        dat_size, dat_mtime = dats[key]
+        idx_size, idx_mtime = idx_stats.get(key, (0, 0))
+        records.append(PastLogRecord(
+            dat_key=key, title=title or key, res_count=count,
+            thread_date=int(key), dat_size=dat_size,
+            dat_mtime_ns=dat_mtime, idx_size=idx_size,
+            idx_mtime_ns=idx_mtime))
+        if progress is not None and (done % 2000 == 0
+                                     or done == total):
+            progress(done, total)
+    return records
+
+
+def _is_corrupt(exc: sqlite3.Error) -> bool:
+    message = str(exc).casefold()
+    return "malformed" in message or "not a database" in message
+
+
+class PastLogDatabase:
+    """ログフォルダ直下の過去ログDB（板ごとに保持）。"""
+
+    def __init__(self, log_dir):
+        self.log_dir = Path(log_dir)
+        self.path = self.log_dir / DB_FILENAME
+
+    def board_key(self, folder) -> str:
+        """板フォルダの同一性キー（ログフォルダ相対を優先）。"""
+        folder = Path(folder)
+        try:
+            relative = folder.resolve().relative_to(
+                self.log_dir.resolve())
+            return os.path.normcase(relative.as_posix())
+        except (OSError, ValueError):
+            return os.path.normcase(str(folder))
+
+    def _root_key(self) -> str:
+        try:
+            return os.path.normcase(str(self.log_dir.resolve()))
+        except OSError:
+            return os.path.normcase(str(self.log_dir))
+
+    def _connect(self, create: bool, busy_ms: int = 5000):
+        if not create and not self.path.is_file():
+            return None
+        if create:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(
+            str(self.path), timeout=max(busy_ms, 1) / 1000)
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {int(busy_ms)}")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            self._ensure_schema(conn)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def _ensure_schema(self, conn) -> None:
+        # 既に現行形式なら書き込まない（DBヒット毎にcommit
+        # したり、読み取り専用DBで失敗したりしないため）
+        try:
+            version = conn.execute(
+                "PRAGMA user_version").fetchone()[0]
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'log_root'"
+            ).fetchone()
+            if version == _SCHEMA_VERSION and row is not None \
+                    and row[0] == self._root_key():
+                return
+        except sqlite3.Error:
+            pass
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS boards (
+                board_key TEXT PRIMARY KEY,
+                folder TEXT, board_url TEXT,
+                folder_mtime_ns INTEGER,
+                entry_count INTEGER,
+                updated_at_ns INTEGER);
+            CREATE TABLE IF NOT EXISTS threads (
+                board_key TEXT, dat_key TEXT,
+                title TEXT, res_count INTEGER,
+                thread_date INTEGER,
+                dat_size INTEGER, dat_mtime_ns INTEGER,
+                idx_size INTEGER, idx_mtime_ns INTEGER,
+                PRIMARY KEY (board_key, dat_key));
+            """)
+        version = conn.execute(
+            "PRAGMA user_version").fetchone()[0]
+        if version != _SCHEMA_VERSION:
+            # 形式が違うDBはキャッシュとして捨てて作り直す
+            conn.execute("DELETE FROM boards")
+            conn.execute("DELETE FROM threads")
+            conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'log_root'"
+        ).fetchone()
+        root = self._root_key()
+        if row is None:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('log_root', ?)",
+                (root,))
+        elif row[0] != root:
+            # 別のログフォルダ用DBを持ち込んだ場合、旧タイトル
+            # が幽霊として出ないよう捨てる。既定フォルダの
+            # Log→Logs リネームだけは同じ置き場として扱う
+            sibling = {"log": "Logs", "logs": "Log"}.get(
+                self.log_dir.name.casefold())
+            sibling_key = os.path.normcase(str(
+                self.log_dir.with_name(sibling))) if sibling else None
+            if row[0] == sibling_key:
+                conn.execute(
+                    "UPDATE meta SET value = ? WHERE key = 'log_root'",
+                    (root,))
+            else:
+                conn.execute("DELETE FROM boards")
+                conn.execute("DELETE FROM threads")
+                conn.execute(
+                    "UPDATE meta SET value = ? WHERE key = 'log_root'",
+                    (root,))
+        conn.commit()
+
+    def _quarantine(self) -> None:
+        """壊れたDBを退避する（キャッシュなので作り直せる）。"""
+        stamp = time.strftime("%Y%m%d%H%M%S")
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            path = Path(str(self.path) + suffix)
+            try:
+                if path.exists():
+                    os.replace(
+                        path, Path(f"{path}.broken-{stamp}"))
+            except OSError:
+                pass
+
+    def load(self, folder) -> list[PastLogRecord] | None:
+        """指紋が一致すればDBから返す。無ければ None。"""
+        fingerprint = folder_fingerprint(folder)
+        if fingerprint is None:
+            return None
+        conn = self._connect(create=False)
+        if conn is None:
+            return None
+        try:
+            key = self.board_key(folder)
+            row = conn.execute(
+                "SELECT folder_mtime_ns FROM boards "
+                "WHERE board_key = ?", (key,)).fetchone()
+            if row is None or row[0] != fingerprint:
+                return None
+            rows = conn.execute(
+                "SELECT dat_key, title, res_count, thread_date, "
+                "dat_size, dat_mtime_ns, idx_size, idx_mtime_ns "
+                "FROM threads WHERE board_key = ? "
+                "ORDER BY CAST(dat_key AS INTEGER) DESC, "
+                "dat_key DESC", (key,)).fetchall()
+            return [PastLogRecord(*row) for row in rows]
+        finally:
+            conn.close()
+
+    def store(self, folder, board_url: str, records,
+              fingerprint: int, scan_started_ns: int = 0) -> bool:
+        """走査結果を保存する。走査中に単体更新が入っていたら
+        上書きせず False（新しい分を古い走査で消さない）。"""
+        conn = self._connect(create=True)
+        try:
+            key = self.board_key(folder)
+            with conn:
+                row = conn.execute(
+                    "SELECT updated_at_ns FROM boards "
+                    "WHERE board_key = ?", (key,)).fetchone()
+                if row is not None and scan_started_ns \
+                        and (row[0] or 0) > scan_started_ns:
+                    return False
+                conn.execute(
+                    "DELETE FROM threads WHERE board_key = ?",
+                    (key,))
+                conn.executemany(
+                    "INSERT INTO threads VALUES "
+                    "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [(key, r.dat_key, r.title, r.res_count,
+                      r.thread_date, r.dat_size, r.dat_mtime_ns,
+                      r.idx_size, r.idx_mtime_ns)
+                     for r in records])
+                conn.execute(
+                    "INSERT OR REPLACE INTO boards VALUES "
+                    "(?, ?, ?, ?, ?, ?)",
+                    (key, str(folder), board_url or "",
+                     fingerprint, len(records), time.time_ns()))
+            return True
+        finally:
+            conn.close()
+
+    def load_or_build(self, folder, board_url: str,
+                      progress=None, is_cancelled=None,
+                      force: bool = False):
+        """DBヒットなら即返し、無ければ走査して保存する。
+
+        戻り値 (records, source, db_error)。source は
+        "db" / "scan"。DBへ保存できなくても走査結果は返し、
+        理由を db_error に入れる（読み取り専用フォルダ等）。
+        """
+        folder = Path(folder)
+        fingerprint = folder_fingerprint(folder)
+        db_error = ""
+        if not force and fingerprint is not None:
+            try:
+                cached = self.load(folder)
+            except sqlite3.Error as e:
+                if _is_corrupt(e):
+                    self._quarantine()
+                cached = None
+                db_error = str(e)
+            except OSError as e:
+                cached = None
+                db_error = str(e)
+            if cached is not None:
+                return cached, "db", ""
+        if progress is not None:
+            progress(0, 0)
+        scan_started = time.time_ns()
+        records = scan_past_records(
+            folder, progress=progress, is_cancelled=is_cancelled)
+        after = folder_fingerprint(folder)
+        if after is not None and after == fingerprint:
+            try:
+                self.store(folder, board_url, records, after,
+                           scan_started_ns=scan_started)
+            except sqlite3.Error as e:
+                if _is_corrupt(e):
+                    self._quarantine()
+                    try:
+                        self.store(folder, board_url, records,
+                                   after,
+                                   scan_started_ns=scan_started)
+                    except (sqlite3.Error, OSError) as retry_e:
+                        db_error = str(retry_e)
+                else:
+                    db_error = str(e)
+            except OSError as e:
+                db_error = str(e)
+        return records, "scan", db_error
+
+    def invalidate(self, folder=None) -> str:
+        """板（または全部）のDB行を捨てる。理由があれば返す。"""
+        if not self.path.is_file():
+            return ""
+        try:
+            # GUIスレッドから呼ばれる経路があるため長く待たない
+            conn = self._connect(create=False, busy_ms=200)
+            if conn is None:
+                return ""
+            try:
+                with conn:
+                    if folder is None:
+                        conn.execute("DELETE FROM threads")
+                        conn.execute("DELETE FROM boards")
+                    else:
+                        key = self.board_key(folder)
+                        conn.execute(
+                            "DELETE FROM threads "
+                            "WHERE board_key = ?", (key,))
+                        conn.execute(
+                            "DELETE FROM boards "
+                            "WHERE board_key = ?", (key,))
+            finally:
+                conn.close()
+        except (sqlite3.Error, OSError) as e:
+            if isinstance(e, sqlite3.Error) and _is_corrupt(e):
+                self._quarantine()
+                return ""
+            return str(e)
+        return ""
+
+    def upsert(self, folder, board_url: str,
+               record: PastLogRecord,
+               before_fingerprint, after_fingerprint) -> bool:
+        """自前で保存したdat1件をDBへ反映する。
+
+        板の行が既にあり、保存前後のどちらかの指紋と一致
+        するときだけ更新する（未構築の板を1件だけのDBに
+        して「構築済み」に化けさせない。外部変更が混ざって
+        いたら次回走査に任せる）。
+        """
+        if not self.path.is_file() or after_fingerprint is None:
+            return False
+        try:
+            # GUIスレッドで保存のたびに呼ばれる。ロック中なら
+            # 待たずに諦める（次回走査／再構成で直る）
+            conn = self._connect(create=False, busy_ms=200)
+        except sqlite3.Error:
+            return False
+        if conn is None:
+            return False
+        try:
+            key = self.board_key(folder)
+            with conn:
+                row = conn.execute(
+                    "SELECT folder_mtime_ns FROM boards "
+                    "WHERE board_key = ?", (key,)).fetchone()
+                if row is None or row[0] not in (
+                        before_fingerprint, after_fingerprint):
+                    return False
+                conn.execute(
+                    "INSERT OR REPLACE INTO threads VALUES "
+                    "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (key, record.dat_key, record.title,
+                     record.res_count, record.thread_date,
+                     record.dat_size, record.dat_mtime_ns,
+                     record.idx_size, record.idx_mtime_ns))
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM threads "
+                    "WHERE board_key = ?", (key,)).fetchone()[0]
+                conn.execute(
+                    "UPDATE boards SET folder = ?, board_url = ?, "
+                    "folder_mtime_ns = ?, entry_count = ?, "
+                    "updated_at_ns = ? WHERE board_key = ?",
+                    (str(folder), board_url or "",
+                     after_fingerprint, count, time.time_ns(), key))
+            return True
+        finally:
+            conn.close()

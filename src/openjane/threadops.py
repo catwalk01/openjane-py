@@ -1142,8 +1142,8 @@ class ThreadOpsMixin:
             title = (thread.res_list[0].title
                      if thread.res_list and thread.res_list[0].title
                      else thread.title)
-            self.board_log(thread.board_url).save_dat(
-                thread.dat_name, raw, title, len(thread.res_list),
+            self._save_dat_and_record(
+                thread, raw, title, len(thread.res_list),
                 thread.last_modified)
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
@@ -1264,8 +1264,8 @@ class ThreadOpsMixin:
         title = (thread.res_list[0].title
                  if thread.res_list and thread.res_list[0].title
                  else thread.title)
-        self.board_log(thread.board_url).save_dat(
-            thread.dat_name, raw, title, len(thread.res_list), None)
+        self._save_dat_and_record(
+            thread, raw, title, len(thread.res_list), None)
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)

@@ -361,8 +361,8 @@ class ResUrlOpsMixin:
                     pass
                 if len(res_list) >= existing_count:
                     try:
-                        self.board_log(thread.board_url).save_dat(
-                            thread.dat_name, raw, thread.title,
+                        self._save_dat_and_record(
+                            thread, raw, thread.title,
                             len(res_list), last_modified)
                     except OSError:
                         pass  # 保存できなくてもポップアップは出す

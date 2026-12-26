@@ -1,0 +1,264 @@
+"""過去ログDBキャッシュの回帰テスト。"""
+
+import os
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from openjane.model import Board
+from openjane.pastdb import (DB_FILENAME, PastLogCancelled,
+                             PastLogDatabase, PastLogRecord,
+                             folder_fingerprint)
+from openjane.pastlog import PastLogOpsMixin
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "openjane"
+BOARD_URL = "https://greta.5ch.io/poverty/"
+
+
+def _write_dat(folder: Path, key: str, title: str, count: int):
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [f"名無し<>sage<>2026/12/22(火) 00:00:0{i} ID:x<> "
+             f"本文{i} <>{title if i == 1 else ''}"
+             for i in range(1, count + 1)]
+    (folder / f"{key}.dat").write_bytes(
+        ("\n".join(lines) + "\n").encode("cp932"))
+    (folder / f"{key}.idx").write_bytes(
+        "\r\n".join([title, "", str(count), "0", "",
+                     BOARD_URL.rstrip("/"), "0", "0", "", "",
+                     "0", "0", "0"]).encode("cp932"))
+
+
+def _board_folder(tmp_path):
+    folder = tmp_path / "2ch" / "実況" / "板"
+    _write_dat(folder, "1700000000", "古い", 3)
+    _write_dat(folder, "1750000000", "新しい", 2)
+    return folder
+
+
+def test_db_build_then_hit_without_rescan(tmp_path):
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    records, source, error = db.load_or_build(folder, BOARD_URL)
+    assert source == "scan" and error == ""
+    assert [r.title for r in records] == ["新しい", "古い"]
+    assert (tmp_path / DB_FILENAME).is_file()
+    # Jane側の BoardDB.db は作らない／上書きしない
+    assert not (tmp_path / "BoardDB.db").exists()
+
+    # idxの中身だけ書き換えてもフォルダmtimeが同じなら
+    # DBから返る（毎回走査しない証拠）
+    fingerprint = folder_fingerprint(folder)
+    _write_dat(folder, "1750000000", "書き換えた", 9)
+    os.utime(folder, ns=(fingerprint, fingerprint))
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "db"
+    assert [(r.title, r.res_count) for r in records] == [
+        ("新しい", 2), ("古い", 3)]
+    # ファイル指紋も保持している
+    assert records[0].dat_size > 0
+    assert records[0].idx_mtime_ns > 0
+    assert records[0].thread_date == 1750000000
+
+    # dat追加でフォルダmtimeが変われば作り直す
+    _write_dat(folder, "1800000000", "追加", 1)
+    os.utime(folder, ns=(fingerprint + 1_000_000_000,
+                         fingerprint + 1_000_000_000))
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "scan"
+    assert [r.title for r in records] == [
+        "追加", "書き換えた", "古い"]
+
+
+def test_db_empty_board_and_invalidate(tmp_path):
+    folder = tmp_path / "2ch" / "実況" / "空板"
+    folder.mkdir(parents=True)
+    db = PastLogDatabase(tmp_path)
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert records == [] and source == "scan"
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert records == [] and source == "db"
+    assert db.invalidate(folder) == ""
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "scan"
+    assert db.invalidate() == ""
+    # 無いフォルダはDBに固定しない（後で作られたら読める）
+    missing = tmp_path / "missing"
+    assert db.load_or_build(missing, BOARD_URL)[0] == []
+    _write_dat(missing, "1700000000", "後から", 1)
+    records, source, _ = db.load_or_build(missing, BOARD_URL)
+    assert [r.title for r in records] == ["後から"]
+
+
+def test_db_cancel_does_not_store_partial(tmp_path):
+    folder = tmp_path / "board"
+    for i in range(2001):
+        _write_dat(folder, str(1700000000 + i), f"題{i}", 1)
+    db = PastLogDatabase(tmp_path)
+    cancelled = {"on": False}
+
+    def progress(done, total):
+        if done:
+            cancelled["on"] = True
+
+    with pytest.raises(PastLogCancelled):
+        db.load_or_build(folder, BOARD_URL, progress=progress,
+                         is_cancelled=lambda: cancelled["on"])
+    # 半端な結果はDBに入っていない。次回は構築できる
+    assert db.load(folder) is None
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "scan" and len(records) == 2001
+
+
+def test_db_corrupt_is_quarantined_and_rebuilt(tmp_path):
+    folder = _board_folder(tmp_path)
+    (tmp_path / DB_FILENAME).write_bytes(b"not a database" * 100)
+    db = PastLogDatabase(tmp_path)
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert [r.title for r in records] == ["新しい", "古い"]
+    assert list(tmp_path.glob(DB_FILENAME + ".broken-*"))
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "db"
+
+
+def test_db_unwritable_falls_back_to_scan(tmp_path):
+    folder = _board_folder(tmp_path)
+    # DBパスをフォルダにして保存不能にする
+    (tmp_path / DB_FILENAME).mkdir()
+    db = PastLogDatabase(tmp_path)
+    records, source, error = db.load_or_build(folder, BOARD_URL)
+    assert [r.title for r in records] == ["新しい", "古い"]
+    assert source == "scan" and error
+
+
+def test_db_upsert_only_for_built_board(tmp_path):
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    record = PastLogRecord("1800000000", "新規", 5, 1800000000,
+                           100, 1, 50, 1)
+    fingerprint = folder_fingerprint(folder)
+    # 未構築では1件だけのDBにしない
+    assert db.upsert(folder, BOARD_URL, record,
+                     fingerprint, fingerprint) is False
+    assert not (tmp_path / DB_FILENAME).exists()
+    db.load_or_build(folder, BOARD_URL)
+    _write_dat(folder, "1800000000", "新規", 5)
+    after = folder_fingerprint(folder)
+    assert db.upsert(folder, BOARD_URL, record,
+                     fingerprint, after) is True
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "db"
+    assert records[0].title == "新規"
+    assert records[0].res_count == 5
+
+
+def test_db_location_follows_log_dir(tmp_path):
+    # プロファイル分離／カスタム指定は log_dir で分かれる
+    for name in ("profile-a", "profile-b"):
+        log_dir = tmp_path / name
+        folder = log_dir / "2ch" / "実況" / "板"
+        _write_dat(folder, "1700000000", name, 1)
+        db = PastLogDatabase(log_dir)
+        assert db.path == log_dir / DB_FILENAME
+        records, _, _ = db.load_or_build(folder, BOARD_URL)
+        assert records[0].title == name
+        assert (log_dir / DB_FILENAME).is_file()
+
+
+def test_request_uses_db_and_no_loading_note_when_cached(
+        tmp_path, monkeypatch):
+    folder = _board_folder(tmp_path)
+    captured = {}
+
+    def fake_run_async(parent, fn, callback, on_error=None,
+                       on_progress=None):
+        captured.update(fn=fn, callback=callback,
+                        on_progress=on_progress)
+        return SimpleNamespace(set=lambda: None)
+
+    monkeypatch.setattr(
+        "openjane.asyncutil.run_async_cancellable", fake_run_async)
+
+    class _Window(PastLogOpsMixin):
+        ng_filter = SimpleNamespace(is_ng_thread=lambda t: False)
+
+        def __init__(self):
+            self.log_dir = tmp_path
+            self.messages = []
+            self.settings = SimpleNamespace(
+                log_dir_path="", show_past_logs_in_list=True)
+
+        def board_log(self, url):
+            return SimpleNamespace(folder=folder)
+
+        def statusBar(self):
+            return SimpleNamespace(showMessage=self.messages.append)
+
+    window = _Window()
+    board = Board(name="板", url=BOARD_URL, category="実況")
+    window.current_board = board
+    ready = []
+    assert window._request_past_threads(
+        board, on_ready=ready.append) is None
+    # 初回構築の進捗が出る
+    progress = []
+    result = captured["fn"](
+        lambda value: progress.append(value), lambda: False)
+    assert progress and progress[0] == (0, 0)
+    captured["callback"](result)
+    assert [t.title for t in ready[0]] == ["新しい", "古い"]
+
+    # メモリキャッシュを捨ててもDBヒットで進捗は出ない
+    window._past_log_cache.clear()
+    ready.clear()
+    assert window._request_past_threads(
+        board, on_ready=ready.append) is None
+    progress.clear()
+    result = captured["fn"](
+        lambda value: progress.append(value), lambda: False)
+    assert progress == []
+    captured["callback"](result)
+    assert [t.title for t in ready[0]] == ["新しい", "古い"]
+
+    # 表示済みキャッシュがある間の裏確認は「読み込み中」と
+    # 言わない
+    window._past_log_cache[str(folder)]["at"] -= 3600
+    window._request_past_threads(board)
+    assert window._past_status_note(board) == ""
+
+
+def test_rebuild_and_delete_wiring():
+    pastlog = (SRC / "pastlog.py").read_text(encoding="utf-8")
+    # ボード再構成でDBも強制再構築、完了時はメモリだけ捨てる
+    assert "force=True" in pastlog
+    assert "_invalidate_past_cache(real.url, database=False)" \
+        in pastlog
+    # 初回構築は進捗ダイアログ＋キャンセル付き
+    assert "過去ログのデータベースを" in pastlog
+    assert "dialog.canceled.connect(event.set)" in pastlog
+    # dat保存経路はDB単体反映を通る
+    for name in ("threadops.py", "resurlops.py"):
+        source = (SRC / name).read_text(encoding="utf-8")
+        assert "_save_dat_and_record(" in source
+        assert ".save_dat(" not in source
+    # 一括削除でDBも空にし、失敗は理由に出す
+    logclean = (SRC / "logcleanops.py").read_text(encoding="utf-8")
+    assert "過去ログのデータベースを空にできません" in logclean
+
+
+def test_db_hit_is_fast(tmp_path):
+    folder = tmp_path / "board"
+    for i in range(2000):
+        _write_dat(folder, str(1700000000 + i), f"題{i}", 1)
+    db = PastLogDatabase(tmp_path)
+    start = time.perf_counter()
+    db.load_or_build(folder, BOARD_URL)
+    build = time.perf_counter() - start
+    start = time.perf_counter()
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    hit = time.perf_counter() - start
+    assert source == "db" and len(records) == 2000
+    # 走査より十分速いこと（絶対値は環境依存なので比で見る）
+    assert hit < build

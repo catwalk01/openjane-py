@@ -16,8 +16,11 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from .dat import decode, parse_dat_line, parse_subject
+from .dat import parse_subject
 from .model import Board, Thread
+from .pastdb import (PastLogCancelled, PastLogDatabase,
+                     PastLogRecord, _dat_title, _idx_title_count,
+                     folder_fingerprint, scan_past_records)
 
 PAST_LOG_CATEGORY = "過去ログ"
 PAST_LOG_FRAGMENT = "#past-log"
@@ -61,116 +64,26 @@ def make_past_board(board: Board) -> Board:
 
 
 _IDX_HEAD_BYTES = 65536
-_DAT_FIRST_LINE_BYTES = 1024 * 1024
-
-
-def _idx_title_count(idx_path: Path) -> tuple[str, int]:
-    # 必要なのは先頭3行（スレタイ・Last-Modified・レス数）
-    # だけ。idx全体は読まない。長いスレタイでも3行目へ
-    # 届くよう上限は広めに取る（それでも有界）
-    try:
-        with idx_path.open("rb") as fh:
-            raw = fh.read(_IDX_HEAD_BYTES)
-    except OSError:
-        return "", 0
-    lines = raw.decode("cp932", errors="replace").splitlines()
-    title = lines[0].strip() if lines else ""
-    count = 0
-    if len(lines) > 2:
-        try:
-            count = int(lines[2].strip())
-        except ValueError:
-            count = 0
-    # 壊れたidxの異常なレス数（桁数だけ巨大等）を一覧へ
-    # そのまま出さない。subject.txt 側の上限と揃える
-    if not 0 <= count <= 999_999_999:
-        count = 0
-    return title, count
-
-
-def _dat_title(dat_path: Path) -> str:
-    """dat先頭行だけ読んでタイトルを返す（全体は読まない）。
-
-    改行の無い巨大dat（壊れたファイル等）で readline() が
-    全体を読みに行かないよう上限付きで読む。上限を超えて
-    先頭行が終わらない場合は、途中で切れたタイトルを
-    正として idx へ書き戻さないよう空を返す。
-    """
-    try:
-        with dat_path.open("rb") as fh:
-            raw = fh.read(_DAT_FIRST_LINE_BYTES + 1)
-    except OSError:
-        return ""
-    newline = raw.find(b"\n")
-    if newline < 0 and len(raw) > _DAT_FIRST_LINE_BYTES:
-        return ""
-    first = raw if newline < 0 else raw[:newline]
-    res = parse_dat_line(decode(first).rstrip("\r"), 1)
-    return res.title.strip() if res is not None else ""
 
 
 def scan_past_threads(folder, board_url: str,
                       current_keys=(), progress=None) -> list[Thread]:
     """板フォルダのローカルdatから過去ログスレを作る。
 
-    current_keys（現行subjectにあるキー）は除く。スレタイ・
-    レス数は .idx の先頭3行だけから取り、idxが無い／壊れて
-    いるときは dat の先頭行からスレタイだけ取る。dat本文は
-    一切読まない（レス数を数えるために全datを読みに行くと
-    10GB級で数十秒〜分単位かかり、一覧へ反映されない）。
-    idxでレス数が分からないスレはレス数0（空欄表示）で出す。
-    新しいスレ（キー降順）から並べる。
+    current_keys（現行subjectにあるキー）は除く。実走査は
+    pastdb.scan_past_records（dat本文は読まない）。通常の
+    一覧表示はDBキャッシュ経由で、ここは初回構築・再構成
+    時の走査とテスト用。
     """
-    folder = Path(folder)
     current = {str(k) for k in current_keys or ()}
-    dats: list[tuple[str, int]] = []
-    idx_keys: set[str] = set()
-    try:
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                name = entry.name
-                if name.endswith(".dat"):
-                    key = name[:-4]
-                    if not key.isdigit() or key in current:
-                        continue
-                    try:
-                        # 123.dat という名のフォルダ等を
-                        # スレとして出さない
-                        if not entry.is_file():
-                            continue
-                        size = entry.stat().st_size
-                    except OSError:
-                        continue
-                    if size > 0:
-                        dats.append((key, size))
-                elif name.endswith(".idx"):
-                    try:
-                        if entry.is_file():
-                            idx_keys.add(name[:-4])
-                    except OSError:
-                        continue
-    except FileNotFoundError:
-        return []
-    # 権限エラー等は「過去ログはありません」に化けさせず
-    # 呼び出し側の失敗表示（理由付き）へ回す
-    threads: list[Thread] = []
-    for done, (key, _size) in enumerate(dats, 1):
-        title, count = ("", 0)
-        if key in idx_keys:
-            title, count = _idx_title_count(folder / f"{key}.idx")
-        if not count:
-            # idxが無い／壊れている（レス数が読めない）ときは
-            # dat 先頭行のスレタイを正とする（本文は読まない）
-            title = _dat_title(folder / f"{key}.dat") or title
-        threads.append(Thread(
-            board_url=board_url, dat_name=key,
-            title=title or key, res_count=count,
-            dat_dropped=True, past_log=True))
+
+    def report(done, total):
         if progress is not None and done % 2000 == 0:
             progress(done)
-    threads.sort(key=lambda t: (int(t.dat_name), t.dat_name),
-                 reverse=True)
-    return threads
+
+    return [record.to_thread(board_url)
+            for record in scan_past_records(folder, progress=report)
+            if record.dat_key not in current]
 
 
 def rebuild_board_index(folder, board_url: str = "",
@@ -336,33 +249,87 @@ class PastLogOpsMixin:
                 if t.dat_name not in current
                 and not self.ng_filter.is_ng_thread(t.title)]
 
-    def _invalidate_past_cache(self, board_url: str = "") -> None:
+    def _past_database(self, folder=None) -> PastLogDatabase:
+        log_dir = getattr(self, "log_dir", None)
+        if log_dir is None:
+            # テスト等の部分オブジェクト用。実アプリでは
+            # 常に log_dir（プロファイル／カスタム指定反映済み）
+            log_dir = Path(folder).parent if folder else Path(".")
+        return PastLogDatabase(log_dir)
+
+    def _invalidate_past_cache(self, board_url: str = "",
+                               database: bool = True) -> str:
         """ログ削除等で過去ログキャッシュを捨てる。
 
         走査中の結果も世代を進めて捨てる（消えたdatが
-        完了コールバックで復活しないように）。
+        完了コールバックで復活しないように）。database=True
+        ならDB行も捨てて次回走査し直す（削除・一括削除用。
+        ボード再構成の完了時はDB構築済みなので False）。
+        DBを捨てられなかった理由があれば返す。
         """
         cache = self._past_cache()
+        gens = getattr(self, "_past_scan_generations", None)
         if not board_url:
             cache.clear()
-            gens = getattr(self, "_past_scan_generations", None)
             if isinstance(gens, dict):
                 for key in list(gens):
                     gens[key] += 1
-            return
-        folder = str(self.board_log(
-            real_board_url(board_url)).folder)
-        cache.pop(folder, None)
-        gens = getattr(self, "_past_scan_generations", None)
-        if isinstance(gens, dict) and folder in gens:
-            gens[folder] += 1
+            if database:
+                return self._past_database().invalidate()
+            return ""
+        folder = self.board_log(real_board_url(board_url)).folder
+        cache.pop(str(folder), None)
+        if isinstance(gens, dict) and str(folder) in gens:
+            gens[str(folder)] += 1
+        if database:
+            return self._past_database(folder).invalidate(folder)
+        return ""
+
+    def _save_dat_and_record(self, thread, raw, title,
+                             res_count, last_modified) -> None:
+        """dat保存と過去ログDBへの単体反映。
+
+        既存datの上書きはフォルダのmtimeが変わらずDBの
+        レス数が古いままになるため、保存した1件だけDBへ
+        反映する。DB未構築の板では何もしない（次回構築で
+        まとめて入る）。DB反映に失敗しても保存自体は成功
+        として扱い、次回走査／再構成で直る。
+        """
+        folder = self.board_log(thread.board_url).folder
+        before = folder_fingerprint(folder)
+        self.board_log(thread.board_url).save_dat(
+            thread.dat_name, raw, title, res_count, last_modified)
+        after = folder_fingerprint(folder)
+        try:
+            dat_stat = (folder / f"{thread.dat_name}.dat").stat()
+            try:
+                idx_stat = (folder / f"{thread.dat_name}.idx").stat()
+                idx_size, idx_mtime = (idx_stat.st_size,
+                                       idx_stat.st_mtime_ns)
+            except OSError:
+                idx_size, idx_mtime = 0, 0
+            self._past_database(folder).upsert(
+                folder, thread.board_url,
+                PastLogRecord(
+                    dat_key=str(thread.dat_name),
+                    title=title or str(thread.dat_name),
+                    res_count=int(res_count),
+                    thread_date=int(thread.dat_name)
+                    if str(thread.dat_name).isdigit() else 0,
+                    dat_size=dat_stat.st_size,
+                    dat_mtime_ns=dat_stat.st_mtime_ns,
+                    idx_size=idx_size, idx_mtime_ns=idx_mtime),
+                before, after)
+        except Exception:  # noqa: BLE001 - DBはキャッシュ
+            pass
 
     def _request_past_threads(self, board: Board, current_keys=(),
                               on_ready=None):
-        """過去ログを返す。キャッシュが無ければ None を返し、
-        バックグラウンド走査の完了時に on_ready(threads) を
+        """過去ログを返す。メモリキャッシュが無ければ None を
+        返し、バックグラウンド取得（DBヒットなら即時、無け
+        れば走査してDB構築）の完了時に on_ready(threads) を
         GUIスレッドで呼ぶ。古いキャッシュがあればそれを即
-        返しつつ裏で更新し、完了時にも on_ready を呼ぶ。
+        返しつつ裏でDB指紋を確認し、完了時にも呼ぶ。
         """
         real_url = real_board_url(board.url)
         folder = self.board_log(real_url).folder
@@ -392,48 +359,109 @@ class PastLogOpsMixin:
         if not isinstance(gens, dict):
             gens = self._past_scan_generations = {}
         generation = gens.get(key, 0)
+        database = self._past_database(folder)
+        dialog_holder: dict = {}
+        cancel_holder: dict = {}
 
-        def work(progress, _is_cancelled):
-            signature = folder_signature(folder)
-            cached = cache.get(key)
-            if cached is not None \
-                    and cached["signature"] == signature:
-                return signature, cached["threads"]
-            return signature, scan_past_threads(
-                folder, real_url, progress=progress)
+        def close_dialog():
+            dialog = dialog_holder.pop("dialog", None)
+            if dialog is not None:
+                dialog.close()
+
+        def work(progress, is_cancelled):
+            try:
+                records, source, db_error = \
+                    database.load_or_build(
+                        folder, real_url,
+                        progress=lambda done, total: progress(
+                            (done, total)),
+                        is_cancelled=is_cancelled)
+            except PastLogCancelled:
+                return {"cancelled": True}
+            return {"cancelled": False,
+                    "threads": [r.to_thread(real_url)
+                                for r in records],
+                    "source": source, "db_error": db_error}
 
         def done(result):
             scanning.pop(key, None)
+            close_dialog()
             if gens.get(key, 0) != generation:
                 return  # 削除等で無効化済み。古い結果は捨てる
-            signature, scanned = result
-            cache[key] = {"signature": signature,
-                          "threads": scanned,
+            if result.get("cancelled"):
+                self.statusBar().showMessage(
+                    f"{board.name}: 過去ログの読み込みを"
+                    "キャンセルしました"
+                    "（次に開いたとき読み込み直します）")
+                return
+            scanned = result["threads"]
+            cache[key] = {"threads": scanned,
                           "at": time.monotonic()}
             while len(cache) > 8:
                 cache.pop(next(iter(cache)))
             for keys, callback, url in callbacks:
                 callback(self._filter_past(scanned, keys, url))
+            if result.get("db_error"):
+                # 一覧自体は出ている。次回も走査になる理由だけ
+                current = getattr(self, "current_board", None)
+                if current is not None and \
+                        real_board_url(current.url) == real_url:
+                    self.statusBar().showMessage(
+                        f"{board.name}: 過去ログ {len(scanned)} 件"
+                        "（データベースに保存できませんでした: "
+                        f"{result['db_error']}）")
 
         def failed(message):
             scanning.pop(key, None)
+            close_dialog()
             self.statusBar().showMessage(
                 f"{board.name}: 過去ログを読み込めませんでした"
                 f": {message}（確認先: {folder}）")
 
-        def on_progress(count):
-            # 走査が長引いても「読み込み中」のまま無言に
-            # ならないよう件数を出す（現在板のときだけ）
+        def on_progress(value):
+            # DB構築（初回・変更時）だけ進捗が出る。DBヒット
+            # では出ないので、毎回「読み込み中」にならない
+            done_count, total = value
             current = getattr(self, "current_board", None)
             if current is not None and \
                     real_board_url(current.url) == real_url:
                 self.statusBar().showMessage(
                     f"{board.name}: 過去ログを読み込み中… "
-                    f"{count} 件")
+                    f"{done_count} 件")
+            # 長引く構築はキャンセルできるようダイアログも
+            # 出す（短い構築では minimumDuration で出ない）
+            try:
+                from PySide6.QtWidgets import (QProgressDialog,
+                                               QWidget)
+            except Exception:  # noqa: BLE001
+                return
+            if not isinstance(self, QWidget):
+                return
+            dialog = dialog_holder.get("dialog")
+            if dialog is None:
+                dialog = QProgressDialog(
+                    f"{board.name}: 過去ログのデータベースを"
+                    "構築中…", "キャンセル", 0, 0, self)
+                dialog.setWindowTitle("過去ログ")
+                dialog.setMinimumDuration(700)
+                dialog.setAutoClose(False)
+                dialog.setAutoReset(False)
+                dialog.setModal(False)
+                event = cancel_holder.get("event")
+                if event is not None:
+                    dialog.canceled.connect(event.set)
+                dialog_holder["dialog"] = dialog
+            if total:
+                dialog.setMaximum(total)
+                dialog.setValue(done_count)
+                dialog.setLabelText(
+                    f"{board.name}: 過去ログのデータベースを"
+                    f"構築中… {done_count} / {total} 件")
 
         from .asyncutil import run_async_cancellable
-        run_async_cancellable(self, work, done, on_error=failed,
-                              on_progress=on_progress)
+        cancel_holder["event"] = run_async_cancellable(
+            self, work, done, on_error=failed,
+            on_progress=on_progress)
         return immediate
 
     def _past_threads_for(self, board: Board,
@@ -489,6 +517,13 @@ class PastLogOpsMixin:
             return self._past_log_off_hint()
         if board is not None and not is_past_board(board) \
                 and self._past_scan_pending(board):
+            # 既に一覧へ出ている分があるときは裏のDB確認を
+            # 「読み込み中」と言わない（毎回読み込んでいる
+            # ように見えるため）
+            folder = str(self.board_log(
+                real_board_url(board.url)).folder)
+            if folder in self._past_cache():
+                return ""
             return f"{board.name}: 過去ログを読み込み中…"
         return ""
 
@@ -721,12 +756,30 @@ class PastLogOpsMixin:
         self.statusBar().showMessage(
             f"{real.name}: ボードを再構成中…（{folder}）")
 
+        database = self._past_database(folder)
+
         def work(progress, is_cancelled):
-            return rebuild_board_index(
+            result = rebuild_board_index(
                 folder, real.url,
                 progress=lambda done, total: progress(
                     (done, total)),
                 is_cancelled=is_cancelled)
+            result["db_error"] = ""
+            if not result["cancelled"] and result["total"]:
+                # idx再構成と合わせて過去ログDBも作り直す
+                # （外部でidxだけ書き換えた分もここで直る）
+                try:
+                    _records, _source, db_error = \
+                        database.load_or_build(
+                            folder, real.url,
+                            progress=lambda done, total: progress(
+                                (done, total)),
+                            is_cancelled=is_cancelled,
+                            force=True)
+                    result["db_error"] = db_error
+                except PastLogCancelled:
+                    result["cancelled"] = True
+            return result
 
         def on_progress(value):
             done, total = value
@@ -740,8 +793,10 @@ class PastLogOpsMixin:
             running.discard(real.url)
             running.discard(str(folder))
             dialog.close()
-            # 作り直した idx で過去ログを読み直す
-            self._invalidate_past_cache(real.url)
+            # 作り直した idx／DB で過去ログを読み直す
+            # （DBは構築済みなのでメモリだけ捨てる。
+            # キャンセル時は指紋不一致で次回作り直される）
+            self._invalidate_past_cache(real.url, database=False)
             summary = (
                 f"{real.name}: ボードを再構成しました"
                 f"（dat {result['total']} 件・"
@@ -754,6 +809,9 @@ class PastLogOpsMixin:
             if result.get("error"):
                 summary += f"／{result['error']}" \
                     f"（確認先: {folder}）"
+            if result.get("db_error"):
+                summary += ("／データベースに保存できません"
+                            f"でした: {result['db_error']}")
             if result["cancelled"]:
                 # キャンセル時は表示切替・表示オン化まで
                 # 進めない（済んだ分のidxだけ有効）
@@ -794,7 +852,7 @@ class PastLogOpsMixin:
                 else:
                     self._ensure_past_logs(real)
             self.statusBar().showMessage(
-                f"{summary}／過去ログを読み込み中…")
+                f"{summary}／過去ログを表示します")
 
         def failed(message):
             running.discard(real.url)

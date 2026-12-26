@@ -380,7 +380,8 @@ def test_board_rebuild_entries():
     assert "run_async_cancellable" in pastlog
     assert "QProgressDialog" in pastlog
     assert "set_show_past_logs(True)" in pastlog
-    assert "_invalidate_past_cache(real.url)" in pastlog
+    assert "_invalidate_past_cache(real.url, database=False)" \
+        in pastlog
 
 
 def test_scan_skips_dat_named_folder_and_huge_first_line(tmp_path):

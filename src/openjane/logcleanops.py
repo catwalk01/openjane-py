@@ -284,7 +284,11 @@ class LogCleanOpsMixin:
         invalidate_past = getattr(
             self, "_invalidate_past_cache", None)
         if invalidate_past is not None:
-            invalidate_past()
+            db_error = invalidate_past()
+            if db_error:
+                errors.append(
+                    "過去ログのデータベースを空にできません"
+                    f"でした: {db_error}")
 
         # 既読・履歴・巡回・一覧メタ（消したログ由来の状態）
         try:

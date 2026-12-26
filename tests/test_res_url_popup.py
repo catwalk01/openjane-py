@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane import resurlops
 from openjane.model import Res, Thread
 from openjane.net import FetchResult
+from openjane.pastlog import PastLogOpsMixin
 from openjane.resurlops import ResUrlOpsMixin, parse_res_url
 from openjane.urlinput import parse_res_spec, resolve_res_range
 
@@ -50,7 +51,7 @@ class FakeWidget:
         return True
 
 
-class FakeWindow(ResUrlOpsMixin):
+class FakeWindow(ResUrlOpsMixin, PastLogOpsMixin):
     def __init__(self, tmp_path, prefetch=True):
         self.settings = SimpleNamespace(
             res_url_popup_prefetch=prefetch, proxy_url="")
@@ -66,6 +67,7 @@ class FakeWindow(ResUrlOpsMixin):
         self.jumped = []
         self.saved = []
         self._tmp = Path(tmp_path)
+        self.log_dir = Path(tmp_path)
         self._stack = []
         self.url_edit = SimpleNamespace(
             text_value="", setText=lambda t: setattr(
@@ -119,6 +121,8 @@ class FakeWindow(ResUrlOpsMixin):
         window = self
 
         class _Log:
+            folder = window._tmp
+
             def save_dat(self, key, raw, title, count, lm):
                 window.saved.append((board_url, key, count))
         return _Log()

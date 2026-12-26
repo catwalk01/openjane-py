@@ -71,7 +71,7 @@ def test_fetch_paths_do_not_keep_incomplete_tail():
     assert "_incomplete_retries < 2" in on_dat
     assert "最終レスの本文を取得できなかったため" in on_dat
     assert on_dat.index("split_incomplete_dat_tail(raw)") < \
-        on_dat.index("save_dat(")
+        on_dat.index("_save_dat_and_record(")
     # 先読みでも不完全行を表示・保存しない
     assert "split_incomplete_dat_tail" in _src("resurlops.py")
     # 200（Range無視の全量）は差分結合しない
