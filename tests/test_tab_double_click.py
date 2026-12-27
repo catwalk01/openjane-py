@@ -129,7 +129,7 @@ def test_list_reload_keeps_thread_pane_open():
     assert 'menu.addAction("再読み込み(&R)", ' \
         'lambda: self.load_board(board))' in contextmenus
     # 一方、板を選ぶ経路では一覧側へ寄るまま
-    assert boardops.count('show_pane_right_side("list")') >= 3
+    assert boardops.count("ensure_thread_list_visible()") >= 3
 
 
 def test_list_reload_in_menus():

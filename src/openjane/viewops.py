@@ -597,6 +597,9 @@ class ViewOpsMixin:
             self.open_boards[index].url in self.locked_boards
         self.board_multi_bar.on_double_click = lambda index: \
             self._on_board_tab_double_clicked(index, from_multi=True)
+        self.board_multi_bar.on_current_tab_clicked = \
+            lambda index: self.on_board_tab_clicked(
+                index, already_current=True)
         self.board_multi_bar.tab_appearance = \
             self._board_tab_appearance
         self.board_multi_bar.on_tab_wheel = \

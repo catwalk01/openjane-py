@@ -155,13 +155,14 @@ def test_pane_adjacent_wiring_static():
         encoding="utf-8") + (ROOT / "src/openjane/threadops.py").read_text(
         encoding="utf-8") + (ROOT / "src/openjane/pastlog.py").read_text(
         encoding="utf-8")  # ログ一覧は pastlog 側
-    assert combined.count('show_pane_right_side("list")') >= 3
+    # 明示的に一覧を開く経路は ensure（隠れたペインも出す）
+    assert combined.count("ensure_thread_list_visible()") >= 3
     assert combined.count('show_pane_right_side("review")') >= 6
     boardops = (ROOT / "src/openjane/boardops.py").read_text(
         encoding="utf-8")
     # アドレスバー等で板を開くときは一覧側へ寄る
     # （スレ一覧の更新だけでは寄せない。下の回帰テスト参照）
-    assert boardops.count('show_pane_right_side("list")') >= 3
+    assert boardops.count("ensure_thread_list_visible()") >= 3
     contextmenus = (ROOT / "src/openjane/contextmenus.py").read_text(
         encoding="utf-8")
     assert 'show_pane_right_side("list")' in contextmenus

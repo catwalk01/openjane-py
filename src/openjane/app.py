@@ -366,6 +366,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.board_tabs.setMaximumHeight(40)
         self.board_tabs.tabCloseRequested.connect(self.close_board_tab)
         self.board_tabs.currentChanged.connect(self.on_board_tab_changed)
+        self.board_tabs.tabBarClicked.connect(
+            self.on_board_tab_clicked)
         # 板タブのダブルクリックでスレ一覧を更新
         # （tabBarDoubleClickedはQTabWidgetの実在シグナル）
         self.board_tabs.tabBarDoubleClicked.connect(
@@ -845,10 +847,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
     def open_favorites_board(self) -> None:
         """お気に入りを板として開く（スレッド一覧に表示）。"""
-        self.show_pane_right_side("list")
+        self.ensure_thread_list_visible()
+        self._board_list_display_pending = ""
         entries = [f for f in self.favorites.items if f.kind == "thread"]
-        # レス数・新着列が常に空にならないよう、巡回結果の
-        # 総レス数（無ければ listmeta の件数）を入れる
+        # レス数は巡回結果（無ければ listmeta）から
         patrol = {}
         store_fn = getattr(self, "_fav_patrol_store", None)
         if store_fn is not None:

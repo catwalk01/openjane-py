@@ -847,7 +847,9 @@ class PastLogOpsMixin:
                 "（先に板を開いてください）")
             return
         virtual = make_past_board(real)
-        self.show_pane_right_side("list")
+        # 一覧ペインを隠していた／スレビューのみ配置でも
+        # 明示的に開いた一覧は必ず出す
+        self.ensure_thread_list_visible()
         self._show_past_log_list(virtual)
 
     def rebuild_board_action(self, board=None,
@@ -1025,7 +1027,24 @@ class PastLogOpsMixin:
     def _show_past_log_list(self, virtual: Board,
                             announce: bool = True) -> None:
         """過去ログだけの一覧を板タブとして表示する。"""
+        # 板タブ追加・選択で on_board_tab_changed が
+        # load_board 経由でここへ再入する。二重に走査要求・
+        # 一覧詰め直しをしないよう、外側の呼び出しで完結
+        # させる（内側は外側がこの後そのまま表示する）
+        if getattr(self, "_showing_past_log_list", False):
+            return
+        self._showing_past_log_list = True
+        try:
+            self._show_past_log_list_inner(virtual, announce)
+        finally:
+            self._showing_past_log_list = False
+
+    def _show_past_log_list_inner(self, virtual: Board,
+                                  announce: bool = True) -> None:
         from PySide6.QtWidgets import QWidget
+
+        # 取得中の実板一覧が完了で過去ログ一覧を上書きしない
+        self._board_list_display_pending = ""
 
         real_url = real_board_url(virtual.url)
         real = self._real_board_for_past(board_url=real_url)
@@ -1103,7 +1122,11 @@ class PastLogOpsMixin:
         完了時に一覧へ出す（走査中に別のリストへ移って
         いたら上書きしない）。
         """
-        self.show_pane_right_side("list")
+        # 一覧ペインを隠していた／スレビューのみ配置でも
+        # 明示的に開いた一覧は必ず出す
+        self.ensure_thread_list_visible()
+        # 取得中の板一覧が完了でログ一覧を上書きしない
+        self._board_list_display_pending = ""
         self._fill_thread_table([], preserve_scroll=False, source="")
         self.statusBar().showMessage("ログ一覧を読み込み中…")
         from .paths import is_non_log_path
@@ -1120,6 +1143,11 @@ class PastLogOpsMixin:
                         continue
                     dat_file = Path(dirpath) / name
                     if is_non_log_path(dat_file, log_dir, config_dir):
+                        continue
+                    # 板一覧キャッシュはスレログではない
+                    rel = dat_file.relative_to(log_dir)
+                    if tuple(part.casefold() for part in rel.parts) \
+                            == ("2ch", "bbsmenu.dat"):
                         continue
                     threads.append(Thread(
                         board_url="", dat_name=dat_file.stem,
@@ -1154,8 +1182,18 @@ class PastLogOpsMixin:
                 self.statusBar().showMessage(
                     f"ログ一覧を読み込み中… {count} 件")
 
+        def failed(message):
+            if getattr(self, "_log_list_generation", 0) != generation \
+                    or getattr(self, "_thread_list_source",
+                               None) != "":
+                return
+            # 空一覧のまま理由なしに固まらせない
+            self.statusBar().showMessage(
+                f"ログ一覧を読み込めませんでした: {message}"
+                f"（確認先: {log_dir}）")
+
         from .asyncutil import run_async_cancellable
-        run_async_cancellable(self, work, done,
+        run_async_cancellable(self, work, done, on_error=failed,
                               on_progress=on_progress)
 
     def _refresh_past_logs_after_delete(

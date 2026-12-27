@@ -166,6 +166,24 @@ class WindowOpsMixin:
         self._apply_pane_layout()
         self.settings.save(self.config_dir / "config.json")
 
+    def ensure_thread_list_visible(self) -> None:
+        """明示的に一覧を開いたらスレ一覧ペインを必ず出す。
+
+        show_pane_right_side は2ペインの右側切替専用で、
+        手動で一覧ペインを隠した上書きや「スレビューのみ」
+        配置では何もしない。そのままログ一覧・過去ログ一覧
+        等を開くと、詰めた一覧が見えず「機能していない」
+        ように見え、その後スレ一覧へ戻っても出てこない。
+        Ctrl+F で検索欄を出すときと同じく、明示操作では
+        ドック自体を表示して前面へ出す（表示状態の保存は
+        ドック表示同期側に任せる）。
+        """
+        self.show_pane_right_side("list")
+        dock = getattr(self, "list_dock", None)
+        if dock is not None and not dock.isVisible():
+            dock.show()
+            dock.raise_()
+
     def _capture_pane_sizes(self) -> None:
         """現在の配置でドラッグ調整されたペイン幅/高さを設定へ取り込む。
 

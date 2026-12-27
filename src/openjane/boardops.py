@@ -194,8 +194,9 @@ class BoardOpsMixin:
     def on_board_chosen(self, item: QTreeWidgetItem, _col: int) -> None:
         data = item.data(0, 0x0100)
         if isinstance(data, Board):
-            # 2ペイン時は右側をスレ一覧へ寄せる（Jane式）
-            self.show_pane_right_side("list")
+            # 2ペイン時は右側をスレ一覧へ寄せる（Jane式）。
+            # 一覧ペインを隠していた場合も明示選択では出す
+            self.ensure_thread_list_visible()
             self.load_board(data)
         elif isinstance(data, Favorite):
             # スレお気に入りでは data.name はスレタイ。板名として
@@ -216,7 +217,7 @@ class BoardOpsMixin:
                                         dat_name=data.dat_name,
                                         title=data.name))
             else:
-                self.show_pane_right_side("list")
+                self.ensure_thread_list_visible()
                 self.load_board(board)
 
     def open_board_url(self) -> None:
@@ -240,7 +241,7 @@ class BoardOpsMixin:
             self.load_thread(Thread(board_url=target.board_url,
                                     dat_name=target.dat_name, title=""))
         elif target.kind == "board":
-            self.show_pane_right_side("list")
+            self.ensure_thread_list_visible()
             self.url_edit.setText(target.board_url)
             self.load_board(Board(name=target.board_key,
                                   url=target.board_url))
@@ -469,7 +470,7 @@ class BoardOpsMixin:
             (i for i, b in enumerate(
                 getattr(self, "open_boards", []))
              if board_identity(b.url) == target), None)
-        self.show_pane_right_side("list")
+        self.ensure_thread_list_visible()
         if existing is not None:
             locked = self.open_boards[existing].url in \
                 getattr(self, "locked_boards", set())
@@ -495,6 +496,67 @@ class BoardOpsMixin:
             return
         self.statusBar().showMessage(
             f"直前に閉じた板を戻しました{note}: {label}")
+
+    def on_board_tab_clicked(self, index: int,
+                             already_current: bool = False) -> None:
+        """選択中の板タブを押し直したときの一覧復帰。
+
+        tabBarClicked は別タブでは currentChanged より先に
+        来る（その時点ではまだ旧タブが選択中）ので、既に
+        選択中のタブを押したときだけここで処理し、別タブ
+        への切替は on_board_tab_changed に任せる。ログ一覧・
+        お気に入り等が一覧を占めていると、選択中の板タブを
+        押しても currentChanged が出ずスレ一覧へ戻れなかった。
+        多段タブのボタンも同じ経路（already_current=True）。
+        """
+        if not already_current and \
+                index != self.board_tabs.currentIndex():
+            return
+        if not 0 <= index < len(self.open_boards):
+            return
+        board = self.open_boards[index]
+        if getattr(self, "_thread_list_source", None) == board.url \
+                and self.current_board is not None \
+                and self.current_board.url == board.url:
+            return
+        self.ensure_thread_list_visible()
+        self.load_board(board)
+
+    def _board_display_pending(self, board) -> bool:
+        """load_board で明示的に開いた板の表示待ちか。
+
+        ログ一覧・お気に入り・過去ログ一覧を明示的に開くと
+        解除されるので、取得完了がそれらを上書きしない。
+        逆にキャッシュが無く取得完了まで一覧が別リストの
+        ままだと、304・失敗・200 のどれでも _show_subject
+        の表示判定（source 一致）で弾かれてスレ一覧が
+        二度と出てこなかった。
+        """
+        return getattr(
+            self, "_board_list_display_pending", "") == board.url
+
+    def _redisplay_board_list(self, board) -> None:
+        """表示待ちの板一覧をキャッシュ／空一覧で出し直す。
+
+        304・取得失敗・解析失敗でも、ログ一覧等のまま
+        固まらせず、その板の一覧（無ければ理由付き空一覧＋
+        過去ログ）へ戻す。
+        """
+        if not self._board_display_pending(board):
+            return
+        self._board_list_display_pending = ""
+        if getattr(self, "_thread_list_source", None) == board.url:
+            return
+        raw_cache = getattr(self, "_subject_raw_cache", None) or {}
+        raw = raw_cache.get(board.url)
+        if raw is None:
+            raw = self.board_log(board.url).load_subject()
+        if raw:
+            self._show_subject(board, raw, display=True)
+        else:
+            self.board_threads = []
+            self._fill_thread_table(
+                [], preserve_scroll=False, source=board.url)
 
     def on_board_tab_changed(self, index: int) -> None:
         # アクティブ/非アクティブでタブ色が変わる
@@ -542,6 +604,9 @@ class BoardOpsMixin:
         # カテゴリ・正式名を落とさない（全入口でここを通る）
         board = self._resolve_board(board)
         self.current_board = board
+        # 明示的に開いた板は、キャッシュが無く取得完了まで
+        # 一覧が別リストのままでも完了時に表示する
+        self._board_list_display_pending = board.url
         self.url_edit.setText(board.url)
         self.setWindowTitle(f"OpenJane-Py [{board.name}]")
         # 板タブ（開いた板をタブで保持）
@@ -615,6 +680,7 @@ class BoardOpsMixin:
     def _board_load_failed(self, board: Board, message: str) -> None:
         self._loading_boards.discard(board.url)
         self.refresh_tab_colors()
+        self._redisplay_board_list(board)
         # 取得失敗でもローカル過去ログは表示できる。走査を
         # 発火させ、理由を最終メッセージへ添える
         note = self._ensure_past_logs(board)
@@ -631,11 +697,15 @@ class BoardOpsMixin:
         if self._subject_fetch_guard().is_stale(seq):
             # datログ一括削除前に始めた取得。移転確認へ進んで
             # subject を取り直したり保存したりしない
+            if self._board_display_pending(board):
+                self._board_list_display_pending = ""
             return
         self._note_server_date(result.date)
         if result.status == 304:
             # キャッシュ無し＋304では _show_subject が一度も
-            # 呼ばれず過去ログ走査が発火しない。ここで発火
+            # 呼ばれず過去ログ走査が発火しない。ここで発火。
+            # ログ一覧等から戻ってきた表示待ちもここで戻す
+            self._redisplay_board_list(board)
             note = self._ensure_past_logs(board)
             self.statusBar().showMessage(
                 "スレッド一覧は更新されていません"
@@ -644,6 +714,7 @@ class BoardOpsMixin:
         if result.status == 0:
             # 接続失敗は移転ではないので移転確認はしない。
             # ローカル過去ログは取得失敗でも表示できる
+            self._redisplay_board_list(board)
             note = self._ensure_past_logs(board)
             self.statusBar().showMessage(
                 f"subject.txt の取得に失敗（{_fail_reason(result)}）"
@@ -662,6 +733,7 @@ class BoardOpsMixin:
             # 移転ページ等のHTMLが200で返った場合。キャッシュと
             # If-Modified-Since 用時刻を壊すと、次回304で空一覧
             # のまま戻らなくなるので保存せず失敗として扱う
+            self._redisplay_board_list(board)
             note = self._ensure_past_logs(board)
             self.statusBar().showMessage(
                 "subject.txt を解析できませんでした"
@@ -677,7 +749,16 @@ class BoardOpsMixin:
         self.board_log(board.url).save_subject(result.body,
                                                result.last_modified)
         self._fetch_board_files(board, seq=seq)
-        count = self._show_subject(board, result.body, fresh=True)
+        # 明示的に開いた板の取得完了は、キャッシュ無しで
+        # 一覧が別リストのままでも表示する（巡回等の完了で
+        # ログ一覧・お気に入りを上書きしない判定は pending
+        # が明示オープンでしか立たないことで担保する）
+        display = True if self._board_display_pending(board) \
+            else None
+        if display:
+            self._board_list_display_pending = ""
+        count = self._show_subject(
+            board, result.body, fresh=True, display=display)
         self._play_sound("L_new")
         # 過去ログ走査中の表示をこの最終メッセージで消さない。
         # 表示オフ案内も毎回添える（1回だけだと上書き後に

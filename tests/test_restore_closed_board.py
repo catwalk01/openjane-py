@@ -94,6 +94,7 @@ def _host(tmp_path):
     host._schedule_session_save = lambda: None
     host.sides = []
     host.show_pane_right_side = host.sides.append
+    host.ensure_thread_list_visible = lambda: host.sides.append("list")
 
     def load_board(board):
         if board.url not in [b.url for b in host.open_boards]:

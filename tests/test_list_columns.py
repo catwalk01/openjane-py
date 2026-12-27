@@ -146,7 +146,7 @@ def test_wiring_fresh_only_and_estimate_labelled():
     assert "def _show_subject(self, board: Board, raw: bytes,\n" \
         "                      fresh: bool = False," in boardops
     assert "if fresh and entries:" in boardops
-    assert "_show_subject(board, result.body, fresh=True)" in boardops
+    assert "result.body, fresh=True, display=display" in boardops
     for name in ("favpatrolops.py", "nextthreadops.py"):
         assert "_show_subject(board, result.body, fresh=True)" \
             in _src(name)

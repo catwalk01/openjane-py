@@ -465,7 +465,8 @@ class CommandOpsMixin:
         start_board = getattr(self, "current_board", None)
         start_url = start_board.url \
             if start_board is not None else ""
-        self.show_pane_right_side("list")
+        self.ensure_thread_list_visible()
+        self._board_list_display_pending = ""
         self.statusBar().showMessage(
             f"{board.name} の一覧を取得中… {url}")
         proxy = self.settings.proxy_url

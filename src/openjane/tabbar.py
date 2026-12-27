@@ -34,6 +34,9 @@ class MultiRowTabBar(QWidget):
         self.buttons: list[QPushButton] = []
         self.on_context_menu = None  # (index, global_pos) -> None
         self.on_double_click = None  # (index) -> None。ダブルクリック更新用
+        # (index) -> None。表示中タブのボタンを押し直したとき用
+        # （setCurrentIndex では currentChanged が出ないため）
+        self.on_current_tab_clicked = None
         self.on_tab_drag = None  # (index) -> None。タブドラッグ開始用
         self.on_gesture = None  # (seq, index) -> None。右ドラッグ用
         # (angle_y, pixel_y) -> bool。ボタン／バー上のホイール切替用
@@ -469,7 +472,10 @@ class MultiRowTabBar(QWidget):
         return super().eventFilter(obj, event)
 
     def _on_button_clicked(self, index: int) -> None:
+        already_current = index == self.tabs.currentIndex()
         self.tabs.setCurrentIndex(index)
+        if already_current and self.on_current_tab_clicked is not None:
+            self.on_current_tab_clicked(index)
         # 表示中タブのボタンを押すと、チェック可能ボタンが自分で
         # チェックを外すのにcurrentChangedは出ない（同じindex）。
         # 署名も変わらないのでポーリングでも直らず、表示中タブが
