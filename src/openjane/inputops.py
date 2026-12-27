@@ -956,6 +956,8 @@ class InputOpsMixin:
             self.show_pane_right_side("list")
             self.load_board(Board(name=target.board_key,
                                   url=target.board_url))
+        elif target.kind == "itest":
+            self.open_itest_target(target)
         elif target.kind == "external":
             # 画像・ImageViewURLReplace.dat 対象はビューア等へ
             if not self.open_link_url(target.url):
