@@ -509,6 +509,50 @@ class BoardOpsMixin:
         self.statusBar().showMessage(
             f"直前に閉じた板を戻しました{note}: {label}")
 
+    def _on_board_tab_moved(self, from_index: int,
+                            to_index: int) -> None:
+        """板タブのドラッグ並べ替えを open_boards へ合わせる。
+
+        通常タブ（QTabBar の movable）と多段タブ（ボタン側が
+        moveTab を呼ぶ）の両方が tabMoved 経由でここへ来る。
+        open_boards はタブ位置と1対1で、セッション保存も
+        この並びで書くので、合わせないと閉じる・右クリック・
+        再起動復元の対象が別の板になる。
+        """
+        from .tabsize import move_item
+        boards = getattr(self, "open_boards", None)
+        if boards is None or from_index == to_index or not (
+                0 <= from_index < len(boards)
+                and 0 <= to_index < len(boards)):
+            return
+        self.open_boards = move_item(boards, from_index, to_index)
+        self.refresh_tab_colors()
+        bar = getattr(self, "board_multi_bar", None)
+        if bar is not None:
+            bar.refresh()
+        schedule = getattr(self, "_schedule_session_save", None)
+        if schedule is not None:
+            schedule()
+
+    def move_board_tab(self, from_index: int,
+                       to_index: int) -> bool:
+        """板タブを指定位置へ移す（多段タブのドラッグ用）。
+
+        実際の並べ替えは tabBar().moveTab が行い、
+        open_boards の追随とセッション保存は tabMoved の
+        _on_board_tab_moved が受ける。選択中の板は
+        そのまま選択され続ける（Qt が currentIndex を寄せる）
+        ので、並べ替えで板の再取得は起きない。
+        """
+        tabs = getattr(self, "board_tabs", None)
+        if tabs is None or not (
+                0 <= from_index < tabs.count()
+                and 0 <= to_index < tabs.count()):
+            return False
+        if from_index != to_index:
+            tabs.tabBar().moveTab(from_index, to_index)
+        return True
+
     def on_board_tab_clicked(self, index: int,
                              already_current: bool = False) -> None:
         """選択中の板タブを押し直したときの一覧復帰。

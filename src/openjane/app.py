@@ -362,7 +362,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
         self.board_tabs = QTabWidget(self)
         self.board_tabs.setTabsClosable(True)
-        # 板タブはタブバーだけの高さに固定（空き領域で一覧を圧迫しない）
+        # 板タブはドラッグ並べ替え可（追随は tabMoved 側）
+        self.board_tabs.setMovable(True)
+        self.board_tabs.tabBar().tabMoved.connect(
+            self._on_board_tab_moved)
+        # 板タブはタブバーだけの高さに固定
         self.board_tabs.setMinimumHeight(40)
         self.board_tabs.setMaximumHeight(40)
         self.board_tabs.tabCloseRequested.connect(self.close_board_tab)
@@ -370,14 +374,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.board_tabs.tabBarClicked.connect(
             self.on_board_tab_clicked)
         # 板タブのダブルクリックでスレ一覧を更新
-        # （tabBarDoubleClickedはQTabWidgetの実在シグナル）
         self.board_tabs.tabBarDoubleClicked.connect(
             self._on_board_tab_double_clicked)
         self.open_boards: list[Board] = []
         self.thread_table = ThreadListView(THREAD_COLUMNS, self)
         self.thread_table.setHorizontalHeaderLabels(THREAD_COLUMNS)
-        # 最終書込は subject から取れない推定値であることを
-        # 見出しツールチップでも明記する（実測に見せない）
+        # 最終書込は推定値であることを明記する
         _est_item = self.thread_table.horizontalHeaderItem(10)
         if _est_item is not None:
             _est_item.setToolTip(

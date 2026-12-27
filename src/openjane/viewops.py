@@ -614,6 +614,9 @@ class ViewOpsMixin:
         self.board_multi_bar.on_middle_click_restore = \
             lambda: self._handle_tab_middle_restore(
                 self.board_tabs, "board")
+        self.board_multi_bar.on_tab_move = \
+            lambda from_index, to_index: self.move_board_tab(
+                from_index, to_index)
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)

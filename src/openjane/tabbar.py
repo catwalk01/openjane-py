@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QPushButton,
                                QTabWidget, QVBoxLayout, QWidget)
 
 from .tabsize import (effective_multi_row_width,
-                      multi_row_text_width, pack_multi_row_rows)
+                      multi_row_drop_index, multi_row_text_width,
+                      pack_multi_row_rows)
 
 
 class MultiRowTabBar(QWidget):
@@ -38,6 +39,10 @@ class MultiRowTabBar(QWidget):
         # （setCurrentIndex では currentChanged が出ないため）
         self.on_current_tab_clicked = None
         self.on_tab_drag = None  # (index) -> None。タブドラッグ開始用
+        self.on_tab_move = None
+        # (from_index, to_index) -> bool。多段ボタン同士の
+        # ドラッグ並べ替え用（板タブ用だけ配線する。スレタブは
+        # 分割移動の on_tab_drag 側で並べ替えも受ける）
         self.on_gesture = None  # (seq, index) -> None。右ドラッグ用
         # (angle_y, pixel_y) -> bool。ボタン／バー上のホイール切替用
         self.on_tab_wheel = None
@@ -52,6 +57,8 @@ class MultiRowTabBar(QWidget):
         self._gesture_index = -1
         self._gesture_done = False
         self._drag_candidate = None
+        self._reorder_candidate = None
+        self._reorder_done_at = -10.0
         self.is_locked = None  # (index) -> bool。ロック中は🔒を付ける
         # (index) -> (文字色, マーク色 or None, 状態ラベル) or None。
         # タブ色設定（状態別の文字色／●マーク）用
@@ -200,6 +207,7 @@ class MultiRowTabBar(QWidget):
         # 押してここで離しただけで閉じる／開いてしまう
         self._middle_candidate = None
         self._middle_restore_candidate = False
+        self._reorder_candidate = None
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -432,6 +440,62 @@ class MultiRowTabBar(QWidget):
                     self.on_gesture(seq, index)
                     return True
                 return False
+        # 多段ボタン同士のドラッグ並べ替え（板タブ用）。
+        # 押下で候補を控え、一定距離動いたら開始して、
+        # カーソル下（いちばん近い）の位置へその都度移す。
+        # ボタンは位置で再利用されるので、並べ替えで中身が
+        # 入れ替わっても押したボタンのグラブは残り、移動は
+        # ここへ届き続ける。解放は消費して、位置のボタンが
+        # 指す別のタブへクリック切替しないようにする
+        if obj in self.buttons and self.on_tab_move is not None:
+            if event.type() == QEvent.Type.MouseButtonPress and \
+                    event.button() == Qt.MouseButton.LeftButton:
+                self._reorder_candidate = [
+                    self.tabs.widget(self.buttons.index(obj)),
+                    event.globalPosition().toPoint(), False]
+            elif event.type() == QEvent.Type.MouseMove and \
+                    self._reorder_candidate is not None:
+                candidate = self._reorder_candidate
+                if not event.buttons() & Qt.MouseButton.LeftButton:
+                    self._reorder_candidate = None
+                else:
+                    if not candidate[2] and \
+                            (event.globalPosition().toPoint()
+                             - candidate[1]).manhattanLength() \
+                            >= QApplication.startDragDistance():
+                        candidate[2] = True
+                    if candidate[2]:
+                        view = candidate[0]
+                        current = self.tabs.indexOf(view) \
+                            if view is not None else -1
+                        if current < 0:
+                            self._reorder_candidate = None
+                            return True
+                        pos = self.mapFromGlobal(
+                            event.globalPosition().toPoint())
+                        # バーから大きく外れたら移さない
+                        # （離せばその位置で確定する）
+                        if self.rect().adjusted(
+                                -24, -24, 24, 24).contains(pos):
+                            rects = [
+                                (b.x(), b.y(), b.width(),
+                                 b.height())
+                                for b in self.buttons]
+                            target = multi_row_drop_index(
+                                rects, pos.x(), pos.y())
+                            if target is not None and \
+                                    target != current:
+                                self.on_tab_move(current, target)
+                        return True
+            elif event.type() == QEvent.Type.MouseButtonRelease and \
+                    event.button() == Qt.MouseButton.LeftButton and \
+                    self._reorder_candidate is not None:
+                started = self._reorder_candidate[2]
+                self._reorder_candidate = None
+                if started:
+                    import time as _time
+                    self._reorder_done_at = _time.monotonic()
+                    return True
         # 多段ボタンからのタブドラッグ（左ボタンで一定距離動かしたら
         # 開始。クリックだけなら通常のタブ切替のまま）
         if obj in self.buttons and self.on_tab_drag is not None:
@@ -464,6 +528,11 @@ class MultiRowTabBar(QWidget):
         if event.type() == QEvent.Type.MouseButtonDblClick and \
                 event.button() == Qt.MouseButton.LeftButton and \
                 obj in self.buttons:
+            import time as _time
+            if _time.monotonic() - self._reorder_done_at < 0.6:
+                # ドラッグ並べ替え直後の連打をダブルクリック
+                # 更新にしない（位置のボタンは別のタブを指す）
+                return True
             if self.on_double_click is not None:
                 self.on_double_click(self.buttons.index(obj))
             # 2回目の押下でチェックが外れるのを防ぐため消費する

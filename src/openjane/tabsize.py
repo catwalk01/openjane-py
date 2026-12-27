@@ -1,4 +1,4 @@
-"""タブサイズ（幅・高さpx）のサニタイズと QSS 変換。
+"""タブサイズ（幅・高さpx）のサニタイズ・QSS 変換と並べ替え判定。
 
 指定値はタブの外形サイズとして扱う。多段タブのボタンは
 setFixedWidth/Height でそのまま外形になる一方、通常タブの
@@ -145,3 +145,38 @@ def tab_qss_rules(width, height) -> list[str]:
         rules.append(
             f"min-height:{content}px;max-height:{content}px")
     return rules
+
+
+def move_item(items, from_index, to_index) -> list:
+    """ドラッグ並べ替えに合わせて中身の並びも動かす。
+
+    範囲外・同位置では元の並びのまま（コピーを返す）。
+    """
+    items = list(items)
+    if 0 <= from_index < len(items) and \
+            0 <= to_index < len(items) and from_index != to_index:
+        items.insert(to_index, items.pop(from_index))
+    return items
+
+
+def multi_row_drop_index(rects, x, y):
+    """多段タブのドラッグ位置から落とし先の位置を返す。
+
+    rects はボタン矩形 (x, y, w, h) の並び、x/y はバー内の
+    座標。ボタン上ならその位置、間隔や行末・末尾より先では
+    いちばん近いボタン（同距離なら先の位置）を返す。
+    ボタンが無ければ None。
+    """
+    best = None
+    best_distance = None
+    for index, rect in enumerate(rects):
+        rx, ry, rw, rh = rect
+        dx = max(rx - x, 0, x - (rx + rw - 1))
+        dy = max(ry - y, 0, y - (ry + rh - 1))
+        distance = dx * dx + dy * dy
+        if best_distance is None or distance < best_distance:
+            best = index
+            best_distance = distance
+            if distance == 0:
+                break
+    return best
