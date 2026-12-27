@@ -32,6 +32,8 @@ class MenuMixin:
                 "review_only"),
             "toggle_thread_list_dock_title":
                 self.toggle_thread_list_dock_title,
+            "toggle_board_tabs_auto_hide":
+                self.toggle_board_tabs_auto_hide,
             "restore_closed_tab": self.restore_closed_tab,
             "favorites_board": self.open_favorites_board,
             "favorites_check": self.check_favorites_action,
@@ -472,6 +474,13 @@ class MenuMixin:
                     "thread_list_dock_title_visible", True)
             is not False)
         pane_menu.addAction(self.thread_list_dock_title_action)
+        self.board_tabs_auto_hide_action = \
+            a["toggle_board_tabs_auto_hide"]
+        self.board_tabs_auto_hide_action.setCheckable(True)
+        self.board_tabs_auto_hide_action.setChecked(
+            getattr(self.settings, "board_tabs_auto_hide", False)
+            is True)
+        pane_menu.addAction(self.board_tabs_auto_hide_action)
         pane_menu.addSeparator()
         pane_menu.addAction(a["reset_window_layout"])
         view_menu.addSeparator()

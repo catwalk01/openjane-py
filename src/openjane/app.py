@@ -1089,6 +1089,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # タブ幅・高さとタイトルバー表示を即反映
             self.apply_tab_size()
             self.apply_thread_list_dock_title_visibility()
+            self.apply_board_tabs_auto_hide()
             self.apply_wheel_scroll_multiplier()
             self.apply_video_repeat_setting()
             self.apply_memo_panel_setting(memo_was_enabled)

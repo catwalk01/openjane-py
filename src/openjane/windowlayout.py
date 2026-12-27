@@ -269,6 +269,7 @@ def reset_layout_settings(settings) -> None:
     settings.pane_board_visible = None
     settings.pane_list_visible = None
     settings.thread_list_dock_title_visible = True
+    settings.board_tabs_auto_hide = False
     settings.main_window_geometry = []
     settings.main_window_maximized = False
     settings.pane_normal_sizes = list(DEFAULT_PANE_SIZES)

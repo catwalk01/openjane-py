@@ -72,3 +72,29 @@ def test_layout_reset_restores_title_bar():
         thread_list_dock_title_visible=False)
     reset_layout_settings(settings)
     assert settings.thread_list_dock_title_visible is True
+
+
+def test_board_tabs_auto_hide_rule():
+    from openjane.pane_layout import board_tabs_strip_visible
+    assert board_tabs_strip_visible(False) is True
+    assert board_tabs_strip_visible(False, True) is True
+    assert board_tabs_strip_visible(True) is False
+    assert board_tabs_strip_visible(True, True) is True
+    assert board_tabs_strip_visible(None) is True
+    assert Settings().board_tabs_auto_hide is False
+    key, caption = DEFAULT_ACTIONS["toggle_board_tabs_auto_hide"]
+    assert key == ""
+    assert "板タブ帯" in caption
+
+
+def test_board_tabs_auto_hide_wiring():
+    windowops = _src("windowops.py")
+    assert "class _HoverStrip" in windowops
+    assert "def toggle_board_tabs_auto_hide" in windowops
+    assert "_board_tabs_hover_tick" in windowops
+    viewops = _src("viewops.py")
+    assert "board_tabs_strip_visible" in viewops
+    dialog = _src("settings_dialog.py")
+    assert "board_tabs_auto_hide_check" in dialog
+    menus = _src("menus.py")
+    assert '"toggle_board_tabs_auto_hide":' in menus

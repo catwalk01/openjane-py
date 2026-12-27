@@ -80,6 +80,12 @@ def dock_title_bar_visible(setting: object,
     return setting is not False or bool(floating)
 
 
+def board_tabs_strip_visible(auto_hide: object,
+                             hover_shown: bool = False) -> bool:
+    """板タブ帯を出すか。自動非表示中はホバー一時表示の間だけ。"""
+    return auto_hide is not True or bool(hover_shown)
+
+
 def sanitize_pane_visible_override(value: object) -> bool | None:
     """手動表示／非表示の上書き。True/False 以外は「上書きなし」。"""
     return value if value is True or value is False else None

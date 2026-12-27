@@ -649,11 +649,17 @@ class ViewOpsMixin:
         on_board = self.settings.multi_row_board_tabs
         on_thread = self.settings.multi_row_thread_tabs
         self._sync_multi_row_actions()
-        self.board_multi_bar.setVisible(on_board)
+        # 板タブ帯の自動非表示中は、ヘッダー上の線へホバーして
+        # 一時表示している間だけ出す（多段・通常とも）
+        from .pane_layout import board_tabs_strip_visible
+        strip = board_tabs_strip_visible(
+            getattr(self.settings, "board_tabs_auto_hide", False),
+            getattr(self, "_board_tabs_hover_shown", False))
+        self.board_multi_bar.setVisible(on_board and strip)
         self.thread_multi_bar.setVisible(on_thread)
         # 板タブはタブバーだけの入れ物なので、多段時は丸ごと隠して
         # 余白を残さない
-        self.board_tabs.setVisible(not on_board)
+        self.board_tabs.setVisible(not on_board and strip)
         self.thread_tabs.tabBar().setVisible(not on_thread)
         on = on_thread
         # 分割ビューの2つ目のグループにも多段・ロック表示を効かせる

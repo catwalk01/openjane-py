@@ -16,6 +16,16 @@ from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
                           sanitize_right_side, toggle_two_three)
 
 
+class _HoverStrip(QWidget):
+    """スレ一覧ヘッダー上の細い線。ホバーで板タブ帯を出す。"""
+
+    on_enter = None
+
+    def enterEvent(self, event):  # noqa: N802 - Qtの命名
+        if self.on_enter is not None:
+            self.on_enter()
+        super().enterEvent(event)
+
 
 class WindowOpsMixin:
 
@@ -166,6 +176,7 @@ class WindowOpsMixin:
                 lambda _floating:
                 self.apply_thread_list_dock_title_visibility())
         self.apply_thread_list_dock_title_visibility()
+        self.apply_board_tabs_auto_hide()
 
     def apply_thread_list_dock_title_visibility(self) -> None:
         """スレ一覧ドックのタイトルバー表示を設定へ寄せる。
@@ -240,6 +251,156 @@ class WindowOpsMixin:
                 "スレ一覧ドックのタイトルバーを隠しました"
                 "（戻すのは表示→ペイン配置→"
                 "「スレ一覧ドックのタイトルバーの表示・非表示」）")
+
+    # --- 板タブ帯の自動非表示（ヘッダー上の線にホバーで表示） ---
+    def _ensure_board_tabs_hover_strip(self):
+        """板タブ帯とスレ一覧ヘッダーの間に細い線領域を作る。"""
+        strip = getattr(self, "_board_tabs_hover_strip", None)
+        if strip is not None:
+            return strip
+        board_tabs = getattr(self, "board_tabs", None)
+        if board_tabs is None or board_tabs.parentWidget() is None:
+            return None
+        parent = board_tabs.parentWidget()
+        layout = parent.layout()
+        if layout is None:
+            return None
+        strip = _HoverStrip(parent)
+        strip.setFixedHeight(6)
+        strip.setToolTip(
+            "ここにマウスを寄せると板タブが出ます")
+        strip.setStyleSheet("background: palette(mid);")
+        strip.on_enter = self._on_board_tabs_hover_enter
+        layout.insertWidget(
+            layout.indexOf(board_tabs) + 1, strip)
+        self._board_tabs_hover_strip = strip
+        return strip
+
+    def apply_board_tabs_auto_hide(self) -> None:
+        """板タブ帯の自動非表示設定を表示へ寄せる。
+
+        オン: 板タブ帯を隠し、ヘッダー上の線だけ残す。
+        オフ: 線を消して板タブ帯を常に出す（多段設定通り）。
+        """
+        auto_hide = getattr(
+            self.settings, "board_tabs_auto_hide", False) is True
+        if not auto_hide:
+            self._board_tabs_hover_shown = False
+            self._board_tabs_hover_leave_since = None
+            timer = getattr(self, "_board_tabs_hover_timer", None)
+            if timer is not None:
+                timer.stop()
+        strip = self._ensure_board_tabs_hover_strip()
+        if strip is not None:
+            strip.setVisible(auto_hide)
+        apply_multi = getattr(self, "apply_multi_row_tabs", None)
+        if apply_multi is not None:
+            apply_multi()
+        action = getattr(
+            self, "board_tabs_auto_hide_action", None)
+        if action is not None:
+            action.setChecked(auto_hide)
+
+    def _on_board_tabs_hover_enter(self) -> None:
+        if getattr(self.settings, "board_tabs_auto_hide",
+                   False) is not True:
+            return
+        self._board_tabs_hover_shown = True
+        self._board_tabs_hover_leave_since = None
+        apply_multi = getattr(self, "apply_multi_row_tabs", None)
+        if apply_multi is not None:
+            apply_multi()
+        timer = getattr(self, "_board_tabs_hover_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setInterval(120)
+            # timeout は QTimer の実在シグナル
+            timer.timeout.connect(self._board_tabs_hover_tick)
+            self._board_tabs_hover_timer = timer
+        timer.start()
+
+    def _board_tabs_hover_tick(self) -> None:
+        """板タブ帯・線から離れたら少し待って隠す。
+
+        右クリックメニュー表示中・ドラッグ中（ボタン押下中）は
+        隠さない。フォーカスが板タブ側に残ったら一覧へ移す。
+        """
+        import time
+
+        from PySide6.QtGui import QCursor
+        if getattr(self.settings, "board_tabs_auto_hide",
+                   False) is not True or not getattr(
+                       self, "_board_tabs_hover_shown", False):
+            timer = getattr(self, "_board_tabs_hover_timer", None)
+            if timer is not None:
+                timer.stop()
+            return
+        if QApplication.activePopupWidget() is not None or \
+                QApplication.mouseButtons() != \
+                Qt.MouseButton.NoButton:
+            self._board_tabs_hover_leave_since = None
+            return
+        pos = QCursor.pos()
+        inside = False
+        for widget in (
+                getattr(self, "_board_tabs_hover_strip", None),
+                getattr(self, "board_tabs", None),
+                getattr(self, "board_multi_bar", None)):
+            if widget is None or not widget.isVisible():
+                continue
+            rect = widget.rect()
+            rect.moveTopLeft(widget.mapToGlobal(rect.topLeft()))
+            if rect.contains(pos):
+                inside = True
+                break
+        if inside:
+            self._board_tabs_hover_leave_since = None
+            return
+        now = time.monotonic()
+        since = getattr(
+            self, "_board_tabs_hover_leave_since", None)
+        if since is None:
+            self._board_tabs_hover_leave_since = now
+            return
+        if now - since < 0.45:
+            return
+        self._board_tabs_hover_shown = False
+        self._board_tabs_hover_leave_since = None
+        timer = getattr(self, "_board_tabs_hover_timer", None)
+        if timer is not None:
+            timer.stop()
+        focus = QApplication.focusWidget()
+        board_tabs = getattr(self, "board_tabs", None)
+        if focus is not None and board_tabs is not None and \
+                (focus is board_tabs
+                 or board_tabs.isAncestorOf(focus)):
+            table = getattr(self, "thread_table", None)
+            if table is not None:
+                table.setFocus()
+        apply_multi = getattr(self, "apply_multi_row_tabs", None)
+        if apply_multi is not None:
+            apply_multi()
+
+    def toggle_board_tabs_auto_hide(self) -> None:
+        """表示メニュー／キー／ジェスチャで自動非表示を切り替える。"""
+        auto_hide = getattr(
+            self.settings, "board_tabs_auto_hide", False) is not True
+        self.settings.board_tabs_auto_hide = auto_hide
+        self.apply_board_tabs_auto_hide()
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                "板タブ帯の自動非表示を保存できませんでした"
+                f"（再起動で戻ります）: {e}")
+            return
+        if auto_hide:
+            self.statusBar().showMessage(
+                "板タブ帯を自動で隠します"
+                "（スレ一覧ヘッダー上の線にマウスを寄せると出ます）")
+        else:
+            self.statusBar().showMessage(
+                "板タブ帯を常に出します")
 
     def show_pane_right_side(self, side: str) -> None:
         """2ペイン時に右側を寄せる（板を選んだら一覧、スレを開いたら
@@ -1357,8 +1518,9 @@ class WindowOpsMixin:
         self._applied_pane_layout = None
         self._apply_pane_layout()
         self._sync_pane_layout_menu()
-        # タイトルバー非表示も既定（表示）へ戻す
+        # タイトルバー非表示・板タブ自動非表示も既定へ戻す
         self.apply_thread_list_dock_title_visibility()
+        self.apply_board_tabs_auto_hide()
         # ツールバー類を上へ（メニュー→ツール→アドレスの順）
         for toolbar in (self.menubar_toolbar, self.main_toolbar,
                         self.address_toolbar):

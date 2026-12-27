@@ -38,6 +38,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "pane_review_only": ("", "ペイン配置: スレビューのみ"),
     "toggle_thread_list_dock_title": (
         "", "スレ一覧ドックのタイトルバーの表示・非表示"),
+    "toggle_board_tabs_auto_hide": (
+        "", "板タブ帯の自動非表示（ヘッダー上の線にホバーで表示）"),
     # 戻る/進む（back/forward）は専ブラでは使わないので廃止し、
     # スレを閉じる／直前に閉じたスレを戻すに置き換えた。
     # 旧 keyconf.ini に残っていても未知のアクションとして無視される

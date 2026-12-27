@@ -262,6 +262,9 @@ class Settings:
     # 隠すとその分スレ一覧が広がる。戻すのは表示→ペイン配置／
     # 設定→操作→タブとペイン／キー・ジェスチャ割り当て
     thread_list_dock_title_visible: bool = True
+    # 板タブ帯を自動で隠し、スレ一覧ヘッダー上の線領域へ
+    # マウスオーバーしたときだけ一時表示する
+    board_tabs_auto_hide: bool = False
     # 縦3列の [板一覧幅, スレ一覧幅] と通常配置の [板一覧幅, スレ一覧高さ]
     # （境界ドラッグで変えた大きさを再起動・配置切替後も保つ）
     pane_columns3_widths: list = field(default_factory=lambda: [260, 420])
