@@ -30,6 +30,8 @@ class MenuMixin:
             "pane_columns3": lambda: self.set_pane_layout("columns3"),
             "pane_review_only": lambda: self.set_pane_layout(
                 "review_only"),
+            "toggle_thread_list_dock_title":
+                self.toggle_thread_list_dock_title,
             "restore_closed_tab": self.restore_closed_tab,
             "favorites_board": self.open_favorites_board,
             "favorites_check": self.check_favorites_action,
@@ -459,6 +461,17 @@ class MenuMixin:
         pane_menu.addSeparator()
         pane_menu.addAction(a["pane_toggle_2_3"])
         pane_menu.addAction(a["pane_right_switch"])
+        # スレ一覧ドックのタイトルバー（最大化・分離・閉じる
+        # ボタンの帯）。隠すとその分一覧が広がる。チェックは
+        # 設定値と同期する（分離中だけ一時的に出る）
+        self.thread_list_dock_title_action = \
+            a["toggle_thread_list_dock_title"]
+        self.thread_list_dock_title_action.setCheckable(True)
+        self.thread_list_dock_title_action.setChecked(
+            getattr(self.settings,
+                    "thread_list_dock_title_visible", True)
+            is not False)
+        pane_menu.addAction(self.thread_list_dock_title_action)
         pane_menu.addSeparator()
         pane_menu.addAction(a["reset_window_layout"])
         view_menu.addSeparator()

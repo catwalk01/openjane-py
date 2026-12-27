@@ -36,6 +36,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "pane_two": ("", "ペイン配置: 2ペイン（右側切替）"),
     "pane_columns3": ("", "ペイン配置: 縦3列"),
     "pane_review_only": ("", "ペイン配置: スレビューのみ"),
+    "toggle_thread_list_dock_title": (
+        "", "スレ一覧ドックのタイトルバーの表示・非表示"),
     # 戻る/進む（back/forward）は専ブラでは使わないので廃止し、
     # スレを閉じる／直前に閉じたスレを戻すに置き換えた。
     # 旧 keyconf.ini に残っていても未知のアクションとして無視される

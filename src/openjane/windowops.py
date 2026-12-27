@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QMessageBox, QTabWidget,
 
 from .dialogs import DetachedThreadWindow
 from .pane_layout import (PANE_LAYOUTS, PANE_RIGHT_SIDES,
+                          dock_title_bar_visible,
                           effective_pane_visibility,
                           manual_pane_state, other_right_side,
                           sanitize_pane_layout, sanitize_pane_sizes,
@@ -152,6 +153,93 @@ class WindowOpsMixin:
         self.settings.pane_right_side = other_right_side(
             self.settings.pane_right_side)
         self.set_pane_layout("two_pane")
+
+    def init_thread_list_dock_title(self) -> None:
+        """起動時にタイトルバー表示を当て、分離・結合へ追随させる。
+
+        非表示は分離中だけ解除し（移動・結合・閉じる手段を
+        残す）、結合し直したら設定通り隠れる。
+        """
+        dock = getattr(self, "list_dock", None)
+        if dock is not None:
+            dock.topLevelChanged.connect(
+                lambda _floating:
+                self.apply_thread_list_dock_title_visibility())
+        self.apply_thread_list_dock_title_visibility()
+
+    def apply_thread_list_dock_title_visibility(self) -> None:
+        """スレ一覧ドックのタイトルバー表示を設定へ寄せる。
+
+        隠すときは高さ0の空ウィジェットをタイトルバーに
+        差し替える（最大化・分離・閉じるボタンの帯が消え、
+        その分スレ一覧が広がる）。分離中だけは移動・結合・
+        閉じる手段を失わないよう既定タイトルバーを出し、
+        結合し直したら設定通り隠れる（topLevelChanged で
+        ここへ戻ってくる）。板一覧ドックは対象外。
+        """
+        dock = getattr(self, "list_dock", None)
+        if dock is None:
+            return
+        visible = dock_title_bar_visible(
+            getattr(self.settings,
+                    "thread_list_dock_title_visible", True),
+            dock.isFloating())
+        if visible:
+            if dock.titleBarWidget() is not None:
+                dock.setTitleBarWidget(None)
+        else:
+            empty = getattr(
+                self, "_list_dock_empty_titlebar", None)
+            if empty is None:
+                empty = QWidget(dock)
+                empty.setFixedHeight(0)
+                self._list_dock_empty_titlebar = empty
+            if dock.titleBarWidget() is not empty:
+                dock.setTitleBarWidget(empty)
+        action = getattr(
+            self, "thread_list_dock_title_action", None)
+        if action is not None:
+            action.setChecked(
+                getattr(self.settings,
+                        "thread_list_dock_title_visible", True)
+                is not False)
+
+    def set_thread_list_dock_title_visible(
+            self, visible: bool, *, save: bool = True) -> bool:
+        """タイトルバー表示を設定・反映・保存する。保存成否を返す。"""
+        self.settings.thread_list_dock_title_visible = bool(visible)
+        self.apply_thread_list_dock_title_visibility()
+        if not save:
+            return True
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except OSError as e:
+            self.statusBar().showMessage(
+                "スレ一覧ドックのタイトルバー表示を"
+                f"保存できませんでした（再起動で戻ります）: {e}")
+            return False
+        return True
+
+    def toggle_thread_list_dock_title(self) -> None:
+        """表示メニュー／キー／ジェスチャでタイトルバーを開閉する。
+
+        隠すとドックのドラッグ移動・×閉じもできなくなるので、
+        戻し方をステータスバーに出す（表示→ペイン配置の
+        同じ項目、設定→操作→タブとペインでも戻せる）。
+        """
+        visible = getattr(
+            self.settings, "thread_list_dock_title_visible", True) \
+            is False
+        if not self.set_thread_list_dock_title_visible(visible):
+            return
+        if visible:
+            self.statusBar().showMessage(
+                "スレ一覧ドックのタイトルバーを表示しました")
+        else:
+            self.statusBar().showMessage(
+                "スレ一覧ドックのタイトルバーを隠しました"
+                "（戻すのは表示→ペイン配置→"
+                "「スレ一覧ドックのタイトルバーの表示・非表示」）")
 
     def show_pane_right_side(self, side: str) -> None:
         """2ペイン時に右側を寄せる（板を選んだら一覧、スレを開いたら
@@ -1269,6 +1357,8 @@ class WindowOpsMixin:
         self._applied_pane_layout = None
         self._apply_pane_layout()
         self._sync_pane_layout_menu()
+        # タイトルバー非表示も既定（表示）へ戻す
+        self.apply_thread_list_dock_title_visibility()
         # ツールバー類を上へ（メニュー→ツール→アドレスの順）
         for toolbar in (self.menubar_toolbar, self.main_toolbar,
                         self.address_toolbar):

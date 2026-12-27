@@ -702,6 +702,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self._on_pane_dock_visibility)
         self.list_dock.visibilityChanged.connect(
             self._on_pane_dock_visibility)
+        self.init_thread_list_dock_title()
         # 板一覧の左端ホバー自動開閉・ピン留め（配置と縦バーの
         # 適用後に、固定表示だけを上乗せする）
         self.init_board_hover()
@@ -1085,10 +1086,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             self.apply_theme(self.settings.theme, rerender=False)
             self.apply_font_sizes()
             self.apply_area_styles()
-            # 設定画面で変えたタブ幅・高さを多段ボタンと
-            # 板タブ容器へも即反映する（領域QSSだけでは
-            # ボタン固定サイズが旧値のまま残る）
+            # タブ幅・高さとタイトルバー表示を即反映
             self.apply_tab_size()
+            self.apply_thread_list_dock_title_visibility()
             self.apply_wheel_scroll_multiplier()
             self.apply_video_repeat_setting()
             self.apply_memo_panel_setting(memo_was_enabled)

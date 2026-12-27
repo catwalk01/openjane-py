@@ -69,6 +69,17 @@ def pane_visibility(layout: str, right_side: str = "list") -> dict[str, bool]:
     return {"board": True, "list": True, "review": True}
 
 
+def dock_title_bar_visible(setting: object,
+                           floating: bool = False) -> bool:
+    """ドックタイトルバーを出すか。
+
+    設定で隠していても、分離中（別ウィンドウ）は移動・結合・
+    閉じる操作手段を失わないよう出す。結合し直したら設定通り
+    隠れる。壊れた設定値は表示側へ寄せる。
+    """
+    return setting is not False or bool(floating)
+
+
 def sanitize_pane_visible_override(value: object) -> bool | None:
     """手動表示／非表示の上書き。True/False 以外は「上書きなし」。"""
     return value if value is True or value is False else None

@@ -828,6 +828,14 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self)
         self.board_pin_check.setChecked(
             getattr(settings, "board_list_pinned", False) is True)
+        # スレ一覧ドックのタイトルバー（最大化・分離・閉じる
+        # ボタンの帯）。隠すとその分スレ一覧が広がる
+        self.thread_list_dock_title_check = QCheckBox(
+            "スレ一覧ドックのタイトルバーを表示する"
+            "（最大化・分離・閉じるボタン）", self)
+        self.thread_list_dock_title_check.setChecked(
+            getattr(settings, "thread_list_dock_title_visible",
+                    True) is not False)
         # スレタブ分割・ドラッグ移動
         self.split_tab_drag_check = QCheckBox(
             "スレタブをドラッグして反対側へ移動・並べ替え", self)
@@ -876,6 +884,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", self.board_pin_check),
             ("", QLabel(
                 "左端にマウスを寄せると開き、離れると閉じます。板一覧の操作中は閉じません。固定表示にすると常に出たままになります。", self)),
+            ("", section("スレ一覧")),
+            ("", self.thread_list_dock_title_check),
+            ("", QLabel(
+                "オフにするとタイトルバーの帯が消えてスレ一覧が広がります。ドラッグ移動と×閉じもできなくなりますが、表示→ペイン配置の同じ項目で戻せます。分離中だけは自動で出ます。", self)),
             ("", section("分割")),
             ("", self.split_tab_drag_check),
             ("", self.split_drop_to_split_check),
@@ -1909,6 +1921,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.board_edge_hover_check.isChecked()
         settings.board_list_pinned = \
             self.board_pin_check.isChecked()
+        settings.thread_list_dock_title_visible = \
+            self.thread_list_dock_title_check.isChecked()
         settings.find_extract_in_new_tab = \
             self.find_extract_new_tab_check.isChecked()
         settings.split_tab_drag = \
