@@ -255,12 +255,13 @@ def test_wiring():
         encoding="utf-8")
     threadops = (ROOT / "threadops.py").read_text(encoding="utf-8")
     assert "PastFetchOpsMixin" in app
-    assert '_past_fetch_sync_settings' in app
+    assert '_past_fetch_sync_settings' not in app
+    assert 'past_fetch_auto_check' not in settings
     assert 'a["past_fetch"]' in menus
     assert 'a["past_fetch_stop"]' in menus
     assert '"過去ログ取得"' in settings
     assert "past_fetch_search_res_spin" in settings
-    assert threadops.count("maybe_auto_past_fetch") >= 2
+    assert "maybe_auto_past_fetch" not in threadops
 
 
 def _chain_dat(number, prev):
@@ -269,7 +270,7 @@ def _chain_dat(number, prev):
     return _dat(f"hololive {number}", body)
 
 
-def test_limit_counts_existing_and_stops_auto(tmp_path, monkeypatch):
+def test_limit_counts_existing_and_stops_manual(tmp_path, monkeypatch):
     _Timer.instances = []
     monkeypatch.setattr(pastfetchops, "QTimer", _Timer)
     monkeypatch.setattr(
@@ -277,6 +278,7 @@ def test_limit_counts_existing_and_stops_auto(tmp_path, monkeypatch):
         lambda *a, **k: (_ for _ in ()).throw(
             AssertionError("上限到達後は取得してはいけない")))
     window = _Window(tmp_path)
+    # 旧自動設定が残っていても手動開始の上限としてだけ効く
     window.settings.past_thread_auto_fetch = True
     window.settings.past_thread_fetch_max = 2
     window.current_thread = None
@@ -290,7 +292,9 @@ def test_limit_counts_existing_and_stops_auto(tmp_path, monkeypatch):
         res_list=[_res(1, "前スレ https://bbs.jpnkn.com/test/"
                           "read.cgi/hololiveneet/1000/")])
     window.current_thread = thread
-    window.maybe_auto_past_fetch(thread)
+    assert not window.start_past_fetch(thread, manual=False)
+    assert getattr(window, "_past_fetch_state", None) is None
+    window.start_past_fetch(thread, manual=True)
     assert window._past_fetch_state is None
     assert any("取得上限（1回2件）" in m
                for m in window._bar.messages)
@@ -335,6 +339,7 @@ def test_limit_stops_before_extra_fetch(tmp_path, monkeypatch):
 def test_limit_label_is_findable_in_settings():
     settings = (ROOT / "settings_dialog.py").read_text(
         encoding="utf-8")
-    assert "自動で取得するスレッド数の上限（1回）" in settings
+    assert "取得するスレッド数の上限（1回）" in settings
+    assert "スレを開いただけでは取得しません" in settings
     assert "既にあるログを" in settings
-    assert "自動取得にも手動取得にも効きます" in settings
+    assert "自動取得にも手動取得にも効きます" not in settings

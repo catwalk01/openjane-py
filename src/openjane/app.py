@@ -1054,7 +1054,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             _prev_mosaic = self._mosaic_settings_tuple()
             _prev_credential_storage = getattr(
                 self.settings, "credential_storage", "session")
-            _prev_past_auto = self.settings.past_thread_auto_fetch
             dialog.apply_to(self.settings)
             # 保存に失敗しても表示への反映は止めない
             # （例外で止まるとタブサイズ等が旧表示のまま残り、
@@ -1152,7 +1151,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # （指紋に時間が入っているので変わったときだけ詰め直す）
             self._refresh_thread_list_for_ng()
             self._past_turned_on_from_settings()
-            self._past_fetch_sync_settings(_prev_past_auto)
             self._sync_image_mosaic_settings(_prev_mosaic)
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page

@@ -603,12 +603,6 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             MAX_PAST_FETCH_SEARCH_RES, MIN_PAST_FETCH_INTERVAL,
             sanitize_past_fetch_interval, sanitize_past_fetch_max,
             sanitize_past_fetch_search_res)
-        self.past_fetch_auto_check = QCheckBox(
-            "スレを開いたら前スレをたどって過去ログを"
-            "自動で取得する", self)
-        self.past_fetch_auto_check.setChecked(
-            getattr(settings, "past_thread_auto_fetch", False)
-            is True)
         self.past_fetch_interval_spin = QSpinBox(self)
         self.past_fetch_interval_spin.setRange(
             MIN_PAST_FETCH_INTERVAL, MAX_PAST_FETCH_INTERVAL)
@@ -631,24 +625,22 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             sanitize_past_fetch_max(getattr(
                 settings, "past_thread_fetch_max", 10000)))
         self.past_fetch_max_spin.setToolTip(
-            "自動取得・手動取得のどちらでも、1回でたどる"
+            "1回でたどる"
             "スレッド数はこの件数までです")
         add_page("データと接続", "過去ログ取得", form_page([
-            ("", self.past_fetch_auto_check),
             ("", QLabel(
-                ">>1などにある前スレURLをたどり、タブを開かず"
-                "ログだけ保存します。既にあるログは取得し直しません。",
-                self)),
-            ("", QLabel(
-                "自動がオフでもスレ→「前スレをたどって過去ログを"
-                "取得」から始められます。進捗と「停止」は"
+                "スレを開いただけでは取得しません。右クリックや"
+                "スレ→「前スレをたどって過去ログを取得」で"
+                "自分で選んだときだけ、>>1などにある前スレURLを"
+                "たどり、タブを開かずログだけ保存します。"
+                "既にあるログは取得し直しません。進捗と「停止」は"
                 "ステータスバー右側に出ます。", self)),
-            ("自動で取得するスレッド数の上限（1回）",
+            ("取得するスレッド数の上限（1回）",
              self.past_fetch_max_spin),
             ("", QLabel(
                 "1回でたどるのはこの件数までです。既にあるログを"
                 "たどる分も数え、開始スレは数えません。"
-                "自動取得にも手動取得にも効きます。既定10000は"
+                "既定10000は"
                 "約1万スレ続く板向けで、短く止めるなら小さく"
                 "してください。", self)),
             ("取得間隔", self.past_fetch_interval_spin),
@@ -1836,8 +1828,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         settings.embed_images = self.embed_check.isChecked()
         settings.res_url_popup_prefetch = \
             self.res_url_prefetch_check.isChecked()
-        settings.past_thread_auto_fetch = \
-            self.past_fetch_auto_check.isChecked()
+        # 過去ログ取得は手動選択時のみ（旧自動設定は無効化）
+        settings.past_thread_auto_fetch = False
         from .pastfetch import (
             sanitize_past_fetch_interval, sanitize_past_fetch_max,
             sanitize_past_fetch_search_res)

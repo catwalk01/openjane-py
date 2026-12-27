@@ -1239,10 +1239,6 @@ class ThreadOpsMixin:
         consume = getattr(self, "_consume_pending_res_jump", None)
         if consume is not None:
             consume(thread)
-        # 自動取得オンなら前スレをたどる（1スレ1回だけ）
-        maybe_past = getattr(self, "maybe_auto_past_fetch", None)
-        if callable(maybe_past):
-            maybe_past(thread)
 
     def _fetch_kako(self, thread: Thread):
         """DAT落ちスレの過去ログを探す（archive.fetch_archive_dat）。
@@ -1338,10 +1334,6 @@ class ThreadOpsMixin:
         consume = getattr(self, "_consume_pending_res_jump", None)
         if consume is not None:
             consume(thread)
-        # 自動取得オンなら前スレをたどる（1スレ1回だけ）
-        maybe_past = getattr(self, "maybe_auto_past_fetch", None)
-        if callable(maybe_past):
-            maybe_past(thread)
 
     def _rerender_same_thread_tabs(self, thread: Thread) -> None:
         """同じスレ（板URL+キー）のタブを全部描き直す。
