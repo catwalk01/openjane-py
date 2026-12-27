@@ -977,6 +977,33 @@ class SettingsDialog(QDialog):
         self.video_gif_width_combo.setCurrentIndex(
             GIF_WIDTH_CHOICES.index(
                 sanitize_gif_width(settings.video_gif_width)))
+        self.thumbnail_auto_fetch_check = QCheckBox(
+            "サムネイルを自動で取得する", self)
+        self.thumbnail_auto_fetch_check.setChecked(
+            getattr(settings, "thumbnail_auto_fetch", True)
+            is not False)
+        self.thumbnail_auto_fetch_check.setToolTip(
+            "オフではレス描画時・マウスオーバー時のどちらでも"
+            "サムネイルを新規取得しません。キャッシュ済みの"
+            "表示と、クリックで開く取得はそのままです")
+        self.thumbnail_fetch_on_render_check = QCheckBox(
+            "レスを描画したら自動で取得する", self)
+        self.thumbnail_fetch_on_render_check.setChecked(
+            getattr(settings, "thumbnail_fetch_on_render", True)
+            is not False)
+        self.thumbnail_fetch_on_render_check.setToolTip(
+            "スレを表示・再描画したときに、表示中レスの"
+            "サムネイルを取得します。オフではキャッシュ済み"
+            "だけを表示します")
+        self.thumbnail_fetch_on_hover_check = QCheckBox(
+            "マウスオーバーで取得する", self)
+        self.thumbnail_fetch_on_hover_check.setChecked(
+            getattr(settings, "thumbnail_fetch_on_hover", True)
+            is not False)
+        self.thumbnail_fetch_on_hover_check.setToolTip(
+            "画像リンクへマウスを重ねたときに画像を"
+            "取得してポップアップします。オフでは"
+            "キャッシュ済みだけを表示し、無ければ理由を出します")
         self.animate_gif_thumbnails_check = QCheckBox(
             "GIFサムネイルを再生する"
             "（表示中のみ・同時8件まで）", self)
@@ -1065,6 +1092,10 @@ class SettingsDialog(QDialog):
                 "config/ImageViewURLReplace.dat で、ビューアへ送るURLを補正できます。ファイルの更新時に自動で読み直します。", self))],
             "画像・動画を開いたときの見せ方を決めます。"))
         add_page("閲覧", "サムネイル", form_page([
+            ("", section("取得タイミング")),
+            ("", self.thumbnail_auto_fetch_check),
+            ("", self.thumbnail_fetch_on_render_check),
+            ("", self.thumbnail_fetch_on_hover_check),
             ("", section("表示")),
             ("サムネイルの表示サイズ",
              self.thumbnail_size_px_spin),
@@ -1092,6 +1123,23 @@ class SettingsDialog(QDialog):
         self.animate_gif_thumbnails_check.toggled.connect(
             _sync_gif_thumb_limit)
         _sync_gif_thumb_limit()
+
+        _fetch_timing_tips = {
+            check: check.toolTip() for check in (
+                self.thumbnail_fetch_on_render_check,
+                self.thumbnail_fetch_on_hover_check)}
+
+        def _sync_thumbnail_fetch_timing(checked=None):
+            on = self.thumbnail_auto_fetch_check.isChecked()
+            for check, tip in _fetch_timing_tips.items():
+                check.setEnabled(on)
+                check.setToolTip(
+                    tip if on else
+                    "サムネイルを自動で取得するがオフのため"
+                    "効きません")
+        self.thumbnail_auto_fetch_check.toggled.connect(
+            _sync_thumbnail_fetch_timing)
+        _sync_thumbnail_fetch_timing()
 
         def _sync_board_hover(checked=None):
             pinned = self.board_pin_check.isChecked()
@@ -2926,6 +2974,12 @@ self._selected_theme()]["MUTED"]
         from .thumblimits import (sanitize_be_icon_limit,
                                   sanitize_image_limit,
                                   sanitize_video_limit)
+        settings.thumbnail_auto_fetch = \
+            self.thumbnail_auto_fetch_check.isChecked()
+        settings.thumbnail_fetch_on_render = \
+            self.thumbnail_fetch_on_render_check.isChecked()
+        settings.thumbnail_fetch_on_hover = \
+            self.thumbnail_fetch_on_hover_check.isChecked()
         settings.animate_gif_thumbnails = \
             self.animate_gif_thumbnails_check.isChecked()
         from .thumblimits import sanitize_gif_thumb_max_mb

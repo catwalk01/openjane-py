@@ -1,0 +1,100 @@
+"""サムネイル取得タイミング設定（自動／描画時／ホバー時）。"""
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from openjane.config import Settings
+from openjane.thumblimits import thumbnail_fetch_allowed
+
+SRC = Path(__file__).resolve().parent.parent / "src" / "openjane"
+
+
+def test_defaults_preserve_previous_behaviour():
+    settings = Settings()
+    assert settings.thumbnail_auto_fetch is True
+    assert settings.thumbnail_fetch_on_render is True
+    assert settings.thumbnail_fetch_on_hover is True
+    assert thumbnail_fetch_allowed(settings, "render")
+    assert thumbnail_fetch_allowed(settings, "hover")
+    # 旧設定（項目なし）でも従来通り
+    assert thumbnail_fetch_allowed(SimpleNamespace(), "render")
+    assert thumbnail_fetch_allowed(SimpleNamespace(), "hover")
+
+
+def test_master_switch_blocks_both_triggers():
+    settings = SimpleNamespace(
+        thumbnail_auto_fetch=False,
+        thumbnail_fetch_on_render=True,
+        thumbnail_fetch_on_hover=True)
+    assert not thumbnail_fetch_allowed(settings, "render")
+    assert not thumbnail_fetch_allowed(settings, "hover")
+
+
+def test_each_trigger_is_independent():
+    settings = SimpleNamespace(
+        thumbnail_auto_fetch=True,
+        thumbnail_fetch_on_render=False,
+        thumbnail_fetch_on_hover=True)
+    assert not thumbnail_fetch_allowed(settings, "render")
+    assert thumbnail_fetch_allowed(settings, "hover")
+    settings.thumbnail_fetch_on_render = True
+    settings.thumbnail_fetch_on_hover = False
+    assert thumbnail_fetch_allowed(settings, "render")
+    assert not thumbnail_fetch_allowed(settings, "hover")
+    # 未知の契機では取得しない
+    assert not thumbnail_fetch_allowed(settings, "click")
+
+
+def test_broken_values_fall_back_to_on(tmp_path):
+    path = tmp_path / "config.json"
+    settings = Settings()
+    settings.thumbnail_auto_fetch = False
+    settings.thumbnail_fetch_on_render = False
+    settings.thumbnail_fetch_on_hover = False
+    settings.save(path)
+    loaded = Settings.load(path)
+    assert loaded.thumbnail_auto_fetch is False
+    assert loaded.thumbnail_fetch_on_render is False
+    assert loaded.thumbnail_fetch_on_hover is False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["thumbnail_auto_fetch"] = "オフ"
+    data["thumbnail_fetch_on_render"] = 0
+    data["thumbnail_fetch_on_hover"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = Settings.load(path)
+    assert loaded.thumbnail_auto_fetch is True
+    assert loaded.thumbnail_fetch_on_render is True
+    assert loaded.thumbnail_fetch_on_hover is True
+
+
+def test_wiring_settings_render_and_hover_paths():
+    dialog = (SRC / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    for label in ("サムネイルを自動で取得する",
+                  "レスを描画したら自動で取得する",
+                  "マウスオーバーで取得する"):
+        assert label in dialog
+    for name in ("thumbnail_auto_fetch_check",
+                 "thumbnail_fetch_on_render_check",
+                 "thumbnail_fetch_on_hover_check"):
+        assert name in dialog
+    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    # 描画時はキャッシュ済みだけ、ホバー時は cached_only
+    assert 'thumbnail_fetch_allowed(\n            getattr(self, "settings", None), "render")' \
+        in popup
+    assert "_thumbnail_hover_cached_only" in popup
+    assert popup.count(
+        "cached_only=self._thumbnail_hover_cached_only()") \
+        + popup.count("self._thumbnail_hover_cached_only())") >= 4
+    assert "サムネイル自動取得がオフのため" in popup
+    assert "自動取得オフ" in popup
+    video = (SRC / "videoops.py").read_text(encoding="utf-8")
+    assert "fetch_allowed: bool = True" in video
+    assert "自動取得オフ" in video
+    # $CHOTTO 等の明示操作は cached_only を渡さず従来通り取得
+    command = (SRC / "commandops.py").read_text(encoding="utf-8")
+    assert "cached_only" not in command

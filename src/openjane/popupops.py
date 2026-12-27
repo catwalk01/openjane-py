@@ -37,6 +37,7 @@ from .video import (classify_video_url, is_video_url,
                     youtube_thumbnail_url)
 from .skin import (Skin, clamp_popup_pos, count_ids, id_ordinals,
                    id_popup_html)
+from .thumblimits import thumbnail_fetch_allowed
 
 
 def _make_measure_doc(widget, doc, text):
@@ -1284,8 +1285,9 @@ class PopupOpsMixin:
             return  # 循環（同じ対象が祖先に既にある）
         if is_be_icon_https_url(url_text):
             # BEアイコンは補正対象外（sssp:// と同じ扱い）
-            self.show_image_popup(url_text, level=level, key=key,
-                                  thread=thread)
+            self.show_image_popup(
+                url_text, level=level, key=key, thread=thread,
+                cached_only=self._thumbnail_hover_cached_only())
             return
         if url_text.lower().startswith(("http://", "https://")):
             target = self.resolve_image_target(url_text, "open")
@@ -1312,7 +1314,9 @@ class PopupOpsMixin:
                 elif target.opens_in_viewer():
                     self.show_image_popup(
                         url_text, level=level, key=key,
-                        thread=thread, target=target)
+                        thread=thread, target=target,
+                        cached_only=
+                        self._thumbnail_hover_cached_only())
                 elif level == 0:
                     self._schedule_popup_close()
                 else:
@@ -1331,7 +1335,9 @@ class PopupOpsMixin:
                 self.show_image_popup(
                     youtube_thumbnail_url(video_id),
                     level=level, key=key, thread=thread,
-                    click_url=url_text)
+                    click_url=url_text,
+                    cached_only=
+                    self._thumbnail_hover_cached_only())
             else:
                 # 動画ファイル自体はホバーで取得・再生しない
                 skin = self._skin_for_thread(thread)
@@ -1344,8 +1350,9 @@ class PopupOpsMixin:
                     thread=thread, key=key)
             return
         if is_image_popup_url(url_text, ThreadView.IMAGE_EXTS):
-            self.show_image_popup(url_text, level=level, key=key,
-                                  thread=thread)
+            self.show_image_popup(
+                url_text, level=level, key=key, thread=thread,
+                cached_only=self._thumbnail_hover_cached_only())
             return
         if url_text.startswith("resnum:"):
             # レス番号ホバー: アンカー元ポップアップ
@@ -1511,13 +1518,22 @@ class PopupOpsMixin:
 
     # --- 画像ポップアップ（段対応） ----------------------------------
 
+    def _thumbnail_hover_cached_only(self) -> bool:
+        return not thumbnail_fetch_allowed(
+            getattr(self, "settings", None), "hover")
+
     def show_image_popup(self, url: str, level: int = 0, key=None,
                          thread=None, click_url: str = "",
-                         target=None) -> None:
+                         target=None,
+                         cached_only: bool = False) -> None:
         """画像リンクのホバーでポップアップビューアを表示する。
 
         click_url は YouTube サムネイル用で、表示する画像URLと
         クリック先（動画URL）が違う場合に使う。
+        cached_only はマウスオーバー自動取得オフ時で、
+        キャッシュ済みだけ表示し、無ければ理由を出して
+        サーバーへ取りに行かない（$CHOTTO 等の明示操作は
+        従来通り取得する）。
         """
         stack = self._popup_stack_list()
         if level < len(stack) and stack[level]["kind"] == "image" \
@@ -1586,6 +1602,27 @@ class PopupOpsMixin:
         widget.show()
         widget.raise_()
         cache_dir = self._image_cache_dir()
+        if cached_only:
+            cached = False
+            if target is not None and hasattr(
+                    self, "_image_target_cached"):
+                cached = self._image_target_cached(target)
+            elif cache_dir is not None:
+                try:
+                    path = image_cache_path(cache_dir, url)
+                    cached = path.exists() \
+                        and path.stat().st_size > 0
+                except OSError:
+                    cached = False
+            if not cached:
+                widget._popup_pixmap_base = None
+                widget.setText(
+                    "サムネイル自動取得がオフのため"
+                    "取得しません（クリックで開けます）")
+                self._refit_popup_widget(widget)
+                widget.show()
+                widget.raise_()
+                return
         proxy = self.settings.proxy_url
         epoch = getattr(self, "_log_clean_epoch", 0)
         cache_counter = self._image_cache_counter()
@@ -1596,7 +1633,8 @@ class PopupOpsMixin:
             self._fetch_image_cached(url, cache_dir, proxy),
             lambda r: self._on_popup_image(
                 url, r, cache_dir, widget, level, generation,
-                epoch=epoch, cache_counter=cache_counter),
+                epoch=epoch, cache_counter=cache_counter,
+                cached_only=cached_only),
             on_error=lambda m: self._on_popup_image_error(
                 url, m, widget, level, generation))
 
@@ -1622,7 +1660,8 @@ class PopupOpsMixin:
                         cache_dir=None, widget=None,
                         level: int = 0, generation=None,
                         epoch: int | None = None,
-                        cache_counter: int | None = None) -> None:
+                        cache_counter: int | None = None,
+                        cached_only: bool = False) -> None:
         stack = self._popup_stack_list()
         if widget is None:
             widget = self.image_popup
@@ -1654,8 +1693,10 @@ class PopupOpsMixin:
         pixmap = self.decode_image(decode_url, result.body) \
             if result.status == 200 else None
         if pixmap is None:
-            if from_cache and result.status == 200:
+            if from_cache and result.status == 200 \
+                    and not cached_only:
                 # 壊れたキャッシュは捨てて取り直す（1回だけ。
+                # 自動取得オフ時は取り直さず失敗理由を出す。
                 # $EXTRACACHE は取り直しでもサーバーへ行かない）
                 self._discard_image_cache(url, cache_dir)
                 if final is not None:
@@ -2398,9 +2439,12 @@ class PopupOpsMixin:
                         urls.append(thumb)
                 elif kind == "file":
                     videos.append(url)
+        fetch_allowed = thumbnail_fetch_allowed(
+            getattr(self, "settings", None), "render")
         if videos:
             self._load_video_thumbnails(
-                view, videos, generation=generation)
+                view, videos, generation=generation,
+                fetch_allowed=fetch_allowed)
         cache_dir = self._image_cache_dir()
         proxy = self.settings.proxy_url
         epoch = getattr(self, "_log_clean_epoch", 0)
@@ -2425,9 +2469,25 @@ class PopupOpsMixin:
                 except OSError:
                     pass
         forced = set(self._forced_thumbnail_urls())
-        for url in select_thumbnails(
-                icons, urls, limits, cached=cached,
-                forced=forced):
+        selected = select_thumbnails(
+            icons, urls, limits, cached=cached,
+            forced=forced if fetch_allowed else ())
+        if not fetch_allowed:
+            # 描画時自動取得オフ: キャッシュ済みだけ表示し、
+            # 新規取得も明示削除分の取り直しもしない
+            # （上限0の種類は select 側で既に外れている）
+            selected = [u for u in selected if u in cached]
+            if limits.image > 0:
+                # 未キャッシュ分は空白にせず理由を出す
+                # （BEアイコンは alt の sssp:// が残るので除く）
+                for url in urls:
+                    if url not in cached:
+                        self._queue_thumbnail(
+                            view, url,
+                            self._thumbnail_failure_pixmap(
+                                "自動取得オフ"),
+                            generation=generation)
+        for url in selected:
             # デコード済みがあれば取得もデコードもやり直さない
             # （リロード・再描画のたびに上限分を読み直していた）
             pixmap = self._thumbnail_pixmap_cache().get(url)
@@ -2517,6 +2577,15 @@ class PopupOpsMixin:
         削除世代以降の刻みで開始できる）。
         """
         view, generation = entry[0], entry[7]
+        # 待ちの間に自動取得をオフにしたら開始しない
+        # （thumbnail_fetch_allowed と同じ判定。抽出テストでも
+        # 動くよう設定属性を直接見る）
+        _settings = getattr(self, "settings", None)
+        if getattr(_settings, "thumbnail_auto_fetch", True) \
+                is False or getattr(
+                    _settings, "thumbnail_fetch_on_render",
+                    True) is False:
+            return False
         if not self._thumbnail_generation_current(
                 view, generation):
             return False

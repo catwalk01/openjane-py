@@ -98,6 +98,12 @@ class Settings:
     log_clean_close_tabs: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像・動画サムネイル埋め込み
+    # サムネイル取得タイミング（既定は全てオン＝従来通り）。
+    # 自動取得は全体の入口で、オフでは描画・ホバーのどちらでも
+    # 新規取得しない（キャッシュ済み表示とクリック取得は残る）
+    thumbnail_auto_fetch: bool = True
+    thumbnail_fetch_on_render: bool = True
+    thumbnail_fetch_on_hover: bool = True
     # GIFサムネイルのアニメ再生。フレームごとに再描画が走り
     # 重くなりやすいため既定オフ（明示的にオンにしたときだけ、
     # 表示中ビューポート内・同時再生上限つきで再生する）
@@ -648,6 +654,9 @@ class Settings:
             obj.skin_name = "default"
         for field_name, default in (
                 ("sound_on_update", False), ("embed_images", True),
+                ("thumbnail_auto_fetch", True),
+                ("thumbnail_fetch_on_render", True),
+                ("thumbnail_fetch_on_hover", True),
                 ("animate_gif_thumbnails", False),
                 ("record_kakikomi", True), ("be_confirm", False),
                 ("ng_transparent", False), ("image_cache", True),

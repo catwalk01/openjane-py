@@ -406,7 +406,8 @@ class VideoOpsMixin:
         return cache
 
     def _load_video_thumbnails(self, view, urls: list[str],
-                               generation=None) -> None:
+                               generation=None,
+                               fetch_allowed: bool = True) -> None:
         """表示中レスの動画ファイル分、フレーム取得を仕込む。
 
         まずプレースホルダ（またはキャッシュ済みフレーム）を
@@ -437,13 +438,20 @@ class VideoOpsMixin:
         forced = set(self._forced_thumbnail_urls()) \
             if hasattr(self, "_forced_thumbnail_urls") else set()
         selected = set(select_video_thumbnails(
-            urls, video_limit, cached=cached, forced=forced))
+            urls, video_limit, cached=cached,
+            forced=forced if fetch_allowed else ()))
+        if not fetch_allowed:
+            # 描画時自動取得オフ: キャッシュ済みフレームだけ
+            selected &= cached
         for url in urls:
             key = video_thumbnail_resource(url)
             if url not in selected:
+                reason = "上限のため省略" if video_limit <= 0 \
+                    or fetch_allowed or url in cached else \
+                    "自動取得オフ"
                 self._queue_thumbnail(
                     view, key, self._video_placeholder_pixmap(
-                        url, "上限のため省略"),
+                        url, reason),
                     generation=generation)
                 continue
             pixmap = self._video_thumb_cache().get(url)

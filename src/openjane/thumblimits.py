@@ -121,6 +121,26 @@ class ThumbnailLimits:
         return max(MIN_VIDEO_CACHE, self.video)
 
 
+def thumbnail_fetch_allowed(settings, trigger: str) -> bool:
+    """取得タイミング設定で新規取得してよいか。
+
+    trigger は "render"（レス描画時）か "hover"
+    （マウスオーバー時）。全体の自動取得がオフならどちらも
+    取得しない。旧設定・手編集の壊れた値は既定オンへ寄せる
+    （明示的に False のときだけオフ）。クリックで開く取得は
+    自動取得ではないのでここでは止めない。
+    """
+    if getattr(settings, "thumbnail_auto_fetch", True) is False:
+        return False
+    field = {
+        "render": "thumbnail_fetch_on_render",
+        "hover": "thumbnail_fetch_on_hover",
+    }.get(trigger)
+    if field is None:
+        return False
+    return getattr(settings, field, True) is not False
+
+
 def limits_from_settings(settings) -> ThumbnailLimits:
     """設定オブジェクト（旧版・手編集含む）から安全な上限を得る。"""
     return ThumbnailLimits(
