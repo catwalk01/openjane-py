@@ -244,6 +244,8 @@ class BoardOpsMixin:
             self.url_edit.setText(target.board_url)
             self.load_board(Board(name=target.board_key,
                                   url=target.board_url))
+        elif target.kind == "itest":
+            self.open_itest_target(target)
         elif target.kind == "external":
             # 画像・ImageViewURLReplace.dat 対象はビューア等へ
             if not self.open_link_url(target.url):
@@ -266,6 +268,10 @@ class BoardOpsMixin:
         """
         from .urlinput import parse_url_input
         target = parse_url_input(url_text)
+        if target.kind == "itest":
+            # itest／kako の形は一般サイトと区別が付くので
+            # 板（subback）・スレとも内部で開く
+            return self.open_itest_target(target)
         if target.kind != "thread":
             return False
         if target.has_res_spec:
@@ -279,6 +285,96 @@ class BoardOpsMixin:
         self.load_thread(Thread(board_url=target.board_url,
                                 dat_name=target.dat_name, title=""))
         return True
+
+    def open_itest_target(self, target) -> bool:
+        """サーバー名の無い itest／kako URL を解決して開く。
+
+        覚えた解決結果（30分）→ DAT落ち（kako由来）なら
+        手元の板一覧 → itest の板ページ、の順に実サーバーを
+        探す。生きているスレ・板は手元一覧の古いサーバーを
+        使わず itest に聞く。失敗したら理由を出す。
+        """
+        from .itest import (ServerCache, local_board_url,
+                            server_host_from_subback, subback_url)
+        cache = getattr(self, "_itest_server_cache", None)
+        if cache is None:
+            cache = self._itest_server_cache = ServerCache()
+        host = cache.get(target.domain, target.board_key)
+        if host:
+            self._open_resolved_itest(target, host)
+            return True
+        if target.archived:
+            external = getattr(
+                getattr(self, "external_boards", None),
+                "boards", [])
+            candidates = [
+                b.url for b in
+                list(getattr(self, "board_registry", {})
+                     .values())
+                + list(getattr(self, "open_boards", []) or [])
+                + list(external or [])
+                if b is not None]
+            if getattr(self, "current_board", None) is not None:
+                candidates.append(self.current_board.url)
+            board_url = local_board_url(
+                candidates, target.domain, target.board_key)
+            if board_url:
+                # 手元一覧由来は覚えない（古いサーバーかも
+                # しれないので、生きているスレで使わない）
+                from urllib.parse import urlparse
+                self._open_resolved_itest(
+                    target, urlparse(board_url).hostname or "")
+                return True
+        page = subback_url(target.domain, target.board_key)
+        self.statusBar().showMessage(
+            f"板のサーバーを探しています…: {page}")
+        proxy = getattr(getattr(self, "settings", None),
+                        "proxy_url", "") or ""
+
+        def job():
+            result = fetch(page, proxy=proxy)
+            if result.status == 200 and result.body:
+                return server_host_from_subback(
+                    result.body, target.domain, target.board_key)
+            return ""
+
+        def done(host):
+            if host:
+                cache.put(target.domain, target.board_key, host)
+                self._open_resolved_itest(target, host)
+            else:
+                self.statusBar().showMessage(
+                    "板のサーバーが分かりませんでした"
+                    f"（{page} を確認しました）")
+
+        run_async(self, job, done,
+                  on_error=lambda m: self.statusBar().showMessage(
+                      f"板のサーバーを探せませんでした: {m}"))
+        return True
+
+    def _open_resolved_itest(self, target, host: str) -> None:
+        """実サーバーが分かった itest／kako URL を開く。"""
+        from dataclasses import replace
+        board_url = f"https://{host}/{target.board_key}/"
+        if not target.dat_name:
+            self.show_pane_right_side("list")
+            self.url_edit.setText(board_url)
+            self.load_board(Board(name=target.board_key,
+                                  url=board_url))
+            return
+        thread_url = (f"https://{host}/test/read.cgi/"
+                      f"{target.board_key}/{target.dat_name}/")
+        resolved = replace(target, kind="thread",
+                           url=thread_url, board_url=board_url)
+        if resolved.has_res_spec:
+            self.open_res_url_target(resolved, thread_url)
+            return
+        self.show_pane_right_side("review")
+        self.url_edit.setText(thread_url)
+        self.statusBar().showMessage(
+            f"スレッドを開きます: {thread_url}")
+        self.load_thread(Thread(board_url=board_url,
+                                dat_name=target.dat_name, title=""))
 
     def close_board_tab(self, index: int) -> bool:
         if not 0 <= index < len(self.open_boards):
