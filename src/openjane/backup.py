@@ -71,7 +71,7 @@ TRIGGER_FILES = frozenset({
     "BEIDList.txt", "favorites.json",
     "external_boards.json", "ng.json", "NGnames.txt",
     "NGaddrs.txt", "NGwords.txt", "NGid.txt", "NGEx.txt",
-    "NGThread.txt", "ReplaceStr.txt", "AAList.txt",
+    "NGThread.txt", "NGurls.txt", "ReplaceStr.txt", "AAList.txt",
     "URLExec.dat", "ImageViewURLReplace.dat", "command.dat",
     "SearchEngineList.ini", "brdcustomize.ini", "DeniedSPI.txt",
     "mtoolbar.txt",

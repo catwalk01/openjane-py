@@ -1839,6 +1839,7 @@ class ContextMenuMixin:
     _NG_LABELS = {"name": "NGネーム", "word": "NGワード",
                   "id": "NGID", "mail": "NGメール",
                   "regex": "NG正規表現", "thread": "NGThread",
+                  "url": "NG URL",
                   "ex": "NGEx"}
 
     def _hide_ng_popup(self) -> None:
@@ -1892,10 +1893,12 @@ class ContextMenuMixin:
                 else "短い／広く当たるパターンです"
             subject = "このパターン（あぼーん中）" if masked \
                 else f"「{pattern}」"
+            effect = "そのドメインの画像がモザイクになります" \
+                if kind == "url" else "多くのレスがあぼーんされます"
             answer = QMessageBox.question(
                 self, f"{label}に追加",
-                f"{subject}は{reason}。登録すると"
-                "多くのレスがあぼーんされます。登録しますか？",
+                f"{subject}は{reason}。登録すると{effect}。"
+                "登録しますか？",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)
@@ -1917,6 +1920,18 @@ class ContextMenuMixin:
                 f"{label}を保存できませんでした: {e}")
             return False
         self._hide_ng_popup()
+        if kind == "url":
+            # 以前クリック解除した分も、NG登録後は伏せ直す
+            revealed = getattr(
+                self, "_image_mosaic_revealed", None)
+            if revealed is not None:
+                from .imagemask import url_ng_matches
+                revealed().difference_update({
+                    u for u in list(revealed())
+                    if url_ng_matches(pattern, u)})
+            viewer = getattr(self, "_image_viewer", None)
+            if viewer is not None:
+                viewer._refresh()
         # NGは全タブ共通（非表示タブは表示時に描く）。完了
         # メッセージは再描画の後に出す（抽出注記等で上書き
         # されて「追加されたか分からない」にならないように）。
@@ -1935,6 +1950,51 @@ class ContextMenuMixin:
             return True
         self.statusBar().showMessage(f"{label}に追加{shown}")
         return True
+
+    def _add_image_ng_menu_items(self, menu, url: str) -> bool:
+        """画像URL右クリック用: URLをNGに追加＋モザイク切替。"""
+        if not url or not url.lower().startswith(
+                ("http://", "https://")):
+            return False
+        from .imagemask import url_ng_patterns_from_url
+        exact, host = url_ng_patterns_from_url(url)
+        if not exact:
+            return False
+        ng_menu = menu.addMenu("URLをNGに追加（画像）")
+        ng_menu.addAction(
+            f"このURL「{exact}」",
+            lambda _checked=False, pat=exact:
+            self._add_ng_rule("url", pat))
+        if host and host != exact:
+            ng_menu.addAction(
+                f"このドメイン「{host}」",
+                lambda _checked=False, pat=host:
+                self._add_ng_rule("url", pat))
+        needed = getattr(self, "_image_mosaic_needed", None)
+        revealed = getattr(self, "_image_mosaic_revealed", None)
+        if needed is not None and needed(url):
+            menu.addAction(
+                "モザイクを解除",
+                lambda _checked=False, u=url:
+                self._reveal_image_mosaic(u))
+        elif revealed is not None and url in revealed():
+            menu.addAction(
+                "モザイクを掛ける",
+                lambda _checked=False, u=url:
+                self._remosaic_image(u))
+        return True
+
+    def _remosaic_image(self, url: str) -> None:
+        revealed = getattr(self, "_image_mosaic_revealed", None)
+        if revealed is not None:
+            revealed().discard(url)
+        rerender = getattr(self, "_rerender_all_tabs", None)
+        if rerender is not None:
+            rerender()
+        viewer = getattr(self, "_image_viewer", None)
+        if viewer is not None:
+            viewer._refresh()
+        self.statusBar().showMessage("モザイクを掛けました")
 
     def _add_ng_name(self, name: str,
                      masked: bool = False) -> bool:
@@ -2392,6 +2452,10 @@ class ContextMenuMixin:
                     "この画像のキャッシュを削除",
                     lambda _checked=False, u=anchor:
                     self.delete_image_cache_urls([u]))
+                self._add_image_ng_menu_items(menu, anchor)
+        elif anchor.lower().startswith(("http://", "https://")):
+            # 画像でないリンクでもURL／ドメインをNG登録できる
+            self._add_image_ng_menu_items(menu, anchor)
         # このレスを全部選択: レス番号上では _ng_menu_items
         # 側で出したので、ここでは本文上（番号以外）の
         # 右クリックで、その位置のレスを対象に出す。

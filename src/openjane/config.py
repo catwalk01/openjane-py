@@ -104,6 +104,11 @@ class Settings:
     thumbnail_auto_fetch: bool = True
     thumbnail_fetch_on_render: bool = True
     thumbnail_fetch_on_hover: bool = True
+    # 画像モザイク。全体は既定オフ、NG URLに当たる画像だけ
+    # 既定オン（登録した時点で効く）。クリックでその画像だけ
+    # セッション中解除できる
+    image_mosaic_all: bool = False
+    image_mosaic_ng_url: bool = True
     # GIFサムネイルのアニメ再生。フレームごとに再描画が走り
     # 重くなりやすいため既定オフ（明示的にオンにしたときだけ、
     # 表示中ビューポート内・同時再生上限つきで再生する）
@@ -657,6 +662,8 @@ class Settings:
                 ("thumbnail_auto_fetch", True),
                 ("thumbnail_fetch_on_render", True),
                 ("thumbnail_fetch_on_hover", True),
+                ("image_mosaic_all", False),
+                ("image_mosaic_ng_url", True),
                 ("animate_gif_thumbnails", False),
                 ("record_kakikomi", True), ("be_confirm", False),
                 ("ng_transparent", False), ("image_cache", True),

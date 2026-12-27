@@ -1045,6 +1045,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                     f"設定画面の大きさを保存できませんでした: {e}")
         if accepted:
             memo_was_enabled = self._memo_panel_enabled(); pts = self.settings.thumbnail_size_px; prev_log = self.settings.log_dir_path
+            _prev_mosaic = self._mosaic_settings_tuple()
             _prev_credential_storage = getattr(
                 self.settings, "credential_storage", "session")
             dialog.apply_to(self.settings)
@@ -1144,6 +1145,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # （指紋に時間が入っているので変わったときだけ詰め直す）
             self._refresh_thread_list_for_ng()
             self._past_turned_on_from_settings()
+            self._sync_image_mosaic_settings(_prev_mosaic)
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page
                 self._image_viewer.right_to_left = \
@@ -1232,8 +1234,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
     def manage_ng(self) -> None:
         self.close_popups()
-        dialog = NGManagerDialog(self, self.ng_filter, self.config_dir)
-        dialog.exec()
+        _prev_url_ng = self._ng_url_patterns()
+        NGManagerDialog(self, self.ng_filter, self.config_dir).exec()
+        self._sync_ng_url_rules(_prev_url_ng)
         save_error = ""
         try:
             self.ng_filter.save(self.config_dir / "ng.json")
@@ -1242,9 +1245,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # 再起動で消えることを知らせる
             save_error = f"NGを保存できませんでした: {e}"
         self._hide_ng_popup()
-        # NGは全タブ共通。現在タブだけ描くと他タブに
-        # あぼーん前の表示が残る（非表示は表示時に描く）。
-        # NGThread はスレ一覧にも即反映する
+        # NGは全タブ・スレ一覧へ即反映（非表示は表示時に描く）
         try:
             self._rerender_all_tabs()
             self._refresh_thread_list_for_ng()

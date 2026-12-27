@@ -1178,6 +1178,10 @@ class PopupOpsMixin:
                     "この画像のキャッシュを削除",
                     lambda _checked=False, u=cache_url:
                     self.delete_image_cache_urls([u]))
+            add_ng = getattr(
+                self, "_add_image_ng_menu_items", None)
+            if add_ng is not None:
+                add_ng(menu, cache_url or link_url)
             menu.addSeparator()
         if thread is not None and copy_text is not None:
             copy_menu = menu.addMenu("コピー(&L)")
@@ -1507,6 +1511,15 @@ class PopupOpsMixin:
         if entry["kind"] != "image" or not entry["url"]:
             return
         click_url = entry.get("click_url") or entry["url"]
+        if self._reveal_image_mosaic(entry["url"], click_url):
+            # ホバー表示もその場で素通しへ差し替える
+            widget = entry.get("widget")
+            base = getattr(widget, "_popup_pixmap_base", None)
+            if widget is not None and base is not None:
+                widget.setPixmap(base)
+                widget.adjustSize()
+                self._refit_popup_widget(widget)
+            return
         self.close_popups()
         if self.open_link_url(click_url):
             return
@@ -1750,7 +1763,14 @@ class PopupOpsMixin:
             # 小さい画面で縮めても、大きい画面の収め直しで
             # 戻せるよう縮小前の元を控える
             widget._popup_pixmap_base = scaled
-            widget.setPixmap(scaled)
+            click_url = ""
+            stack_entry = stack[level] if level < len(stack) else {}
+            click_url = stack_entry.get("click_url") or ""
+            display = self._mosaic_pixmap_for(
+                url, scaled, click_url,
+                final.url if final is not None else "",
+                final.original_url if final is not None else "")
+            widget.setPixmap(display)
         # 読み込み中の小さい箱にカーソルが入っていても、拡大後に
         # 画面外へはみ出さないよう現在位置基準で寄せ直す
         # （カーソル位置へ飛ばすと出入り判定と競合する）
@@ -1785,7 +1805,12 @@ class PopupOpsMixin:
                 on_settings_changed=self._save_image_viewer_settings,
                 replacer_provider=self.ensure_image_replacer,
                 tab_wheel_provider=self.tab_wheel_provider,
-                delete_cache_handler=self.delete_image_cache_urls)
+                delete_cache_handler=self.delete_image_cache_urls,
+                mosaic_provider=lambda urls:
+                self._image_mosaic_needed(*urls),
+                mosaic_revealed=self._image_mosaic_revealed(),
+                ng_url_handler=lambda pattern:
+                self._add_ng_rule("url", pattern))
         else:
             # 設定でキャッシュ先・プロキシを変えた後も旧い
             # フォルダへ読み書きしない
@@ -1793,6 +1818,12 @@ class PopupOpsMixin:
             self._image_viewer.proxy = self.settings.proxy_url
             self._image_viewer._delete_cache_handler = \
                 self.delete_image_cache_urls
+            self._image_viewer._mosaic_provider = \
+                lambda urls: self._image_mosaic_needed(*urls)
+            self._image_viewer._mosaic_revealed = \
+                self._image_mosaic_revealed()
+            self._image_viewer._ng_url_handler = \
+                lambda pattern: self._add_ng_rule("url", pattern)
         return self._image_viewer
 
     def _save_image_viewer_settings(self, two_page: bool,
@@ -2308,6 +2339,79 @@ class PopupOpsMixin:
         except OSError:
             pass
 
+    def _image_mosaic_revealed(self) -> set:
+        revealed = getattr(self, "_mosaic_revealed_urls", None)
+        if revealed is None:
+            revealed = self._mosaic_revealed_urls = set()
+        return revealed
+
+    def _image_mosaic_needed(self, *urls) -> bool:
+        candidates = [u for u in urls
+                      if isinstance(u, str) and u
+                      and not is_be_icon_https_url(u)]
+        if not candidates:
+            return False
+        from .imagemask import image_mosaic_needed
+        return image_mosaic_needed(
+            getattr(self, "settings", None),
+            getattr(self, "ng_filter", None), candidates,
+            revealed=self._image_mosaic_revealed())
+
+    def _mosaic_pixmap_for(self, url, pixmap, *extra_urls):
+        if pixmap is None or not self._image_mosaic_needed(
+                url, *extra_urls):
+            return pixmap
+        from .imagemask import mosaic_pixmap
+        return mosaic_pixmap(pixmap)
+
+    def _reveal_image_mosaic(self, *urls) -> bool:
+        """モザイク中なら解除して True（開く操作を1回消費）。"""
+        candidates = [u for u in urls
+                      if isinstance(u, str) and u]
+        if not candidates or not self._image_mosaic_needed(
+                *candidates):
+            return False
+        self._image_mosaic_revealed().update(candidates)
+        rerender = getattr(self, "_rerender_all_tabs", None)
+        if rerender is not None:
+            rerender()
+        viewer = getattr(self, "_image_viewer", None)
+        if viewer is not None:
+            viewer._refresh()
+        self.statusBar().showMessage(
+            "モザイクを解除しました（もう一度クリックで開きます）")
+        return True
+
+    def _ng_url_patterns(self):
+        return tuple(sorted(
+            r.pattern for r in getattr(
+                getattr(self, "ng_filter", None), "rules", [])
+            if r.kind == "url"))
+
+    def _sync_ng_url_rules(self, previous) -> None:
+        if previous == self._ng_url_patterns():
+            return
+        # NG管理で追加／削除／取り込みしたら解除済みを持ち越さず、
+        # 開いているビューアにも即反映する
+        self._image_mosaic_revealed().clear()
+        for attr in ("_image_viewer", "_image_dialog"):
+            viewer = getattr(self, attr, None)
+            inner = getattr(viewer, "viewer", viewer)
+            refresh = getattr(inner, "_refresh", None)
+            if refresh is not None:
+                refresh()
+
+    def _mosaic_settings_tuple(self):
+        return (getattr(self.settings, "image_mosaic_all", False),
+                getattr(self.settings, "image_mosaic_ng_url", True))
+
+    def _sync_image_mosaic_settings(self, previous) -> None:
+        if previous != self._mosaic_settings_tuple():
+            self._image_mosaic_revealed().clear()
+            close = getattr(self, "close_popups", None)
+            if close is not None:
+                close()  # 表示中ホバー画像を旧判定で残さない
+
     def _gif_thumbnails_enabled(self) -> bool:
         return bool(getattr(self.settings, "embed_images", True)
                     and getattr(self.settings,
@@ -2341,6 +2445,8 @@ class PopupOpsMixin:
         if is_be_icon_https_url(url) or \
                 is_youtube_thumbnail_url(url):
             return  # BEアイコン・YouTubeは静止画のまま
+        if self._image_mosaic_needed(url):
+            return  # アニメGIFのフレームでモザイクをすり抜けない
         player = self._gif_thumbnail_player(create=True)
         if not player.register(view, url, body, pixmap, generation):
             # 上限超えで静止画のままになる分は理由を一度だけ出す
@@ -2375,70 +2481,183 @@ class PopupOpsMixin:
                                 visible_res=None) -> None:
         """画像・動画サムネイルと BE アイコンを非同期取得する。
 
-        BE アイコン（sssp:// → https 読み替え済み）は小さいので
-        通常画像より優先し、上限も別枠にする（アイコンが多い
-        スレで通常画像の枠を食わない／その逆も防ぐ）。
-        取得は VwCache 経由で、同じアイコンは再取得しない。
-        visible_res があれば表示中レス分だけ取る。レス番号
-        ではなく表示用レス実体で渡すこと（非透明あぼーんは
-        番号が表示側に残るため、元レスを番号で引くと
-        あぼーん化したレスの画像を取りに行ってしまう）。
-        本文は ReplaceStr 適用後（表示と同じ材料）で見る。
-        YouTube は公式サムネイル画像を通常画像と同じ経路で、
-        動画ファイルはフレーム取得（videoops）で取る。
+        スレ全体を描画しただけで全レス分を取りに行かない。
+        ここでは表示対象レス（NG・抽出で隠れた分を除く）の
+        候補だけを記録し、実際の取得は画面内＋前後1画面分
+        （_load_thumbnail_window）だけ行う。スクロール・表示・
+        リサイズで画面内へ入った分をその都度取得する。
+        種類ごとの上限は1回の可視範囲取得で新たに取る件数。
+        visible_res はレス番号ではなく表示用レス実体で渡すこと
+        （非透明あぼーんは番号が表示側に残るため、元レスを
+        番号で引くとあぼーん化したレスの画像を取りに行って
+        しまう）。本文は ReplaceStr 適用後で見る。
         """
         # 再描画・上限変更のたびに世代を進める。旧世代の
         # 非同期結果が後から届いて、新しい上限を超えた分まで
         # 表示してしまわないため（キャッシュ保存は続ける）
         generation = self._next_thumbnail_generation(view)
-        # GIFサムネイル再生の世代交代（設定オフへ変えた直後も
-        # 旧世代の再生を止めるため、既存プレイヤーがあれば通知）
         _gif_player = self._gif_thumbnail_player(
             create=self._gif_thumbnails_enabled())
         if _gif_player is not None:
             _gif_player.begin_view(
                 view, generation, self._gif_thumbnails_enabled())
-        icons: list[str] = []
-        urls: list[str] = []
-        videos: list[str] = []
-        seen: set[str] = set()
-        # YouTubeリンクから生成したサムネイルだけ補正対象外。
-        # 本文に直貼りされた i.ytimg.com は通常の画像として
-        # 補正に当てる
-        generated_thumbs: set[str] = set()
-        direct_urls: set[str] = set()
+        records = []
         replacer = getattr(self, "replacer", None)
         for res in (thread.res_list if visible_res is None
                     else visible_res):
             body = replacer.apply(res.body) \
                 if replacer is not None else res.body
-            for url in be_icon_urls(body):
-                if url not in seen:
-                    seen.add(url)
-                    icons.append(url)
+            record = {
+                "number": getattr(res, "number", None),
+                "icons": list(dict.fromkeys(be_icon_urls(body))),
+                "urls": [],
+                "videos": [],
+                "generated": set(),
+                "direct": set(),
+            }
+            seen = set(record["icons"])
             for url in image_urls(
                     body, classifier=self.image_classifier):
-                direct_urls.add(url)
+                record["direct"].add(url)
                 if url not in seen:
                     seen.add(url)
-                    urls.append(url)
+                    record["urls"].append(url)
             for url in video_urls(body):
                 if url in seen:
                     continue
                 seen.add(url)
-                # ブロック・$EXTRACACHE 等に当たった動画は
-                # サムネイル取得で素通りさせない
                 if self.image_classifier(url).matched:
                     continue
                 kind, video_id = classify_video_url(url)
                 if kind == "youtube":
                     thumb = youtube_thumbnail_url(video_id)
-                    generated_thumbs.add(thumb)
+                    record["generated"].add(thumb)
                     if thumb not in seen:
                         seen.add(thumb)
-                        urls.append(thumb)
+                        record["urls"].append(thumb)
                 elif kind == "file":
+                    record["videos"].append(url)
+            records.append(record)
+        context = {
+            "generation": generation,
+            "records": records,
+            "windowed": set(),
+            "attempted": set(),
+            "attempted_videos": set(),
+        }
+        try:
+            view._thumbnail_context = context
+            view.on_viewport_changed = \
+                lambda v=view: self._load_thumbnail_window(v)
+        except (AttributeError, RuntimeError):
+            pass
+        self._load_thumbnail_window(view)
+
+    def _thumbnail_window_indices(self, view, records) -> list:
+        """画面内＋前後1画面分のレスindex。非表示なら空。"""
+        from .thumblimits import (centered_res_indices,
+                                  viewport_res_indices)
+        try:
+            if not view.isVisible():
+                return []
+            viewport = view.viewport()
+            height = viewport.height() if viewport else 0
+        except (AttributeError, RuntimeError):
+            height = 0
+        if height <= 0:
+            return []
+        scroll = 0
+        try:
+            scroll = view.verticalScrollBar().value()
+        except (AttributeError, RuntimeError):
+            pass
+        positions = []
+        anchor_positions = getattr(
+            view, "_res_anchor_positions", None)
+        if callable(anchor_positions):
+            try:
+                # 先読み分（画面1つ分下）までで走査を打ち切る
+                positions = anchor_positions(
+                    upto_y=scroll + height * 2)
+            except (AttributeError, RuntimeError, TypeError):
+                positions = []
+        if positions:
+            by_number = {}
+            for index, record in enumerate(records):
+                by_number.setdefault(record["number"], index)
+            # アンカー位置は表示順。records側のindexへ写して
+            # から可視判定する（ツリー表示でも順序が保たれる）
+            mapped = [(number, y) for number, y in positions
+                      if number in by_number]
+            chosen = viewport_res_indices(mapped, scroll, height)
+            indices = [by_number[mapped[i][0]] for i in chosen]
+            if indices:
+                # 画面中心に近いレスから上限枠を使う
+                center = scroll + height / 2
+                y_by_index = {by_number[n]: y for n, y in mapped}
+                indices.sort(
+                    key=lambda i: abs(y_by_index[i] - center))
+                return indices
+        # スキンにレス番号アンカーが無い等で位置が測れない
+        # 場合は、見ていた位置（無ければ先頭／末尾固定なら
+        # 末尾）の前後だけに絞る。全件取得には戻さない
+        center_index = 0
+        pending = getattr(view, "_pending_scroll_anchor", None)
+        snapshot = getattr(view, "_scroll_snapshot", None)
+        anchor = pending or snapshot
+        if getattr(view, "_pinned_latest", False) or \
+                getattr(anchor, "bottom", False):
+            center_index = len(records) - 1
+        elif getattr(anchor, "number", None) is not None:
+            for index, record in enumerate(records):
+                if record["number"] == anchor.number:
+                    center_index = index
+                    break
+        return centered_res_indices(len(records), center_index)
+
+    def _load_thumbnail_window(self, view) -> None:
+        """画面内へ入ったレス分だけサムネイルを取得・表示する。"""
+        context = getattr(view, "_thumbnail_context", None)
+        if not context:
+            return
+        generation = context["generation"]
+        if not self._thumbnail_generation_current(view, generation):
+            return
+        records = context["records"]
+        indices = [i for i in
+                   self._thumbnail_window_indices(view, records)
+                   if i not in context["windowed"]]
+        if not indices:
+            return
+        context["windowed"].update(indices)
+        icons: list[str] = []
+        urls: list[str] = []
+        videos: list[str] = []
+        generated_thumbs: set[str] = set()
+        direct_urls: set[str] = set()
+        seen: set[str] = set()
+        for index in indices:
+            record = records[index]
+            generated_thumbs.update(record["generated"])
+            direct_urls.update(record["direct"])
+            for url in record["icons"]:
+                if url not in seen:
+                    seen.add(url)
+                    icons.append(url)
+            for url in record["urls"]:
+                if url not in seen:
+                    seen.add(url)
+                    urls.append(url)
+            for url in record["videos"]:
+                if url not in seen:
+                    seen.add(url)
                     videos.append(url)
+        attempted = context["attempted"]
+        icons = [u for u in icons if u not in attempted]
+        urls = [u for u in urls if u not in attempted]
+        videos = [u for u in videos
+                  if u not in context["attempted_videos"]]
+        context["attempted_videos"].update(videos)
         fetch_allowed = thumbnail_fetch_allowed(
             getattr(self, "settings", None), "render")
         if videos:
@@ -2452,10 +2671,8 @@ class PopupOpsMixin:
         from .thumblimits import (limits_from_settings,
                                   select_thumbnails)
         limits = limits_from_settings(self.settings)
-        # キャッシュ済み（デコード済み／ファイル）は上限枠を
-        # 消費しない。先頭分で枠が埋まると後方の未取得分が
-        # ログ削除・再取得でも上限表示のままになるため。
-        # 明示削除した分（forced）は上限を超えて取り直す
+        # キャッシュ済みは上限枠を消費しない。明示削除した分
+        # （forced）は画面内へ入ったときに上限を超えて取り直す
         pixmap_cache = self._thumbnail_pixmap_cache()
         cached = set()
         for url in icons + urls:
@@ -2473,23 +2690,18 @@ class PopupOpsMixin:
             icons, urls, limits, cached=cached,
             forced=forced if fetch_allowed else ())
         if not fetch_allowed:
-            # 描画時自動取得オフ: キャッシュ済みだけ表示し、
-            # 新規取得も明示削除分の取り直しもしない
-            # （上限0の種類は select 側で既に外れている）
             selected = [u for u in selected if u in cached]
             if limits.image > 0:
-                # 未キャッシュ分は空白にせず理由を出す
-                # （BEアイコンは alt の sssp:// が残るので除く）
                 for url in urls:
                     if url not in cached:
+                        attempted.add(url)
                         self._queue_thumbnail(
                             view, url,
                             self._thumbnail_failure_pixmap(
                                 "自動取得オフ"),
-                            generation=generation)
+                            generation=generation, mosaic=False)
         for url in selected:
-            # デコード済みがあれば取得もデコードもやり直さない
-            # （リロード・再描画のたびに上限分を読み直していた）
+            attempted.add(url)
             pixmap = self._thumbnail_pixmap_cache().get(url)
             if pixmap is not None:
                 self._queue_thumbnail(
@@ -2501,14 +2713,10 @@ class PopupOpsMixin:
                         if self._gif_thumbnails_enabled() else None,
                         pixmap, generation)
                 continue
-            # BEアイコンと生成YouTubeサムネイルは補正対象外
-            # （直貼り ytimg は補正に当てる）
             target = None if url in icon_set or (
                 url in generated_thumbs
                 and url not in direct_urls) else \
                 self.resolve_image_target(url, "open")
-            # 上限を大きくしたときに選んだ分全部を並行取得
-            # しないよう、同時実行を絞る待ち行列へ入れる
             self._enqueue_thumbnail_fetch(
                 view, url, target, cache_dir, cache_dir, proxy,
                 epoch, generation)
@@ -2581,8 +2789,9 @@ class PopupOpsMixin:
         # （thumbnail_fetch_allowed と同じ判定。抽出テストでも
         # 動くよう設定属性を直接見る）
         _settings = getattr(self, "settings", None)
-        if getattr(_settings, "thumbnail_auto_fetch", True) \
-                is False or getattr(
+        if getattr(_settings, "embed_images", True) is False \
+                or getattr(_settings, "thumbnail_auto_fetch",
+                           True) is False or getattr(
                     _settings, "thumbnail_fetch_on_render",
                     True) is False:
             return False
@@ -2697,7 +2906,7 @@ class PopupOpsMixin:
             and entry[1] == generation
 
     def _queue_thumbnail(self, view, url: str, pixmap,
-                         generation=None) -> None:
+                         generation=None, mosaic: bool = True) -> None:
         """サムネイル表示を少し溜めてまとめて当てる。
 
         1枚ごとに文書全体を markContentsDirty して位置を
@@ -2708,6 +2917,14 @@ class PopupOpsMixin:
         if not self._thumbnail_generation_current(
                 view, generation):
             return
+        if mosaic and pixmap is not None:
+            # 動画フレームは専用資源キーなので元URLへ戻して判定。
+            # プレースホルダは mosaic=False で理由文を残す
+            target_url = url
+            if url.startswith("ojvideo-thumb:"):
+                from urllib.parse import unquote
+                target_url = unquote(url[len("ojvideo-thumb:"):])
+            pixmap = self._mosaic_pixmap_for(target_url, pixmap)
         pending = getattr(self, "_pending_thumbnails", None)
         if pending is None:
             pending = self._pending_thumbnails = {}
@@ -2794,15 +3011,17 @@ class PopupOpsMixin:
                    for key in keys if key):
                 return
 
-        def show(pixmap) -> None:
+        def show(pixmap, mosaic=True) -> None:
             self._queue_thumbnail(
-                view, url, pixmap, generation=generation)
+                view, url, pixmap, generation=generation,
+                mosaic=mosaic)
 
         if result.status != 200:
             reason = _fail_reason(result)
             label = "動画サムネイル" \
                 if is_youtube_thumbnail_url(url) else "画像"
-            show(self._thumbnail_failure_pixmap(reason, label))
+            show(self._thumbnail_failure_pixmap(reason, label),
+                 mosaic=False)
             self.statusBar().showMessage(
                 f"{label}を取得できません（{reason}）: {url}")
             return
@@ -2825,7 +3044,7 @@ class PopupOpsMixin:
                     epoch, generation)
                 return
             show(self._thumbnail_failure_pixmap(
-                "画像として読めません"))
+                "画像として読めません"), mosaic=False)
             self.statusBar().showMessage(
                 f"画像として読めませんでした: {url}")
             return

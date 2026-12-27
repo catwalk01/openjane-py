@@ -8,7 +8,9 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from openjane.config import Settings
-from openjane.thumblimits import thumbnail_fetch_allowed
+from openjane.thumblimits import (centered_res_indices,
+                                  thumbnail_fetch_allowed,
+                                  viewport_res_indices)
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "openjane"
 
@@ -98,3 +100,33 @@ def test_wiring_settings_render_and_hover_paths():
     # $CHOTTO 等の明示操作は cached_only を渡さず従来通り取得
     command = (SRC / "commandops.py").read_text(encoding="utf-8")
     assert "cached_only" not in command
+
+
+def test_render_fetch_is_viewport_window_not_whole_thread():
+    # 100レスが100px間隔、画面500px・上端5000px。
+    # 前後1画面の先読み込みでも全体ではなく一部だけ
+    positions = [(i + 1, i * 100) for i in range(100)]
+    indices = viewport_res_indices(positions, 5000, 500)
+    assert indices[0] == 45  # 上端より上で本文が掛かる分
+    assert indices[-1] == 60
+    assert len(indices) < len(positions) // 4
+    # 末尾固定では末尾側だけ
+    indices = viewport_res_indices(positions, 9500, 500)
+    assert indices[-1] == 99 and 0 not in indices
+    # 測れない・非表示相当では取得対象なし
+    assert viewport_res_indices(positions, 0, 0) == []
+    assert viewport_res_indices([], 0, 500) == []
+    # アンカー無しスキンの代替も中心前後だけ
+    assert centered_res_indices(1000, 500) == list(range(470, 531))
+    assert centered_res_indices(10, 99) == list(range(10))
+
+
+def test_viewport_wiring_scroll_show_resize():
+    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    assert "_load_thumbnail_window" in popup
+    assert "viewport_res_indices" in popup
+    assert '"windowed": set()' in popup
+    assert "view.on_viewport_changed" in popup
+    dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
+    assert dialogs.count("_schedule_viewport_changed()") >= 3
+    assert "on_viewport_changed" in dialogs

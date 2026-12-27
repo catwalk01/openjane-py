@@ -507,6 +507,15 @@ class SettingsDialog(QDialog):
             self.ng_chain_check.isChecked())
         self.ng_chain_check.toggled.connect(
             self.ng_chain_depth.setEnabled)
+        self.image_mosaic_ng_url_check = QCheckBox(
+            "NG URLに当たる画像にモザイクを掛ける", self)
+        self.image_mosaic_ng_url_check.setChecked(
+            getattr(settings, "image_mosaic_ng_url", True)
+            is not False)
+        self.image_mosaic_ng_url_check.setToolTip(
+            "画像URL右クリックやNG管理で登録したドメイン／"
+            "パターンに当たる画像だけを伏せます。"
+            "クリックするとその画像だけ解除できます")
         ng_button = QPushButton("NG管理を開く", self)
         ng_button.clicked.connect(
             lambda: window.manage_ng() if window else None)
@@ -516,6 +525,10 @@ class SettingsDialog(QDialog):
             ("連鎖の深さ", self.ng_chain_depth),
             ("", QLabel(
                 "1で直接の返信まで、2以上でその先の返信まで伏せます。重要レスは伏せず、連鎖もそこで止まります。",
+                self)),
+            ("", self.image_mosaic_ng_url_check),
+            ("", QLabel(
+                "NG URLは画像だけを伏せ、レス自体はあぼーんしません。登録は画像右クリック→「URLをNGに追加」からもできます。",
                 self)),
             ("", ng_button)]))
 
@@ -953,6 +966,15 @@ class SettingsDialog(QDialog):
         self.image_fit_check = QCheckBox(
             "画面に合わせて表示する", self)
         self.image_fit_check.setChecked(settings.image_fit)
+        self.image_mosaic_all_check = QCheckBox(
+            "すべての画像にモザイクを掛ける"
+            "（クリックで解除）", self)
+        self.image_mosaic_all_check.setChecked(
+            getattr(settings, "image_mosaic_all", False) is True)
+        self.image_mosaic_all_check.setToolTip(
+            "サムネイル・ホバー・画像ビューアの画像を"
+            "伏せます。クリックした画像だけセッション中"
+            "解除され、もう一度クリックで開きます")
         self.video_in_window_check = QCheckBox(
             "動画を別ウィンドウで開く", self)
         self.video_in_window_check.setChecked(
@@ -992,9 +1014,10 @@ class SettingsDialog(QDialog):
             getattr(settings, "thumbnail_fetch_on_render", True)
             is not False)
         self.thumbnail_fetch_on_render_check.setToolTip(
-            "スレを表示・再描画したときに、表示中レスの"
-            "サムネイルを取得します。オフではキャッシュ済み"
-            "だけを表示します")
+            "画面内と前後1画面分のレスだけサムネイルを"
+            "取得し、スクロールで入った分をその都度取得"
+            "します。スレ全体を一度に取得しません。オフでは"
+            "キャッシュ済みだけを表示します")
         self.thumbnail_fetch_on_hover_check = QCheckBox(
             "マウスオーバーで取得する", self)
         self.thumbnail_fetch_on_hover_check.setChecked(
@@ -1081,6 +1104,8 @@ class SettingsDialog(QDialog):
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),
             ("", self.image_fit_check),
+            ("", section("モザイク")),
+            ("", self.image_mosaic_all_check),
             ("", section("動画ビューア")),
             ("", self.video_in_window_check),
             ("", self.video_repeat_check),
@@ -2879,6 +2904,8 @@ self._selected_theme()]["MUTED"]
         from .ng import sanitize_chain_depth
         settings.ng_chain_depth = sanitize_chain_depth(
             self.ng_chain_depth.value())
+        settings.image_mosaic_ng_url = \
+            self.image_mosaic_ng_url_check.isChecked()
         settings.proxy_url = self.proxy_url.text().strip()
         settings.external_browser = self.external_browser.text().strip()
         from .paths import normalized_log_dir_setting
@@ -2963,6 +2990,8 @@ self._selected_theme()]["MUTED"]
         settings.image_two_page = self.image_two_page_check.isChecked()
         settings.image_right_to_left = self.image_rtl_check.isChecked()
         settings.image_fit = self.image_fit_check.isChecked()
+        settings.image_mosaic_all = \
+            self.image_mosaic_all_check.isChecked()
         settings.video_viewer_in_window = \
             self.video_in_window_check.isChecked()
         settings.video_repeat = \

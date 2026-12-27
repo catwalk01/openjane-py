@@ -492,7 +492,8 @@ class ImageViewerWidget(QWidget):
                  two_page: bool = False, right_to_left: bool = True,
                  fit: bool = True, on_settings_changed=None,
                  replacer_provider=None, tab_wheel_provider=None,
-                 delete_cache_handler=None):
+                 delete_cache_handler=None, mosaic_provider=None,
+                 mosaic_revealed=None, ng_url_handler=None):
         super().__init__(parent)
         self.cache_dir = cache_dir
         self.proxy = proxy
@@ -511,6 +512,12 @@ class ImageViewerWidget(QWidget):
         # キャッシュ削除は本体側（サムネイル・ステータス表示と
         # 一緒に処理する）。無ければビューア単独で消す
         self._delete_cache_handler = delete_cache_handler
+        # モザイク判定は本体側（設定・NG URL・解除済み集合）。
+        # 単独利用ではモザイクなし
+        self._mosaic_provider = mosaic_provider
+        self._mosaic_revealed = mosaic_revealed \
+            if mosaic_revealed is not None else set()
+        self._ng_url_handler = ng_url_handler
         self._tab_wheel_remainder = 0.0
         self._tab_middle_candidate = None
         self.pages: list[_ImagePage] = []
@@ -543,6 +550,7 @@ class ImageViewerWidget(QWidget):
         # 表示エリア（見開き時はラベル2枚を横並び）
         self._labels = [QLabel(self), QLabel(self)]
         for label in self._labels:
+            label.installEventFilter(self)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setContentsMargins(0, 0, 0, 0)
             label.setMargin(0)
@@ -572,6 +580,42 @@ class ImageViewerWidget(QWidget):
         layout.addWidget(self.tabs)
         layout.addWidget(self.scroll, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def _page_mosaic_needed(self, page) -> bool:
+        if page is None or self._mosaic_provider is None:
+            return False
+        try:
+            return bool(self._mosaic_provider(
+                [page.url, page.fetch_url]))
+        except Exception:  # noqa: BLE001 — 判定失敗で落とさない
+            return False
+
+    def _toggle_page_mosaic(self, page) -> bool:
+        """表示中ページのモザイクを解除／掛け直す。"""
+        if page is None:
+            return False
+        urls = {page.url, page.fetch_url} - {""}
+        if self._page_mosaic_needed(page):
+            self._mosaic_revealed.update(urls)
+            self._refresh()
+            return True
+        if urls & self._mosaic_revealed:
+            self._mosaic_revealed.difference_update(urls)
+            self._refresh()
+            return True
+        return False
+
+    def forget_mosaic_reveals(self, pattern: str = "") -> None:
+        """NG登録等で解除済みを戻す（pattern一致分だけ）。"""
+        if not pattern:
+            self._mosaic_revealed.clear()
+        else:
+            from .imagemask import url_ng_matches
+            # 本体と共有した集合の同一性を保つ
+            self._mosaic_revealed.difference_update({
+                u for u in list(self._mosaic_revealed)
+                if url_ng_matches(pattern, u)})
+        self._refresh()
 
     def _refresh_if_fit(self) -> None:
         if self.fit:
@@ -1257,20 +1301,29 @@ class ImageViewerWidget(QWidget):
             }[align]
             label.setAlignment(
                 horizontal | Qt.AlignmentFlag.AlignVCenter)
-            if page.animated and self._show_movie(
+            mosaic = self._page_mosaic_needed(page)
+            if page.animated and not mosaic and self._show_movie(
                     label, page, slot_widths[slot],
                     viewport.height()):
                 continue
             if label.movie() is not None:
                 label.setMovie(None)
+            source = page.pixmap
+            if mosaic:
+                from .imagemask import mosaic_pixmap
+                source = mosaic_pixmap(source)
+                label.setToolTip(
+                    "モザイク表示中（クリックで解除）")
+            else:
+                label.setToolTip("")
             if self.fit:
-                scaled = page.pixmap.scaled(
+                scaled = source.scaled(
                     slot_widths[slot], max(viewport.height() - 4, 1),
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation)
                 label.setPixmap(scaled)
             else:
-                label.setPixmap(page.pixmap)
+                label.setPixmap(source)
             label.resize(label.pixmap().size())
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -1379,6 +1432,28 @@ class ImageViewerWidget(QWidget):
                 return True
             if event.type() == QEvent.Type.MouseButtonDblClick:
                 return index >= 0
+        if obj in self._labels and event.type() in (
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonDblClick) and \
+                event.button() == Qt.MouseButton.LeftButton:
+            # モザイク中／解除済みの画像クリックで切替。
+            # 通常画像のクリック挙動は変えない
+            slot = self._labels.index(obj)
+            current = self.tabs.currentIndex()
+            shown = spread_indices(
+                current, len(self.pages), self.two_page,
+                self.right_to_left)
+            index = shown[slot] if slot < len(shown) else None
+            if index is not None and 0 <= index < len(self.pages):
+                page = self.pages[index]
+                if self._page_mosaic_needed(page) or \
+                        {page.url, page.fetch_url} & \
+                        self._mosaic_revealed:
+                    if event.type() == \
+                            QEvent.Type.MouseButtonPress:
+                        self._toggle_page_mosaic(page)
+                    return True
+            return False
         if event.type() == QEvent.Type.Wheel:
             on_tab_bar = obj is self.tabs
             ctrl = bool(event.modifiers()
@@ -1477,6 +1552,31 @@ class ImageViewerWidget(QWidget):
                            lambda _checked=False, p=page: self._copy_image(p))
             menu.addAction("画像を保存…",
                            lambda _checked=False, p=page: self._save_image(p))
+            if self._page_mosaic_needed(page):
+                menu.addAction(
+                    "モザイクを解除",
+                    lambda _checked=False, p=page:
+                    self._toggle_page_mosaic(p))
+            elif {page.url, page.fetch_url} & \
+                    self._mosaic_revealed:
+                menu.addAction(
+                    "モザイクを掛ける",
+                    lambda _checked=False, p=page:
+                    self._toggle_page_mosaic(p))
+            if self._ng_url_handler is not None:
+                from .imagemask import url_ng_patterns_from_url
+                exact, host = url_ng_patterns_from_url(page.url)
+                if exact:
+                    ng_menu = menu.addMenu("URLをNGに追加（画像）")
+                    ng_menu.addAction(
+                        f"このURL「{exact}」",
+                        lambda _checked=False, pat=exact:
+                        self._ng_url_handler(pat))
+                    if host and host != exact:
+                        ng_menu.addAction(
+                            f"このドメイン「{host}」",
+                            lambda _checked=False, pat=host:
+                            self._ng_url_handler(pat))
             menu.addAction(
                 "この画像のキャッシュを削除",
                 lambda _checked=False, p=page:
@@ -1544,10 +1644,18 @@ class ImageViewerWidget(QWidget):
         if page.movie is not None:
             frame = page.movie.currentPixmap()
             if not frame.isNull():
+                if self._page_mosaic_needed(page):
+                    from .imagemask import mosaic_pixmap
+                    frame = mosaic_pixmap(frame)
                 QGuiApplication.clipboard().setPixmap(frame)
                 return
         if page.pixmap is not None:
-            QGuiApplication.clipboard().setPixmap(page.pixmap)
+            pixmap = page.pixmap
+            if self._page_mosaic_needed(page):
+                # 表示で伏せているものをコピーで素通ししない
+                from .imagemask import mosaic_pixmap
+                pixmap = mosaic_pixmap(pixmap)
+            QGuiApplication.clipboard().setPixmap(pixmap)
 
     def _save_image(self, page=None) -> None:
         page = page or self.current_page()

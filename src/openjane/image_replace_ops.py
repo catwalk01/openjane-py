@@ -14,7 +14,7 @@ from .image_url_replace import ImageTarget, ImageURLReplacer
 from .image_viewer import image_cache_path
 from .render import (is_be_icon_https_url,
                      is_be_icon_url, is_image_url)
-from .video import is_video_url
+from .video import is_video_url, youtube_video_id
 
 
 class ImageReplaceOpsMixin:
@@ -179,6 +179,16 @@ class ImageReplaceOpsMixin:
         if not text.lower().startswith(("http://", "https://")):
             return False
         target = self.resolve_image_target(text, "open")
+        # 画像・動画サムネイルだけ1回目のクリックでモザイク解除。
+        # 通常リンクは全画像モザイク／NG URLでも開く操作を奪わない
+        media = is_image_url(text) or is_video_url(text) \
+            or bool(youtube_video_id(text)) \
+            or (target.matched and target.opens_in_viewer())
+        if media and getattr(self.settings, "embed_images", True):
+            reveal = getattr(
+                self, "_reveal_image_mosaic", None)
+            if reveal is not None and reveal(text, target.url):
+                return True
         if target.matched:
             if self.open_image_target(target):
                 return True

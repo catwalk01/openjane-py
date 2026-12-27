@@ -46,6 +46,9 @@ def normalize_ng_pattern(kind: str, pattern: str) -> str:
     pattern = (pattern or "").strip()
     if kind == "name":
         return clean_ng_name(pattern)
+    if kind == "url":
+        from .imagemask import normalize_url_ng_pattern
+        return normalize_url_ng_pattern(pattern)
     if kind == "word":
         # 判定時は空白を潰して比べるので、空白の違いだけの
         # パターンを別物として二重登録しない
@@ -58,7 +61,7 @@ def normalize_ng_pattern(kind: str, pattern: str) -> str:
 
 @dataclass
 class NGRule:
-    kind: str  # name / mail / id / word / regex / thread / ex
+    kind: str  # name / mail / id / word / url / regex / thread / ex
     pattern: str
     hits: int = 0  # あぼーん回数（NGnames2.txt 相当）
 
@@ -88,6 +91,10 @@ class NGRule:
             # 選択して登録した語が元のレスに当たらない
             return _collapse_ws(self.pattern) in \
                 _collapse_ws(body_to_text(res.body))
+        if self.kind == "url":
+            # NG URLはレス自体をあぼーんしない。画像表示側が
+            # matches_url で判定してモザイクにする
+            return False
         if self.kind == "regex":
             try:
                 return re.search(self.pattern,
@@ -173,6 +180,13 @@ class NGFilter:
         こちらを使う。check() を使うとヒット数が水増しされる。
         """
         return any(rule.matches(res) for rule in self.rules)
+
+    def matches_url(self, url: str) -> bool:
+        """NG URLに当たる画像URLか（ヒット数は数えない）。"""
+        from .imagemask import url_ng_matches
+        return any(r.kind == "url"
+                   and url_ng_matches(r.pattern, url)
+                   for r in self.rules)
 
     def check(self, res: Res) -> NGRule | None:
         for rule in self.rules:
@@ -287,7 +301,8 @@ class NGFilter:
     # --- Jane Style の NG*.txt 形式（1行1件）との相互運用 ---
     _JANE_FILES = {"name": "NGnames.txt", "mail": "NGaddrs.txt",
                    "word": "NGwords.txt", "id": "NGid.txt",
-                   "ex": "NGEx.txt", "thread": "NGThread.txt"}
+                   "ex": "NGEx.txt", "thread": "NGThread.txt",
+                   "url": "NGurls.txt"}
 
     def export_jane_txt(self, folder: str | Path) -> None:
         folder = Path(folder)
@@ -407,6 +422,9 @@ def ng_pattern_broad(kind: str, pattern: str) -> bool:
     pattern = normalize_ng_pattern(kind, pattern)
     if not pattern:
         return False
+    if kind == "url":
+        from .imagemask import url_ng_pattern_broad
+        return url_ng_pattern_broad(pattern)
     if kind in ("word", "mail", "thread"):
         compact = re.sub(r"\s+", "", pattern)
         if len(compact) <= 2:
@@ -445,6 +463,9 @@ def ng_pattern_error(kind: str, pattern: str) -> str:
                 or "[" in pattern or "]" in pattern \
                 or not any(c.isalnum() for c in pattern):
             return "IDとして読めない文字列です"
+    elif kind == "url":
+        from .imagemask import url_ng_pattern_error
+        return url_ng_pattern_error(pattern)
     elif kind == "regex":
         try:
             re.compile(pattern)
@@ -454,8 +475,8 @@ def ng_pattern_error(kind: str, pattern: str) -> str:
         for cond in pattern.split("&"):
             cond_kind, sep, cond_pat = cond.partition(":")
             if not sep or cond_kind.strip() not in (
-                    "name", "mail", "id", "word", "regex",
-                    "thread") or not cond_pat.strip():
+                    "name", "mail", "id", "word", "url",
+                    "regex", "thread") or not cond_pat.strip():
                 return "NGEx の条件が読めません"
             error = ng_pattern_error(
                 cond_kind.strip(), cond_pat.strip())

@@ -141,6 +141,67 @@ def thumbnail_fetch_allowed(settings, trigger: str) -> bool:
     return getattr(settings, field, True) is not False
 
 
+def viewport_res_indices(positions, scroll, viewport_height,
+                         margin=None) -> list[int]:
+    """画面内（前後 margin 込み）にあるレスの表示順index。
+
+    positions は表示順の (レス番号, Y座標)。レスは次のレスが
+    始まるまで続くものとして、画面上端より上で始まっていても
+    本文が画面へ掛かるレスを含める。margin 省略時は画面1つ分
+    だけ先読みする。スレ全体を描画しただけで全レス分の
+    サムネイルを取りに行かないための判定。
+    """
+    if not positions or viewport_height is None:
+        return []
+    try:
+        height = float(viewport_height)
+        top = float(scroll)
+    except (TypeError, ValueError, OverflowError):
+        return []
+    if height <= 0:
+        return []
+    if margin is None:
+        margin = height
+    try:
+        margin = max(0.0, float(margin))
+    except (TypeError, ValueError, OverflowError):
+        margin = height
+    low = top - margin
+    high = top + height + margin
+    indices = []
+    for index, (_number, y) in enumerate(positions):
+        try:
+            start = float(y)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if start > high:
+            break
+        next_y = None
+        if index + 1 < len(positions):
+            try:
+                next_y = float(positions[index + 1][1])
+            except (TypeError, ValueError, OverflowError):
+                next_y = None
+        if next_y is None or next_y > low:
+            indices.append(index)
+    return indices
+
+
+def centered_res_indices(count, center_index, radius=30) -> list[int]:
+    """位置が測れない表示で、中心レスの前後だけを対象にする。"""
+    try:
+        count = max(0, int(count))
+        center = int(center_index)
+        radius = max(0, int(radius))
+    except (TypeError, ValueError, OverflowError):
+        return []
+    if count == 0:
+        return []
+    center = min(max(center, 0), count - 1)
+    return list(range(max(0, center - radius),
+                      min(count, center + radius + 1)))
+
+
 def limits_from_settings(settings) -> ThumbnailLimits:
     """設定オブジェクト（旧版・手編集含む）から安全な上限を得る。"""
     return ThumbnailLimits(

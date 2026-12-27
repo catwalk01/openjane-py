@@ -452,7 +452,7 @@ class VideoOpsMixin:
                 self._queue_thumbnail(
                     view, key, self._video_placeholder_pixmap(
                         url, reason),
-                    generation=generation)
+                    generation=generation, mosaic=False)
                 continue
             pixmap = self._video_thumb_cache().get(url)
             if pixmap is not None:
@@ -487,7 +487,7 @@ class VideoOpsMixin:
                     continue
             self._queue_thumbnail(
                 view, key, self._video_placeholder_pixmap(url),
-                generation=generation)
+                generation=generation, mosaic=False)
             self._enqueue_frame_capture(
                 view, url, cache_dir, generation=generation)
 
@@ -520,7 +520,7 @@ class VideoOpsMixin:
             self._queue_thumbnail(
                 view, video_thumbnail_resource(url),
                 self._video_placeholder_pixmap(url, "待ち行列上限"),
-                generation=generation)
+                generation=generation, mosaic=False)
             return
         self._video_capture_keys.add(url)
         queue.append((view, url, cache_dir,
@@ -754,7 +754,7 @@ class VideoOpsMixin:
                 self._queue_thumbnail(
                     target, key,
                     self._video_placeholder_pixmap(url, reason),
-                    generation=gen)
+                    generation=gen, mosaic=False)
             if announce:
                 self.statusBar().showMessage(
                     f"動画サムネイルを取得できません（{reason}）: {url}")

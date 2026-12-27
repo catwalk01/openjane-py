@@ -80,7 +80,7 @@ CONFIG_FILES = (
     "NGwords.txt",
     "NGid.txt",
     "NGEx.txt",
-    "NGThread.txt",
+    "NGThread.txt", "NGurls.txt",
     "ReplaceStr.txt",
     "AAList.txt",
     "URLExec.dat",

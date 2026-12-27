@@ -2120,3 +2120,8 @@ class ThreadOpsMixin:
             _gif_player = self._gif_thumbnail_player()
             if _gif_player is not None:
                 _gif_player.begin_view(view, None, False)
+            # 可視範囲取得の候補も捨て、待ち行列の旧世代分を
+            # 開始させない（スクロールで復活しない）
+            view._thumbnail_context = None
+            view.on_viewport_changed = lambda: None
+            self._next_thumbnail_generation(view)

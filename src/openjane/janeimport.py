@@ -59,7 +59,7 @@ CONFIG_FILE_ALIASES = {
 }
 
 NG_FILE_NAMES = ("NGnames.txt", "NGaddrs.txt", "NGwords.txt",
-                 "NGid.txt", "NGEx.txt", "NGThread.txt")
+                 "NGid.txt", "NGEx.txt", "NGThread.txt", "NGurls.txt")
 
 # ログとしてコピーしないもの（キャッシュ・索引・設定の残骸）
 _LOG_SKIP_DIRS = {"vwcache", "susie", "sound", "skin", "profiles"}

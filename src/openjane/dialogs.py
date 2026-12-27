@@ -103,6 +103,8 @@ class ThreadView(QTextBrowser):
         # 見ていた位置が確定したときの通知（閲覧位置の記録用）。
         # スクロールが止まってから・意図的ジャンプ後に呼ばれる
         self.on_scroll_position = lambda anchor: None
+        # 画面内レスが変わった通知（サムネイルの可視範囲取得用）
+        self.on_viewport_changed = lambda: None
         # 新規タブの初回描画で当てる前回閲覧位置（sessionops）
         self._restore_position_pending = None
         self._gesture_points: list = []
@@ -131,6 +133,8 @@ class ThreadView(QTextBrowser):
             self._update_scroll_snapshot)
         bar = self.verticalScrollBar()
         bar.valueChanged.connect(self._schedule_scroll_snapshot)
+        bar.valueChanged.connect(
+            lambda _value: self._schedule_viewport_changed())
         # ユーザーが自分でスクロールしたら、保留中の当て直しで
         # 引き戻さない（setValue では actionTriggered は出ない）
         bar.actionTriggered.connect(
@@ -560,6 +564,27 @@ class ThreadView(QTextBrowser):
         return True
 
     # --- リサイズ（幅変更）で見ていたレスがずれないように ---
+    def _schedule_viewport_changed(self) -> None:
+        """スクロール・表示・リサイズ後に可視範囲を通知する。
+
+        サムネイル取得がスクロールのたびに走らないよう少し
+        溜める。通知先は取得済み分を覚えているため、文書が
+        伸びて再通知されても同じ画像は取り直さない。
+        """
+        timer = getattr(self, "_viewport_timer", None)
+        if timer is None:
+            timer = self._viewport_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._notify_viewport_changed)
+        timer.start(120)
+
+    def _notify_viewport_changed(self) -> None:
+        if not self.isVisible():
+            return
+        callback = getattr(self, "on_viewport_changed", None)
+        if callback is not None:
+            callback()
+
     def _schedule_scroll_snapshot(self, _value=None) -> None:
         timer = getattr(self, "_snapshot_timer", None)
         if timer is not None:
@@ -586,6 +611,7 @@ class ThreadView(QTextBrowser):
         # （ペイン切替・分離・窓リサイズ直後にバーが消えたまま
         # 残らないように）。レイアウト確定後に当てる
         QTimer.singleShot(0, self, self._ensure_scrollable)
+        self._schedule_viewport_changed()
         # 幅が変わると折り返しが変わり、ピクセル位置のままでは
         # 見ていたレスがずれる（分割・分離・ペイン切替・窓リサイズ）。
         # 高さだけの変更では上端は動かないので何もしない
@@ -625,6 +651,7 @@ class ThreadView(QTextBrowser):
         # 非表示中に再描画されたタブは、表示直後にスクロール
         # 範囲が古いまま（最大値0・バー消失）残ることがある
         QTimer.singleShot(0, self, self._ensure_scrollable)
+        self._schedule_viewport_changed()
         if getattr(self, "_pinned_latest", False):
             QTimer.singleShot(0, self, self._repin_latest)
         generation = getattr(self, "_scroll_restore_generation", None)
@@ -1230,7 +1257,9 @@ class NGDialog(QDialog):
     """NG ルール追加ダイアログ。"""
 
     KINDS = [("word", "NGワード（本文）"), ("name", "NGネーム"),
-             ("mail", "NGメール"), ("id", "NG ID"), ("regex", "正規表現（本文）")]
+             ("mail", "NGメール"), ("id", "NG ID"),
+             ("url", "NG URL（画像）"),
+             ("regex", "正規表現（本文）")]
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -1240,6 +1269,8 @@ class NGDialog(QDialog):
         for _kind, label in self.KINDS:
             self.kind_combo.addItem(label)
         self.pattern_edit = QLineEdit(self)
+        self.pattern_edit.setPlaceholderText(
+            "NG URLは example.com / example.com/path / URL")
         form = QFormLayout()
         form.addRow("種別", self.kind_combo)
         form.addRow("パターン", self.pattern_edit)
@@ -1356,10 +1387,12 @@ class NGManagerDialog(QDialog):
                 or ng_pattern_broad(kind, pattern):
             reason = "名無し等の共通名です" if kind == "name" \
                 else "短い／広く当たるパターンです"
+            effect = "そのドメインの画像がモザイクになります" \
+                if kind == "url" else "多くのレスがあぼーんされます"
             answer = QMessageBox.question(
                 self, "NG追加",
-                f"「{pattern}」は{reason}。登録すると"
-                "多くのレスがあぼーんされます。登録しますか？",
+                f"「{pattern}」は{reason}。登録すると{effect}。"
+                "登録しますか？",
                 QMessageBox.StandardButton.Yes
                 | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)
@@ -1399,6 +1432,7 @@ class NGManagerDialog(QDialog):
                 self, "NG書き出し", f"書き出せませんでした: {e}")
             return
         # 正規表現はJane形式に対応ファイルが無く書き出されない。
+        # NG URLは NGurls.txt へ書き出す
         # 移行したつもりで失わないよう件数を明示する
         regex_count = sum(
             1 for r in self.ng_filter.rules if r.kind == "regex")
