@@ -19,6 +19,10 @@ from .render import (body_to_html, body_to_text, has_image_or_video,
 from .skin import (Skin, count_ids, find_child_dir, has_res_html,
                    inject_style_block, skin_for_thread)
 
+# 「選択したスレを全部タブで開く」で確認を出す件数。
+# 全選択からの誤クリック対策で、通常の複数選択では出ない
+OPEN_SELECTED_CONFIRM_THRESHOLD = 50
+
 
 class ThreadOpsMixin:
     def _ensure_lazy_tab_loaded(self, view) -> bool:
@@ -660,7 +664,12 @@ class ThreadOpsMixin:
         return False
 
     def open_selected_threads(self, threads: list[Thread]) -> None:
-        """選択したスレを全部タブで開く（表示順・重複なし）。"""
+        """選択したスレを全部タブで開く（表示順・重複なし）。
+
+        全選択（過去ログ19万件級）からの誤クリックで
+        タブ生成・取得が件数分走って固まらないよう、
+        一定件数を超えたら確認する（既定は開かない）。
+        """
         seen: set[tuple[str, str]] = set()
         targets = []
         for thread in threads:
@@ -671,6 +680,21 @@ class ThreadOpsMixin:
         if not targets:
             self.statusBar().showMessage("開くスレが選択されていません")
             return
+        if len(targets) > OPEN_SELECTED_CONFIRM_THRESHOLD:
+            confirm = QMessageBox(self)
+            confirm.setWindowTitle("選択したスレを全部タブで開く")
+            confirm.setText(
+                f"選択した{len(targets)}件のスレを全部タブで"
+                "開きますか？\nタブの生成と取得が大量に発生し、"
+                "しばらく固まる可能性があります。")
+            confirm.setStandardButtons(
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No)
+            confirm.setDefaultButton(QMessageBox.StandardButton.No)
+            if confirm.exec() != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage(
+                    f"{len(targets)}件のスレを開くのをやめました")
+                return
         existing = sum(1 for t in targets
                        if self._open_thread_from_list(t))
         note = f"（{existing}件は開いていたタブへ移動）" if existing else ""

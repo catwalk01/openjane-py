@@ -62,14 +62,20 @@ def test_db_build_then_hit_without_rescan(tmp_path):
     assert db.load_any(folder)[records[0].dat_key].idx_mtime_ns > 0
     assert records[0].thread_date == 1750000000
 
-    # dat追加でフォルダmtimeが変われば作り直す
+    # dat追加でフォルダmtimeが変わっても全再構築せず、
+    # 増えた1件だけ差分で足す。既存idxの中身だけの
+    # 書き換えは読み直さない（再構成で直す）
     _write_dat(folder, "1800000000", "追加", 1)
     os.utime(folder, ns=(fingerprint + 1_000_000_000,
                          fingerprint + 1_000_000_000))
-    records, source, _ = db.load_or_build(folder, BOARD_URL)
-    assert source == "scan"
+    progress = []
+    records, source, _ = db.load_or_build(
+        folder, BOARD_URL,
+        progress=lambda done, total: progress.append((done, total)))
+    assert source == "sync"
+    assert progress == []  # 数件の差分で構築表示を出さない
     assert [r.title for r in records] == [
-        "追加", "書き換えた", "古い"]
+        "追加", "新しい", "古い"]
 
 
 def test_db_empty_board_and_invalidate(tmp_path):
@@ -148,8 +154,11 @@ def test_db_upsert_only_for_built_board(tmp_path):
     after = folder_fingerprint(folder)
     assert db.upsert(folder, BOARD_URL, record,
                      fingerprint, after) is True
+    # 指紋は進めないので次回は差分同期（構築表示なし）で
+    # 追いつき、その次からDBヒット
     records, source, _ = db.load_or_build(folder, BOARD_URL)
-    assert source == "db"
+    assert source == "sync"
+    assert db.load_or_build(folder, BOARD_URL)[1] == "db"
     assert records[0].title == "新規"
     assert records[0].res_count == 5
 
@@ -337,3 +346,127 @@ def test_db_load_threads_direct_and_light_columns(tmp_path):
     records = db.load(folder)
     assert records[0].dat_size == 0
     assert db.load_any(folder)["1800000000"].dat_size > 0
+
+
+def test_db_delete_records_only_that_row(tmp_path):
+    """ログ削除は該当行だけ消し、次回もDBヒットになる。"""
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    db.load_or_build(folder, BOARD_URL)
+    before = folder_fingerprint(folder)
+    (folder / "1750000000.dat").unlink()
+    (folder / "1750000000.idx").unlink()
+    after = folder_fingerprint(folder)
+    assert db.delete_records(
+        folder, ["1750000000"], before, after) is True
+    progress = []
+    records, source, _ = db.load_or_build(
+        folder, BOARD_URL,
+        progress=lambda done, total: progress.append((done, total)))
+    # 次回は差分同期だけ（構築表示なし）で、その次から
+    # DBヒット。全再構築にはならない
+    assert source == "sync" and progress == []
+    assert [r.title for r in records] == ["古い"]
+    assert db.load_or_build(folder, BOARD_URL)[1] == "db"
+    # 未構築の板では何もしない
+    other = tmp_path / "other"
+    other.mkdir()
+    assert db.delete_records(other, ["1"], None, None) is False
+
+
+def test_db_sync_external_delete_and_subject_mtime(tmp_path):
+    """外部削除は差分で消え、subject保存だけでは走査しない。"""
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    db.load_or_build(folder, BOARD_URL)
+    # subject.txt 保存でフォルダmtimeだけ変わる場合
+    (folder / "subject.txt").write_bytes(b"x")
+    os.utime(folder, ns=(folder_fingerprint(folder) + 10**9,) * 2)
+    progress = []
+    records, source, _ = db.load_or_build(
+        folder, BOARD_URL,
+        progress=lambda done, total: progress.append((done, total)))
+    assert source == "sync" and progress == []
+    assert [r.title for r in records] == ["新しい", "古い"]
+    # 指紋が更新され、次回はDBヒット
+    assert db.load_or_build(folder, BOARD_URL)[1] == "db"
+    # 外部で1件消えた場合も差分だけ
+    (folder / "1700000000.dat").unlink()
+    (folder / "1700000000.idx").unlink()
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "sync"
+    assert [r.title for r in records] == ["新しい"]
+    assert db.load_or_build(folder, BOARD_URL)[1] == "db"
+
+
+def test_db_delete_with_external_change_syncs_next(tmp_path):
+    """外部追加が混ざった削除でも、次回差分同期で拾う。"""
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    db.load_or_build(folder, BOARD_URL)
+    before = folder_fingerprint(folder)
+    _write_dat(folder, "1800000000", "外部追加", 1)
+    (folder / "1750000000.dat").unlink()
+    (folder / "1750000000.idx").unlink()
+    after = folder_fingerprint(folder)
+    assert db.delete_records(
+        folder, ["1750000000"], before, after) is True
+    records, source, _ = db.load_or_build(folder, BOARD_URL)
+    assert source == "sync"
+    assert [r.title for r in records] == ["外部追加", "古い"]
+
+
+def test_db_store_writes_only_changed_rows(tmp_path):
+    """強制再構築でも変わっていない行は書き直さない。"""
+    import sqlite3
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    db.load_or_build(folder, BOARD_URL)
+
+    def rowids():
+        conn = sqlite3.connect(str(db.path))
+        try:
+            return dict(conn.execute(
+                "SELECT dat_key, rowid FROM threads"))
+        finally:
+            conn.close()
+
+    before = rowids()
+    _write_dat(folder, "1750000000", "書き換えた", 9)
+    records, source, _ = db.load_or_build(
+        folder, BOARD_URL, force=True)
+    assert source == "scan"
+    assert records[0].title == "書き換えた"
+    after = rowids()
+    assert after["1700000000"] == before["1700000000"]
+    assert after["1750000000"] != before["1750000000"]
+
+
+def test_refresh_after_delete_keeps_db_and_cache(tmp_path):
+    """削除後の再表示でDBもメモリキャッシュも捨てない。"""
+    folder = _board_folder(tmp_path)
+    db = PastLogDatabase(tmp_path)
+    db.load_or_build(folder, BOARD_URL)
+
+    class _Window(PastLogOpsMixin):
+        def __init__(self):
+            self.log_dir = tmp_path
+            self.settings = SimpleNamespace(
+                log_dir_path="", show_past_logs_in_list=True)
+            self._thread_list_source = None
+
+        def board_log(self, url):
+            return SimpleNamespace(folder=folder)
+
+    window = _Window()
+    threads, source, _ = db.load_or_build_threads(folder, BOARD_URL)
+    assert source == "db"
+    window._past_log_cache = {
+        str(folder): {"threads": list(threads), "at": 0.0}}
+    window._refresh_past_logs_after_delete(
+        BOARD_URL, ["1750000000"])
+    cached = window._past_log_cache[str(folder)]["threads"]
+    assert [t.title for t in cached] == ["古い"]
+    # DB行は削除経路側の担当で、ここでは捨てていない
+    assert set(db.load_any(folder)) == {
+        "1700000000", "1750000000"}

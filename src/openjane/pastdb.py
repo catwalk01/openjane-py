@@ -9,11 +9,13 @@ BoardDB.db とは別名。Jane側のファイルを上書きしない）。
 そのフォルダ直下に置く。
 
 変更検知は板フォルダの更新時刻（mtime）だけを見る。
-dat の追加・削除・リネームではフォルダの mtime が変わる
-ため再構築される。既存 dat/idx の中身だけを外部で書き
-換えた場合は検知できないので、そのときは「ボードを
-再構成」で作り直す（自前で保存した dat は upsert で
-DB へ反映する）。
+mtime が変わっていても全再構築はせず、dat の名前集合と
+DB のキーを比べて増えた分だけ読み、消えた分だけ行を
+消す（subject.txt の保存だけでもフォルダ mtime は変わる
+ため）。自前で保存・削除した dat は upsert／delete で
+その1行だけ DB へ反映する。既存 dat/idx の中身だけを
+外部で書き換えた場合は検知できないので、そのときは
+「ボードを再構成」で作り直す。
 """
 
 from __future__ import annotations
@@ -121,6 +123,52 @@ def _dat_title(dat_path: Path) -> str:
     return res.title.strip() if res is not None else ""
 
 
+def _record_from_stats(folder: Path, key: str,
+                       dat_size: int, dat_mtime: int,
+                       idx_size: int,
+                       idx_mtime: int) -> PastLogRecord:
+    title, count = ("", 0)
+    if idx_size or idx_mtime:
+        title, count = _idx_title_count(folder / f"{key}.idx")
+    if idx_title_broken(title):
+        # idxが無い／壊れているときだけ dat 先頭行の
+        # スレタイを正とする（本文は読まない）。レス数が
+        # 読めない（0）だけでは dat を開かない（再構成済み
+        # idx が数万件あると全 dat オープンで固まる）
+        title = _dat_title(folder / f"{key}.dat") or title
+    return PastLogRecord(
+        dat_key=key, title=title or key, res_count=count,
+        thread_date=int(key), dat_size=dat_size,
+        dat_mtime_ns=dat_mtime, idx_size=idx_size,
+        idx_mtime_ns=idx_mtime)
+
+
+def _record_for_key(folder: Path,
+                    key: str) -> PastLogRecord | None:
+    """dat 1件だけ stat してレコード化する（差分追加用）。
+
+    dat が無い／空／ファイルでなければ None。
+    """
+    dat_path = folder / f"{key}.dat"
+    try:
+        if not dat_path.is_file():
+            return None
+        dat_stat = dat_path.stat()
+    except OSError:
+        return None
+    if dat_stat.st_size <= 0:
+        return None
+    idx_size = idx_mtime = 0
+    try:
+        idx_stat = (folder / f"{key}.idx").stat()
+        idx_size, idx_mtime = idx_stat.st_size, idx_stat.st_mtime_ns
+    except OSError:
+        pass
+    return _record_from_stats(
+        folder, key, dat_stat.st_size, dat_stat.st_mtime_ns,
+        idx_size, idx_mtime)
+
+
 def scan_past_records(folder, progress=None,
                       is_cancelled=None,
                       existing=None) -> list[PastLogRecord]:
@@ -200,20 +248,9 @@ def scan_past_records(folder, progress=None,
                                          or done == total):
                 progress(done, total)
             continue
-        title, count = ("", 0)
-        if key in idx_stats:
-            title, count = _idx_title_count(folder / f"{key}.idx")
-        if idx_title_broken(title):
-            # idxが無い／壊れているときだけ dat 先頭行の
-            # スレタイを正とする（本文は読まない）。レス数が
-            # 読めない（0）だけでは dat を開かない（再構成済み
-            # idx が数万件あると全 dat オープンで固まる）
-            title = _dat_title(folder / f"{key}.dat") or title
-        records.append(PastLogRecord(
-            dat_key=key, title=title or key, res_count=count,
-            thread_date=int(key), dat_size=dat_size,
-            dat_mtime_ns=dat_mtime, idx_size=idx_size,
-            idx_mtime_ns=idx_mtime))
+        records.append(_record_from_stats(
+            folder, key, dat_size, dat_mtime,
+            idx_size, idx_mtime))
         if progress is not None and (done % 2000 == 0
                                      or done == total):
             progress(done, total)
@@ -401,17 +438,21 @@ class PastLogDatabase:
                 "WHERE board_key = ?", (key,)).fetchone()
             if row is None or row[0] != fingerprint:
                 return None
-            # 一覧に要る最小メタデータだけを索引から読む。
-            # 指紋列（再構築時の再利用材料）は load_any 側だけ
-            cursor = conn.execute(
-                "SELECT dat_key, title, res_count, thread_date "
-                "FROM threads WHERE board_key = ? "
-                "ORDER BY thread_date DESC, dat_key DESC",
-                (key,))
-            return [PastLogRecord(row[0], row[1], row[2], row[3],
-                                  0, 0, 0, 0) for row in cursor]
+            return self._load_records(conn, key)
         finally:
             conn.close()
+
+    @staticmethod
+    def _load_records(conn, key: str) -> list[PastLogRecord]:
+        # 一覧に要る最小メタデータだけを索引から読む。
+        # 指紋列（再構築時の再利用材料）は load_any 側だけ
+        cursor = conn.execute(
+            "SELECT dat_key, title, res_count, thread_date "
+            "FROM threads WHERE board_key = ? "
+            "ORDER BY thread_date DESC, dat_key DESC",
+            (key,))
+        return [PastLogRecord(row[0], row[1], row[2], row[3],
+                              0, 0, 0, 0) for row in cursor]
 
     def load_any(self, folder) -> dict:
         """指紋が合わなくても前回分を datキー→レコードで返す。
@@ -435,7 +476,13 @@ class PastLogDatabase:
     def store(self, folder, board_url: str, records,
               fingerprint: int, scan_started_ns: int = 0) -> bool:
         """走査結果を保存する。走査中に単体更新が入っていたら
-        上書きせず False（新しい分を古い走査で消さない）。"""
+        上書きせず False（新しい分を古い走査で消さない）。
+
+        全行を消して入れ直さず、前回分との差分（新規・変更・
+        消えた分）だけを書く。19万件の再構成でも書き込みは
+        変わった分だけになる。
+        """
+        records = list(records)
         conn = self._connect(create=True)
         try:
             key = self.board_key(folder)
@@ -446,16 +493,29 @@ class PastLogDatabase:
                 if row is not None and scan_started_ns \
                         and (row[0] or 0) > scan_started_ns:
                     return False
-                conn.execute(
-                    "DELETE FROM threads WHERE board_key = ?",
-                    (key,))
+                existing = {
+                    r[0]: tuple(r[1:]) for r in conn.execute(
+                        "SELECT dat_key, title, res_count, "
+                        "thread_date, dat_size, dat_mtime_ns, "
+                        "idx_size, idx_mtime_ns FROM threads "
+                        "WHERE board_key = ?", (key,))}
+                new_keys = {r.dat_key for r in records}
                 conn.executemany(
-                    "INSERT INTO threads VALUES "
+                    "DELETE FROM threads WHERE board_key = ? "
+                    "AND dat_key = ?",
+                    ((key, dat_key) for dat_key in existing
+                     if dat_key not in new_keys))
+                conn.executemany(
+                    "INSERT OR REPLACE INTO threads VALUES "
                     "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     ((key, r.dat_key, r.title, r.res_count,
                       r.thread_date, r.dat_size, r.dat_mtime_ns,
                       r.idx_size, r.idx_mtime_ns)
-                     for r in records))
+                     for r in records
+                     if existing.get(r.dat_key) != (
+                         r.title, r.res_count, r.thread_date,
+                         r.dat_size, r.dat_mtime_ns,
+                         r.idx_size, r.idx_mtime_ns)))
                 conn.execute(
                     "INSERT OR REPLACE INTO boards VALUES "
                     "(?, ?, ?, ?, ?, ?)",
@@ -465,31 +525,140 @@ class PastLogDatabase:
         finally:
             conn.close()
 
+    def sync(self, folder, board_url: str,
+             progress=None, is_cancelled=None):
+        """構築済みの板を差分だけで最新化してレコードを返す。
+
+        フォルダ mtime が変わっていても全走査しない。dat の
+        名前集合（stat なしの列挙だけ）と DB のキーを比べ、
+        増えた分だけ stat＋idx 先頭を読み、消えた分だけ行を
+        消す。名前集合が同じなら指紋だけ更新して DB から
+        返す（subject.txt 保存で mtime だけ変わった場合）。
+        板が未構築／フォルダが無ければ None（呼び出し側で
+        初回構築へ回す）。戻り値 (records, source, db_error)。
+        """
+        folder = Path(folder)
+        fingerprint = folder_fingerprint(folder)
+        if fingerprint is None:
+            return None
+        conn = self._connect(create=False)
+        if conn is None:
+            return None
+        try:
+            key = self.board_key(folder)
+            row = conn.execute(
+                "SELECT folder_mtime_ns, updated_at_ns "
+                "FROM boards WHERE board_key = ?",
+                (key,)).fetchone()
+            if row is None:
+                return None
+            if row[0] == fingerprint:
+                return self._load_records(conn, key), "db", ""
+            updated_at = row[1] or 0
+            existing = {r[0] for r in conn.execute(
+                "SELECT dat_key FROM threads "
+                "WHERE board_key = ?", (key,))}
+        finally:
+            conn.close()
+        names: set[str] = set()
+        seen = 0
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen % 5000 == 0 and is_cancelled \
+                            is not None and is_cancelled():
+                        raise PastLogCancelled
+                    name = entry.name
+                    if name.endswith(".dat") \
+                            and name[:-4].isdigit():
+                        names.add(name[:-4])
+        except FileNotFoundError:
+            return None
+        added = sorted(names - existing,
+                       key=lambda k: (int(k), k), reverse=True)
+        removed = existing - names
+        new_records = []
+        for done, dat_key in enumerate(added, 1):
+            if is_cancelled is not None and is_cancelled():
+                raise PastLogCancelled
+            record = _record_for_key(folder, dat_key)
+            if record is not None:
+                new_records.append(record)
+            # 数件の差分で構築ダイアログを出さない。大量に
+            # 増えたときだけ進捗を出す
+            if progress is not None and len(added) > 2000 and (
+                    done % 2000 == 0 or done == len(added)):
+                progress(done, len(added))
+        conn = self._connect(create=False)
+        if conn is None:
+            return None
+        try:
+            with conn:
+                row = conn.execute(
+                    "SELECT updated_at_ns FROM boards "
+                    "WHERE board_key = ?", (key,)).fetchone()
+                if row is None:
+                    return None
+                if (row[0] or 0) != updated_at:
+                    # 列挙中に自前の保存・削除が入った。その
+                    # 単体反映を古い差分で上書きせず、今のDBを
+                    # 返して次回同期に任せる
+                    return self._load_records(conn, key), "db", ""
+                conn.executemany(
+                    "DELETE FROM threads WHERE board_key = ? "
+                    "AND dat_key = ?",
+                    ((key, dat_key) for dat_key in removed))
+                conn.executemany(
+                    "INSERT OR REPLACE INTO threads VALUES "
+                    "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ((key, r.dat_key, r.title, r.res_count,
+                      r.thread_date, r.dat_size, r.dat_mtime_ns,
+                      r.idx_size, r.idx_mtime_ns)
+                     for r in new_records))
+                count = len(existing) - len(removed) \
+                    + len(new_records)
+                conn.execute(
+                    "UPDATE boards SET folder = ?, board_url = ?, "
+                    "folder_mtime_ns = ?, entry_count = ?, "
+                    "updated_at_ns = ? WHERE board_key = ?",
+                    (str(folder), board_url or "", fingerprint,
+                     count, time.time_ns(), key))
+            return self._load_records(conn, key), "sync", ""
+        finally:
+            conn.close()
+
     def load_or_build(self, folder, board_url: str,
                       progress=None, is_cancelled=None,
                       force: bool = False):
-        """DBヒットなら即返し、無ければ走査して保存する。
+        """DBヒットなら即返し、構築済みなら差分同期、未構築
+        なら走査して保存する。
 
         戻り値 (records, source, db_error)。source は
-        "db" / "scan"。DBへ保存できなくても走査結果は返し、
-        理由を db_error に入れる（読み取り専用フォルダ等）。
+        "db" / "sync"（差分だけ反映）/ "scan"（初回・強制）。
+        DBへ保存できなくても走査結果は返し、理由を db_error
+        に入れる（読み取り専用フォルダ等）。
         """
         folder = Path(folder)
         fingerprint = folder_fingerprint(folder)
         db_error = ""
         if not force and fingerprint is not None:
             try:
-                cached = self.load(folder)
+                synced = self.sync(
+                    folder, board_url, progress=progress,
+                    is_cancelled=is_cancelled)
+            except PastLogCancelled:
+                raise
             except sqlite3.Error as e:
                 if _is_corrupt(e):
                     self._quarantine()
-                cached = None
+                synced = None
                 db_error = str(e)
             except OSError as e:
-                cached = None
+                synced = None
                 db_error = str(e)
-            if cached is not None:
-                return cached, "db", ""
+            if synced is not None:
+                return synced
         if progress is not None:
             progress(0, 0)
         scan_started = time.time_ns()
@@ -570,21 +739,24 @@ class PastLogDatabase:
             return str(e)
         return ""
 
-    def upsert(self, folder, board_url: str,
-               record: PastLogRecord,
-               before_fingerprint, after_fingerprint) -> bool:
-        """自前で保存したdat1件をDBへ反映する。
+    def delete_records(self, folder, dat_keys,
+                       before_fingerprint,
+                       after_fingerprint) -> bool:
+        """自前で削除したdatの行だけをDBから消す。
 
-        板の行が既にあり、保存前後のどちらかの指紋と一致
-        するときだけ更新する（未構築の板を1件だけのDBに
-        して「構築済み」に化けさせない。外部変更が混ざって
-        いたら次回走査に任せる）。
+        板全体を捨てて次回全再構築にしないための単体反映。
+        未構築の板では何もしない（False）。フォルダ指紋は
+        進めない。削除の前後に外部（別アプリ等）の追加が
+        混ざっていた場合に指紋を進めると、その追加分を
+        見失うため。次回表示の差分同期（名前集合の照合
+        だけ、構築表示なし）で指紋が追いつく。
         """
-        if not self.path.is_file() or after_fingerprint is None:
+        keys = [str(k).removesuffix(".dat") for k in dat_keys]
+        if not keys or not self.path.is_file():
             return False
         try:
-            # GUIスレッドで保存のたびに呼ばれる。ロック中なら
-            # 待たずに諦める（次回走査／再構成で直る）
+            # GUIスレッドで削除のたびに呼ばれる。ロック中なら
+            # 待たずに諦める（次回同期で消える）
             conn = self._connect(create=False, busy_ms=200)
         except sqlite3.Error:
             return False
@@ -594,11 +766,58 @@ class PastLogDatabase:
             key = self.board_key(folder)
             with conn:
                 row = conn.execute(
-                    "SELECT folder_mtime_ns FROM boards "
-                    "WHERE board_key = ?", (key,)).fetchone()
-                if row is None or row[0] not in (
-                        before_fingerprint, after_fingerprint):
+                    "SELECT folder_mtime_ns, entry_count "
+                    "FROM boards WHERE board_key = ?",
+                    (key,)).fetchone()
+                if row is None:
                     return False
+                cursor = conn.executemany(
+                    "DELETE FROM threads WHERE board_key = ? "
+                    "AND dat_key = ?",
+                    ((key, dat_key) for dat_key in keys))
+                deleted = cursor.rowcount
+                conn.execute(
+                    "UPDATE boards SET entry_count = ?, "
+                    "updated_at_ns = ? WHERE board_key = ?",
+                    (max(0, (row[1] or 0) - deleted),
+                     time.time_ns(), key))
+            return True
+        finally:
+            conn.close()
+
+    def upsert(self, folder, board_url: str,
+               record: PastLogRecord,
+               before_fingerprint, after_fingerprint) -> bool:
+        """自前で保存したdat1件をDBへ反映する。
+
+        未構築の板を1件だけのDBにして「構築済み」に化け
+        させないため、板の行が既にあるときだけ更新する。
+        フォルダ指紋は進めない（削除側と同じ理由。外部
+        追加の見失い防止）。次回表示の差分同期で追いつく。
+        """
+        if not self.path.is_file() or after_fingerprint is None:
+            return False
+        try:
+            # GUIスレッドで保存のたびに呼ばれる。ロック中なら
+            # 待たずに諦める（次回同期／再構成で直る）
+            conn = self._connect(create=False, busy_ms=200)
+        except sqlite3.Error:
+            return False
+        if conn is None:
+            return False
+        try:
+            key = self.board_key(folder)
+            with conn:
+                row = conn.execute(
+                    "SELECT folder_mtime_ns, entry_count "
+                    "FROM boards WHERE board_key = ?",
+                    (key,)).fetchone()
+                if row is None:
+                    return False
+                existed = conn.execute(
+                    "SELECT 1 FROM threads WHERE board_key = ? "
+                    "AND dat_key = ?",
+                    (key, record.dat_key)).fetchone() is not None
                 conn.execute(
                     "INSERT OR REPLACE INTO threads VALUES "
                     "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -606,15 +825,13 @@ class PastLogDatabase:
                      record.res_count, record.thread_date,
                      record.dat_size, record.dat_mtime_ns,
                      record.idx_size, record.idx_mtime_ns))
-                count = conn.execute(
-                    "SELECT COUNT(*) FROM threads "
-                    "WHERE board_key = ?", (key,)).fetchone()[0]
                 conn.execute(
                     "UPDATE boards SET folder = ?, board_url = ?, "
-                    "folder_mtime_ns = ?, entry_count = ?, "
-                    "updated_at_ns = ? WHERE board_key = ?",
+                    "entry_count = ?, updated_at_ns = ? "
+                    "WHERE board_key = ?",
                     (str(folder), board_url or "",
-                     after_fingerprint, count, time.time_ns(), key))
+                     (row[1] or 0) + (0 if existed else 1),
+                     time.time_ns(), key))
             return True
         finally:
             conn.close()

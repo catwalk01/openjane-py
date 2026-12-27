@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import (QAbstractTableModel, QItemSelection,
                             QItemSelectionModel, QModelIndex, Qt)
-from PySide6.QtGui import QBrush, QColor, QFont
-from PySide6.QtWidgets import QTableView
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon
+from PySide6.QtWidgets import (QHeaderView, QStyle,
+                               QStyleOptionHeader, QTableView)
 
 from .listcolumns import COL_MOMENTUM, momentum_highlighted
 from .list_order import past_log_date_key
@@ -34,6 +35,8 @@ _ALIGN_CENTER = (Qt.AlignmentFlag.AlignCenter
                  | Qt.AlignmentFlag.AlignVCenter)
 _ALIGN_LEFT = (Qt.AlignmentFlag.AlignLeft
                | Qt.AlignmentFlag.AlignVCenter)
+_ROW_FLAGS = (Qt.ItemFlag.ItemIsEnabled
+              | Qt.ItemFlag.ItemIsSelectable)
 
 
 class ThreadListRow:
@@ -132,10 +135,10 @@ class ThreadListModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._columns)
 
     def flags(self, index):
-        if not index.isValid():
-            return Qt.ItemFlag.NoItemFlags
-        return (Qt.ItemFlag.ItemIsEnabled
-                | Qt.ItemFlag.ItemIsSelectable)
+        # ヘッダ描画の列選択判定等で全セル分呼ばれることが
+        # あるため、列挙値の合成を毎回しない
+        return _ROW_FLAGS if index.isValid() \
+            else Qt.ItemFlag.NoItemFlags
 
     def headerData(self, section, orientation,
                    role=Qt.ItemDataRole.DisplayRole):
@@ -646,6 +649,106 @@ class _HeaderItemProxy:
         self._model.set_header_tooltip(self._section, tip)
 
 
+class ThreadListHeader(QHeaderView):
+    """スレ一覧の横見出し。
+
+    Qt既定の initStyleOptionForIndex は見出し1列ごとに
+    isColumnSelected（その列の全行×選択判定＋モデルへの
+    Pythonコールバック）を呼ぶため、19万件一覧で全選択
+    すると見出しの再描画（選択変更・ウィンドウリサイズ・
+    列幅ドラッグ・ソートクリック）のたびに数十秒固まる
+    （実Qt・190,600行で確認。highlightSections を切っても
+    判定自体は走る）。ここでは選択状態（全行選択時の
+    見出しハイライト）だけを落として、他はQt既定と同じ
+    材料で描く。ホバー／押下は自前で追う。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self._hover_section = -1
+        self._pressed_section = -1
+
+    def mouseMoveEvent(self, event):
+        self._hover_section = self.logicalIndexAt(
+            event.position().toPoint())
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_section = -1
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        self._pressed_section = self.logicalIndexAt(
+            event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._pressed_section = -1
+        super().mouseReleaseEvent(event)
+
+    def initStyleOptionForIndex(self, option, logical_index):
+        option.initFrom(self)
+        # Qt既定は Enabled を立てず Active だけを立てる
+        # （実Qtで確認）。見た目を変えないよう合わせる
+        option.state = QStyle.StateFlag.State_Active \
+            if self.window().isActiveWindow() \
+            else QStyle.StateFlag.State_None
+        option.section = logical_index
+        option.orientation = self.orientation()
+        model = self.model()
+        if model is not None:
+            text = model.headerData(
+                logical_index, self.orientation(),
+                Qt.ItemDataRole.DisplayRole)
+            option.text = "" if text is None else str(text)
+            icon = model.headerData(
+                logical_index, self.orientation(),
+                Qt.ItemDataRole.DecorationRole)
+            if isinstance(icon, QIcon):
+                option.icon = icon
+            align = model.headerData(
+                logical_index, self.orientation(),
+                Qt.ItemDataRole.TextAlignmentRole)
+            if align is None:
+                option.textAlignment = \
+                    Qt.AlignmentFlag.AlignCenter
+            elif isinstance(align, Qt.AlignmentFlag):
+                option.textAlignment = align
+            else:
+                option.textAlignment = Qt.AlignmentFlag(int(align))
+        option.iconAlignment = Qt.AlignmentFlag.AlignVCenter
+        # 位置（先頭／中間／末尾）は隠れた列を除いて決める
+        # （Qt既定と同じ。実Qtで確認）
+        visible = [self.logicalIndex(i)
+                   for i in range(self.count())
+                   if not self.isSectionHidden(self.logicalIndex(i))]
+        position = QStyleOptionHeader.SectionPosition
+        if len(visible) <= 1:
+            option.position = position.OnlyOneSection
+        elif logical_index == visible[0]:
+            option.position = position.Beginning
+        elif logical_index == visible[-1]:
+            option.position = position.End
+        else:
+            option.position = position.Middle
+        option.selectedPosition = \
+            QStyleOptionHeader.SelectedPosition.NotAdjacent
+        if self.isSortIndicatorShown() \
+                and self.sortIndicatorSection() == logical_index:
+            option.sortIndicator = (
+                QStyleOptionHeader.SortIndicator.SortDown
+                if self.sortIndicatorOrder()
+                == Qt.SortOrder.DescendingOrder
+                else QStyleOptionHeader.SortIndicator.SortUp)
+        else:
+            option.sortIndicator = \
+                QStyleOptionHeader.SortIndicator.None_
+        if logical_index == self._hover_section:
+            option.state |= QStyle.StateFlag.State_MouseOver
+        if logical_index == self._pressed_section:
+            option.state |= QStyle.StateFlag.State_Sunken
+
+
 class ThreadListView(QTableView):
     """QTableWidget 互換 API を持つ仮想化スレ一覧。"""
 
@@ -653,6 +756,14 @@ class ThreadListView(QTableView):
         super().__init__(parent)
         self.thread_model = ThreadListModel(columns, self)
         self.setModel(self.thread_model)
+        # 全選択時の見出し再描画フリーズ対策（ThreadListHeader
+        # 参照）。差し替えると setSortingEnabled(True) でも
+        # sectionsClickable が立たない（実Qtで確認）ため、
+        # ここで明示する。以後の sorting 有効／無効の
+        # 切り替えでは clickable は消えない
+        header = ThreadListHeader(self)
+        self.setHorizontalHeader(header)
+        header.setSectionsClickable(True)
         self._wheel_scroll_remainder = 0.0
         self._large_selection_snapshot = None
         # Qt の persistent index による選択保持は、選択が
@@ -816,6 +927,59 @@ class ThreadListView(QTableView):
             return
         self.scrollTo(self.thread_model.index(
             item.row(), item.column()))
+
+    def keyPressEvent(self, event):
+        # Home/End は先頭／末尾の行へ。Qt既定の QTableView は
+        # 列の先頭／末尾へ動くだけで、行選択の一覧では
+        # 19万件の末尾へ行く手段が Ctrl+End しか無かった。
+        # Shift 併用は現在行（選択範囲の反対端）を起点に
+        # 先頭／末尾まで選択を伸ばす。Ctrl 併用はQt既定の
+        # まま（Ctrl+Home/End は行ジャンプする）
+        key = event.key()
+        modifiers = event.modifiers() \
+            & ~Qt.KeyboardModifier.KeypadModifier
+        if key in (Qt.Key.Key_Home, Qt.Key.Key_End) and modifiers in (
+                Qt.KeyboardModifier.NoModifier,
+                Qt.KeyboardModifier.ShiftModifier):
+            total = self.rowCount()
+            if not total:
+                return
+            target = 0 if key == Qt.Key.Key_Home else total - 1
+            column = self.currentColumn()
+            if column < 0:
+                column = 1
+            if modifiers == Qt.KeyboardModifier.ShiftModifier:
+                current = self.currentRow()
+                anchor = current if current >= 0 else target
+                selection = self.selectionModel()
+                if selection is not None and current >= 0:
+                    # 既に伸ばした選択では反対端を起点に保つ
+                    for rng in selection.selection():
+                        if rng.top() <= current <= rng.bottom() \
+                                and rng.bottom() > rng.top():
+                            anchor = rng.bottom() \
+                                if current == rng.top() else rng.top()
+                            break
+                lo, hi = min(anchor, target), max(anchor, target)
+                item_selection = QItemSelection()
+                item_selection.select(
+                    self.thread_model.index(lo, 0),
+                    self.thread_model.index(
+                        hi, self.columnCount() - 1))
+                if selection is not None:
+                    selection.select(
+                        item_selection,
+                        QItemSelectionModel.SelectionFlag
+                        .ClearAndSelect)
+                self.setCurrentCell(
+                    target, column,
+                    QItemSelectionModel.SelectionFlag.NoUpdate)
+            else:
+                self.setCurrentCell(target, column)
+            self.scrollTo(self.thread_model.index(target, column))
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def keyboardSearch(self, search):
         """文字入力ジャンプはタイトル列だけを探す。

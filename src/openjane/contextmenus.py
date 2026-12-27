@@ -559,7 +559,8 @@ class ContextMenuMixin:
                 refresh_past = getattr(
                     self, "_refresh_past_logs_after_delete", None)
                 if refresh_past is not None:
-                    refresh_past(thread.board_url)
+                    refresh_past(thread.board_url,
+                                 [thread.dat_name])
                 if message:
                     self.statusBar().showMessage(message)
             return result
@@ -635,7 +636,27 @@ class ContextMenuMixin:
         dat_existed = False
         deleted_copies = 0
         from .loglayout import BoardLog
-        for folder in self._log_delete_folders(thread):
+        # 一括削除では同一板の候補フォルダを再利用する
+        # （候補列挙は板レジストリ全件のURL正規化を伴うため、
+        # 件数分繰り返すと大量選択で固まる）
+        folders = None
+        if stats is not None:
+            cache = stats.setdefault("_folders_cache", {})
+            cache_key = thread_identity(thread.board_url, "")[0]
+            folders = cache.get(cache_key)
+            if folders is None:
+                folders = cache[cache_key] = \
+                    self._log_delete_folders(thread)
+        if folders is None:
+            folders = self._log_delete_folders(thread)
+        # 過去ログDBは該当行だけ消す（板全体を捨てると
+        # 次回表示で全再構築になる）。照合用に削除前の
+        # フォルダ指紋を控える
+        fingerprints = getattr(
+            self, "_past_folder_fingerprints", None)
+        before_map = fingerprints(folders) \
+            if fingerprints is not None else {}
+        for folder in folders:
             board_log = BoardLog(folder)
             dat_path = board_log.dat_path(dat_key)
             idx_path = board_log.idx_path(dat_key)
@@ -659,6 +680,11 @@ class ContextMenuMixin:
                 f"ログを削除できませんでした: {dat_error}"
                 f"{confirm_note}")
             return False
+        apply_db_delete = getattr(
+            self, "_apply_past_db_deletions", None)
+        if apply_db_delete is not None:
+            apply_db_delete(dat_key, folders, before_map,
+                            stats=stats)
         idx_note = (f"（idxは削除できませんでした: {idx_error}）"
                     if idx_error is not None else "")
         if not dat_existed:
@@ -702,28 +728,45 @@ class ContextMenuMixin:
                 except OSError as e:
                     # 無言だと再起動で履歴が復活しても分からない
                     history_error = e
-        refresh = getattr(self, "_refresh_history_menu", None)
-        if refresh is not None:
-            try:
-                refresh()
-            except Exception as e:  # noqa: BLE001
-                step_errors.append(f"履歴メニュー更新: {e}")
+        # 一括削除では履歴メニュー更新を最後に1回だけ行う
+        # （_delete_logs 側）。単体削除では即時反映する
+        if stats is None:
+            refresh = getattr(self, "_refresh_history_menu", None)
+            if refresh is not None:
+                try:
+                    refresh()
+                except Exception as e:  # noqa: BLE001
+                    step_errors.append(f"履歴メニュー更新: {e}")
         notes = idx_note + (
             f"（履歴を保存できませんでした: {history_error}）"
             if history_error is not None else "") + confirm_note
         read_error = None
         try:
-            self.read_state.clear_read(thread.board_url, dat_key)
-            if dat_key != thread.dat_name:
+            if stats is not None:
+                # 一括削除では既読消去・保存を最後に1回だけ
+                # 行う（_delete_logs 側。全エントリ走査と
+                # 全件書き出しを件数分繰り返すと大量選択で
+                # 分単位固まる）
+                stats.setdefault("_clear_read_pairs", []).append(
+                    (thread.board_url, dat_key))
+            else:
                 self.read_state.clear_read(
-                    thread.board_url, thread.dat_name)
-            self.read_state.save(self.config_dir / "readstate.json")
+                    thread.board_url, dat_key)
+                if dat_key != thread.dat_name:
+                    self.read_state.clear_read(
+                        thread.board_url, thread.dat_name)
+                self.read_state.save(
+                    self.config_dir / "readstate.json")
         except Exception as e:  # noqa: BLE001 - 後段を止めない
             read_error = e
-        try:
-            self._sync_thread_list_row(thread)
-        except Exception as e:  # noqa: BLE001
-            step_errors.append(f"一覧行の同期: {e}")
+        # 一括削除では行同期を最後の1回走査に寄せる
+        # （_clear_deleted_list_row_caches。1件ごとの同期は
+        # 選択全件の読み直しを伴い二乗コストになる）
+        if stats is None:
+            try:
+                self._sync_thread_list_row(thread)
+            except Exception as e:  # noqa: BLE001
+                step_errors.append(f"一覧行の同期: {e}")
         # 消したログのタブが開いたままだと「削除できていない」
         # ように見え、再取得で復活する入口にもなるので閉じる
         # （ロック中は残して件数を知らせる）
@@ -941,22 +984,93 @@ class ContextMenuMixin:
             return
         stats: dict = {}
         deleted = 0
+        deleted_threads = []
         for t in unique:
             try:
                 if self._delete_thread_log(
                         t, confirm=False, stats=stats,
                         include_image_cache=include_cache):
                     deleted += 1
+                    deleted_threads.append(t)
             except Exception:  # noqa: BLE001 - 残りを続ける
                 stats["partial"] = stats.get("partial", 0) + 1
+        # 既読保存・履歴メニュー更新は1件ごとに行わず最後に
+        # 1回だけ行う（_purge_thread_log 側で stats がある
+        # ときは遅延する。既読全件の書き出しと履歴メニュー
+        # 再構築を件数分繰り返すと大量選択で分単位固まる）
+        if deleted:
+            try:
+                pairs = stats.pop("_clear_read_pairs", [])
+                if pairs:
+                    self.read_state.clear_read_many(pairs)
+                self.read_state.save(
+                    self.config_dir / "readstate.json")
+            except Exception:  # noqa: BLE001 - 最終表示に残す
+                stats["partial"] = stats.get("partial", 0) + 1
+            refresh = getattr(self, "_refresh_history_menu", None)
+            if refresh is not None:
+                try:
+                    refresh()
+                except Exception:  # noqa: BLE001
+                    stats["partial"] = stats.get("partial", 0) + 1
+        # 過去ログDBの該当行だけまとめて消す（板全体を
+        # 捨てて次回全再構築にしない）
+        flush_db_deletes = getattr(
+            self, "_flush_past_db_deletions", None)
+        if flush_db_deletes is not None:
+            flush_db_deletes(stats)
         # 消えた過去ログ行を一覧に残さない（最終表示の前に）
         refresh_past = getattr(
             self, "_refresh_past_logs_after_delete", None)
         if refresh_past is not None and deleted:
-            for board_url in {t.board_url for t in unique}:
-                refresh_past(board_url)
+            keys_by_board: dict = {}
+            for t in deleted_threads:
+                keys_by_board.setdefault(
+                    t.board_url, []).append(t.dat_name)
+            for board_url, dat_keys in keys_by_board.items():
+                refresh_past(board_url, dat_keys)
+        if deleted:
+            self._clear_deleted_list_row_caches(deleted_threads)
         self.statusBar().showMessage(multi_delete_summary(
             deleted, len(unique), stats, confirm_note))
+
+    def _clear_deleted_list_row_caches(self, threads) -> None:
+        """一括削除した行の表示材料を捨てて再描画させる。
+
+        1件ごとの _sync_thread_list_row は選択全件の読み直し
+        を伴い、全選択中の大量削除では二乗コストになる
+        （実測: 19万件全選択で1件あたり約0.32秒）。代わりに
+        最後に1回の走査で該当行の材料キャッシュだけ捨て、
+        取得・新着列は再描画時に既読なしで作り直させる。
+        過去ログ行自体は refresh_past 側の詰め直しで消える。
+        新着上位表示の並びは次の詰め直し／ソートで追随する。
+        """
+        table = getattr(self, "thread_table", None)
+        model = getattr(table, "thread_model", None)
+        if model is None or not model.records:
+            return
+        targets = {thread_identity(t.board_url, t.dat_name)
+                   for t in threads}
+        # 全行に thread_identity（URL解析）を掛けないよう
+        # dat名の集合で先に絞る（19万行で約2秒かかる）
+        target_dats = {dat for _url, dat in targets}
+        target_dats |= {dat + ".dat" for dat in target_dats}
+        changed = False
+        for record in model.records:
+            thread = record.thread
+            if getattr(thread, "dat_name", "") not in target_dats:
+                continue
+            if thread_identity(
+                    getattr(thread, "board_url", ""),
+                    getattr(thread, "dat_name", "")) in targets:
+                record._cache = None
+                record.fetched_unread = False
+                changed = True
+        if changed and model.rowCount():
+            model.dataChanged.emit(
+                model.index(0, 0),
+                model.index(model.rowCount() - 1,
+                            model.columnCount() - 1))
 
     def delete_log_action(self) -> None:
         """ログを削除: 一覧側なら選択中、そうでなければ現在のスレ。

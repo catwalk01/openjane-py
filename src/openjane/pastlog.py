@@ -283,8 +283,9 @@ class PastLogOpsMixin:
 
         走査中の結果も世代を進めて捨てる（消えたdatが
         完了コールバックで復活しないように）。database=True
-        ならDB行も捨てて次回走査し直す（削除・一括削除用。
-        ボード再構成の完了時はDB構築済みなので False）。
+        ならDB行も捨てる（datログ一括削除用。単体ログ削除は
+        該当行だけ消す _apply_past_db_deletions 側で、板全体
+        を捨てて次回全再構築にしない）。
         DBを捨てられなかった理由があれば返す。
         """
         cache = self._past_cache()
@@ -305,6 +306,53 @@ class PastLogOpsMixin:
             return self._past_database(folder).invalidate(folder)
         return ""
 
+    def _past_folder_fingerprints(self, folders) -> dict:
+        """削除前の板フォルダ指紋（DB単体反映の照合用）。"""
+        return {str(folder): folder_fingerprint(folder)
+                for folder in folders}
+
+    def _apply_past_db_deletions(self, dat_key, folders,
+                                 before_map, stats=None) -> None:
+        """削除したdatの行だけを過去ログDBから消す。
+
+        板全体を捨てると次回表示で全再構築になるため、
+        該当行だけ消して指紋を進める。複数件削除では
+        stats に溜めて最後にフォルダ単位でまとめて消す
+        （1件ごとのDB接続を避ける）。DB未構築・ロック等で
+        消せなくても、次回表示の差分同期で消える。
+        """
+        if stats is not None:
+            pending = stats.setdefault("_past_db_deletes", [])
+            for folder in folders:
+                pending.append(
+                    (folder, str(dat_key),
+                     (before_map or {}).get(str(folder))))
+            return
+        for folder in folders:
+            try:
+                self._past_database(folder).delete_records(
+                    folder, [dat_key],
+                    (before_map or {}).get(str(folder)),
+                    folder_fingerprint(folder))
+            except Exception:  # noqa: BLE001 - DBはキャッシュ
+                pass
+
+    def _flush_past_db_deletions(self, stats) -> None:
+        """複数件削除で溜めたDB行削除をまとめて反映する。"""
+        pending = (stats or {}).pop("_past_db_deletes", [])
+        grouped: dict = {}
+        for folder, dat_key, before in pending:
+            entry = grouped.setdefault(
+                str(folder), [folder, [], before])
+            entry[1].append(dat_key)
+        for folder, dat_keys, before in grouped.values():
+            try:
+                self._past_database(folder).delete_records(
+                    folder, dat_keys, before,
+                    folder_fingerprint(folder))
+            except Exception:  # noqa: BLE001 - DBはキャッシュ
+                pass
+
     def _save_dat_and_record(self, thread, raw, title,
                              res_count, last_modified) -> None:
         """dat保存と過去ログDBへの単体反映。
@@ -313,17 +361,18 @@ class PastLogOpsMixin:
         レス数が古いままになるため、保存した1件だけDBへ
         反映する。DB未構築の板では何もしない（次回構築で
         まとめて入る）。DB反映に失敗しても保存自体は成功
-        として扱い、次回走査／再構成で直る。
+        として扱い、次回差分同期／再構成で直る。
         """
         folder = self.board_log(thread.board_url).folder
         before = folder_fingerprint(folder)
         self.board_log(thread.board_url).save_dat(
             thread.dat_name, raw, title, res_count, last_modified)
         after = folder_fingerprint(folder)
+        dat_key = str(thread.dat_name).removesuffix(".dat")
         try:
-            dat_stat = (folder / f"{thread.dat_name}.dat").stat()
+            dat_stat = (folder / f"{dat_key}.dat").stat()
             try:
-                idx_stat = (folder / f"{thread.dat_name}.idx").stat()
+                idx_stat = (folder / f"{dat_key}.idx").stat()
                 idx_size, idx_mtime = (idx_stat.st_size,
                                        idx_stat.st_mtime_ns)
             except OSError:
@@ -331,17 +380,38 @@ class PastLogOpsMixin:
             self._past_database(folder).upsert(
                 folder, thread.board_url,
                 PastLogRecord(
-                    dat_key=str(thread.dat_name),
-                    title=title or str(thread.dat_name),
+                    dat_key=dat_key,
+                    title=title or dat_key,
                     res_count=int(res_count),
-                    thread_date=int(thread.dat_name)
-                    if str(thread.dat_name).isdigit() else 0,
+                    thread_date=int(dat_key)
+                    if dat_key.isdigit() else 0,
                     dat_size=dat_stat.st_size,
                     dat_mtime_ns=dat_stat.st_mtime_ns,
                     idx_size=idx_size, idx_mtime_ns=idx_mtime),
                 before, after)
         except Exception:  # noqa: BLE001 - DBはキャッシュ
             pass
+        # メモリキャッシュにもその1件だけ反映する（捨てて
+        # DBから読み直すと19万件級で一覧詰め直しになる）
+        entry = self._past_cache().get(str(folder))
+        if entry is not None and dat_key.isdigit():
+            threads = entry["threads"]
+            updated = Thread(
+                board_url=thread.board_url, dat_name=dat_key,
+                title=title or dat_key,
+                res_count=int(res_count),
+                dat_dropped=True, past_log=True)
+            for index, existing in enumerate(threads):
+                if existing.dat_name == dat_key:
+                    threads[index] = updated
+                    break
+                if existing.dat_name.isdigit() and \
+                        int(existing.dat_name) < int(dat_key):
+                    threads.insert(index, updated)
+                    break
+            else:
+                threads.append(updated)
+            entry["at"] = time.monotonic()
 
     def _request_past_threads(self, board: Board, current_keys=(),
                               on_ready=None):
@@ -1023,9 +1093,25 @@ class PastLogOpsMixin:
                               on_progress=on_progress)
 
     def _refresh_past_logs_after_delete(
-            self, board_url: str) -> None:
-        """ログ削除後に表示中の一覧から消えた過去ログを外す。"""
-        self._invalidate_past_cache(board_url)
+            self, board_url: str, dat_keys=()) -> None:
+        """ログ削除後に表示中の一覧から消えた過去ログを外す。
+
+        DBの該当行は削除経路で消し済み。ここではメモリ
+        キャッシュからその行だけ外し、板全体を捨てて
+        次回全再構築にしない。走査中の古い結果は世代を
+        進めて捨てる（消えた行が復活しないように）。
+        """
+        folder = self.board_log(real_board_url(board_url)).folder
+        keys = {str(k).removesuffix(".dat") for k in dat_keys}
+        entry = self._past_cache().get(str(folder))
+        if entry is not None and keys:
+            entry["threads"] = [
+                t for t in entry["threads"]
+                if t.dat_name.removesuffix(".dat") not in keys]
+            entry["at"] = time.monotonic()
+        gens = getattr(self, "_past_scan_generations", None)
+        if isinstance(gens, dict) and str(folder) in gens:
+            gens[str(folder)] += 1
         source = getattr(self, "_thread_list_source", None)
         if source == past_board_url(board_url):
             current = getattr(self, "current_board", None)

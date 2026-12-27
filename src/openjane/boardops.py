@@ -797,11 +797,24 @@ class BoardOpsMixin:
         return threads
 
     def _remember_thread_selection(self, *_args) -> None:
-        """並べ替え前に選択中のスレ全部を覚える（行番号は変わる）。"""
+        """並べ替え前に選択中のスレ全部を覚える（行番号は変わる）。
+
+        大きい選択（64行超）はモデル側のレコード基準
+        スナップショット（ThreadListView）が並べ替え・
+        絞り込みをまたいで選択と現在行を保つため、ここでは
+        スレ列を作らない（全選択19万件の列生成と復元走査で
+        ソート1回に約1秒余分にかかる。threads=None が印）。
+        """
         row = self.thread_table.currentRow()
         current = self._table_thread(row) if row >= 0 else None
+        model = self.thread_table.selectionModel()
+        selected_rows = sum(
+            rng.bottom() - rng.top() + 1
+            for rng in model.selection()) if model is not None else 0
+        threads = None if selected_rows > 64 \
+            else self._selected_table_threads()
         self._sort_selection = (
-            self._selected_table_threads(), current,
+            threads, current,
             self.thread_table.currentColumn(),
             self._thread_list_scroll())
 
@@ -938,7 +951,12 @@ class BoardOpsMixin:
         self._sort_selection = None
         if remembered is not None:
             threads, current, column, pos = remembered
-            if (threads or current is not None) and not \
+            # threads=None は大きい選択の印。選択と現在行は
+            # モデル側スナップショットが保っているので、
+            # ここで二重に復元しない（絞り込みで隠れた分も
+            # スナップショット側で外れている）
+            if threads is not None and \
+                    (threads or current is not None) and not \
                     self._restore_thread_selections(
                         threads, current, column, scroll=False):
                 # 絞り込みで隠れたスレを選択したままにしない
@@ -1211,10 +1229,79 @@ class BoardOpsMixin:
         }
 
     def _thread_row_sort_value(self, record, column):
-        """ソート値だけを引く（表示材料を作らない）。"""
-        material = self._thread_row_sort_material(record)
+        """ソート値だけを引く（表示材料を作らない）。
+
+        列ごとに必要な材料だけを引く。全材料（既読・最終取得・
+        差分メタ・localtime等）を毎行作ると、現行扱い19万件の
+        ログ一覧ソートが列ごとに約3.3秒かかる（実測）。
+        値は _thread_row_sort_material の sort_values と同じ。
+        """
+        t = record.thread
+        if column == 2:
+            return t.res_count or 0
+        if column == 3:
+            return self.read_state.read_count(
+                t.board_url, t.dat_name) or 0
+        if column == 4:
+            read = self.read_state.read_count(
+                t.board_url, t.dat_name)
+            return max(0, t.res_count - read) if read else 0
         if column == 7:
-            return material["board_name"]
+            board = getattr(self, "board_registry", {}).get(
+                t.board_url)
+            if board is not None:
+                return board.name
+            if self.current_board and \
+                    t.board_url == real_board_url(
+                        self.current_board.url):
+                return self.current_board.name.removesuffix(
+                    "（過去ログ）")
+            return ""
+        if column == 9:
+            return self.read_state.opened_at(
+                t.board_url, t.dat_name)
+        if column in (8, 10, 11) and record.past:
+            return -1 if column == 8 else 0
+        # since／勢い／！は作成時刻が材料。通常のキー範囲
+        # では localtime の妥当性確認を省き、範囲外の
+        # 異常キーだけ表示側と同じ確認をする
+        created = int(t.dat_name) if t.dat_name.isdigit() else 0
+        if created > 4102444800:  # 2100-01-01
+            import time as time_mod
+            try:
+                time_mod.localtime(created)
+            except (OverflowError, OSError, ValueError):
+                created = 0
+        if column == 5:
+            return created
+        if column == 6:
+            if record.past or not created:
+                return 0.0
+            # 現在時刻は8192行だけ使い回す（19万行のソートで
+            # time()／monotonic() を行ごとに呼ばない）
+            cache = getattr(self, "_sort_now_cache", None)
+            if cache is None or cache[0] <= 0:
+                import time as time_mod
+                cache = self._sort_now_cache = [
+                    8192, time_mod.time()]
+            cache[0] -= 1
+            days = max((cache[1] - created) / 86400, 0.01)
+            return t.res_count / days
+        # 増レス・最終書込推定・！は差分メタが材料
+        meta = self._list_meta_store().meta(
+            t.board_url, t.dat_name)
+        if column == 8:
+            delta = meta.get("delta") if meta else None
+            return -1 if delta is None else delta
+        if column == 10:
+            return meta.get("est", 0) if meta else 0
+        if column == 11:
+            import time as time_mod
+            return 1 if is_new_mark(
+                meta, created, int(time_mod.time()),
+                getattr(self.settings,
+                        "new_thread_mark_hours", 24)) else 0
+        material = self._thread_row_sort_material(record)
         return material["sort_values"][column]
 
     def _thread_row_material(self, record):
