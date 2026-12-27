@@ -17,16 +17,40 @@ def test_user_agent_format():
 
 
 def test_kako_urls():
+    # 5ch は oyster を先に試し、旧 kako 倉庫は試さない。
+    # 最後は kako.5ch.io の閲覧ページ（kako_html_url）
     t = Thread(board_url="https://hayabusa9.5ch.io/news4vip/",
                dat_name="1700000000")
     assert t.kako_urls() == [
-        "https://hayabusa9.5ch.io/news4vip/kako/1700/17000/1700000000.dat.gz",
-        "https://hayabusa9.5ch.io/news4vip/kako/1700/17000/1700000000.dat",
+        "https://hayabusa9.5ch.io/news4vip/oyster/1700/1700000000.dat",
     ]
+    assert t.kako_html_url() == \
+        "https://kako.5ch.io/test/read.cgi/news4vip/1700000000/"
     t9 = Thread(board_url="https://hayabusa9.5ch.io/news4vip/",
                 dat_name="100000000")
-    assert t9.kako_urls()[0] == \
-        "https://hayabusa9.5ch.io/news4vip/kako/100/100000000.dat.gz"
+    assert t9.kako_urls() == [
+        "https://hayabusa9.5ch.io/news4vip/oyster/1000/100000000.dat",
+    ]
+    # bbspink は oyster の後に旧 kako 倉庫も試す
+    pink = Thread(board_url="https://mercury.bbspink.com/avideo/",
+                  dat_name="1788606033")
+    assert pink.kako_urls() == [
+        "https://mercury.bbspink.com/avideo/oyster/1788/1788606033.dat",
+        "https://mercury.bbspink.com/avideo/kako/1788/17886/1788606033.dat.gz",
+        "https://mercury.bbspink.com/avideo/kako/1788/17886/1788606033.dat",
+    ]
+    assert pink.kako_html_url() == ""
+    # 2ch互換板は従来の kako 倉庫だけ
+    edge = Thread(board_url="https://bbs.eddibb.cc/liveedge/",
+                  dat_name="1792148654")
+    assert edge.kako_urls() == [
+        "https://bbs.eddibb.cc/liveedge/kako/1792/17921/1792148654.dat.gz",
+        "https://bbs.eddibb.cc/liveedge/kako/1792/17921/1792148654.dat",
+    ]
+    edge9 = Thread(board_url="https://bbs.eddibb.cc/liveedge/",
+                   dat_name="123456789")
+    assert edge9.kako_urls()[0] == \
+        "https://bbs.eddibb.cc/liveedge/kako/123/123456789.dat.gz"
 
 
 def test_setting_txt():
