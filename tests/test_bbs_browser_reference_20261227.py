@@ -181,9 +181,11 @@ def test_itest_wiring():
 def test_confirm_target_same_origin_only():
     post_url = "https://hayabusa9.5ch.io/test/bbs.cgi"
     assert confirm_target_url(post_url, "/test/bbs.cgi") == post_url
+    # クエリは落とす（bbs/key等をクエリ側に仕込む経路を閉じる。
+    # 2026-12-27隣接監査で旧仕様「?x=1保持」から変更）
     assert confirm_target_url(
         post_url, "https://hayabusa9.5ch.io/test/bbs.cgi?x=1") == \
-        "https://hayabusa9.5ch.io/test/bbs.cgi?x=1"
+        post_url
     # 別オリジン・別スキーム・bbs.cgi以外は採用しない
     assert confirm_target_url(
         post_url, "https://evil.example/test/bbs.cgi") == ""

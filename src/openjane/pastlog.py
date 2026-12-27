@@ -277,6 +277,18 @@ class PastLogOpsMixin:
             log_dir = Path(folder).parent if folder else Path(".")
         return PastLogDatabase(log_dir)
 
+    def _bump_past_generation(self, folder) -> None:
+        """走査世代を必ず進める。
+
+        初回走査では世代辞書にキーが無く、キーがあるとき
+        だけ進める旧実装では削除した行が完了コールバックで
+        復活した（2026-12-27隣接監査）。
+        """
+        gens = getattr(self, "_past_scan_generations", None)
+        if not isinstance(gens, dict):
+            gens = self._past_scan_generations = {}
+        gens[str(folder)] = gens.get(str(folder), 0) + 1
+
     def _invalidate_past_cache(self, board_url: str = "",
                                database: bool = True) -> str:
         """ログ削除等で過去ログキャッシュを捨てる。
@@ -292,16 +304,18 @@ class PastLogOpsMixin:
         gens = getattr(self, "_past_scan_generations", None)
         if not board_url:
             cache.clear()
-            if isinstance(gens, dict):
-                for key in list(gens):
-                    gens[key] += 1
+            scanning = getattr(self, "_past_scanning", None)
+            keys = set(gens) if isinstance(gens, dict) else set()
+            if isinstance(scanning, dict):
+                keys |= set(scanning)
+            for key in keys:
+                self._bump_past_generation(key)
             if database:
                 return self._past_database().invalidate()
             return ""
         folder = self.board_log(real_board_url(board_url)).folder
         cache.pop(str(folder), None)
-        if isinstance(gens, dict) and str(folder) in gens:
-            gens[str(folder)] += 1
+        self._bump_past_generation(folder)
         if database:
             return self._past_database(folder).invalidate(folder)
         return ""
@@ -353,6 +367,25 @@ class PastLogOpsMixin:
             except Exception:  # noqa: BLE001 - DBはキャッシュ
                 pass
 
+    def _retry_pending_past_upserts(self, folder) -> None:
+        """DBロック等で失敗した単体反映を再試行する。
+
+        既存datの上書きはフォルダmtimeが変わらないため、
+        upsert失敗を飲むとレス数が永久に古いままになる。
+        次回表示／保存時に保留分だけ再試行する。
+        """
+        pending = getattr(self, "_past_db_pending_upserts", None)
+        if not isinstance(pending, dict) or not pending:
+            return
+        for key in [k for k in pending if k[0] == str(folder)]:
+            folder_, board_url, record, before, after = pending[key]
+            try:
+                self._past_database(folder_).upsert(
+                    folder_, board_url, record, before, after)
+            except Exception:  # noqa: BLE001 - 次回また試す
+                continue
+            pending.pop(key, None)
+
     def _save_dat_and_record(self, thread, raw, title,
                              res_count, last_modified) -> None:
         """dat保存と過去ログDBへの単体反映。
@@ -364,6 +397,7 @@ class PastLogOpsMixin:
         として扱い、次回差分同期／再構成で直る。
         """
         folder = self.board_log(thread.board_url).folder
+        self._retry_pending_past_upserts(folder)
         before = folder_fingerprint(folder)
         self.board_log(thread.board_url).save_dat(
             thread.dat_name, raw, title, res_count, last_modified)
@@ -377,20 +411,30 @@ class PastLogOpsMixin:
                                        idx_stat.st_mtime_ns)
             except OSError:
                 idx_size, idx_mtime = 0, 0
+            record = PastLogRecord(
+                dat_key=dat_key,
+                title=title or dat_key,
+                res_count=int(res_count),
+                thread_date=int(dat_key)
+                if dat_key.isdigit() else 0,
+                dat_size=dat_stat.st_size,
+                dat_mtime_ns=dat_stat.st_mtime_ns,
+                idx_size=idx_size, idx_mtime_ns=idx_mtime)
             self._past_database(folder).upsert(
-                folder, thread.board_url,
-                PastLogRecord(
-                    dat_key=dat_key,
-                    title=title or dat_key,
-                    res_count=int(res_count),
-                    thread_date=int(dat_key)
-                    if dat_key.isdigit() else 0,
-                    dat_size=dat_stat.st_size,
-                    dat_mtime_ns=dat_stat.st_mtime_ns,
-                    idx_size=idx_size, idx_mtime_ns=idx_mtime),
-                before, after)
+                folder, thread.board_url, record, before, after)
         except Exception:  # noqa: BLE001 - DBはキャッシュ
-            pass
+            # ロック等で反映できなかった分は保留して次回
+            # 表示／保存で再試行する（飲むと永久に古い）
+            try:
+                pending = getattr(
+                    self, "_past_db_pending_upserts", None)
+                if not isinstance(pending, dict):
+                    pending = self._past_db_pending_upserts = {}
+                pending[(str(folder), dat_key)] = (
+                    folder, thread.board_url, record,
+                    before, after)
+            except Exception:  # noqa: BLE001
+                pass
         # メモリキャッシュにもその1件だけ反映する（捨てて
         # DBから読み直すと19万件級で一覧詰め直しになる）
         entry = self._past_cache().get(str(folder))
@@ -401,16 +445,23 @@ class PastLogOpsMixin:
                 title=title or dat_key,
                 res_count=int(res_count),
                 dat_dropped=True, past_log=True)
-            for index, existing in enumerate(threads):
-                if existing.dat_name == dat_key:
-                    threads[index] = updated
-                    break
-                if existing.dat_name.isdigit() and \
-                        int(existing.dat_name) < int(dat_key):
-                    threads.insert(index, updated)
-                    break
+            # 降順リストへの挿入位置を二分探索する（線形走査は
+            # 19万件級で古いスレ保存のたび約100ms引っかかる）
+            target = int(dat_key)
+            lo, hi = 0, len(threads)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                name = threads[mid].dat_name
+                value = int(name) if name.isdigit() else -1
+                if value > target:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            if lo < len(threads) and \
+                    threads[lo].dat_name == dat_key:
+                threads[lo] = updated
             else:
-                threads.append(updated)
+                threads.insert(lo, updated)
             entry["at"] = time.monotonic()
 
     def _request_past_threads(self, board: Board, current_keys=(),
@@ -423,6 +474,7 @@ class PastLogOpsMixin:
         """
         real_url = real_board_url(board.url)
         folder = self.board_log(real_url).folder
+        self._retry_pending_past_upserts(folder)
         key = str(folder)
         cache = self._past_cache()
         entry = cache.get(key)
@@ -440,15 +492,15 @@ class PastLogOpsMixin:
         if callbacks is not None:
             if on_ready is not None:
                 callbacks.append(
-                    (current_keys, on_ready, real_url))
+                    (current_keys, on_ready, real_url, board))
             return immediate
         callbacks = scanning[key] = (
-            [(current_keys, on_ready, real_url)]
+            [(current_keys, on_ready, real_url, board)]
             if on_ready else [])
         gens = getattr(self, "_past_scan_generations", None)
         if not isinstance(gens, dict):
             gens = self._past_scan_generations = {}
-        generation = gens.get(key, 0)
+        generation = gens.setdefault(key, 0)
         database = self._past_database(folder)
         dialog_holder: dict = {}
         cancel_holder: dict = {}
@@ -475,7 +527,14 @@ class PastLogOpsMixin:
             scanning.pop(key, None)
             close_dialog()
             if gens.get(key, 0) != generation:
-                return  # 削除等で無効化済み。古い結果は捨てる
+                # 削除等で無効化済み。古い結果は捨てるが、
+                # 待っているコールバックまで捨てると一覧が
+                # 空のまま固まるので再リクエストし直す
+                if not result.get("cancelled"):
+                    for keys, callback, _url, cb_board in callbacks:
+                        self._request_past_threads(
+                            cb_board, keys, on_ready=callback)
+                return
             if result.get("cancelled"):
                 self.statusBar().showMessage(
                     f"{board.name}: 過去ログの読み込みを"
@@ -487,7 +546,7 @@ class PastLogOpsMixin:
                           "at": time.monotonic()}
             while len(cache) > 8:
                 cache.pop(next(iter(cache)))
-            for keys, callback, url in callbacks:
+            for keys, callback, url, _cb_board in callbacks:
                 callback(self._filter_past(scanned, keys, url))
             if result.get("db_error"):
                 # 一覧自体は出ている。次回も走査になる理由だけ
@@ -502,6 +561,13 @@ class PastLogOpsMixin:
         def failed(message):
             scanning.pop(key, None)
             close_dialog()
+            if gens.get(key, 0) != generation:
+                # 無効化後の古い失敗は表示せず、待っている
+                # コールバック分を再リクエストする
+                for keys, callback, _url, cb_board in callbacks:
+                    self._request_past_threads(
+                        cb_board, keys, on_ready=callback)
+                return
             self.statusBar().showMessage(
                 f"{board.name}: 過去ログを読み込めませんでした"
                 f": {message}（確認先: {folder}）")
@@ -1109,9 +1175,7 @@ class PastLogOpsMixin:
                 t for t in entry["threads"]
                 if t.dat_name.removesuffix(".dat") not in keys]
             entry["at"] = time.monotonic()
-        gens = getattr(self, "_past_scan_generations", None)
-        if isinstance(gens, dict) and str(folder) in gens:
-            gens[str(folder)] += 1
+        self._bump_past_generation(folder)
         source = getattr(self, "_thread_list_source", None)
         if source == past_board_url(board_url):
             current = getattr(self, "current_board", None)

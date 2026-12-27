@@ -558,9 +558,16 @@ class PastLogDatabase:
             existing = {r[0] for r in conn.execute(
                 "SELECT dat_key FROM threads "
                 "WHERE board_key = ?", (key,))}
+            # idx無しで取り込んだ行（他アプリがdatだけ書いた
+            # 途中を拾った等）。後からidxが来たら読み直す材料
+            no_idx = {r[0] for r in conn.execute(
+                "SELECT dat_key FROM threads "
+                "WHERE board_key = ? AND idx_size = 0 "
+                "AND idx_mtime_ns = 0", (key,))}
         finally:
             conn.close()
         names: set[str] = set()
+        idx_names: set[str] = set()
         seen = 0
         try:
             with os.scandir(folder) as entries:
@@ -573,9 +580,16 @@ class PastLogDatabase:
                     if name.endswith(".dat") \
                             and name[:-4].isdigit():
                         names.add(name[:-4])
+                    elif name.endswith(".idx") \
+                            and name[:-4].isdigit():
+                        idx_names.add(name[:-4])
         except FileNotFoundError:
             return None
-        added = sorted(names - existing,
+        # dat先行・idx後着: 名前集合が同じでも、idx無し行に
+        # idxが来ていたらその行だけ読み直す。しないと
+        # レス数0／タイトル=キーのまま指紋が進んで固定される
+        refresh = (no_idx & idx_names & names) - (names - existing)
+        added = sorted((names - existing) | refresh,
                        key=lambda k: (int(k), k), reverse=True)
         removed = existing - names
         new_records = []
@@ -616,8 +630,9 @@ class PastLogDatabase:
                       r.thread_date, r.dat_size, r.dat_mtime_ns,
                       r.idx_size, r.idx_mtime_ns)
                      for r in new_records))
-                count = len(existing) - len(removed) \
-                    + len(new_records)
+                count = len(existing) - len(removed) + sum(
+                    1 for r in new_records
+                    if r.dat_key not in existing)
                 conn.execute(
                     "UPDATE boards SET folder = ?, board_url = ?, "
                     "folder_mtime_ns = ?, entry_count = ?, "

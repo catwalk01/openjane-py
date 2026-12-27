@@ -714,20 +714,31 @@ class ContextMenuMixin:
         # 残すと履歴・Ctrl+Shift+T から開き直して
         # 消したはずのログが再取得で復活する
         history_error = None
-        for attr, filename in (
-                ("recent_closed", "RecentlyClosed.dat"),
-                ("recent_read", "RecentlyRead.dat"),
-                ("recent_wrote", "RecentlyWrote.dat")):
-            recent = getattr(self, attr, None)
-            if recent is not None and (
-                    recent.remove(thread.board_url, dat_key)
-                    or recent.remove(
-                        thread.board_url, thread.dat_name)):
-                try:
-                    recent.save(self.config_dir / filename)
-                except OSError as e:
-                    # 無言だと再起動で履歴が復活しても分からない
-                    history_error = e
+        if stats is not None:
+            # 一括削除では履歴除去・保存も最後に1回だけ
+            # （1件ごとに履歴3リスト全件走査＋保存すると
+            # 大量選択で十数秒固まる。_delete_logs 側）
+            stats.setdefault("_history_remove_pairs", []).append(
+                (thread.board_url, dat_key))
+            if dat_key != thread.dat_name:
+                stats["_history_remove_pairs"].append(
+                    (thread.board_url, thread.dat_name))
+        else:
+            for attr, filename in (
+                    ("recent_closed", "RecentlyClosed.dat"),
+                    ("recent_read", "RecentlyRead.dat"),
+                    ("recent_wrote", "RecentlyWrote.dat")):
+                recent = getattr(self, attr, None)
+                if recent is not None and (
+                        recent.remove(thread.board_url, dat_key)
+                        or recent.remove(
+                            thread.board_url, thread.dat_name)):
+                    try:
+                        recent.save(self.config_dir / filename)
+                    except OSError as e:
+                        # 無言だと再起動で履歴が復活しても
+                        # 分からない
+                        history_error = e
         # 一括削除では履歴メニュー更新を最後に1回だけ行う
         # （_delete_logs 側）。単体削除では即時反映する
         if stats is None:
@@ -1007,6 +1018,22 @@ class ContextMenuMixin:
                     self.config_dir / "readstate.json")
             except Exception:  # noqa: BLE001 - 最終表示に残す
                 stats["partial"] = stats.get("partial", 0) + 1
+            # 履歴除去・保存も最後に1回だけ（履歴側1回走査）
+            pairs = stats.pop("_history_remove_pairs", [])
+            if pairs:
+                for attr, filename in (
+                        ("recent_closed", "RecentlyClosed.dat"),
+                        ("recent_read", "RecentlyRead.dat"),
+                        ("recent_wrote", "RecentlyWrote.dat")):
+                    recent = getattr(self, attr, None)
+                    remove_many = getattr(
+                        recent, "remove_many", None)
+                    if remove_many is not None and remove_many(pairs):
+                        try:
+                            recent.save(self.config_dir / filename)
+                        except OSError:
+                            stats["partial"] = \
+                                stats.get("partial", 0) + 1
             refresh = getattr(self, "_refresh_history_menu", None)
             if refresh is not None:
                 try:
@@ -1963,6 +1990,9 @@ class ContextMenuMixin:
                 f"しおりを保存できませんでした: {e}")
             return False
         # ポップアップから付けた場合も本文側へ即反映する。
+        # タブ外Thread（レスURL先読み等）のポップアップは
+        # 再描画では閉じず古い表示が残るので明示的に閉じる
+        self._hide_ng_popup()
         # 再描画で例外が出ても保存自体は済んでいるので分けて知らせる
         try:
             self._rerender_all_tabs()
@@ -2018,6 +2048,9 @@ class ContextMenuMixin:
             self.statusBar().showMessage(
                 f"{label}を保存できませんでした: {e}")
             return False
+        # 重要レス解除でNG本文が表示中ポップアップに残る
+        # 経路を閉じる（タブ外Threadは再描画で閉じない）
+        self._hide_ng_popup()
         try:
             self._rerender_all_tabs()
         except Exception as e:  # noqa: BLE001

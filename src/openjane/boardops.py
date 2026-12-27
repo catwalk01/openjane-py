@@ -307,15 +307,18 @@ class BoardOpsMixin:
             external = getattr(
                 getattr(self, "external_boards", None),
                 "boards", [])
-            candidates = [
-                b.url for b in
-                list(getattr(self, "board_registry", {})
-                     .values())
-                + list(getattr(self, "open_boards", []) or [])
-                + list(external or [])
-                if b is not None]
+            # 現在開いている板・開いている板を先に見る。
+            # 板移転後に新旧両方がregistryへ残っていると、
+            # 先頭一致で旧サーバーが選ばれログ・既読が割れる
+            ordered = []
             if getattr(self, "current_board", None) is not None:
-                candidates.append(self.current_board.url)
+                ordered.append(self.current_board)
+            ordered += list(getattr(self, "open_boards", [])
+                            or [])
+            ordered += list(getattr(self, "board_registry", {})
+                            .values())
+            ordered += list(external or [])
+            candidates = [b.url for b in ordered if b is not None]
             board_url = local_board_url(
                 candidates, target.domain, target.board_key)
             if board_url:

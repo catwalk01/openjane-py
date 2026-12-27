@@ -132,13 +132,15 @@ def test_poster_sid_cookie_and_no_external_leak():
                       name="", mail="", message="hi")
     assert "sid=MYSID" in bodies[0][1]
     assert "sid=" not in bodies[1][1]
-    # 確認画面の隠しsidと重複させない
+    # 確認画面の隠しsidで現在のsidを上書きさせない
+    # （2026-12-27隣接監査。重複もしない）
     poster.confirm("https://greta.5ch.io/poverty/",
                    {"sid": "FORMSID", "code": "x"},
                    name="", mail="", message="hi",
                    dat_name="123")
     assert bodies[2][1].count("sid=") == 1
-    assert "sid=FORMSID" in bodies[2][1]
+    assert "sid=MYSID" in bodies[2][1]
+    assert "FORMSID" not in bodies[2][1]
     # 明示的に消すとCookieも消える
     poster.session_id = ""
     assert not sid_sendable(poster.jar)

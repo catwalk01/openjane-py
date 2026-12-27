@@ -174,11 +174,17 @@ def parse_url_input(text: str) -> UrlTarget:
         if len(segments) >= 5 and segments[1] == "test" \
                 and segments[2] == "read.cgi" \
                 and re.fullmatch(r"[a-z0-9]+", segments[0]):
-            server, rest = segments[0], segments[1:]
+            # サーバー名の位置が itest/kako/menu なら実サーバー
+            # ではない。直接thread化するとDAT落ち扱いが外れ、
+            # ログがitest/kakoホスト配下に割れる。実サーバー
+            # 解決（kind="itest"）へ落とす
+            rest = segments[1:]
+            if segments[0] not in ("itest", "kako", "menu"):
+                server = segments[0]
         if len(rest) >= 4 and rest[0] == "test" \
                 and rest[1] == "read.cgi":
             board_key, key = rest[2], rest[3]
-            if not key.isdigit():
+            if not (key.isascii() and key.isdigit()):
                 return _invalid("スレURLのキーが数字ではありません")
             res_start, res_end = (0, 0)
             if len(rest) > 4:
@@ -208,7 +214,7 @@ def parse_url_input(text: str) -> UrlTarget:
     for i in range(len(segments) - 3):
         if segments[i] == "test" and segments[i + 1] == "read.cgi":
             board_key, key = segments[i + 2], segments[i + 3]
-            if not key.isdigit():
+            if not (key.isascii() and key.isdigit()):
                 return _invalid("スレURLのキーが数字ではありません")
             prefix = "/".join(segments[:i])
             board_url = (f"{origin}/{prefix}/{board_key}/"

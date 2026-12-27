@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import zlib
 
-from .dat import kako_html_to_dat, parse_dat
+from .dat import (kako_html_to_dat, parse_dat,
+                  split_incomplete_dat_tail)
 
 # gzip 展開の上限（壊れた／巨大な gzip でメモリを
 # 食い潰さない）
@@ -28,12 +29,22 @@ def fetch_archive_dat(thread, fetch, proxy: str = "") -> bytes | None:
             body = result.body
             if body[:2] == b"\x1f\x8b":  # gzip マジック
                 try:
-                    body = zlib.decompressobj(31).decompress(
+                    inflater = zlib.decompressobj(31)
+                    body = inflater.decompress(
                         body, _MAX_DAT_BYTES + 1)
                 except Exception:  # noqa: BLE001 — 壊れたgzipは次候補へ
                     continue
-                if len(body) > _MAX_DAT_BYTES:
+                # 途中切れgzipは途中までのdatが読めてしまう。
+                # 完全な過去ログとして保存・既読化すると
+                # 欠けたまま恒久化するので、終端まで届いて
+                # いなければ次候補（kako HTML等）へ進む
+                if not inflater.eof or len(body) > _MAX_DAT_BYTES:
                     continue
+            # 末尾が書き込み途中の不完全行なら完全な過去ログ
+            # として受理しない（次候補へ）
+            _complete, incomplete = split_incomplete_dat_tail(body)
+            if incomplete:
+                continue
             if parse_dat(body):
                 return body
     html_url = thread.kako_html_url()

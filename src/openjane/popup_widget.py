@@ -247,9 +247,16 @@ class HoverPopupBrowser(_PopupCallbacks, QTextBrowser):
             self._popup_press_pos = event.position().toPoint()
             self._press_anchor = self.anchorAt(event.pos()) or ""
             if self._press_anchor != self._hover_anchor:
-                # 右クリックメニューの対象リンクを最新にする
+                # 右クリックメニューの対象リンクを最新にする。
+                # emit側で例外が出たら重複排除を戻し、同じ
+                # アンカーで再試行できるようにする（Qtに
+                # 飲まれると離れて戻るまで無反応になる）
                 self._hover_anchor = self._press_anchor
-                self.linkHovered.emit(self._press_anchor)
+                try:
+                    self.linkHovered.emit(self._press_anchor)
+                except Exception:
+                    self._hover_anchor = ""
+                    raise
             self.on_plain_click()
         super().mousePressEvent(event)
 
@@ -267,7 +274,11 @@ class HoverPopupBrowser(_PopupCallbacks, QTextBrowser):
             anchor = self.anchorAt(event.pos()) or ""
             if anchor != self._hover_anchor:
                 self._hover_anchor = anchor
-                self.linkHovered.emit(anchor)
+                try:
+                    self.linkHovered.emit(anchor)
+                except Exception:
+                    self._hover_anchor = ""
+                    raise
             viewport = self.viewport()
             if viewport is not None:
                 viewport.setCursor(

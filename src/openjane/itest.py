@@ -37,12 +37,16 @@ def server_host_from_subback(raw: bytes, domain: str,
     見つからなければ空文字。
     """
     text = decode_html_bytes(raw)
+    # 大文字ホスト・末尾スラッシュ無し・プロトコル相対・
+    # ハイフン入りサーバー名の表記ゆれも拾う
     pattern = re.compile(
-        r"https?://([a-z0-9]+)\." + re.escape(domain)
-        + r"/" + re.escape(board_key) + r"/")
+        r"(?:https?:)?//([a-z0-9-]+)\." + re.escape(domain)
+        + r"/" + re.escape(board_key) + r"(?:/|(?=[\"\'\s<>]))",
+        re.IGNORECASE)
     for m in pattern.finditer(text):
-        if m.group(1) not in ("itest", "kako", "menu"):
-            return f"{m.group(1)}.{domain}"
+        server = m.group(1).lower()
+        if server not in ("itest", "kako", "menu"):
+            return f"{server}.{domain}"
     return ""
 
 

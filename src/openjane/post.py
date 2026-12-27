@@ -76,9 +76,12 @@ def build_params(board: str, *, name: str, mail: str, message: str,
     parts.append(f"FROM={_enc(name)}")
     parts.append(f"mail={_enc(mail)}")
     parts.append(f"MESSAGE={_enc(message)}")
-    parts.append(f"bbs={board}")
+    # 板キー・スレキーもエンコードする。生で入れると
+    # 保存値に & や = が混ざったときに別フィールドを
+    # 注入できてしまう（確認画面の隠し項目と同じ理由）
+    parts.append(f"bbs={_enc(board)}")
     if key is not None:
-        parts.append(f"key={key}")
+        parts.append(f"key={_enc(key)}")
     parts.append(f"time={time_value}")
     return "&".join(parts)
 
@@ -95,19 +98,46 @@ _SUCCESS_PHRASES = ("書きこみました", "書き込みました",
                     "書きこみが終わりました")
 
 
+_FORM_RE = re.compile(r"<form\b([^>]*)>(.*?)</form>",
+                      re.IGNORECASE | re.DOTALL)
+
+
+def _confirm_form(html_text: str):
+    """確認フォームの (属性dict, 内側HTML) を選ぶ。
+
+    hidden code を持つフォームを最優先し、承諾文句だけの
+    フォームは次点にする。先行する検索フォームの隠し値に
+    承諾文句が入っていると、文句一致だけではそちらを
+    選んで code を取り落とし、確認再POSTが失敗する。
+    どちらも無ければ None。
+    """
+    import html as _html
+    phrase_form = None
+    for attrs_text, inner in _FORM_RE.findall(html_text):
+        has_code = ('name="code"' in inner
+                    or "name='code'" in inner
+                    or "name=code" in inner)
+        if not has_code and \
+                "全責任を負うことを承諾して書き込む" not in inner:
+            continue
+        attrs = {}
+        for name, dq, sq, bare in _ATTR_RE.findall(attrs_text):
+            attrs[name.lower()] = _html.unescape(dq or sq or bare)
+        if has_code:
+            return attrs, inner
+        if phrase_form is None:
+            phrase_form = (attrs, inner)
+    return phrase_form
+
+
 def _hidden_fields(html_text: str) -> dict[str, str]:
     import html as _html
-    # 確認フォーム（code／承諾文句を含む）がある場合は
-    # その中の隠しフィールドだけを引き継ぐ。検索フォーム等の
-    # 別フォームの項目を投稿へ混ぜない
-    form_re = re.compile(r"<form\b[^>]*>(.*?)</form>",
-                         re.IGNORECASE | re.DOTALL)
-    for inner in form_re.findall(html_text):
-        if 'name="code"' in inner or "name='code'" in inner \
-                or "name=code" in inner \
-                or "全責任を負うことを承諾して書き込む" in inner:
-            html_text = inner
-            break
+    # 確認フォームがある場合はその中の隠しフィールドだけを
+    # 引き継ぐ。検索フォーム等の別フォームの項目を投稿へ
+    # 混ぜない
+    form = _confirm_form(html_text)
+    if form is not None:
+        html_text = form[1]
     fields: dict[str, str] = {}
     for tag in _INPUT_RE.findall(html_text):
         attrs = {}
@@ -125,10 +155,6 @@ def _hidden_fields(html_text: str) -> dict[str, str]:
     return fields
 
 
-_FORM_RE = re.compile(r"<form\b([^>]*)>(.*?)</form>",
-                      re.IGNORECASE | re.DOTALL)
-
-
 def _form_action(html_text: str) -> str:
     """確認画面フォームの action（無ければ空文字）。
 
@@ -136,30 +162,30 @@ def _form_action(html_text: str) -> str:
     検索フォーム等の別フォームの送り先を拾わない。
     """
     import html as _html
-    fallback = ""
-    for attrs_text, inner in _FORM_RE.findall(html_text):
+    form = _confirm_form(html_text)
+    if form is not None:
+        return (form[0].get("action") or "").strip()
+    for attrs_text, _inner in _FORM_RE.findall(html_text):
         attrs = {}
         for name, dq, sq, bare in _ATTR_RE.findall(attrs_text):
             attrs[name.lower()] = _html.unescape(dq or sq or bare)
         action = (attrs.get("action") or "").strip()
-        if not action:
-            continue
-        if not fallback:
-            fallback = action
-        if 'name="code"' in inner or "name='code'" in inner \
-                or "name=code" in inner \
-                or "全責任を負うことを承諾して書き込む" in inner:
+        if action:
             return action
-    return fallback
+    return ""
 
 
 def confirm_target_url(post_url: str, action: str) -> str:
     """確認フォームの送り先を採用してよいか判定する。
 
     元の書き込み先と同一オリジン（スキーム・ホスト・
-    ポート）で、パスが bbs.cgi のときだけそのURLを返す。
-    別オリジン（悪い板が別掲示板へCookie付きで書かせる
-    経路）や bbs.cgi 以外は空文字（元の書き込み先を使う）。
+    ポート）で、パスも元の書き込み先と完全一致するとき
+    だけそのURLを返す。同一ホストでも別prefixの
+    bbs.cgi（別掲示板インストール）や、クエリ／
+    パスパラメータに bbs・key 等を仕込んだ action は
+    採用しない（クエリ側の保護フィールドで誤投稿する
+    経路）。採用しなければ元の書き込み先へ送るので、
+    正常な確認投稿は止まらない。
     """
     if not post_url or not action:
         return ""
@@ -174,9 +200,10 @@ def confirm_target_url(post_url: str, action: str) -> str:
     if (dest.scheme, dest.netloc.lower()) != \
             (base.scheme, base.netloc.lower()):
         return ""
-    if not dest.path.rstrip("/").endswith("/test/bbs.cgi"):
+    if dest.path != base.path:
         return ""
-    return urllib.parse.urlunparse(dest._replace(fragment=""))
+    return urllib.parse.urlunparse(
+        dest._replace(params="", query="", fragment=""))
 
 
 def parse_response(html_text: str, http_status: int,
@@ -337,10 +364,9 @@ class Poster:
         if self.session_id and uplift_applies_to_board(url) \
                 and not any(part.startswith("sid=") and len(part) > 4
                             for part in body.split("&")):
-            # 確認画面の空の隠しsidが残るとCookieと食い違い、
-            # UPLIFTなしで書かれることがある。空だけ除いて
-            # 現在のsidを付ける（値のある隠しsidはサーバ発行分
-            # としてそのまま使う）
+            # 確認画面の隠しsidが残るとCookieと食い違い、
+            # UPLIFTなし／別sidで書かれることがある。除いて
+            # 現在のsidを付ける（confirm側でも落とす）
             parts = [part for part in body.split("&")
                      if not part.startswith("sid=")]
             body = "&".join(parts + [f"sid={_enc(self.session_id)}"])
@@ -444,6 +470,12 @@ class Poster:
         origin, board, _ = self._host_and_board(board_url)
         protected = {"bbs", "key", "message", "from", "mail",
                      "subject", "submit"}
+        if self.session_id:
+            # 現在のUPLIFT sidがあるときは隠しsidで
+            # 上書きさせない（_post が現在値を付け直す）。
+            # セッションsidが無いときはサーバー発行sidを
+            # そのまま引き継ぐ従来挙動を保つ
+            protected.add("sid")
         merged = {k: v for k, v in (fields or {}).items()
                   if k.lower() not in protected}
         merged["bbs"] = board
@@ -458,7 +490,12 @@ class Poster:
         merged["MESSAGE"] = message
         merged.setdefault("time", str(int(time.time())))
         merged["submit"] = "全責任を負うことを承諾して書き込む"
-        body = "&".join(f"{k}={_enc(v)}" for k, v in merged.items())
+        # フィールド名もエンコードする。名前を生で入れると
+        # name="x&bbs=他板&MESSAGE=…" のような隠し項目で
+        # 保護フィールドを重複注入でき、非ASCII名では
+        # ascii化で例外になって確認投稿が止まる
+        body = "&".join(f"{_enc(k)}={_enc(v)}"
+                        for k, v in merged.items())
         # 確認画面の再POST先は同じ bbs.cgi（subbbs.cgi は現行仕様にない）
         default_url = f"{origin}/test/bbs.cgi"
         post_url = confirm_target_url(default_url, confirm_url) \

@@ -512,7 +512,15 @@ class ThreadOpsMixin:
         連鎖分が漏れる。集合をスレへ控えて使い回す
         （ポップアップで何度も呼ばれても O(n^2) にしない）。
         """
-        marked = self._res_mark_numbers(thread)[2]
+        # markedだけ要る。_res_mark_numbers は自分のレスが
+        # あると全レスのアンカー解析（返信判定）まで行い、
+        # キャッシュ命中時もポップアップのたびに全走査になる
+        if not thread.board_url or not thread.dat_name \
+                or thread.board_url.startswith("local://"):
+            marked = set()
+        else:
+            marked = set(self.read_state.marked(
+                thread.board_url, thread.dat_name))
         if res.number in marked:
             return False
         ng = getattr(self, "ng_filter", None)

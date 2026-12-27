@@ -1351,10 +1351,14 @@ class PopupOpsMixin:
             # レス番号ホバー: アンカー元ポップアップ
             # （被アンカー無しなら何も出さない）
             try:
-                self.show_refs_popup(thread, int(url_text[7:]),
-                                     level=level, key=key)
+                number = int(url_text[7:])
             except ValueError:
                 self._close_popups_from(level)
+                return
+            # show_refs_popup 内部のValueErrorまで無言で
+            # 飲まない（無反応の原因が見えなくなる）
+            self.show_refs_popup(thread, number,
+                                 level=level, key=key)
             return
         if url_text.startswith("id:"):
             self.show_id_popup(thread, url_text[3:],

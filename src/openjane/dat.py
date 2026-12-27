@@ -215,6 +215,11 @@ def decode_html_bytes(raw: bytes) -> str:
 # あぼーん行を際限なく埋めないための歯止め
 _KAKO_MAX_RES = 10000
 
+# 終了タグを持たない要素（kako HTML変換で深さを増やさない）
+_VOID_TAGS = frozenset(("area", "base", "br", "col", "embed",
+                        "hr", "img", "input", "link", "meta",
+                        "param", "source", "track", "wbr"))
+
 
 def _dat_field(text: str) -> str:
     """dat の欄へ入れる文字列（区切り <> と改行を潰す）。"""
@@ -272,17 +277,26 @@ def kako_html_to_dat(raw: bytes) -> bytes:
             if tag == "div":
                 self.depth += 1
             if self.capture is not None:
-                if tag == "a" and self.capture == "username":
-                    href = attr.get("href") or ""
-                    if href.lower().startswith("mailto:"):
-                        self.current["mail"] = html.unescape(
-                            href[7:].split("?", 1)[0])
-                elif tag == "br" and self.capture == "body":
-                    self.buf.append("<br>")
+                if tag == "a":
+                    # リンクは文字だけ残す。深さは増減させない
+                    # （date/id captureでも終了タグと釣り合う）
+                    if self.capture == "username":
+                        href = attr.get("href") or ""
+                        if href.lower().startswith("mailto:"):
+                            self.current["mail"] = html.unescape(
+                                href[7:].split("?", 1)[0])
+                elif tag == "br":
+                    if self.capture == "body":
+                        self.buf.append("<br>")
+                elif tag in _VOID_TAGS:
+                    # img/hr/input等は終了タグが無く、深さを
+                    # 増やすとcaptureが閉じず本文・日時・IDが
+                    # 消えたまま保存される（絵文字img等）
+                    pass
                 elif tag == "b" and self.capture == "username":
                     self.buf.append("\x01")
                     self.capture_depth += 1
-                elif tag not in ("a",):
+                else:
                     self.capture_depth += 1
                 return
             if tag == "span" and "postusername" in classes:
@@ -311,9 +325,8 @@ def kako_html_to_dat(raw: bytes) -> bytes:
             if self.current is None:
                 return
             if self.capture is not None:
-                if tag == "a" and self.capture in ("body",
-                                                   "username"):
-                    pass  # リンクは文字だけ残す
+                if tag == "a" or tag in _VOID_TAGS:
+                    pass  # リンクは文字だけ残す。void要素は深さ不変
                 elif tag == "b" and self.capture == "username":
                     self.buf.append("\x02")
                     self.capture_depth -= 1
@@ -323,12 +336,28 @@ def kako_html_to_dat(raw: bytes) -> bytes:
                         value = "".join(self.buf)
                         if self.capture == "username":
                             # \x01…\x02 が名前の <b>…</b> 部分
+                            outside = ""
                             if "\x01" in value:
-                                value = value.split(
-                                    "\x01", 1)[1].split(
-                                        "\x02", 1)[0]
-                            self.current["name"] = html.unescape(
-                                re.sub(r"<[^>]+>", "", value))
+                                before, _, rest = value.partition(
+                                    "\x01")
+                                value, _, after = rest.partition(
+                                    "\x02")
+                                outside = before + after
+                            name = html.unescape(re.sub(
+                                r"<[^>]+>", "", value))
+                            # <b>の外にあるワッチョイ／トリップ
+                            # だけ dat 形式 名前</b>…<b> へ戻す。
+                            # BEリンク文字等を名前へ混ぜないよう
+                            # 該当する形だけ拾う
+                            outside = html.unescape(re.sub(
+                                r"<[^>]+>", "", outside))
+                            m = re.search(
+                                r"\([^)]*ﾜｯﾁｮｲ[^)]*\)"
+                                r"|◆\S+|★\S*", outside)
+                            if m:
+                                name = (f"{name}</b>{m.group(0)}"
+                                        "<b>")
+                            self.current["name"] = name
                         elif self.capture == "body":
                             self.current["body"] = value
                         else:
@@ -375,7 +404,12 @@ def kako_html_to_dat(raw: bytes) -> bytes:
     for number in range(1, max(parser.posts) + 1):
         post = parser.posts.get(number)
         if post is None:
-            lines.append("あぼーん<>あぼーん<>あぼーん<> あぼーん <>")
+            # 1レス目が欠けていてもスレタイは先頭行へ付ける
+            # （付けないとタイトル空のままdat保存される）
+            line_title = title if number == 1 else ""
+            lines.append(
+                f"あぼーん<>あぼーん<>あぼーん<> あぼーん "
+                f"<>{line_title}")
             continue
         name = _dat_field(post["name"])
         mail = _dat_field(post["mail"])

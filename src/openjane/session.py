@@ -265,6 +265,24 @@ class RecentList:
         self.entries = kept
         return removed
 
+    def remove_many(self, pairs) -> bool:
+        """複数スレを履歴から外す。外したら True（一括削除用）。
+
+        1件ごとに remove() すると履歴100件全件へ
+        thread_identity を掛ける走査が件数分繰り返され、
+        1万件削除で十数秒固まる。対象集合を作って
+        履歴側を1回だけ走査する。
+        """
+        targets = {thread_identity(url, dat) for url, dat in pairs}
+        if not targets:
+            return False
+        kept = [e for e in self.entries
+                if thread_identity(e.board_url, e.dat_name)
+                not in targets]
+        removed = len(kept) != len(self.entries)
+        self.entries = kept
+        return removed
+
     def save(self, path: str | Path) -> None:
         data = [{"board_url": e.board_url, "dat_name": e.dat_name,
                  "title": e.title, "when": e.when} for e in self.entries]
