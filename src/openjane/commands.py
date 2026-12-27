@@ -317,6 +317,8 @@ def _entry_from_url(url: str, title: str,
     if not url.lower().startswith(("http://", "https://")):
         return None  # file:/ftp: 等の「板」を作らない
     target = parse_url_input(url)
+    if target.kind == "itest":
+        return None  # 実サーバー解決が要るURLは一覧抽出では拾わない
     if target.kind == "thread":
         return ListEntry(board_url=target.board_url,
                          dat_name=target.dat_name, title=title,
