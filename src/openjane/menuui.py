@@ -36,6 +36,8 @@ _ACTION_ICONS: dict[str, str] = {
     "gesture_edit": "gear", "menu_customize": "gear",
     "menu_icons_toggle": "image",
     "search_dialog": "search", "search_focus": "search",
+    "title_search": "search", "title_search_ff5ch": "search",
+    "title_search_eddi": "search",
     "find_bar": "search", "list_search_bar": "search",
     "find_next": "search", "find_prev": "search",
     "find_extract": "filter", "find_extract_tree": "filter",

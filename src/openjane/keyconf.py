@@ -193,6 +193,9 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "config_backup_restore": ("", "設定バックアップから復元"),
     "profile_manage": ("", "プロファイルの管理"),
     "profile_create": ("", "新しいプロファイル"),
+    "title_search": ("", "スレッドタイトル検索（外部サイト）"),
+    "title_search_ff5ch": ("", "スレタイ検索: ff5ch（5ch）"),
+    "title_search_eddi": ("", "スレタイ検索: エッヂの過去ログ"),
 }
 
 # 専ブラでは戻る/進むよりタブ移動・更新・閉じるが使うのでそちらを既定に

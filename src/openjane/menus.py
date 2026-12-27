@@ -220,6 +220,12 @@ class MenuMixin:
                 self.config_backup_restore_action,
             "profile_manage": self.manage_profiles_action,
             "profile_create": self.create_profile_action,
+            # triggered(bool) を provider として受け取らない
+            "title_search": lambda: self.title_search_action(),
+            "title_search_ff5ch": lambda:
+                self.title_search_action("ff5ch"),
+            "title_search_eddi": lambda:
+                self.title_search_action("eddi"),
         }
         self.actions: dict[str, QAction] = {}
         for name, handler in handlers.items():
@@ -393,6 +399,10 @@ class MenuMixin:
             lambda: self.toggle_find_extract_from_menu(
                 "extract_tree"))
         search_menu.addAction(a["jump_url"])
+        search_menu.addSeparator()
+        search_menu.addAction(a["title_search"])
+        search_menu.addAction(a["title_search_ff5ch"])
+        search_menu.addAction(a["title_search_eddi"])
 
         update_menu = menu_bar.addMenu("更新(&U)")
         update_menu.addAction(a["check_new"])

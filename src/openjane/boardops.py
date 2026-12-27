@@ -227,6 +227,13 @@ class BoardOpsMixin:
         （read.cgi・dat形式のスレ判定が板判定より先）。
         読み込めない入力は理由をステータスバーに出す。
         """
+        from .titlesearch import parse_search_url
+        found = parse_search_url(self.url_edit.text())
+        if found is not None:
+            # ff5ch／エッヂ過去ログの検索URLはアプリ内の
+            # 仮想板（スレ一覧）として開く
+            self.open_title_search(found[0], found[1])
+            return
         from .urlinput import parse_url_input
         target = parse_url_input(self.url_edit.text())
         if target.kind == "thread":
@@ -267,6 +274,11 @@ class BoardOpsMixin:
         と区別が付かないため、板としては開かず外部ブラウザへ
         任せる。開いたら True（呼び出し側は外部へ流さない）。
         """
+        from .titlesearch import parse_search_url
+        found = parse_search_url(url_text)
+        if found is not None:
+            self.open_title_search(found[0], found[1])
+            return True
         from .urlinput import parse_url_input
         target = parse_url_input(url_text)
         if target.kind == "itest":

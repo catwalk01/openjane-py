@@ -1807,6 +1807,19 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             if ng_selected:
                 self._add_selected_images_menu_item(
                     menu, ng_selected)
+                # 選択文字列で外部サイトのスレタイ検索。
+                # 結果は仮想板タブで開き、スレはアプリ内で開ける
+                query = ng_selected.strip().splitlines()[0].strip()
+                if query:
+                    sub = menu.addMenu("スレタイ検索（外部サイト）")
+                    sub.addAction(
+                        "ff5ch（5ch）で検索",
+                        lambda _checked=False, q=query:
+                        self.open_title_search("ff5ch", q))
+                    sub.addAction(
+                        "エッヂの過去ログで検索",
+                        lambda _checked=False, q=query:
+                        self.open_title_search("eddi", q))
         # 画像リンク上では選択しなくてもその1件を消せる
         if anchor.lower().startswith(("http://", "https://")):
             from .render import selected_media_urls

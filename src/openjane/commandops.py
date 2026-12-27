@@ -30,7 +30,10 @@ from .paths import default_app_dir, resolve_configured_path
 COMMAND_LIST_CATEGORY = "外部コマンド"
 
 
-class CommandOpsMixin:
+from .titlesearchops import TitleSearchOpsMixin
+
+
+class CommandOpsMixin(TitleSearchOpsMixin):
     # --- 読み込み・再読込 -------------------------------------------
     def ensure_commands(self, force: bool = False) -> CommandSet:
         """現在の command.dat 等を返す（更新されていれば再読込）。"""
@@ -66,7 +69,11 @@ class CommandOpsMixin:
             # 編集前の $LIST 抽出条件で再読み込みしない
             specs = getattr(self, "_command_list_specs", None)
             if specs:
-                specs.clear()
+                # スレタイ検索の仮想板は command.dat と無関係
+                # なので消さない（再読み込みできなくなる）
+                for key in [k for k, v in specs.items()
+                            if len(v) < 4 or not v[3]]:
+                    del specs[key]
             if loaded.errors:
                 status = getattr(self, "statusBar", None)
                 if status is not None:
@@ -429,7 +436,7 @@ class CommandOpsMixin:
         specs = getattr(self, "_command_list_specs", None)
         if specs is None:
             specs = self._command_list_specs = {}
-        specs[url] = (cmd.name, url, cmd.pattern)
+        specs[url] = (cmd.name, url, cmd.pattern, "")
         board = Board(name=cmd.name, url=url,
                       category=COMMAND_LIST_CATEGORY)
         self._fetch_command_list(board)
@@ -453,8 +460,10 @@ class CommandOpsMixin:
 
     def _fetch_command_list(self, board: Board) -> None:
         specs = getattr(self, "_command_list_specs", {}) or {}
-        _name, url, pattern = specs.get(
-            board.url, (board.name, board.url, ""))
+        spec = specs.get(board.url,
+                         (board.name, board.url, "", ""))
+        _name, url, pattern = spec[:3]
+        kind = spec[3] if len(spec) > 3 else ""
         # 世代は板（URL）ごと。別板の取得で互いを捨てない
         generations = getattr(
             self, "_command_list_generations", None)
@@ -475,13 +484,14 @@ class CommandOpsMixin:
             lambda: fetch(url, proxy=proxy,
                           max_bytes=8 * 1024 * 1024),
             lambda r: self._show_command_list_result(
-                board, pattern, r, generation, start_url),
+                board, pattern, r, generation, start_url, kind),
             on_error=lambda m: self.statusBar().showMessage(
                 f"{board.name} の取得に失敗しました: {m}"))
 
     def _show_command_list_result(self, board: Board, pattern: str,
                                   result, generation: int,
-                                  start_url: str = "") -> None:
+                                  start_url: str = "",
+                                  kind: str = "") -> None:
         generations = getattr(
             self, "_command_list_generations", {}) or {}
         if generation != generations.get(board.url, 0):
@@ -493,8 +503,14 @@ class CommandOpsMixin:
             return
         from .image_url_replace import decode_page_text
         try:
-            entries = extract_list_entries(
-                decode_page_text(result.body), pattern, board.url)
+            if kind:
+                # スレタイ検索（ff5ch / エッヂ過去ログ）
+                from .titlesearch import parse_results
+                entries = parse_results(kind, result.body)
+            else:
+                entries = extract_list_entries(
+                    decode_page_text(result.body), pattern,
+                    board.url)
         except re.error as e:
             self.statusBar().showMessage(
                 f"{board.name} の抽出正規表現が不正です: {e}")
@@ -549,5 +565,7 @@ class CommandOpsMixin:
                 f"{board.name}: スレッド {len(threads)} 件")
         else:
             self.statusBar().showMessage(
+                f"{board.name}: スレが見つかりませんでした"
+                if kind else
                 f"{board.name}: スレリンクを抽出できません"
                 "でした（抽出正規表現を確認してください）")
