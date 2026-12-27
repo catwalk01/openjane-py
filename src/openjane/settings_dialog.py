@@ -22,7 +22,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
     属するか決めてから足す。属する場所が無いときだけ、
     作業名のカテゴリ／ページを新設する。
 
-    [閲覧] テーマとスキン/スレ表示/スレ一覧/文字サイズ/
+    [閲覧] テーマとスキン/スレ表示/スレ一覧/
            色・フォント/タブ色/画像・動画/サムネイル
     [書く] 書き込み/校正/アカウント
     [見つける・隠す] あぼーん/検索・抽出
@@ -36,7 +36,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
     # ことで、生成コードの都合で分類が崩れないようにする
     PAGE_ORDER = (
         ("閲覧", ("テーマとスキン", "スレ表示", "スレ一覧",
-                  "文字サイズ", "色・フォント", "タブ色",
+                  "色・フォント", "タブ色",
                   "画像・動画", "サムネイル")),
         ("書く", ("書き込み", "校正", "アカウント")),
         ("見つける・隠す", ("あぼーん", "検索・抽出")),
@@ -705,7 +705,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             "列幅は見出しの境界をドラッグして変えられます。タイトル列は境界のダブルクリックで自動幅に戻ります。")))
         add_page("閲覧", "スレ一覧", form_page(column_rows, "スレ一覧の列と、目立たせる条件を決めます。"))
 
-        # [閲覧] 文字サイズ／テーマとスキン、[操作] タブとペイン等
+        # [閲覧] 色・フォント内の文字サイズ／テーマとスキン、[操作] タブとペイン等
         self.font_size = QSpinBox(self)
         self.font_size.setRange(8, 40)
         self.font_size.setValue(settings.font_size)
@@ -857,13 +857,6 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default で既定のスキン（保存で即反映）")
-        add_page("閲覧", "文字サイズ", form_page([
-            ("スレ欄", self.font_size),
-            ("板一覧", self.font_size_board),
-            ("スレ一覧", self.font_size_list),
-            ("板タブ", self.font_size_board_tab),
-            ("スレタブ", self.font_size_thread_tab)],
-            "画面の場所ごとに文字の大きさを決めます。種類や色は「色・フォント」で決めます。"))
         add_page("閲覧", "テーマとスキン", form_page([
             ("テーマ", self.theme_combo),
             ("スキン名", self.skin_name),

@@ -647,6 +647,29 @@ self._selected_theme()]["MUTED"]
 
         content = QWidget(page)
         content_layout = _VBox(content)
+        # 旧「文字サイズ」ページの項目。色・フォントと被るため
+        # ここへ統合した（保存キー font_size_* と既定値は不変。
+        # 領域別フォントでサイズを指定した場合はそちらが優先）
+        from PySide6.QtWidgets import QFormLayout as _Form
+        size_section = QWidget(content)
+        size_form = _Form(size_section)
+        size_heading = QLabel("文字サイズ", size_section)
+        _heading_font = size_heading.font()
+        _heading_font.setBold(True)
+        size_heading.setFont(_heading_font)
+        size_form.addRow(size_heading)
+        for _label, _spin in (
+                ("スレ欄", self.font_size),
+                ("板一覧", self.font_size_board),
+                ("スレ一覧", self.font_size_list),
+                ("板タブ", self.font_size_board_tab),
+                ("スレタブ", self.font_size_thread_tab)):
+            size_form.addRow(_label, _spin)
+        size_form.addRow(QLabel(
+            "画面の場所ごとの文字の大きさです。下の領域別"
+            "フォントでサイズを指定した場合はそちらが"
+            "優先されます。", size_section))
+        content_layout.addWidget(size_section)
         content_layout.addWidget(grid_widget)
         content_layout.addWidget(QLabel(
             "スレ一覧の行色・縦線:", content))
