@@ -170,6 +170,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "open_next_thread": ("", "次スレ候補を開く"),
     "prev_thread_search": ("", "前スレ候補検索"),
     "open_prev_thread": ("", "前スレ候補を開く"),
+    "past_fetch": ("", "前スレをたどって過去ログを取得"),
+    "past_fetch_stop": ("", "過去ログ取得を停止"),
     # 書き込み欄・下書き／メモ欄の中だけで効く（メイン画面の
     # Shift+Enter＝検索の前へ等を奪わないよう全体には張らない）
     "post_submit": ("Shift+Return", "書き込み実行（書き込み欄・下書き）"),

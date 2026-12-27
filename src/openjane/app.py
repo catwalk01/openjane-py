@@ -61,6 +61,7 @@ from .logcleanops import LogCleanOpsMixin
 from .logdeleteconfirm import LogDeleteConfirmMixin
 from .nextthreadops import NextThreadMixin
 from .pastlog import PastLogOpsMixin
+from .pastfetchops import PastFetchOpsMixin
 from .verticalbars import VerticalBarsMixin
 from .boardhoverops import BoardHoverMixin
 from .profileops import ProfileOpsMixin
@@ -175,7 +176,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  ThreadOpsMixin,
                  FindOpsMixin, LeftPaneMixin, TabColorOpsMixin,
                  FavPatrolMixin, NextThreadMixin, PastLogOpsMixin,
-                 VerticalBarsMixin, BoardHoverMixin,
+                 PastFetchOpsMixin, VerticalBarsMixin,
+                 BoardHoverMixin,
                  LogCleanOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
@@ -896,6 +898,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # 誤判定して、表示オンの設定をオフで保存し直さない
         # ため（バックアップ復元直後の終了でも同じ）
         self._app_closing = True
+        self.stop_past_fetch()
         hover_timer = getattr(self, "_board_hover_timer", None)
         if hover_timer is not None:
             hover_timer.stop()
@@ -1051,6 +1054,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             _prev_mosaic = self._mosaic_settings_tuple()
             _prev_credential_storage = getattr(
                 self.settings, "credential_storage", "session")
+            _prev_past_auto = self.settings.past_thread_auto_fetch
             dialog.apply_to(self.settings)
             # 保存に失敗しても表示への反映は止めない
             # （例外で止まるとタブサイズ等が旧表示のまま残り、
@@ -1148,6 +1152,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # （指紋に時間が入っているので変わったときだけ詰め直す）
             self._refresh_thread_list_for_ng()
             self._past_turned_on_from_settings()
+            self._past_fetch_sync_settings(_prev_past_auto)
             self._sync_image_mosaic_settings(_prev_mosaic)
             if self._image_viewer is not None:
                 self._image_viewer.two_page = self.settings.image_two_page
@@ -1294,47 +1299,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         if not QDesktopServices.openUrl(QUrl(url)):
             import webbrowser
             webbrowser.open(url)
-
-
-    def toggle_follow_latest(self) -> None:
-        """新着チェックで新着があったら最新レスへ移動するか。
-
-        既定オン（最新レスで保持）。途中を読んでいる最中に
-        オートリロードで末尾へ飛ぶのが困る場合はオフにすると
-        見ていた位置を保持する。
-        """
-        self.settings.follow_latest_on_update = \
-            not self.settings.follow_latest_on_update
-        if hasattr(self, "follow_latest_action"):
-            self.follow_latest_action.setChecked(
-                self.settings.follow_latest_on_update)
-        self.settings.save(self.config_dir / "config.json")
-        self.statusBar().showMessage(
-            "新着があったら最新レスへ移動: "
-            + ("ON" if self.settings.follow_latest_on_update
-               else "OFF（見ていた位置を保持）"))
-
-    def toggle_auto_reload(self) -> None:
-        self.settings.auto_reload = not self.settings.auto_reload
-        if hasattr(self, "auto_reload_action"):
-            self.auto_reload_action.setChecked(self.settings.auto_reload)
-        self.settings.save(self.config_dir / "config.json")
-        self.refresh_tab_colors()
-        if self.settings.auto_reload:
-            self.auto_reload_timer.start(
-                max(5, self.settings.auto_reload_interval) * 1000)
-            self.statusBar().showMessage(
-                f"オートリロードON（{self.settings.auto_reload_interval}秒間隔）")
-        else:
-            self.auto_reload_timer.stop()
-            self.statusBar().showMessage("オートリロードOFF")
-
-    def set_auto_reload_interval(self, seconds: int) -> None:
-        self.settings.auto_reload_interval = seconds
-        self.settings.save(self.config_dir / "config.json")
-        if self.auto_reload_timer.isActive():
-            self.auto_reload_timer.start(max(5, seconds) * 1000)
-        self.statusBar().showMessage(f"オートリロード間隔: {seconds}秒")
 
 
     def do_search(self) -> None:

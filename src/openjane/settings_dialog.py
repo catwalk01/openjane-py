@@ -28,8 +28,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
     [見つける・隠す] あぼーん/検索・抽出
     [操作] タブとペイン/マウスとスクロール/メニュー/
            キーコンフィグ/外部コマンド
-    [データと接続] 起動・復元/保存場所と接続/ログ削除/
-                   バックアップ/Janeからインポート
+    [データと接続] 起動・復元/保存場所と接続/過去ログ取得/
+                   ログ削除/バックアップ/Janeからインポート
     """
 
     # ツリーの表示順はこの表が正。ページ生成の順序と切り離す
@@ -43,7 +43,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         ("操作", ("タブとペイン", "マウスとスクロール",
                   "メニュー", "キーコンフィグ", "外部コマンド")),
         ("データと接続", ("起動・復元", "保存場所と接続",
-                          "ログ削除", "バックアップ",
+                          "過去ログ取得", "ログ削除", "バックアップ",
                           "Janeからインポート")),
     )
 
@@ -596,6 +596,62 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("Proxy", self.proxy_url),
             ("外部ブラウザのパス", with_browse(self.external_browser))],
             "設定・ログの置き場と、外部へつなぐ方法を決めます。"))
+
+        # [データと接続] 過去ログ取得（前スレリンクをたどる）
+        from .pastfetch import (
+            MAX_PAST_FETCH_INTERVAL, MAX_PAST_FETCH_MAX,
+            MAX_PAST_FETCH_SEARCH_RES, MIN_PAST_FETCH_INTERVAL,
+            sanitize_past_fetch_interval, sanitize_past_fetch_max,
+            sanitize_past_fetch_search_res)
+        self.past_fetch_auto_check = QCheckBox(
+            "スレを開いたら前スレをたどって過去ログを"
+            "自動で取得する", self)
+        self.past_fetch_auto_check.setChecked(
+            getattr(settings, "past_thread_auto_fetch", False)
+            is True)
+        self.past_fetch_interval_spin = QSpinBox(self)
+        self.past_fetch_interval_spin.setRange(
+            MIN_PAST_FETCH_INTERVAL, MAX_PAST_FETCH_INTERVAL)
+        self.past_fetch_interval_spin.setSuffix(" 秒（既定10）")
+        self.past_fetch_interval_spin.setValue(
+            sanitize_past_fetch_interval(getattr(
+                settings, "past_thread_fetch_interval", 10)))
+        self.past_fetch_search_res_spin = QSpinBox(self)
+        self.past_fetch_search_res_spin.setRange(
+            1, MAX_PAST_FETCH_SEARCH_RES)
+        self.past_fetch_search_res_spin.setPrefix(">>1〜>>")
+        self.past_fetch_search_res_spin.setSuffix("（既定5）")
+        self.past_fetch_search_res_spin.setValue(
+            sanitize_past_fetch_search_res(getattr(
+                settings, "past_thread_search_res", 5)))
+        self.past_fetch_max_spin = QSpinBox(self)
+        self.past_fetch_max_spin.setRange(1, MAX_PAST_FETCH_MAX)
+        self.past_fetch_max_spin.setSuffix(" 件（既定10000）")
+        self.past_fetch_max_spin.setValue(
+            sanitize_past_fetch_max(getattr(
+                settings, "past_thread_fetch_max", 10000)))
+        add_page("データと接続", "過去ログ取得", form_page([
+            ("", self.past_fetch_auto_check),
+            ("", QLabel(
+                ">>1などにある前スレURLをたどり、タブを開かず"
+                "ログだけ保存します。既にあるログは取得し直しません。",
+                self)),
+            ("", QLabel(
+                "自動がオフでもスレ→「前スレをたどって過去ログを"
+                "取得」から始められます。進捗と「停止」は"
+                "ステータスバー右側に出ます。", self)),
+            ("取得間隔", self.past_fetch_interval_spin),
+            ("", QLabel(
+                "サーバーへ負荷を掛けないよう、1件取るごとに"
+                "この間隔を空けます。同時取得は1件だけです。",
+                self)),
+            ("前スレリンクを探す範囲",
+             self.past_fetch_search_res_spin),
+            ("", QLabel(
+                ">>1に無ければ、このレス番号まで順に探します。",
+                self)),
+            ("1回の取得上限", self.past_fetch_max_spin)],
+            "前スレをたどって過去ログを集める方法を決めます。"))
 
         # [操作] 外部コマンド（command.dat 編集）
         from .commandedit_ui import CommandEditorPage
@@ -1770,6 +1826,19 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         settings.embed_images = self.embed_check.isChecked()
         settings.res_url_popup_prefetch = \
             self.res_url_prefetch_check.isChecked()
+        settings.past_thread_auto_fetch = \
+            self.past_fetch_auto_check.isChecked()
+        from .pastfetch import (
+            sanitize_past_fetch_interval, sanitize_past_fetch_max,
+            sanitize_past_fetch_search_res)
+        settings.past_thread_fetch_interval = \
+            sanitize_past_fetch_interval(
+                self.past_fetch_interval_spin.value())
+        settings.past_thread_search_res = \
+            sanitize_past_fetch_search_res(
+                self.past_fetch_search_res_spin.value())
+        settings.past_thread_fetch_max = sanitize_past_fetch_max(
+            self.past_fetch_max_spin.value())
         from .popupsize import sanitize_id_popup_max_res
         settings.id_popup_max_res = sanitize_id_popup_max_res(
             self.id_popup_max_res_spin.value())

@@ -128,6 +128,14 @@ class Settings:
     # オフでは取得済みログがあるときだけポップアップし、
     # 表示しただけでサーバーへ取りに行かない）
     res_url_popup_prefetch: bool = True
+    # 前スレリンクをたどる過去ログのバックグラウンド取得。
+    # 自動は既定オフ（開いただけで大量取得しない）。手動開始は
+    # スレメニュー／右クリックから。間隔はサーバー負荷配慮で
+    # 既定10秒、探索は >>1〜>>5（設定で変更可）
+    past_thread_auto_fetch: bool = False
+    past_thread_fetch_interval: int = 10
+    past_thread_fetch_max: int = 10000
+    past_thread_search_res: int = 5
     # IDポップアップ（コンパクト表示。既定は最大7レス。
     # サイズは設定せず自動縮小で収める。旧設定の
     # id_popup_width / id_popup_max_height は読み込み時に
@@ -633,6 +641,20 @@ class Settings:
         # レスURL先読みも既定オン。明示的に False のときだけオフ
         obj.res_url_popup_prefetch = \
             obj.res_url_popup_prefetch is not False
+        # 過去ログ自動取得は既定オフ。明示的に True のときだけ
+        obj.past_thread_auto_fetch = \
+            obj.past_thread_auto_fetch is True
+        from .pastfetch import (
+            sanitize_past_fetch_interval, sanitize_past_fetch_max,
+            sanitize_past_fetch_search_res)
+        obj.past_thread_fetch_interval = \
+            sanitize_past_fetch_interval(
+                obj.past_thread_fetch_interval)
+        obj.past_thread_fetch_max = sanitize_past_fetch_max(
+            obj.past_thread_fetch_max)
+        obj.past_thread_search_res = \
+            sanitize_past_fetch_search_res(
+                obj.past_thread_search_res)
         from .popupsize import sanitize_id_popup_max_res
         obj.id_popup_max_res = sanitize_id_popup_max_res(
             obj.id_popup_max_res)

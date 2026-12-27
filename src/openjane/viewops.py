@@ -1609,3 +1609,43 @@ class ViewOpsMixin:
         memo_window = getattr(self, "_memo_window", None)
         if memo_window is not None:
             memo_window.apply_memo_style()
+
+    def toggle_follow_latest(self) -> None:
+        """新着チェックで新着があったら最新レスへ移動するか。
+
+        既定オン（最新レスで保持）。途中を読んでいる最中に
+        オートリロードで末尾へ飛ぶのが困る場合はオフにすると
+        見ていた位置を保持する。
+        """
+        self.settings.follow_latest_on_update = \
+            not self.settings.follow_latest_on_update
+        if hasattr(self, "follow_latest_action"):
+            self.follow_latest_action.setChecked(
+                self.settings.follow_latest_on_update)
+        self.settings.save(self.config_dir / "config.json")
+        self.statusBar().showMessage(
+            "新着があったら最新レスへ移動: "
+            + ("ON" if self.settings.follow_latest_on_update
+               else "OFF（見ていた位置を保持）"))
+
+    def toggle_auto_reload(self) -> None:
+        self.settings.auto_reload = not self.settings.auto_reload
+        if hasattr(self, "auto_reload_action"):
+            self.auto_reload_action.setChecked(self.settings.auto_reload)
+        self.settings.save(self.config_dir / "config.json")
+        self.refresh_tab_colors()
+        if self.settings.auto_reload:
+            self.auto_reload_timer.start(
+                max(5, self.settings.auto_reload_interval) * 1000)
+            self.statusBar().showMessage(
+                f"オートリロードON（{self.settings.auto_reload_interval}秒間隔）")
+        else:
+            self.auto_reload_timer.stop()
+            self.statusBar().showMessage("オートリロードOFF")
+
+    def set_auto_reload_interval(self, seconds: int) -> None:
+        self.settings.auto_reload_interval = seconds
+        self.settings.save(self.config_dir / "config.json")
+        if self.auto_reload_timer.isActive():
+            self.auto_reload_timer.start(max(5, seconds) * 1000)
+        self.statusBar().showMessage(f"オートリロード間隔: {seconds}秒")

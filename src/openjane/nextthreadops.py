@@ -317,6 +317,17 @@ class NextThreadMixin:
             "前スレ候補を開く",
             lambda _checked=False, t=thread:
                 self.search_next_thread(t, "prev", open_best=True))
+        start = getattr(self, "start_past_fetch", None)
+        if callable(start):
+            menu.addAction(
+                "前スレをたどって過去ログを取得",
+                lambda _checked=False, t=thread:
+                    start(t, manual=True))
+            if getattr(self, "_past_fetch_state", None) is not None:
+                menu.addAction(
+                    "過去ログ取得を停止",
+                    lambda _checked=False:
+                        self.stop_past_fetch("停止しました"))
 
     def _open_next_thread_candidate(self, source, cand) -> None:
         # 既に開いていればそのタブへ移動（重複タブを作らない）。

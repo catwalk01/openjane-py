@@ -52,6 +52,7 @@ _ACTION_ICONS: dict[str, str] = {
     "past_logs_toggle": "folder", "board_rebuild": "refresh",
     "jump_url": "link",
     "next_thread_search": "search", "prev_thread_search": "search",
+    "past_fetch": "folder", "past_fetch_stop": "stop",
     "open_next_thread": "next", "open_prev_thread": "prev",
     "next_tab": "next", "prev_tab": "prev",
     "next_res": "down", "prev_res": "up",

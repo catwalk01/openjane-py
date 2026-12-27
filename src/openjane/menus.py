@@ -50,6 +50,9 @@ class MenuMixin:
                 self.prev_thread_search_action(),
             "open_prev_thread": lambda:
                 self.open_prev_thread_action(),
+            "past_fetch": lambda: self.past_fetch_action(),
+            "past_fetch_stop": lambda:
+                self.past_fetch_stop_action(),
             "log_list": self.open_log_list,
             "open_one_new": self.open_one_new,
             "next_res": lambda: self.scroll_res(1),
@@ -370,6 +373,10 @@ class MenuMixin:
         thread_menu.addAction(a["open_next_thread"])
         thread_menu.addAction(a["prev_thread_search"])
         thread_menu.addAction(a["open_prev_thread"])
+        thread_menu.addAction(a["past_fetch"])
+        self.past_fetch_stop_action_item = a["past_fetch_stop"]
+        self.past_fetch_stop_action_item.setEnabled(False)
+        thread_menu.addAction(self.past_fetch_stop_action_item)
         thread_menu.addSeparator()
         thread_menu.addAction(a["close_tab"])
         thread_menu.addAction(a["close_write_ng_tabs"])

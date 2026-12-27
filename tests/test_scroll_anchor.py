@@ -216,7 +216,7 @@ def test_new_posts_scroll_to_latest_only_when_new():
     assert "follow_latest_on_update: bool = True" in config
     menus = _src("menus.py")
     assert "新着があったら最新レスへ移動" in menus
-    assert "toggle_follow_latest" in _src("app.py")
+    assert "toggle_follow_latest" in _src("viewops.py")
 
 
 def test_latest_pin_survives_growth_and_user_scroll_cancels():
