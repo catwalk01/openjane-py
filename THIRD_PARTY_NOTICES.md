@@ -31,3 +31,12 @@ applications under their own license.
 GIF export uses Pillow, distributed under the MIT-CMU license.
 See https://python-pillow.github.io/ and
 https://pypi.org/project/Pillow/.
+
+## bbs-browser (protocol reference)
+
+The DAT-archive locations (oyster / kako.5ch.io), itest/kako URL
+resolution, and confirmation-form safety rules were informed by
+the field-verified findings of contentsview08/bbs-browser
+(https://github.com/contentsview08/bbs-browser), distributed
+under the Apache License 2.0. No source code from that project
+is included; the implementation here is original.
