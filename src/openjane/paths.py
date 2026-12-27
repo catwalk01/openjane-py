@@ -185,13 +185,6 @@ def default_log_dir(app_dir: str | Path | None = None) -> Path:
         else default_app_dir() / DEFAULT_LOG_DIR_NAME
 
 
-def legacy_log_dir(app_dir: str | Path | None = None) -> Path:
-    """旧既定ログフォルダ（exe直下 Log）。"""
-    return resolve_configured_path(
-        LEGACY_LOG_DIR_NAME, app_dir) if app_dir \
-        else default_app_dir() / LEGACY_LOG_DIR_NAME
-
-
 def _same(a: Path, b: Path) -> bool:
     try:
         return a.resolve() == b.resolve()

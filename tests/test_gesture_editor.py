@@ -197,7 +197,7 @@ def test_every_action_has_a_handler():
 
 def test_delete_log_confirms_and_reports_reason():
     root = Path(__file__).resolve().parents[1] / "src" / "openjane"
-    ctx = (root / "contextmenus.py").read_text(encoding="utf-8")
+    ctx = ((root / "contextmenus.py").read_text(encoding="utf-8") + (root / "logdeleteops.py").read_text(encoding="utf-8"))
     # 確認ダイアログ（既定は「やめる」、非表示設定あり）を
     # 通してから消す。共通ヘルパー側で既定ボタンを固定する
     assert "_confirm_log_delete" in ctx

@@ -141,7 +141,7 @@ def test_download_streaming(tmp_path):
 def test_wiring_source():
     player = (SRC / "video_player.py").read_text(encoding="utf-8")
     ops = (SRC / "videoops.py").read_text(encoding="utf-8")
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     dialogs = (SRC / "dialogs.py").read_text(encoding="utf-8")
     app = (SRC / "app.py").read_text(encoding="utf-8")
     # プレイヤー: 速度0.5〜2・音量・保存・シーク・外部フォールバック
@@ -163,7 +163,7 @@ def test_wiring_source():
     assert "visible_res=thumb_res" in threadops
     # クリック配線（通常タブ・重複タブ・ミックスイン）
     assert "view.on_video = self.open_video_player" in threadops
-    contextmenus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    contextmenus = ((SRC / "contextmenus.py").read_text(encoding="utf-8") + (SRC / "logdeleteops.py").read_text(encoding="utf-8"))
     assert "view.on_video = self.open_video_player" in contextmenus
     assert "VideoOpsMixin" in app
     assert "self.on_video" in dialogs
@@ -260,8 +260,7 @@ def test_video_detach_adjacent_paths(tmp_path):
     assert "toggle_video_window = 動画プレイヤーを" in sample
 
     # 設定画面でも好みを切り替えられる（初期値・保存とも同期）
-    settings_dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings_dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     assert "video_in_window_check" in settings_dialog
     assert "settings.video_viewer_in_window is True" \
         in settings_dialog
@@ -294,7 +293,7 @@ def test_video_detach_adjacent_paths(tmp_path):
     assert "pause_all()" in windowops
     assert "def _ensure_viewer_dock_content" in windowops
     assert "_ensure_viewer_dock_content()" in windowops
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     assert "_park_viewer_dock_widget(keep=viewer)" in popup
     assert "_park_viewer_dock_widget(keep=player)" in ops
     app = (SRC / "app.py").read_text(encoding="utf-8")
@@ -313,7 +312,7 @@ def test_video_detach_adjacent_paths(tmp_path):
     assert "WindowFullScreen" in dock_body
 
     # 閉じるアクションは実体の場所を閉じる（空窓だけ閉じない）
-    context = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    context = ((SRC / "contextmenus.py").read_text(encoding="utf-8") + (SRC / "logdeleteops.py").read_text(encoding="utf-8"))
     for name in ("close_image_viewer_action",
                  "close_video_player_action"):
         body = context.split(f"def {name}")[1].split("def ")[0]

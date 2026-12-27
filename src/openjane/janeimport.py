@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 
 from .favorites import Favorite, Favorites
 from .ng import NGFilter
+from .textdoc import decode_dat_text as _decode_text
 
 # そのまま config/ へコピーする Jane 互換ファイル。
 # 左が正規名、右が元フォルダでの別名候補（大文字小文字違い含む）
@@ -255,15 +256,6 @@ def _log_root(source: Path) -> Path | None:
     if _child_case_insensitive(source, "2ch") is not None:
         return source
     return None
-
-
-def _decode_text(raw: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp932"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("cp932", errors="replace")
 
 
 _ATTR_RE = re.compile(r'(\w+)\s*=\s*"([^"]*)"')

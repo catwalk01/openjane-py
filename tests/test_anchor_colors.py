@@ -183,12 +183,10 @@ def test_wiring_settings_and_rerender():
     assert "self._rerender_all_tabs()" in threshold_body
     assert "self.render_thread_tab(self.current_thread)" \
         not in threshold_body
-    dialog = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    dialog = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "被アンカー色分け" in dialog
     assert "settings.popular_threshold = self._anchor_thresholds[1]" \
         in dialog
     assert "色と人気レスの段階を既定に戻す" in dialog
-    popupops = (ROOT / "src/openjane/popupops.py").read_text(
-        encoding="utf-8")
+    popupops = ((ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/thumbnailops.py").read_text(encoding="utf-8"))
     assert "_res_color_kwargs(thread)" in popupops

@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from .textdoc import disk_changed_since
+
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -168,18 +170,7 @@ class CommandEditorPage(QWidget):
 
     def disk_changed(self) -> bool:
         """開いている間にファイルが外部で書き換わったか。"""
-        path = self._path
-        if path is None:
-            return False
-        try:
-            raw = path.read_bytes()
-        except FileNotFoundError:
-            raw = None
-        except OSError:
-            return True
-        digest = hashlib.sha1(raw).hexdigest() \
-            if raw is not None else None
-        return digest != self._disk_digest
+        return disk_changed_since(self._path, self._disk_digest)
 
     # --- 結果 -------------------------------------------------------
     @property

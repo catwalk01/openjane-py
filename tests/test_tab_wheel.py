@@ -145,8 +145,7 @@ def test_wiring_all_surfaces():
     assert "board_multi_bar.on_middle_click_restore = None" \
         in viewops
     assert "_handle_tab_middle_restore" in inputops
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     for needle in ("tab_wheel_switch_check",
                    "tab_wheel_direction_combo",
                    "tab_middle_click_close_check",
@@ -163,7 +162,7 @@ def test_wiring_all_surfaces():
         assert "tab_wheel_provider" in src, name
         assert "wheel_tab_steps" in src, name
         assert "MiddleButton" in src, name
-    for name in ("popupops.py", "videoops.py"):
+    for name in ("thumbnailops.py", "videoops.py"):
         src = (ROOT / f"src/openjane/{name}").read_text(
             encoding="utf-8")
         assert "tab_wheel_provider=self.tab_wheel_provider" in src, name

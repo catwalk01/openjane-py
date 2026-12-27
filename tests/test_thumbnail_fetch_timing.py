@@ -74,8 +74,7 @@ def test_broken_values_fall_back_to_on(tmp_path):
 
 
 def test_wiring_settings_render_and_hover_paths():
-    dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     for label in ("サムネイルを自動で取得する",
                   "レスを描画したら自動で取得する",
                   "マウスオーバーで取得する"):
@@ -84,7 +83,7 @@ def test_wiring_settings_render_and_hover_paths():
                  "thumbnail_fetch_on_render_check",
                  "thumbnail_fetch_on_hover_check"):
         assert name in dialog
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     # 描画時はキャッシュ済みだけ、ホバー時は cached_only
     assert 'thumbnail_fetch_allowed(\n            getattr(self, "settings", None), "render")' \
         in popup
@@ -122,7 +121,7 @@ def test_render_fetch_is_viewport_window_not_whole_thread():
 
 
 def test_viewport_wiring_scroll_show_resize():
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     assert "_load_thumbnail_window" in popup
     assert "viewport_res_indices" in popup
     assert '"windowed": set()' in popup

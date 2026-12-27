@@ -322,8 +322,7 @@ def test_wiring_source():
     dialogs = (ROOT / "src/openjane/dialogs.py").read_text(
         encoding="utf-8")
     assert "on_image_replace_link" in dialogs
-    popup = (ROOT / "src/openjane/popupops.py").read_text(
-        encoding="utf-8")
+    popup = ((ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/thumbnailops.py").read_text(encoding="utf-8"))
     assert "resolve_image_target" in popup
     assert "fetch_image_target" in popup
     assert "selected_image_urls(\n            selected, classifier=" \

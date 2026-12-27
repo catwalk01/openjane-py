@@ -100,14 +100,13 @@ def test_bounded_cache_resize_trims_oldest():
 
 
 def test_wiring_settings_and_fetch_paths():
-    dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     for name in ("thumbnail_image_limit_spin",
                  "thumbnail_be_icon_limit_spin",
                  "thumbnail_video_limit_spin"):
         assert name in dialog
     assert "settings.thumbnail_image_limit" in dialog
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     assert "select_thumbnails(" in popup
     assert "cached=cached" in popup
     assert "forced=forced" in popup
@@ -186,7 +185,7 @@ def test_video_queue_prunes_only_fully_stale_entries():
 
 
 def test_fetch_paths_go_through_bounded_queue():
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     body = popup[popup.index("def _load_inline_thumbnails"):]
     body = body[:body.index("def _thumbnail_pixmap_cache")]
     # 通常取得は待ち行列経由（直接 run_async で一斉取得しない）
@@ -239,7 +238,7 @@ def test_thumbnail_size_px_config_roundtrip(tmp_path):
 
 def test_thumbnail_size_wiring():
     # 画像・動画とも固定320で縮小せず設定の枠を使う
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     on_thumb = popup[popup.index("def _on_thumbnail"):]
     assert "thumbnail_box(" in on_thumb
     assert "pixmap.width() > 320" not in popup
@@ -247,8 +246,7 @@ def test_thumbnail_size_wiring():
     assert video.count("thumbnail_box(") >= 2
     assert "pixmap.width() > 320" not in video
     # 設定画面の項目と保存、変更時の旧サイズ保持分の破棄
-    dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     assert "thumbnail_size_px_spin" in dialog
     assert "サムネイルの表示サイズ" in dialog
     app = (SRC / "app.py").read_text(encoding="utf-8")

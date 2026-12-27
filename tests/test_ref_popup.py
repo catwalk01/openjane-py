@@ -31,7 +31,7 @@ def test_number_link_is_resnum_not_anchor(tmp_path):
 
 
 def test_wiring():
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     assert "def show_refs_popup" in popup
     assert 'url_text.startswith("resnum:")' in popup
     # NGは伏せる
@@ -41,7 +41,7 @@ def test_wiring():
     # レス番号右クリックはメニュー（返信ツリー／NG追加）。
     # アンカー文字列をメニュー側へ渡す
     assert "self.on_context_menu(event.pos(), anchor)" in dialogs
-    menus = (SRC / "contextmenus.py").read_text(encoding="utf-8")
+    menus = ((SRC / "contextmenus.py").read_text(encoding="utf-8") + (SRC / "logdeleteops.py").read_text(encoding="utf-8"))
     assert "返信ツリー表示" in menus and "toggle_ref_tree" in menus
     inp = (SRC / "inputops.py").read_text(encoding="utf-8")
     assert 'payload.startswith("refs:")' in inp

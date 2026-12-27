@@ -14,15 +14,16 @@ SRC = ROOT / "src" / "openjane"
 
 
 def _src(name):
-    return (SRC / name).read_text(encoding="utf-8")
+    text = (SRC / name).read_text(encoding="utf-8")
+    _extra = {'popupops.py': 'thumbnailops.py', 'contextmenus.py': 'logdeleteops.py', 'settings_dialog.py': 'settings_pages.py'}.get(name)
+    return text + ((SRC / _extra).read_text(encoding="utf-8") if _extra else "")
 
 
 def _extract(filename, class_name, method_names, namespace):
     tree = ast.parse(_src(filename))
-    cls = next(n for n in tree.body
-               if isinstance(n, ast.ClassDef)
-               and n.name == class_name)
-    nodes = [n for n in cls.body
+    # 分割後は継承先クラスにもメソッドがあるため全クラスから集める
+    nodes = [n for c in tree.body if isinstance(c, ast.ClassDef)
+             for n in c.body
              if isinstance(n, ast.FunctionDef)
              and n.name in method_names]
     assert {n.name for n in nodes} == set(method_names)

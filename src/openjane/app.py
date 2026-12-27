@@ -119,11 +119,6 @@ def exe_base_dir() -> Path:
     return default_app_dir()
 
 
-def exe_skin_dir() -> Path:
-    """実行ファイル直下の skin フォルダ（無指定時の候補）。"""
-    return exe_base_dir() / "skin"
-
-
 def default_log_dir() -> Path:
     """既定のログ保存先。実行ファイル直下の Logs フォルダ。
 

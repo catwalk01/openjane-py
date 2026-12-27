@@ -98,8 +98,7 @@ def test_save_failure_reverts_to_showing(tmp_path):
 
 
 def test_wiring_all_entry_points():
-    ctx = (ROOT / "src/openjane/contextmenus.py").read_text(
-        encoding="utf-8")
+    ctx = ((ROOT / "src/openjane/contextmenus.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/logdeleteops.py").read_text(encoding="utf-8"))
     # 単体と複数選択の両方が共通確認を通る
     assert ctx.count("self._confirm_log_delete(") == 2
     assert "QMessageBox.question" not in ctx.split(
@@ -113,8 +112,7 @@ def test_wiring_all_entry_points():
     # 非表示時は覚えた選択肢で実行し、結果はステータスバー
     assert "self._execute_log_clean(scan, **options)" in ops
     assert "datログを一括削除しました" in ops
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "log_delete_confirm_check" in settings
     assert "log_clean_confirm_check" in settings
     assert "settings.log_delete_confirm = " in settings
@@ -160,8 +158,7 @@ def test_confirm_uses_exec_result_and_bulk_buttons_direct():
 
 
 def test_delete_closes_tabs_and_close_tab_survives_save_error():
-    ctx = (ROOT / "src/openjane/contextmenus.py").read_text(
-        encoding="utf-8")
+    ctx = ((ROOT / "src/openjane/contextmenus.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/logdeleteops.py").read_text(encoding="utf-8"))
     body = ctx.split("def _delete_thread_log")[1].split(
         "def delete_log_action")[0]
     assert "_close_tabs_for_deleted_thread(thread)" in body
@@ -192,8 +189,7 @@ def test_multi_delete_summary_keeps_partial_and_locked():
 
 
 def test_multi_delete_collects_stats_and_bulk_notes():
-    ctx = (ROOT / "src/openjane/contextmenus.py").read_text(
-        encoding="utf-8")
+    ctx = ((ROOT / "src/openjane/contextmenus.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/logdeleteops.py").read_text(encoding="utf-8"))
     # 複数削除は集計を受け取って最終表示に使う
     assert "stats=stats" in ctx
     assert "multi_delete_summary(" in ctx

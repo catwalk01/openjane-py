@@ -118,7 +118,7 @@ def test_settings_sanitizes_broken_id_colors(tmp_path):
 def test_app_wires_full_counts_and_popup():
     app = (ROOT / "src/openjane/threadops.py").read_text(encoding="utf-8")
     assert "id_counts=count_ids(thread.res_list)" in app
-    popupops = (ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8")
+    popupops = ((ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/thumbnailops.py").read_text(encoding="utf-8"))
     # ポップアップは固定HTMLではなく PopupRes テンプレートで描く
     assert "skin.render_popup(" in popupops
     assert "popup_date = colorize_date(" not in popupops
@@ -218,8 +218,7 @@ def test_single_post_has_no_ordinal_and_gray_prefix(tmp_path):
                         single_color='red"><b>x')
     assert "#454545" in out and "<b>x" not in out
     # 設定プレビューは1回のグレーと2回以上の基本色を並べる
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "IDの基本色" in settings
     assert "ID_SINGLE_COLOR" in settings
     assert '"abcd1234 [1/2]</span>"' in settings
@@ -284,8 +283,7 @@ def test_jane_skin_dark_background_single_gray(tmp_path):
         thread, {1: "x"}, id_counts={"abcd": 1})
     assert '<span style="color:#454545;text-decoration:none">ID:</span>abcd</span></a>' in out
     # 設定プレビューもテーマによらず #454545 で示す
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "ID_SINGLE_COLOR_DARK_BG" not in settings
     assert "_refresh_res_preview" in settings
 
@@ -541,8 +539,7 @@ def test_date_color_adjacent_skin_paths(tmp_path):
 
     # 設定プレビューは基本色の例に色分け未満の場合と明記し、
     # ID色分けダイアログは1回目グレー固定を明記する
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "色分け未満の場合" in settings
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")

@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .commandedit import _detect_encoding
+from .textdoc import TextDocumentMixin
 from .keyconf import DEFAULT_ACTIONS
 
 _MODIFIERS = {
@@ -145,7 +145,7 @@ class _Line:
 
 
 @dataclass
-class KeyConfDocument:
+class KeyConfDocument(TextDocumentMixin):
     lines: list[_Line] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     encoding: str = "utf-8"
@@ -154,17 +154,6 @@ class KeyConfDocument:
     final_newline: bool = True
     _edited: set = field(default_factory=set, repr=False,
                          compare=False)
-
-    @classmethod
-    def from_bytes(cls, raw: bytes | None) -> "KeyConfDocument":
-        if raw is None:
-            return cls(existed=False)
-        text, encoding = _detect_encoding(raw)
-        doc = cls.parse(text)
-        doc.encoding = encoding
-        doc.newline = "\r\n" if "\r\n" in text else "\n"
-        doc.existed = True
-        return doc
 
     @classmethod
     def parse(cls, text: str) -> "KeyConfDocument":
@@ -387,14 +376,3 @@ class KeyConfDocument:
             text += self.newline
         return text
 
-    def to_bytes(self) -> bytes:
-        text = self.serialize()
-        if self.encoding == "cp932":
-            try:
-                return text.encode(
-                    "cp932", errors="surrogateescape")
-            except UnicodeEncodeError:
-                return text.encode(
-                    "utf-8", errors="surrogateescape")
-        return text.encode(
-            self.encoding, errors="surrogateescape")

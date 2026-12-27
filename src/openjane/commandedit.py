@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 
 from .commands import _PREFIX_PLACES, _parse_command_line
+from .textdoc import TextDocumentMixin
 
 # 表示場所の選択肢（頭文字, 表示名）。無印は通常表示箇所
 PLACE_CHOICES = (
@@ -90,26 +91,8 @@ class EditNode:
         return PLACE_LABELS.get(self.prefix, self.prefix)
 
 
-def _detect_encoding(raw: bytes) -> tuple[str, str]:
-    """(文字列, 文字コード名)。decode_dat_text と同じ優先順位。"""
-    if raw.startswith(b"\xef\xbb\xbf"):
-        try:
-            return raw.decode("utf-8-sig"), "utf-8-sig"
-        except UnicodeDecodeError:
-            # 壊れたバイトは置換文字へ潰さず、書き戻しで
-            # 元のバイト列へ戻せる形で保持する
-            return (raw.decode("utf-8-sig",
-                               errors="surrogateescape"),
-                    "utf-8-sig")
-    try:
-        return raw.decode("utf-8"), "utf-8"
-    except UnicodeDecodeError:
-        return (raw.decode("cp932", errors="surrogateescape"),
-                "cp932")
-
-
 @dataclass
-class CommandDocument:
+class CommandDocument(TextDocumentMixin):
     nodes: list[EditNode] = field(default_factory=list)
     # 壊れた行・注意（行番号付き）。保存を止めるものではない
     errors: list[str] = field(default_factory=list)
@@ -121,17 +104,6 @@ class CommandDocument:
     # 無関係な編集の保存で止めないため id で覚える）
     _preexisting_empty: set = field(
         default_factory=set, repr=False, compare=False)
-
-    @classmethod
-    def from_bytes(cls, raw: bytes | None) -> "CommandDocument":
-        if raw is None:
-            return cls(existed=False)
-        text, encoding = _detect_encoding(raw)
-        doc = cls.parse(text)
-        doc.encoding = encoding
-        doc.newline = "\r\n" if "\r\n" in text else "\n"
-        doc.existed = True
-        return doc
 
     @classmethod
     def parse(cls, text: str) -> "CommandDocument":
@@ -392,16 +364,3 @@ class CommandDocument:
             text += self.newline
         return text
 
-    def to_bytes(self) -> bytes:
-        text = self.serialize()
-        if self.encoding == "cp932":
-            try:
-                return text.encode(
-                    "cp932", errors="surrogateescape")
-            except UnicodeEncodeError:
-                # Shift_JIS で書けない文字が入ったら UTF-8 へ
-                # （壊れた元のバイトはそのまま残す）
-                return text.encode(
-                    "utf-8", errors="surrogateescape")
-        return text.encode(
-            self.encoding, errors="surrogateescape")

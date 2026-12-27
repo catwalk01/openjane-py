@@ -2,12 +2,16 @@
 import ast
 from pathlib import Path
 
-SRC = (Path(__file__).resolve().parents[1]
-       / "src" / "openjane" / "settings_dialog.py")
+SRC_DIR = (Path(__file__).resolve().parents[1]
+           / "src" / "openjane")
 
 
 def _strings():
-    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    # 設定画面は settings_dialog.py と settings_pages.py に分割済み
+    text = "".join((SRC_DIR / name).read_text(encoding="utf-8")
+                   for name in ("settings_dialog.py",
+                                "settings_pages.py"))
+    tree = ast.parse(text)
     return [n.value for n in ast.walk(tree)
             if isinstance(n, ast.Constant)
             and isinstance(n.value, str)]

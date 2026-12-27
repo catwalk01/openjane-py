@@ -140,7 +140,7 @@ def test_delete_thread_log_real_files_and_tab_close(tmp_path):
 
 def test_all_entries_route_to_delete_thread_log():
     src = ROOT / "src/openjane"
-    ctx = (src / "contextmenus.py").read_text(encoding="utf-8")
+    ctx = ((src / "contextmenus.py").read_text(encoding="utf-8") + (src / "logdeleteops.py").read_text(encoding="utf-8"))
     # 右クリック（lambda）とジェスチャ/メインメニュー
     # （delete_log_action）・Deleteキーが同じ共通経路
     assert "lambda: self._delete_thread_log(thread)" in ctx

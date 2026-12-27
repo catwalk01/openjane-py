@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote, quote_from_bytes, urljoin, urlparse
 
+from .textdoc import decode_dat_text  # noqa: F401  再公開
+
 # 表示場所
 PLACE_TOOL = "tool"        # メニューバー（ツール→外部コマンド）
 PLACE_THREAD = "thread"    # スレ欄右クリック
@@ -212,16 +214,6 @@ def command_argv(template: str, ctx: CommandContext) -> list[str]:
     except ValueError:
         tokens = text.split()
     return [substitute(token, ctx) for token in tokens]
-
-
-def decode_dat_text(raw: bytes) -> str:
-    """command.dat 等の文字列化（UTF-8優先、駄目ならShift_JIS）。"""
-    for codec in ("utf-8-sig", "cp932"):
-        try:
-            return raw.decode(codec)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("cp932", errors="replace")
 
 
 def _parse_command_line(line: str) -> tuple[str, str, str] | None:

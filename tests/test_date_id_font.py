@@ -128,8 +128,7 @@ def test_settings_roundtrip(tmp_path):
 
 
 def test_wiring():
-    settings_dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings_dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     # フォントだけの領域は文字色・背景色ボタンを無効化し、
     # 一括適用でも色を持ち込まない。未インストール時は理由表示
     assert "FONT_ONLY_AREAS" in settings_dialog
@@ -139,7 +138,7 @@ def test_wiring():
     # 本表示とポップアップ共通の引数で渡す
     assert '"date_font_family": date_family' in threadops
     assert "date_font_family=_date_family" in threadops
-    popupops = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popupops = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     # IDポップアップは自動縮小で日時サイズに上限を付けるため
     # kwargs を変数で受けてから渡す
     assert popupops.count("**self._res_color_kwargs(thread))") >= 2
@@ -231,7 +230,6 @@ def test_font_dialog_result_order_is_ok_then_font():
         (True, FakeFont(pixel=999)))["font_size"] == 72
     # 設定画面が逆順で受けていないこと（全領域のフォント
     # ボタン共通経路。一括適用も同じ choose_font を通る）
-    dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     assert "font, ok = QFontDialog.getFont" not in dialog
     assert "font_choice_from_dialog_result" in dialog

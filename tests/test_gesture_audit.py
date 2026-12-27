@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1] / "src" / "openjane"
 
 
 def _src(name: str) -> str:
-    return (ROOT / name).read_text(encoding="utf-8")
+    text = (ROOT / name).read_text(encoding="utf-8")
+    _extra = {'popupops.py': 'thumbnailops.py', 'contextmenus.py': 'logdeleteops.py', 'settings_dialog.py': 'settings_pages.py'}.get(name)
+    return text + ((ROOT / _extra).read_text(encoding="utf-8") if _extra else "")
 
 
 def test_recent_list_remove_only_target():

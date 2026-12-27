@@ -103,8 +103,7 @@ def test_wiring():
         src = (ROOT / "src/openjane" / name).read_text(
             encoding="utf-8")
         assert f'customize_context_menu(menu, "{kind}")' in src, kind
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "_build_menu_page" in settings
     assert "menu_config_result" in settings
     assert "menu_icons_check" in settings
@@ -222,8 +221,7 @@ def test_label_wiring():
     assert "aboutToShow.connect" in menus
     assert "_relabel_main_menu" in menus
     assert "find_custom_label" in menus
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     assert "ItemIsEditable" in settings
     assert "選択項目の文字を既定に戻す" in settings
     assert "項目のダブルクリックで表示文字も編集できます" in settings

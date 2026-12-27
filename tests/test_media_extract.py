@@ -6,8 +6,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _src(name: str) -> str:
-    return (ROOT / "src" / "openjane" / name).read_text(
-        encoding="utf-8")
+    text = (ROOT / "src" / "openjane" / name).read_text(encoding="utf-8")
+    _extra = {'popupops.py': 'thumbnailops.py', 'contextmenus.py': 'logdeleteops.py', 'settings_dialog.py': 'settings_pages.py'}.get(name)
+    return text + ((ROOT / "src" / "openjane" / _extra).read_text(encoding="utf-8") if _extra else "")
 
 
 def test_has_image_or_video():

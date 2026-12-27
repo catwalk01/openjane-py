@@ -25,7 +25,9 @@ BOARD = "https://hayabusa9.5ch.io/news4vip/"
 
 
 def _src(name):
-    return (SRC / name).read_text(encoding="utf-8")
+    text = (SRC / name).read_text(encoding="utf-8")
+    _extra = {'popupops.py': 'thumbnailops.py', 'contextmenus.py': 'logdeleteops.py', 'settings_dialog.py': 'settings_pages.py'}.get(name)
+    return text + ((SRC / _extra).read_text(encoding="utf-8") if _extra else "")
 
 
 def _body(src, start, end=None):
@@ -121,7 +123,7 @@ def test_readstate_save_compact_and_loadable(tmp_path):
 def test_bulk_delete_defers_per_item_work():
     contextmenus = _src("contextmenus.py")
     purge = _body(contextmenus, "def _purge_thread_log",
-                  "# --- ジェスチャ／keyconf 用アクション")
+                  "def _delete_logs")
     # 一括時は既読消去を集めて最後に1回、行同期と
     # 履歴メニュー更新も最後に1回
     assert '"_clear_read_pairs"' in purge

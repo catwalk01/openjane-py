@@ -27,7 +27,9 @@ SRC = ROOT / "src" / "openjane"
 
 
 def _src(name: str) -> str:
-    return (SRC / name).read_text(encoding="utf-8")
+    text = (SRC / name).read_text(encoding="utf-8")
+    _extra = {'popupops.py': 'thumbnailops.py', 'contextmenus.py': 'logdeleteops.py', 'settings_dialog.py': 'settings_pages.py'}.get(name)
+    return text + ((SRC / _extra).read_text(encoding="utf-8") if _extra else "")
 
 
 def _methods(filename: str, class_name: str, names: set,

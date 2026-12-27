@@ -22,7 +22,9 @@ ICON_HTTPS = "https://img.5ch.io/ico/4ou.gif"
 
 
 def _src(name):
-    return (SRC / name).read_text(encoding="utf-8")
+    text = (SRC / name).read_text(encoding="utf-8")
+    _extra = {'popupops.py': 'thumbnailops.py', 'contextmenus.py': 'logdeleteops.py', 'settings_dialog.py': 'settings_pages.py'}.get(name)
+    return text + ((SRC / _extra).read_text(encoding="utf-8") if _extra else "")
 
 
 def test_sssp_embedded_as_icon_image():

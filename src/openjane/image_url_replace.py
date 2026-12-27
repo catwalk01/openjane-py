@@ -48,6 +48,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
+from .textdoc import decode_dat_text as _decode_dat
+
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp",
               ".avif")
 _PARAMS = {
@@ -318,15 +320,6 @@ class _Rule:
     break_after: bool = False
     host_prefilter: str = ""
     single_host: str = ""
-
-
-def _decode_dat(raw: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp932"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("cp932", errors="replace")
 
 
 class ImageURLReplacer:

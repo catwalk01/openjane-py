@@ -154,7 +154,7 @@ def test_tab_bar_qss_merges_tab_size_and_area():
 
 
 def test_popup_and_search_dialog_font_wiring():
-    popupops = (ROOT / "popupops.py").read_text(encoding="utf-8")
+    popupops = ((ROOT / "popupops.py").read_text(encoding="utf-8") + (ROOT / "thumbnailops.py").read_text(encoding="utf-8"))
     assert "strip_skin_font_attrs" in popupops
     # ログ検索ダイアログにも抽出領域を当てる
     search = (ROOT / "search_dialog.py").read_text(encoding="utf-8")
@@ -177,7 +177,7 @@ def test_notice_tabs_rerendered_on_settings():
 
 
 def test_settings_spin_syncs_mirrored_area_size():
-    text = (ROOT / "settings_dialog.py").read_text(encoding="utf-8")
+    text = ((ROOT / "settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "settings_pages.py").read_text(encoding="utf-8"))
     assert "_initial_font_sizes" in text
     assert 'entry.get("font_size") == initial' in text
 
@@ -269,8 +269,7 @@ def test_font_qss_order_adjacent_surfaces():
         search.index("label.setFont(self.results.font())") < \
         search.index("label.sizeHint()")
     # 設定画面のスレ一覧行プレビュー（縦線・見出し色 QSS の後段）
-    settings = (ROOT / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "settings_pages.py").read_text(encoding="utf-8"))
     preview = settings[settings.index("def refresh_row_preview"):]
     preview = preview[:preview.index("def show(field")]
     assert preview.index("effective_font = _QFont(") < \

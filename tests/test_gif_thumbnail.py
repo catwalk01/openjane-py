@@ -111,7 +111,7 @@ def test_setting_default_off_and_roundtrip(tmp_path):
 
 
 def test_wiring():
-    dialog = (SRC / "settings_dialog.py").read_text(encoding="utf-8")
+    dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     assert "animate_gif_thumbnails_check" in dialog
     assert "GIFサムネイルを再生する" in dialog
     assert "settings.animate_gif_thumbnails" in dialog
@@ -137,7 +137,7 @@ def test_wiring():
     assert "should_update_frame(" in player
     assert "isMinimized" in player
 
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     assert "_register_gif_thumbnail(" in popup
     assert "begin_view(" in popup
     assert "forget_urls(all_keys)" in popup

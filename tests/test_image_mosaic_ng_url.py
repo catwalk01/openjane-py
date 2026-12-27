@@ -106,11 +106,10 @@ def test_mosaic_config_broken_values(tmp_path):
 
 
 def test_wiring_all_display_surfaces():
-    dialog = (SRC / "settings_dialog.py").read_text(
-        encoding="utf-8")
+    dialog = ((SRC / "settings_dialog.py").read_text(encoding="utf-8") + (SRC / "settings_pages.py").read_text(encoding="utf-8"))
     assert "NG URLに当たる画像にモザイクを掛ける" in dialog
     assert "すべての画像にモザイクを掛ける" in dialog
-    popup = (SRC / "popupops.py").read_text(encoding="utf-8")
+    popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     # サムネイル投入口・ホバー・クリック解除・GIF除外
     assert "_mosaic_pixmap_for(target_url, pixmap)" in popup
     assert "_reveal_image_mosaic(entry[\"url\"], click_url)" in popup
@@ -119,8 +118,7 @@ def test_wiring_all_display_surfaces():
     assert "モザイク表示中（クリックで解除）" in viewer
     assert "URLをNGに追加（画像）" in viewer
     assert "page.animated and not mosaic" in viewer
-    context = (SRC / "contextmenus.py").read_text(
-        encoding="utf-8")
+    context = ((SRC / "contextmenus.py").read_text(encoding="utf-8") + (SRC / "logdeleteops.py").read_text(encoding="utf-8"))
     assert "_add_image_ng_menu_items(menu, anchor)" in context
     assert "このドメイン" in context
     # プレースホルダ理由文はモザイクで潰さない

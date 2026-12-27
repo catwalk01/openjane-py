@@ -32,7 +32,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -811,17 +810,3 @@ def legacy_plaintext_backups(
             and not info.broken_reason]
 
 
-def copy_backup_to(config_dir: str | Path,
-                   backup_path: str | Path,
-                   dest: str | Path) -> Path:
-    """世代を任意の場所へコピー（持ち出し用。平文注意は呼び側）。"""
-    src = Path(backup_path)
-    if not src.is_file():
-        raise BackupError(f"バックアップが見つかりません: {src.name}")
-    target = Path(dest)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, target)
-    except OSError as e:
-        raise BackupError(f"コピーできませんでした: {e}") from e
-    return target

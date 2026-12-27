@@ -79,8 +79,7 @@ def test_be_profile_html_escapes_and_links():
 
 
 def test_be_popup_wiring():
-    popupops = (ROOT / "src/openjane/popupops.py").read_text(
-        encoding="utf-8")
+    popupops = ((ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/thumbnailops.py").read_text(encoding="utf-8"))
     assert 'url_text.startswith("be:")' in popupops
     assert "show_be_popup" in popupops
     assert "be_profile_url(number)" in popupops
@@ -245,16 +244,13 @@ def test_be_popup_long_profile_fits_screen_and_keeps_url():
 
 
 def test_be_context_menu_and_preview_wiring():
-    contextmenus = (ROOT / "src/openjane/contextmenus.py").read_text(
-        encoding="utf-8")
+    contextmenus = ((ROOT / "src/openjane/contextmenus.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/logdeleteops.py").read_text(encoding="utf-8"))
     # 本表示右クリックでもBEプロフィールURLコピー／開く
     assert "BEプロフィールURLをコピー" in contextmenus
     assert "BEプロフィールを開く" in contextmenus
-    popupops = (ROOT / "src/openjane/popupops.py").read_text(
-        encoding="utf-8")
+    popupops = ((ROOT / "src/openjane/popupops.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/thumbnailops.py").read_text(encoding="utf-8"))
     assert "keep_position" in popupops
-    settings = (ROOT / "src/openjane/settings_dialog.py").read_text(
-        encoding="utf-8")
+    settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     # >>Nプレビューは未指定でも実表示のアンカー色で示す
     assert "既定スキンはピンク系" in settings
     assert "既定スキンは薄赤" in settings
