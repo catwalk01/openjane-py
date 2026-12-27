@@ -52,6 +52,7 @@ class WriteDialog(QDialog):
         # 書き込み time はサーバ時刻基準（未来からの書き込み禁止対策）
         self.time_value = time_value
         self.confirm_fields: dict[str, str] | None = None
+        self.confirm_url: str = ""
         self.setWindowTitle(
             "新規スレッド作成" if thread is None
             else f"書き込み — {thread.title}")
@@ -816,7 +817,8 @@ class WriteDialog(QDialog):
                 self.board.url, self.confirm_fields, name=name, mail=mail,
                 message=message,
                 dat_name=self.thread.dat_name if self.thread else None,
-                subject=subject if self.thread is None else None)
+                subject=subject if self.thread is None else None,
+                confirm_url=self.confirm_url)
         elif self.thread is None:
             job = lambda: self.poster.post_new_thread(
                 self.board.url, subject=subject, name=name,
@@ -941,6 +943,7 @@ class WriteDialog(QDialog):
             self._notify_direct(True, "書き込みました")
         elif result.status is PostStatus.CONFIRM:
             self.confirm_fields = result.confirm_fields
+            self.confirm_url = result.confirm_url
             self.post_button.setText("全責任を負うことを承諾して書き込む")
             self.status_label.setText(
                 "書き込み確認画面です。同意文を読んでから押してください")
