@@ -17,12 +17,22 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 Qt.ContextMenuPolicy.CustomContextMenu)
             # ダブルクリック更新の位置・ボタン判定用
             tabs.tabBar().installEventFilter(self)
+        # タブ右側の空き領域はタブバーでなく容器が受けるので、
+        # 板タブ容器にも付ける（スレタブ容器は app 側で付与済み）。
+        # これが無いと空き領域の中クリックで閉じた板が戻らない
+        self.board_tabs.installEventFilter(self)
         # 左ペイン（板一覧／お気に入り）もホイール切替の対象
         left_tabs = getattr(self, "left_tabs", None)
         if left_tabs is not None:
             left_tabs.tabBar().installEventFilter(self)
+            left_tabs.installEventFilter(self)
         self.board_tabs.tabBar().customContextMenuRequested.connect(
             self._board_tab_menu)
+        # 空き領域（容器）でも「閉じた板を開く」を出せるように
+        self.board_tabs.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.board_tabs.customContextMenuRequested.connect(
+            self._board_tab_container_menu)
         self.thread_tabs.tabBar().customContextMenuRequested.connect(
             lambda pos: self._thread_tab_menu(self.thread_tabs, pos))
         self.thread_table.setContextMenuPolicy(
@@ -83,14 +93,41 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         self._board_tab_menu_at(
             index, self.board_tabs.tabBar().mapToGlobal(pos))
 
+    def _board_tab_container_menu(self, pos) -> None:
+        # 容器の空き領域右クリック。タブバーの帯の外（下側）は
+        # 対象にしない
+        bar = self.board_tabs.tabBar()
+        strip_bottom = bar.y() + bar.height()
+        if bar.height() <= 0:
+            strip_bottom = min(self.board_tabs.height(), 40)
+        if not 0 <= pos.y() < strip_bottom:
+            return
+        self._board_tab_menu_at(
+            -1, self.board_tabs.mapToGlobal(pos))
+
     def _board_tab_menu_at(self, index, global_pos) -> None:
         from PySide6.QtWidgets import QMenu
         if index < 0 or index >= len(self.open_boards):
+            # 空き領域では閉じた板を開く入口だけ出す
+            menu = QMenu(self)
+            menu.addAction("閉じた板を開く(&T)",
+                           lambda: self.restore_closed_board_tab())
+            multi_act = menu.addAction("多段タブ")
+            multi_act.setCheckable(True)
+            multi_act.setChecked(self.settings.multi_row_board_tabs)
+            multi_act.triggered.connect(
+                lambda on: self.set_multi_row_tabs(on, "board"))
+            menu.addAction("タブ固定幅・サイズの設定…",
+                           lambda: self.set_tab_size("board"))
+            self.customize_context_menu(menu, "context.board_tab")
+            menu.exec(global_pos)
             return
         board = self.open_boards[index]
         menu = QMenu(self)
         menu.addAction("このタブを閉じる(&C)",
                        lambda: self.close_board_tab(index))
+        menu.addAction("閉じた板を開く(&T)",
+                       lambda: self.restore_closed_board_tab())
         lock_act = menu.addAction("タブをロック")
         lock_act.setCheckable(True)
         lock_act.setChecked(board.url in self.locked_boards)

@@ -82,8 +82,11 @@ class InputOpsMixin:
         # で押してバー上で離しただけで閉じる／開いてしまう）
         if event.type() == QEvent.Type.MouseButtonRelease \
                 and event.button() == Qt.MouseButton.MiddleButton \
-                and obj not in [bar for bar, _tabs, _kind
-                                in self._tab_wheel_surfaces()]:
+                and obj not in [surface for bar, tabs, _kind
+                                in self._tab_wheel_surfaces()
+                                for surface in (bar, tabs)]:
+            # 空き領域はタブバーではなく容器（QTabWidget）が
+            # 受けるので、容器上で離した分も候補を残す
             self._tab_middle_candidate = None
         # タブバー上のホイール切替・中クリックで閉じる
         # （設定→操作→タブとペイン。多段タブは tabbar 側のコールバック
@@ -667,14 +670,43 @@ class InputOpsMixin:
         return True
 
     def _tab_wheel_mouse_event(self, obj, event) -> bool:
-        """通常タブバー上のホイール／中クリックを処理する。"""
+        """通常タブバー上のホイール／中クリックを処理する。
+
+        タブの右側の空き領域はタブバー（タブの幅しかない）
+        ではなく容器 QTabWidget が受ける。容器も同じ面として
+        扱わないと、空き領域の中クリック復元・ホイール切替が
+        どちらも無反応になる（実Qtで確認）。
+        """
         from PySide6.QtCore import QEvent
         surface = next(
-            ((tabs, kind) for bar, tabs, kind
-             in self._tab_wheel_surfaces() if obj is bar), None)
+            ((bar, tabs, kind) for bar, tabs, kind
+             in self._tab_wheel_surfaces()
+             if obj is bar or obj is tabs), None)
         if surface is None:
             return False
-        tabs, kind = surface
+        bar, tabs, kind = surface
+        on_container = obj is tabs
+        if on_container and event.type() in (
+                QEvent.Type.Wheel, QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonRelease,
+                QEvent.Type.MouseButtonDblClick):
+            # 容器の下側（ページ領域）までタブバー扱いに
+            # しない。タブバーの帯の中だけが対象。タブ0件で
+            # バーの高さが0のときは帯の分だけ上部を見る
+            # （板タブ容器は帯の高さで固定してある）
+            pos = event.position().toPoint()
+            strip_bottom = bar.y() + bar.height()
+            if bar.height() <= 0:
+                strip_bottom = min(obj.height(), 40)
+            if not 0 <= pos.y() < strip_bottom:
+                if event.type() == QEvent.Type.MouseButtonRelease \
+                        and event.button() == \
+                        Qt.MouseButton.MiddleButton:
+                    # 帯の中で押して下で離したら開かない／
+                    # 閉じない。候補も残さない
+                    self._tab_middle_candidate = None
+                    return True
+                return False
         if event.type() == QEvent.Type.MouseMove:
             # 中ボタンを押していない移動が届いたら、バー外で
             # 解放済みの古い候補を捨てる（解放自体が別の面へ
@@ -709,7 +741,9 @@ class InputOpsMixin:
         if event.button() != Qt.MouseButton.MiddleButton:
             return False
         pos = event.position().toPoint()
-        index = obj.tabAt(pos)
+        # 容器で受けた分はタブの外（空き領域）。バー上で
+        # 受けた分だけタブ位置を引く
+        index = -1 if on_container else obj.tabAt(pos)
         if event.type() in (QEvent.Type.MouseButtonPress,
                             QEvent.Type.MouseButtonDblClick):
             # ダブルクリックの2回目押下は Press でなく

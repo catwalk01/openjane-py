@@ -114,6 +114,9 @@ class MenuMixin:
             "close_write_ng_tabs": self.close_write_ng_tabs,
             "close_no_new_tabs": self.close_no_new_tabs,
             "close_board_tab": self.close_board_tab_action,
+            # triggered(bool) を受けないよう lambda 経由
+            "restore_closed_board_tab": lambda:
+                self.restore_closed_board_tab(),
             "open_thread_new_tab": self.open_thread_new_tab_action,
             "open_selected_threads":
                 self.open_selected_threads_action,
@@ -332,6 +335,8 @@ class MenuMixin:
             is True)
         list_menu.addAction(self.past_logs_action)
         list_menu.addAction(a["open_one_new"])
+        list_menu.addSeparator()
+        list_menu.addAction(a["restore_closed_board_tab"])
 
         thread_menu = menu_bar.addMenu("スレ(&T)")
         thread_menu.addAction(a["write"])

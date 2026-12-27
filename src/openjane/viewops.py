@@ -538,6 +538,9 @@ class ViewOpsMixin:
         # 実効フォントサイズに追随させる（固定40pxへ戻すと
         # 板タブ文字を大きくしたときに見切れる。起動時は
         # apply_font_sizes の後でここが上書きしていた）
+        # 最小高さも同じにしないと、板タブ0件で帯が潰れて
+        # 空き領域の中クリックで閉じた板を戻す場所が無くなる
+        self.board_tabs.setMinimumHeight(self._board_tabs_height())
         self.board_tabs.setMaximumHeight(self._board_tabs_height())
         board_bar = getattr(self, "board_multi_bar", None)
         if board_bar is not None:
@@ -1091,6 +1094,9 @@ class ViewOpsMixin:
         # ただしタブ高さを明示している場合はそちらを正とする
         # （設定画面で文字サイズを変えると高さ指定が上書きされていた）。
         # 色・フォント設定「その他」のサイズも実効値として見る
+        # 最小高さも同じにしないと、板タブ0件で帯が潰れて
+        # 空き領域の中クリックで閉じた板を戻す場所が無くなる
+        self.board_tabs.setMinimumHeight(self._board_tabs_height())
         self.board_tabs.setMaximumHeight(self._board_tabs_height())
         # 多段タブのボタンにも各タブの文字サイズを効かせる
         for bar, size in (

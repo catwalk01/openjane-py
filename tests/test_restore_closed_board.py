@@ -165,3 +165,122 @@ def test_restore_failure_returns_entry_to_history(tmp_path):
     assert [e.name for e in host.recent_closed_boards.entries] == \
         ["板A"]
     assert "履歴に戻しました" in host._status.messages[-1]
+
+
+def test_container_empty_area_middle_click_restores_board():
+    # タブ右側の空き領域はタブバーでなく容器 QTabWidget が
+    # 受ける。容器で押して離しても閉じた板が戻ること
+    # （スレ一覧領域でホイールクリックしても戻らなかった回帰）
+    import textwrap as _tw
+
+    from PySide6.QtCore import QEvent, Qt
+
+    src = (ROOT / "src/openjane/inputops.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    namespace = {"Qt": Qt, "__name__": "openjane.inputops",
+                 "__package__": "openjane"}
+    for name in ("_tab_wheel_mouse_event",
+                 "_handle_tab_middle_restore"):
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == name)
+        exec(_tw.dedent(ast.get_source_segment(src, method)),
+             namespace)  # noqa: S102 - 自リポジトリの実メソッド
+    handler = namespace["_tab_wheel_mouse_event"]
+
+    class _Bar:
+        def y(self):
+            return 0
+
+        def height(self):
+            return 32
+
+        def tabAt(self, _pos):  # noqa: N802
+            return -1
+
+        def rect(self):
+            return SimpleNamespace(contains=lambda _pos: True)
+
+    class _Tabs:
+        def count(self):
+            return 1
+
+        def height(self):
+            return 36
+
+        def rect(self):
+            return SimpleNamespace(contains=lambda _pos: True)
+
+    bar, tabs = _Bar(), _Tabs()
+
+    class _Host:
+        settings = SimpleNamespace(
+            tab_middle_click_restore_closed=True)
+        _tab_middle_candidate = None
+        _tab_drag_candidate = None
+
+        def __init__(self):
+            self.restored_boards = 0
+            self._status = _Status()
+
+        def _tab_wheel_surfaces(self):
+            return [(bar, tabs, "board")]
+
+        def statusBar(self):  # noqa: N802
+            return self._status
+
+        def restore_closed_board_tab(self):
+            self.restored_boards += 1
+
+    _Host._handle_tab_middle_restore = namespace[
+        "_handle_tab_middle_restore"]
+    host = _Host()
+
+    def event(event_type, y=15):
+        pos = SimpleNamespace(x=lambda: 500, y=lambda: y)
+        return SimpleNamespace(
+            type=lambda: event_type,
+            button=lambda: Qt.MouseButton.MiddleButton,
+            position=lambda: SimpleNamespace(toPoint=lambda: pos))
+
+    press = QEvent.Type.MouseButtonPress
+    release = QEvent.Type.MouseButtonRelease
+    # 容器の空き領域（タブの右）で押して離すと戻る
+    assert handler(host, tabs, event(press)) is True
+    assert handler(host, tabs, event(release)) is True
+    assert host.restored_boards == 1
+    # 帯の下（ページ領域）では開かないし候補も残らない
+    assert handler(host, tabs, event(press)) is True
+    assert handler(host, tabs, event(release, y=35)) is True
+    assert host.restored_boards == 1
+    assert host._tab_middle_candidate is None
+    assert handler(host, tabs, event(press, y=35)) is False
+    assert handler(host, tabs, event(release)) is False
+    assert host.restored_boards == 1
+
+
+def test_restore_closed_board_menu_and_action_wiring():
+    from openjane.keyconf import DEFAULT_ACTIONS
+
+    # 既定未割り当てでキー／ジェスチャにも割り当てられる
+    assert DEFAULT_ACTIONS["restore_closed_board_tab"] == (
+        "", "閉じた板を開く")
+    menus = (ROOT / "src/openjane/menus.py").read_text(
+        encoding="utf-8")
+    assert '"restore_closed_board_tab": lambda:' in menus
+    assert 'list_menu.addAction(a["restore_closed_board_tab"])' \
+        in menus
+    context = (ROOT / "src/openjane/contextmenus.py").read_text(
+        encoding="utf-8")
+    # 板タブ右クリックと空き領域（容器）右クリックの両方
+    assert context.count('"閉じた板を開く(&T)"') == 2
+    assert "self.board_tabs.installEventFilter(self)" in context
+    assert "_board_tab_container_menu" in context
+    # 板タブ0件でも帯が残る（最小高さ＝最大高さ）
+    viewops = (ROOT / "src/openjane/viewops.py").read_text(
+        encoding="utf-8")
+    assert viewops.count(
+        "self.board_tabs.setMinimumHeight("
+        "self._board_tabs_height())") == 2

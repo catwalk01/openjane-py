@@ -99,6 +99,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "close_write_ng_tabs": ("", "書き込み不可（DAT落ち）のタブを閉じる"),
     "close_no_new_tabs": ("", "新着なしのタブを閉じる"),
     "close_board_tab": ("", "現在の板タブを閉じる"),
+    "restore_closed_board_tab": ("", "閉じた板を開く"),
     "open_thread_new_tab": ("", "現在のスレを新しいタブで開く"),
     "open_selected_threads": ("", "選択したスレを全部タブで開く"),
     "open_thread_board": ("", "この板を開く"),

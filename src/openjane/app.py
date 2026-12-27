@@ -363,6 +363,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.board_tabs = QTabWidget(self)
         self.board_tabs.setTabsClosable(True)
         # 板タブはタブバーだけの高さに固定（空き領域で一覧を圧迫しない）
+        self.board_tabs.setMinimumHeight(40)
         self.board_tabs.setMaximumHeight(40)
         self.board_tabs.tabCloseRequested.connect(self.close_board_tab)
         self.board_tabs.currentChanged.connect(self.on_board_tab_changed)

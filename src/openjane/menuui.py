@@ -17,6 +17,7 @@ _ACTION_ICONS: dict[str, str] = {
     "close_right_tabs": "close", "close_duplicate_tabs": "close",
     "close_write_ng_tabs": "close", "close_no_new_tabs": "close",
     "restore_closed_tab": "undo",
+    "restore_closed_board_tab": "undo",
     "check_new": "refresh", "reload": "refresh",
     "check_new_only": "refresh", "check_all_tabs_new": "refresh",
     "list_reload": "refresh", "board_reload": "refresh",
