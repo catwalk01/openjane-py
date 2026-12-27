@@ -36,6 +36,9 @@ class JaneImportOpsMixin:
             config / "SearchHistory.txt")
         self.recent_closed = RecentList.load(
             config / "RecentlyClosed.dat")
+        from .session import RecentBoardList
+        self.recent_closed_boards = RecentBoardList.load(
+            config / "RecentlyClosedBoards.dat")
         self.recent_read = RecentList.load(
             config / "RecentlyRead.dat")
         self.recent_wrote = RecentList.load(

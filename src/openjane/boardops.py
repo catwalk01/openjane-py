@@ -379,14 +379,34 @@ class BoardOpsMixin:
         self.load_thread(Thread(board_url=board_url,
                                 dat_name=target.dat_name, title=""))
 
-    def close_board_tab(self, index: int) -> bool:
+    def close_board_tab(self, index: int,
+                        record_history: bool = True) -> bool:
         if not 0 <= index < len(self.open_boards):
             return False
         if self.open_boards[index].url in self.locked_boards:
             self.statusBar().showMessage("ロックされたタブは閉じられません")
             return False
+        history_save_error = None
         if 0 <= index < len(self.open_boards):
-            closed_url = self.open_boards[index].url
+            closed = self.open_boards[index]
+            closed_url = closed.url
+            # 閉じた板は履歴へ（板タブバー空き領域の中クリックで
+            # 戻せる）。$LIST の仮想板は抽出条件が残らないと
+            # 開き直せないので入れない。外部板登録の一括削除等
+            # 「消す」経路は record_history=False で呼ばれ、
+            # 消したはずの板が履歴から復活しない
+            recent = getattr(self, "recent_closed_boards", None)
+            if record_history and recent is not None \
+                    and closed.category != "外部コマンド":
+                prev_entries = list(recent.entries)
+                try:
+                    recent.add(closed.url, closed.name,
+                               closed.category)
+                    recent.save(self.config_dir
+                                / "RecentlyClosedBoards.dat")
+                except OSError as e:
+                    recent.entries = prev_entries
+                    history_save_error = e
             del self.open_boards[index]
             # 閉じた板の新着点灯・subject スナップショットは捨てる
             # （開き直したときに古い点灯が復活しないように。
@@ -401,7 +421,80 @@ class BoardOpsMixin:
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
             schedule()
+        if history_save_error is not None:
+            self.statusBar().showMessage(
+                "タブは閉じましたが最近閉じた板の履歴を"
+                f"保存できませんでした: {history_save_error}")
         return True
+
+    def restore_closed_board_tab(self) -> None:
+        """直前に閉じた板タブを履歴の先頭から開き直す。
+
+        開いた履歴は消費するので、繰り返すと古い順に
+        さかのぼれる。既に開いている板は二重に開かず
+        そのタブへ移動する。履歴なし・開けなかった場合は
+        理由を出し、開けなかった分は履歴へ戻す。
+        """
+        from .session import board_identity
+        recent = getattr(self, "recent_closed_boards", None)
+        entries = recent.entries if recent is not None else []
+        discarded = False
+        while entries and not entries[0].url:
+            entries.pop(0)
+            discarded = True
+        if not entries:
+            if discarded:
+                try:
+                    recent.save(self.config_dir
+                                / "RecentlyClosedBoards.dat")
+                except OSError:
+                    pass
+            self.statusBar().showMessage(
+                "最近閉じた板の履歴がありません")
+            return
+        entry = entries.pop(0)
+        save_error = None
+        try:
+            recent.save(self.config_dir
+                        / "RecentlyClosedBoards.dat")
+        except OSError as e:
+            save_error = e
+        label = entry.name or entry.url
+        note = ""
+        if save_error is not None:
+            note = (f"（履歴の保存に失敗: {save_error}。"
+                    "次回起動時に同じ履歴が残る場合があります）")
+        target = board_identity(entry.url)
+        existing = next(
+            (i for i, b in enumerate(
+                getattr(self, "open_boards", []))
+             if board_identity(b.url) == target), None)
+        self.show_pane_right_side("list")
+        if existing is not None:
+            locked = self.open_boards[existing].url in \
+                getattr(self, "locked_boards", set())
+            self.load_board(self.open_boards[existing])
+            if locked:
+                note = "（ロック中のタブです）" + note
+            self.statusBar().showMessage(
+                f"既に開いているためそのタブへ移動しました{note}: {label}")
+            return
+        board = Board(name=entry.name, url=entry.url,
+                      category=entry.category)
+        self.load_board(board)
+        if not any(board_identity(b.url) == target
+                   for b in getattr(self, "open_boards", [])):
+            entries.insert(0, entry)
+            try:
+                recent.save(self.config_dir
+                            / "RecentlyClosedBoards.dat")
+            except OSError:
+                pass
+            self.statusBar().showMessage(
+                f"板を開けなかったため履歴に戻しました: {label}")
+            return
+        self.statusBar().showMessage(
+            f"直前に閉じた板を戻しました{note}: {label}")
 
     def on_board_tab_changed(self, index: int) -> None:
         # アクティブ/非アクティブでタブ色が変わる

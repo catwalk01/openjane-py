@@ -605,8 +605,9 @@ class ViewOpsMixin:
         self.board_multi_bar.on_middle_click_close = \
             lambda index: self._handle_tab_middle_close(
                 self.board_tabs, "board", index)
-        # 閉じた履歴はスレ専用なので板タブ空き領域では開かない
-        self.board_multi_bar.on_middle_click_restore = None
+        self.board_multi_bar.on_middle_click_restore = \
+            lambda: self._handle_tab_middle_restore(
+                self.board_tabs, "board")
         self.thread_multi_bar.on_context_menu = \
             lambda index, pos: self._thread_tab_menu_at(
                 self.thread_tabs, index, pos)

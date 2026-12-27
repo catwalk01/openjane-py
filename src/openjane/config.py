@@ -243,7 +243,7 @@ class Settings:
     tab_wheel_switch: bool = True       # ホイールでタブ切り替え
     tab_wheel_reverse: bool = False     # 方向反転（下回しで前のタブ）
     tab_middle_click_close: bool = True  # 中クリックでタブを閉じる
-    # スレタブバーの空き領域を中クリックして閉じたタブを開く
+    # 板／スレタブバーの空き領域を中クリックして閉じたタブを開く
     # （繰り返すと履歴を古い順にさかのぼる）
     tab_middle_click_restore_closed: bool = True
     theme: str = "light"  # light / dark / blackboard

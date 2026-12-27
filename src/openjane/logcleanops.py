@@ -580,10 +580,35 @@ class LogCleanOpsMixin:
                             self, "locked_boards", set()):
                     close = getattr(self, "close_board_tab", None)
                     if close is not None:
-                        close(index)
+                        # 消す経路なので閉じた板の履歴へ入れない
+                        # （空き領域中クリックで復活させない）
+                        try:
+                            close(index, record_history=False)
+                        except TypeError:
+                            close(index)
         finally:
             if board_tabs is not None:
                 board_tabs.blockSignals(False)
+        # 閉じた板の履歴に残った外部板も外す（空き領域
+        # 中クリックで消したはずの外部板が復活しないように）
+        recent_boards = getattr(
+            self, "recent_closed_boards", None)
+        if recent_boards is not None and cleared_urls:
+            from .session import board_identity
+            cleared = {board_identity(u) for u in cleared_urls}
+            kept_entries = [
+                e for e in recent_boards.entries
+                if board_identity(e.url) not in cleared]
+            if len(kept_entries) != len(recent_boards.entries):
+                recent_boards.entries = kept_entries
+                try:
+                    recent_boards.save(
+                        self.config_dir
+                        / "RecentlyClosedBoards.dat")
+                except OSError as e:
+                    errors.append(
+                        "最近閉じた板の履歴を保存できません"
+                        f"でした: {e}")
         current = getattr(self, "current_board", None)
         if current is not None \
                 and is_external_board_url(current.url):

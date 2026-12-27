@@ -95,7 +95,7 @@ from .readstate import ReadState
 from .replace import Replacer
 from .samba import WriteWait
 from .search import LogSearch
-from .session import RecentList, TextList
+from .session import RecentBoardList, RecentList, TextList
 from .sessionops import SessionOpsMixin
 from .skin import Skin, resolve_skin_dir
 from .susie import SusieLoader
@@ -269,6 +269,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         from .drafts import DraftStore
         self.draft_store = DraftStore(self.config_dir / "drafts.json")
         self.recent_closed = RecentList.load(self.config_dir / "RecentlyClosed.dat")
+        self.recent_closed_boards = RecentBoardList.load(
+            self.config_dir / "RecentlyClosedBoards.dat")
         self.recent_read = RecentList.load(self.config_dir / "RecentlyRead.dat")
         self.recent_wrote = RecentList.load(self.config_dir / "RecentlyWrote.dat")
         # subject.txt の If-Modified-Since 用キャッシュ

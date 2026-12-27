@@ -100,6 +100,7 @@ CONFIG_FILES = (
     "window_state.txt",
     "window_state_list.txt",
     "RecentlyClosed.dat",
+    "RecentlyClosedBoards.dat",
     "RecentlyRead.dat",
     "RecentlyWrote.dat",
     "listmeta.json",

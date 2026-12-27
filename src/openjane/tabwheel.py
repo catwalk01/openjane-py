@@ -5,7 +5,7 @@
 ``tab_wheel_switch`` / ``tab_wheel_reverse`` /
 ``tab_middle_click_close`` /
 ``tab_middle_click_restore_closed`` で、既定は切替オン・
-下回しで次・中クリックで閉じるオン・スレタブバーの
+下回しで次・中クリックで閉じるオン・板／スレタブバーの
 空き領域中クリックで閉じたタブを開くオン。ホイールスクロール倍率
 （scrollspeed）とは独立で、倍率はタブ切替には掛けない
 （1ノッチ＝1タブ）。
@@ -45,7 +45,7 @@ def sanitize_tab_middle_click_restore_closed(value) -> bool:
 
 
 def tab_middle_click_restore_closed(settings) -> bool:
-    """スレタブバー空き領域の中クリックで閉じたタブを開くか。
+    """板／スレタブバー空き領域の中クリックで閉じたタブを開くか。
 
     中クリックで閉じる設定とは独立（閉じるをオフにしても
     空き領域から戻す操作だけは残せる）。

@@ -619,15 +619,15 @@ class InputOpsMixin:
         return True
 
     def _handle_tab_middle_restore(self, tabs, kind: str) -> bool:
-        """スレタブバー空き領域の中クリックで閉じたタブを開く。
+        """タブバー空き領域の中クリックで閉じたタブを開く。
 
-        RecentlyClosed の先頭を消費する restore_closed_tab を
-        そのまま使うので、連続クリックで履歴を1件ずつ古い順に
-        さかのぼれる。履歴が尽きたら restore_closed_tab 側が
-        理由を出す。板タブ／左ペインは履歴がスレ専用のため
-        対象外。設定オフでも理由を出して消費する。
+        スレは RecentlyClosed、板は RecentlyClosedBoards の
+        先頭を消費するので、連続クリックで履歴を1件ずつ
+        古い順にさかのぼれる。履歴が尽きたら復元側が理由を
+        出す。左ペインは対象外。設定オフでも理由を出して
+        消費する。
         """
-        if kind != "thread" or tabs is None:
+        if kind not in ("thread", "board") or tabs is None:
             return False
         from .tabwheel import tab_middle_click_restore_closed
         if not tab_middle_click_restore_closed(
@@ -635,6 +635,9 @@ class InputOpsMixin:
             self.statusBar().showMessage(
                 "空き領域の中クリックで閉じたタブを開く設定が"
                 "オフです（設定→操作→タブとペイン）")
+            return True
+        if kind == "board":
+            self.restore_closed_board_tab()
             return True
         # 押した側のグループへ開く（分割の反対側へ勝手に
         # 開かない）。空グループでは _activate_group が
@@ -713,7 +716,7 @@ class InputOpsMixin:
             # DblClick で届く。空き領域で速く連打して履歴を
             # どんどん戻れるよう、どちらも押下として扱う
             if index < 0:
-                if kind != "thread":
+                if kind not in ("thread", "board"):
                     return False
                 self._tab_middle_candidate = \
                     (tabs, kind, None, "restore")

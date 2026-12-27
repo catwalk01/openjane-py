@@ -325,6 +325,92 @@ class RecentList:
         return cls(entries=entries[:limit], limit=limit)
 
 
+def board_identity(url: str) -> tuple[str, str, str]:
+    """板URLの同一性（http/https・末尾スラッシュのゆれを吸収）。
+
+    過去ログ仮想板のフラグメントは実板と区別するため残す。
+    """
+    from urllib.parse import urlparse
+    text = str(url or "").strip()
+    parsed = urlparse(text)
+    if parsed.netloc:
+        return ((parsed.hostname or "").lower(),
+                parsed.path.rstrip("/"), parsed.fragment)
+    return ("", text.rstrip("/"), "")
+
+
+@dataclass
+class RecentBoardEntry:
+    url: str
+    name: str
+    category: str = ""
+    when: int = 0
+
+
+class RecentBoardList:
+    """最近閉じた板タブ（RecentlyClosedBoards.dat 相当）。
+
+    スレの RecentlyClosed とは別に持つ。板タブバーの空き領域
+    中クリックで先頭を消費して開き直し、繰り返すと古い順に
+    さかのぼれる。
+    """
+
+    def __init__(self, entries=None, limit: int = 100):
+        self.entries = entries or []
+        self.limit = limit
+
+    def add(self, url: str, name: str, category: str = "") -> None:
+        if not str(url or "").strip():
+            return
+        target = board_identity(url)
+        self.entries = [e for e in self.entries
+                        if board_identity(e.url) != target]
+        self.entries.insert(0, RecentBoardEntry(
+            url, name or "", category or "", int(time.time())))
+        del self.entries[self.limit:]
+
+    def save(self, path: str | Path) -> None:
+        data = [{"url": e.url, "name": e.name,
+                 "category": e.category, "when": e.when}
+                for e in self.entries]
+        save_with_backup(
+            path, json.dumps(data, ensure_ascii=False, indent=2))
+
+    @classmethod
+    def load(cls, path: str | Path,
+             limit: int = 100) -> "RecentBoardList":
+        p = Path(path)
+        if not p.exists():
+            return cls(limit=limit)
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            return cls(limit=limit)
+        if not isinstance(data, list):
+            return cls(limit=limit)
+        entries = []
+        for d in data:
+            if not isinstance(d, dict) \
+                    or not isinstance(d.get("url"), str) \
+                    or not d["url"]:
+                continue
+            name = d.get("name")
+            category = d.get("category")
+            when = d.get("when", 0)
+            if isinstance(when, bool) \
+                    or not isinstance(when, (int, float)):
+                when = 0
+            if isinstance(when, float):
+                import math
+                when = int(when) if math.isfinite(when) else 0
+            entries.append(RecentBoardEntry(
+                d["url"],
+                name if isinstance(name, str) else "",
+                category if isinstance(category, str) else "",
+                int(when)))
+        return cls(entries=entries[:limit], limit=limit)
+
+
 def append_kakikomi(path: str | Path, board_url: str, dat_name: str,
                     title: str, name: str, mail: str, message: str) -> None:
     """書き込み履歴を kakikomi.txt に追記する。"""

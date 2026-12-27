@@ -140,10 +140,9 @@ def test_wiring_all_surfaces():
     # 多段バー3面（板・スレ・分割側）すべてへ配線
     assert viewops.count(".on_tab_wheel =") == 3
     assert viewops.count(".on_middle_click_close =") == 3
-    # 多段スレ2面へ復元配線、板は明示的に無効
+    # 多段3面（板・スレ・分割側）すべてへ復元配線
     assert viewops.count(".on_middle_click_restore =") == 3
-    assert "board_multi_bar.on_middle_click_restore = None" \
-        in viewops
+    assert 'self.board_tabs, "board")' in viewops
     assert "_handle_tab_middle_restore" in inputops
     settings = ((ROOT / "src/openjane/settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "src/openjane/settings_pages.py").read_text(encoding="utf-8"))
     for needle in ("tab_wheel_switch_check",
@@ -345,6 +344,10 @@ def test_empty_thread_tab_bar_middle_click_restores_repeatedly():
         def restore_closed_tab(self):
             self.restored += 1
 
+        def restore_closed_board_tab(self):
+            self.restored_boards = getattr(
+                self, "restored_boards", 0) + 1
+
         def close_tab(self, index, group):
             self.closed.append((index, group))
 
@@ -413,11 +416,16 @@ def test_empty_thread_tab_bar_middle_click_restores_repeatedly():
     assert len(host.closed) == 1
     assert host.closed[0][0] == 1
 
-    # 板タブ空き領域は履歴がスレ専用のため対象外
+    # 板タブ空き領域では閉じた板を戻す（スレ履歴は消費しない）
     board_bar.index = -1
-    assert handler(host, board_bar, press()) is False
-    assert handler(host, board_bar, release()) is False
+    assert handler(host, board_bar, press()) is True
+    assert handler(host, board_bar, release()) is True
     assert host.restored == 2
+    assert host.restored_boards == 1
+    # 連打でも続けて戻せる
+    assert handler(host, board_bar, dblclick()) is True
+    assert handler(host, board_bar, release()) is True
+    assert host.restored_boards == 2
 
     # 設定オフでは開かず理由を出す。中クリックで閉じるを
     # オフにしても復元だけは独立に効く
