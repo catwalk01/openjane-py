@@ -1233,19 +1233,16 @@ class ThreadOpsMixin:
             consume(thread)
 
     def _fetch_kako(self, thread: Thread):
-        """過去ログ倉庫から dat を探す（.dat.gz → .dat の順）。"""
-        for url in thread.kako_urls():
-            result = fetch(url)
-            if result.status == 200 and result.body:
-                body = result.body
-                if body[:2] == b"\x1f\x8b":  # gzip マジック
-                    import gzip as _gzip
-                    try:
-                        body = _gzip.decompress(body)
-                    except Exception:  # noqa: BLE001 — 壊れたgzip(EOF/zlib含む)は次候補へ
-                        continue
-                return body
-        return None
+        """DAT落ちスレの過去ログを探す（archive.fetch_archive_dat）。
+
+        5ch・bbspink は oyster の dat を先に試し、5ch は旧
+        kako 倉庫を試さず最後に kako.5ch.io の閲覧ページ
+        HTMLを dat 化する。
+        """
+        from .archive import fetch_archive_dat
+        proxy = getattr(getattr(self, "settings", None),
+                        "proxy_url", "") or ""
+        return fetch_archive_dat(thread, fetch, proxy=proxy)
 
     def on_kako(self, thread: Thread, raw: bytes | None,
                 follow_latest: bool = False,
