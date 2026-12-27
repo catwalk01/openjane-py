@@ -24,7 +24,14 @@ _FILE_SUFFIXES = (".html", ".htm", ".php", ".asp", ".aspx", ".jsp",
 
 @dataclass(frozen=True)
 class UrlTarget:
-    """判別結果。kind: board / thread / external / invalid。"""
+    """判別結果。kind: board / thread / itest / external / invalid。
+
+    kind="itest" はサーバー名がURLに無い5ch・bbspinkの
+    スマホ向け（itest）／過去ログ閲覧（kako）URLで、
+    実サーバーを解決してから板／スレとして開く。
+    domain は解決先ドメイン（5ch.io / bbspink.com）、
+    archived は kako 由来（DAT落ち。手元の板一覧を優先）。
+    """
 
     kind: str
     url: str = ""
@@ -32,6 +39,8 @@ class UrlTarget:
     board_key: str = ""
     dat_name: str = ""
     reason: str = ""
+    domain: str = ""
+    archived: bool = False
     # レス指定（…/841、…/841-850、…/l50 等）。0=指定なし。
     # res_start<0 は「末尾から |res_start| 件」（l50）。
     # res_end=0 は「末尾まで」。
@@ -141,6 +150,60 @@ def parse_url_input(text: str) -> UrlTarget:
     origin = f"{parsed.scheme}://{parsed.netloc.lower()}"
     segments = [unquote(s) for s in parsed.path.split("/") if s]
 
+    # itest（スマホ向け）／kako（過去ログ閲覧）URL。
+    # サーバー名が道に入っていれば実サーバーのスレとして
+    # 直接開け、無ければ実サーバー解決が要る（kind="itest"）
+    itest_domain = ""
+    archived = False
+    if host in ("itest.5ch.io", "itest.5ch.net"):
+        itest_domain = "5ch.io"
+    elif host == "itest.bbspink.com":
+        itest_domain = "bbspink.com"
+    elif host in ("kako.5ch.io", "kako.5ch.net"):
+        itest_domain, archived = "5ch.io", True
+    elif host == "kako.bbspink.com":
+        itest_domain, archived = "bbspink.com", True
+    if itest_domain:
+        if len(segments) == 2 and segments[0] == "subback" \
+                and not archived:
+            return UrlTarget(kind="itest", url=url,
+                             board_key=segments[1],
+                             domain=itest_domain)
+        server = ""
+        rest = segments
+        if len(segments) >= 5 and segments[1] == "test" \
+                and segments[2] == "read.cgi" \
+                and re.fullmatch(r"[a-z0-9]+", segments[0]):
+            server, rest = segments[0], segments[1:]
+        if len(rest) >= 4 and rest[0] == "test" \
+                and rest[1] == "read.cgi":
+            board_key, key = rest[2], rest[3]
+            if not key.isdigit():
+                return _invalid("スレURLのキーが数字ではありません")
+            res_start, res_end = (0, 0)
+            if len(rest) > 4:
+                res_start, res_end = parse_res_spec(rest[4])
+            if server:
+                board_url = (f"https://{server}.{itest_domain}/"
+                             f"{board_key}/")
+                thread_url = (
+                    f"https://{server}.{itest_domain}"
+                    f"/test/read.cgi/{board_key}/{key}/")
+                return UrlTarget(kind="thread", url=thread_url,
+                                 board_url=board_url,
+                                 board_key=board_key,
+                                 dat_name=key,
+                                 res_start=res_start,
+                                 res_end=res_end)
+            return UrlTarget(kind="itest", url=url,
+                             board_key=board_key, dat_name=key,
+                             domain=itest_domain,
+                             archived=archived,
+                             res_start=res_start, res_end=res_end)
+        return _invalid(
+            "itest／kako のURL形式が分かりません"
+            "（例: https://itest.5ch.io/subback/板）")
+
     # スレURL: [prefix/]test/read.cgi/板/キー[/レス指定…]
     for i in range(len(segments) - 3):
         if segments[i] == "test" and segments[i + 1] == "read.cgi":
@@ -161,12 +224,15 @@ def parse_url_input(text: str) -> UrlTarget:
                              dat_name=key, res_start=res_start,
                              res_end=res_end)
 
-    # dat直リンク: 板/dat/キー.dat、板/kako/…/キー.dat(.gz)
+    # dat直リンク: 板/dat/キー.dat、板/oyster/…/キー.dat、
+    # 板/kako/…/キー.dat(.gz)
     dat_m = re.fullmatch(r"(\d+)\.dat(\.gz)?",
                          segments[-1]) if segments else None
     if dat_m:
         if "dat" in segments:
             board_segments = segments[:segments.index("dat")]
+        elif "oyster" in segments:
+            board_segments = segments[:segments.index("oyster")]
         elif "kako" in segments:
             board_segments = segments[:segments.index("kako")]
         else:
