@@ -630,6 +630,9 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.past_fetch_max_spin.setValue(
             sanitize_past_fetch_max(getattr(
                 settings, "past_thread_fetch_max", 10000)))
+        self.past_fetch_max_spin.setToolTip(
+            "自動取得・手動取得のどちらでも、1回でたどる"
+            "スレッド数はこの件数までです")
         add_page("データと接続", "過去ログ取得", form_page([
             ("", self.past_fetch_auto_check),
             ("", QLabel(
@@ -640,6 +643,14 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
                 "自動がオフでもスレ→「前スレをたどって過去ログを"
                 "取得」から始められます。進捗と「停止」は"
                 "ステータスバー右側に出ます。", self)),
+            ("自動で取得するスレッド数の上限（1回）",
+             self.past_fetch_max_spin),
+            ("", QLabel(
+                "1回でたどるのはこの件数までです。既にあるログを"
+                "たどる分も数え、開始スレは数えません。"
+                "自動取得にも手動取得にも効きます。既定10000は"
+                "約1万スレ続く板向けで、短く止めるなら小さく"
+                "してください。", self)),
             ("取得間隔", self.past_fetch_interval_spin),
             ("", QLabel(
                 "サーバーへ負荷を掛けないよう、1件取るごとに"
@@ -649,8 +660,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
              self.past_fetch_search_res_spin),
             ("", QLabel(
                 ">>1に無ければ、このレス番号まで順に探します。",
-                self)),
-            ("1回の取得上限", self.past_fetch_max_spin)],
+                self))],
             "前スレをたどって過去ログを集める方法を決めます。"))
 
         # [操作] 外部コマンド（command.dat 編集）

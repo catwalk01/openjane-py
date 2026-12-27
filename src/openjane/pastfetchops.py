@@ -3,7 +3,9 @@
 タブを開かず、>>1〜>>N（設定）の前スレリンクを1本ずつ
 たどって dat を保存する。サーバー負荷を避けるため同時取得は
 1件だけ、取得間隔（設定秒）を空ける。既にログがある分は
-取得せず >>1 だけ読んで次へ進む。既読・履歴は付けない。
+取得せず >>1 だけ読んで次へ進む。1回でたどるスレッド数の
+上限（設定）は新規取得・既存分を合わせて数え、自動開始・
+手動開始のどちらにも効く。既読・履歴は付けない。
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ from .logdeleteconfirm import thread_identity, thread_key_in
 from .model import Thread
 from .net import fetch
 from .pastfetch import (
-    extract_previous_thread, sanitize_past_fetch_interval,
-    sanitize_past_fetch_max, sanitize_past_fetch_search_res)
+    extract_previous_thread, past_fetch_limit_reached,
+    sanitize_past_fetch_interval, sanitize_past_fetch_max,
+    sanitize_past_fetch_search_res)
 
 # 既存ログだけをたどる分は、GUIを塞がないよう小分けにする
 _LOCAL_BATCH = 20
@@ -188,6 +191,20 @@ class PastFetchOpsMixin:
 
     # --- たどる -------------------------------------------------
 
+    def _past_fetch_limit(self) -> int:
+        return sanitize_past_fetch_max(getattr(
+            self.settings, "past_thread_fetch_max", 10000))
+
+    def _past_fetch_limit_hit(self, state) -> bool:
+        return past_fetch_limit_reached(
+            state["fetched"], state["existing"],
+            self._past_fetch_limit())
+
+    def _past_fetch_finish_limit(self) -> None:
+        self._past_fetch_finish(
+            f"取得上限（1回{self._past_fetch_limit()}件）に"
+            "達したため終了しました")
+
     def _past_fetch_advance(self) -> None:
         state = getattr(self, "_past_fetch_state", None)
         if state is None:
@@ -214,6 +231,9 @@ class PastFetchOpsMixin:
                 self._past_fetch_finish(
                     "前スレリンクが循環したため終了しました")
                 return
+            if self._past_fetch_limit_hit(state):
+                self._past_fetch_finish_limit()
+                return
             state["visited"].add(identity)
             if thread_key_in(
                     getattr(self, "_log_deleted_keys", set()),
@@ -236,12 +256,6 @@ class PastFetchOpsMixin:
                 state["current"] = prev
                 state["current_res"] = local
                 continue
-            if state["fetched"] >= sanitize_past_fetch_max(
-                    getattr(self.settings,
-                            "past_thread_fetch_max", 10000)):
-                self._past_fetch_finish(
-                    "取得上限に達したため終了しました")
-                return
             state["current"] = prev
             state["current_res"] = []
             self._past_fetch_schedule_fetch(prev)
@@ -297,6 +311,11 @@ class PastFetchOpsMixin:
             self._past_fetch_finish(
                 "削除済みログへ当たったため終了しました"
                 "（復活させません）")
+            return
+        if not is_start and self._past_fetch_limit_hit(state):
+            # 間隔待ちの間に設定で上限を下げられた場合も、
+            # 上限を超えて取りに行かない
+            self._past_fetch_finish_limit()
             return
         refreshing = getattr(self, "_refreshing_threads", set())
         if not is_start and any(
@@ -496,7 +515,8 @@ class PastFetchOpsMixin:
         if state is None:
             return
         text = (f"過去ログ取得中 取得{state['fetched']}件"
-                f"・既存{state['existing']}件: {message}")
+                f"・既存{state['existing']}件"
+                f"／上限{self._past_fetch_limit()}件: {message}")
         label = getattr(self, "_past_fetch_label", None)
         if label is None:
             from PySide6.QtWidgets import QLabel, QPushButton

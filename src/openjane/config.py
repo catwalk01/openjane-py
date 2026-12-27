@@ -134,6 +134,8 @@ class Settings:
     # 既定10秒、探索は >>1〜>>5（設定で変更可）
     past_thread_auto_fetch: bool = False
     past_thread_fetch_interval: int = 10
+    # 1回でたどるスレッド数の上限（新規取得＋既存分。
+    # 自動・手動共通。既定10000は約1万スレ続く板向け）
     past_thread_fetch_max: int = 10000
     past_thread_search_res: int = 5
     # IDポップアップ（コンパクト表示。既定は最大7レス。

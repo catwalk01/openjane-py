@@ -9,8 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from openjane.config import Settings
 from openjane.model import Res, Thread
 from openjane.pastfetch import (
-    extract_previous_thread, sanitize_past_fetch_interval,
-    sanitize_past_fetch_max, sanitize_past_fetch_search_res)
+    extract_previous_thread, past_fetch_limit_reached,
+    sanitize_past_fetch_interval, sanitize_past_fetch_max,
+    sanitize_past_fetch_search_res)
 from openjane.pastfetchops import PastFetchOpsMixin
 import openjane.pastfetchops as pastfetchops
 
@@ -68,6 +69,12 @@ def test_sanitize_and_config_defaults():
     assert sanitize_past_fetch_interval(0) == 1
     assert sanitize_past_fetch_interval("x") == 10
     assert sanitize_past_fetch_max(0) == 1
+    assert sanitize_past_fetch_max(10 ** 9) == 100000
+    assert Settings().past_thread_fetch_max == 10000
+    # 上限は新規取得＋既存分。既存だけでも延々とたどらない
+    assert past_fetch_limit_reached(1, 1, 2)
+    assert past_fetch_limit_reached(0, 2, 2)
+    assert not past_fetch_limit_reached(1, 0, 2)
     assert sanitize_past_fetch_search_res(0) == 1
     assert sanitize_past_fetch_search_res(999) == 100
     settings = Settings()
@@ -254,3 +261,80 @@ def test_wiring():
     assert '"過去ログ取得"' in settings
     assert "past_fetch_search_res_spin" in settings
     assert threadops.count("maybe_auto_past_fetch") >= 2
+
+
+def _chain_dat(number, prev):
+    body = (f"前スレ https://bbs.jpnkn.com/test/read.cgi/"
+            f"hololiveneet/{prev}/") if prev else "はじまり"
+    return _dat(f"hololive {number}", body)
+
+
+def test_limit_counts_existing_and_stops_auto(tmp_path, monkeypatch):
+    _Timer.instances = []
+    monkeypatch.setattr(pastfetchops, "QTimer", _Timer)
+    monkeypatch.setattr(
+        pastfetchops, "fetch",
+        lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("上限到達後は取得してはいけない")))
+    window = _Window(tmp_path)
+    window.settings.past_thread_auto_fetch = True
+    window.settings.past_thread_fetch_max = 2
+    window.current_thread = None
+    window._is_current_thread = lambda thread: True
+    for key, prev in (("1000", "500"), ("500", "250"),
+                      ("250", None)):
+        (tmp_path / f"{key}.dat").write_bytes(
+            _chain_dat(key, prev))
+    thread = Thread(
+        board_url=BOARD, dat_name="2000", title="hololive 10",
+        res_list=[_res(1, "前スレ https://bbs.jpnkn.com/test/"
+                          "read.cgi/hololiveneet/1000/")])
+    window.current_thread = thread
+    window.maybe_auto_past_fetch(thread)
+    assert window._past_fetch_state is None
+    assert any("取得上限（1回2件）" in m
+               for m in window._bar.messages)
+    assert any("既存2件" in m for m in window._bar.messages)
+
+
+def test_limit_stops_before_extra_fetch(tmp_path, monkeypatch):
+    _Timer.instances = []
+    monkeypatch.setattr(pastfetchops, "QTimer", _Timer)
+    bodies = {"1000": _chain_dat("1000", "500"),
+              "500": _chain_dat("500", None)}
+    fetched = []
+
+    def fake_fetch(url, proxy=""):
+        fetched.append(url)
+        key = url.rsplit("/", 1)[-1].removesuffix(".dat")
+        return SimpleNamespace(status=200, body=bodies[key],
+                               last_modified=None, error="")
+
+    monkeypatch.setattr(pastfetchops, "fetch", fake_fetch)
+    monkeypatch.setattr(
+        pastfetchops, "run_async",
+        lambda _p, job, done, on_error=None: done(job()))
+    window = _Window(tmp_path)
+    window.settings.past_thread_fetch_max = 1
+    thread = Thread(
+        board_url=BOARD, dat_name="2000", title="hololive 10",
+        res_list=[_res(1, "前スレ https://bbs.jpnkn.com/test/"
+                          "read.cgi/hololiveneet/1000/")])
+    window.start_past_fetch(thread, manual=True)
+    for _ in range(4):
+        if window._past_fetch_state is None:
+            break
+        _Timer.instances[-1].fire()
+    assert window._past_fetch_state is None
+    assert [name for name, _t, _c in window.saved] == ["1000"]
+    assert len(fetched) == 1
+    assert any("取得上限（1回1件）" in m
+               for m in window._bar.messages)
+
+
+def test_limit_label_is_findable_in_settings():
+    settings = (ROOT / "settings_dialog.py").read_text(
+        encoding="utf-8")
+    assert "自動で取得するスレッド数の上限（1回）" in settings
+    assert "既にあるログを" in settings
+    assert "自動取得にも手動取得にも効きます" in settings

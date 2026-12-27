@@ -55,6 +55,21 @@ def sanitize_past_fetch_max(value) -> int:
         value, DEFAULT_PAST_FETCH_MAX, 1, MAX_PAST_FETCH_MAX)
 
 
+def past_fetch_limit_reached(fetched, existing, limit) -> bool:
+    """1回でたどる上限に達したか。
+
+    新規取得だけでなく、既存ログをたどる分も数える。
+    既存分を数えないと、ログがそろった板では上限が
+    効かず延々とたどり続けてしまうため。開始スレ自体は
+    呼び出し側で数えない。
+    """
+    try:
+        total = int(fetched) + int(existing)
+    except (TypeError, ValueError, OverflowError):
+        total = 0
+    return total >= sanitize_past_fetch_max(limit)
+
+
 def sanitize_past_fetch_search_res(value) -> int:
     return _sanitize_int(
         value, DEFAULT_PAST_FETCH_SEARCH_RES,
