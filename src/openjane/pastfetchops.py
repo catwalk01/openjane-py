@@ -73,6 +73,14 @@ class PastFetchOpsMixin:
                     "ログ検索結果からは過去ログを取得できません"
                     "（元の板から開き直してください）")
             return False
+        # 明示的に過去ログを集める以上、一覧に出る形にする。
+        # 表示オフのままだと取得できても一覧に反映されず、
+        # 手動更新でも理由が見えないことがあった
+        if not getattr(self.settings,
+                       "show_past_logs_in_list", False):
+            turn_on = getattr(self, "set_show_past_logs", None)
+            if callable(turn_on):
+                turn_on(True)
         start = Thread(
             board_url=thread.board_url
             if thread.board_url.endswith("/")

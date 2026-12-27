@@ -137,8 +137,12 @@ def resolve_board(incoming: Board, candidates) -> Board:
     既知の板名を保つ。外部板のようにカテゴリを明示した
     incoming はそのまま使う。
     """
+    from .postguard import normalize_board_url
+    wanted = normalize_board_url(incoming.url)
     same = [b for b in candidates
-            if b is not None and b.url == incoming.url]
+            if b is not None
+            and not b.url.endswith("#past-log")
+            and normalize_board_url(b.url) == wanted]
     if not incoming.category:
         for board in same:
             if board.category:

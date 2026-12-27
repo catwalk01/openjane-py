@@ -33,7 +33,8 @@ from .listcolumns import (ListMetaStore, format_epoch,
                           is_new_mark,
                           sanitize_momentum_color,
                           sanitize_momentum_threshold)
-from .loglayout import BoardLog, find_board_folder
+from .loglayout import (BoardLog, find_board_folder,
+                        merge_split_board_logs)
 from .model import Board, Thread, resolve_board
 from .net import fetch
 from .pastlog import is_past_board, real_board_url
@@ -143,6 +144,14 @@ class BoardOpsMixin:
 
     def board_log(self, board_url: str) -> BoardLog:
         board = self.board_registry.get(board_url)
+        if board is None:
+            # http/https・www表記ゆれで別フォルダに割らない
+            from .postguard import normalize_board_url
+            wanted = normalize_board_url(board_url)
+            board = next(
+                (b for b in self.board_registry.values()
+                 if not b.url.endswith("#past-log")
+                 and normalize_board_url(b.url) == wanted), None)
         if board is None or not board.category:
             # 登録側がカテゴリ無しの仮Boardでも、開いている
             # 板タブ側にカテゴリがあればそちらでフォルダを決める
@@ -167,6 +176,14 @@ class BoardOpsMixin:
         if folder is None:
             folder = find_board_folder(
                 self.log_dir, category, name, board_url)
+            # 仮名フォルダと正式名フォルダにdatが割れていたら
+            # 正式側へ寄せる（取得済みなのに一覧に出ない防止）
+            try:
+                merge_split_board_logs(
+                    self.log_dir, category, name,
+                    board_url, folder)
+            except OSError:
+                pass
             cache[cache_key] = folder
         return BoardLog(folder, board_name=name, board_url=board_url)
 
@@ -632,6 +649,12 @@ class BoardOpsMixin:
 
     def reload_thread_list(self) -> None:
         if self.current_board is not None:
+            # 手動更新では30秒キャッシュで済ませず、過去ログ
+            # DBの差分確認／走査を必ずやり直す（取得済みdatが
+            # 一覧へ反映されないままにならないように）
+            mark = getattr(self, "_mark_past_cache_stale", None)
+            if callable(mark):
+                mark(self.current_board.url)
             # 更新だけでは2ペインの右側を一覧へ寄せない
             # （スレを見ながら更新するとスレ欄が閉じてしまうため。
             # 一覧側を見ているときはそのまま一覧が更新される）

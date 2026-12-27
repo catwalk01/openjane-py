@@ -325,6 +325,21 @@ class PastLogOpsMixin:
             return self._past_database(folder).invalidate(folder)
         return ""
 
+    def _mark_past_cache_stale(self, board_url: str) -> None:
+        """手動更新用に過去ログキャッシュの鮮度を落とす。
+
+        表示中一覧は即時分として残しつつ、裏でDB差分確認／
+        走査をやり直させる。走査中ならその完了に任せる。
+        """
+        try:
+            folder = self.board_log(
+                real_board_url(board_url)).folder
+        except Exception:  # noqa: BLE001 - 手動更新を止めない
+            return
+        entry = self._past_cache().get(str(folder))
+        if entry is not None:
+            entry["at"] = 0.0
+
     def _past_folder_fingerprints(self, folders) -> dict:
         """削除前の板フォルダ指紋（DB単体反映の照合用）。"""
         return {str(folder): folder_fingerprint(folder)

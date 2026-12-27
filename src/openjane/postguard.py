@@ -23,6 +23,8 @@ def normalize_board_url(url: str | None) -> str:
         return ""
     parts = urlsplit(text if "://" in text else f"//{text}")
     host = (parts.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
     if not host:
         return text.rstrip("/").lower()
     port = f":{parts.port}" if parts.port else ""

@@ -23,6 +23,8 @@ import time
 import unicodedata
 from pathlib import Path
 
+from .postguard import normalize_board_url
+
 _INVALID = re.compile(r'[\\/:*?"<>|]')
 
 
@@ -65,7 +67,7 @@ def _folder_board_url_mismatch(folder: Path,
     """
     if not board_url:
         return False
-    wanted = board_url.rstrip("/")
+    wanted = normalize_board_url(board_url)
     sampled = 0
     try:
         with os.scandir(folder) as entries:
@@ -86,7 +88,8 @@ def _folder_board_url_mismatch(folder: Path,
                     "cp932", errors="replace").splitlines()
                 if len(lines) > 5 and lines[5].strip():
                     sampled += 1
-                    if lines[5].strip().rstrip("/") == wanted:
+                    if normalize_board_url(
+                            lines[5].strip()) == wanted:
                         return False
     except OSError:
         return False
@@ -183,9 +186,123 @@ def find_board_folder(log_dir: str | Path, category: str,
                 found = check(grand)
                 if found is not None:
                     return found
+    # 板名が正式名に変わる前に、仮名（板キー）フォルダへ
+    # 保存したdat。正式名フォルダにsubject.txtだけあると
+    # ここへ来る。idxの板URLが合うものだけ拾う（同キー・
+    # 別ホストの板を拾わないため、checkの不一致判定に任せる）
+    key_name = safe_name(
+        board_url.rstrip("/").rsplit("/", 1)[-1]) \
+        if board_url else ""
+    if key_name and _normalized_folder_name(key_name) != wanted:
+        for base in (root / "2ch", root / "Log" / "2ch",
+                     root / "Logs" / "2ch", root):
+            found = check(base / key_name)
+            if found is not None:
+                return found
+            try:
+                children = sorted(base.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                if not child.is_dir() \
+                        or child.name.casefold() in skip:
+                    continue
+                found = check(child / key_name)
+                if found is not None:
+                    return found
     if _folder_has_logs(canonical):
         return canonical
     return subject_only or canonical
+
+
+def merge_split_board_logs(log_dir, category, board_name,
+                           board_url, folder) -> int:
+    """割れた板フォルダのdat/idxを正式フォルダへ寄せる。
+
+    板名が分かる前に仮名（板キー）フォルダへ保存したdatと、
+    正式名フォルダのdatが両方あると、一覧は片方しか見ず
+    取得済み過去ログが出ない。idxの板URLが一致する分だけ、
+    正式フォルダに無いdat/idxを移す（既にある分は触らない）。
+    移した件数を返す。
+    """
+    folder = Path(folder)
+    key_name = safe_name(
+        board_url.rstrip("/").rsplit("/", 1)[-1]) \
+        if board_url else ""
+    if not key_name or not board_name \
+            or _normalized_folder_name(key_name) == \
+            _normalized_folder_name(board_name):
+        return 0
+    root = Path(log_dir)
+    moved = 0
+    seen = {str(folder)}
+    for base in (root / "2ch", root / "Log" / "2ch",
+                 root / "Logs" / "2ch", root):
+        candidates = [base / key_name]
+        try:
+            candidates += [child / key_name
+                           for child in sorted(base.iterdir())
+                           if child.is_dir()]
+        except OSError:
+            pass
+        for src in candidates:
+            if str(src) in seen or not src.is_dir():
+                continue
+            seen.add(str(src))
+            if _folder_board_url_mismatch(src, board_url):
+                continue
+            # idxで板URLを確認できたフォルダだけ統合する
+            if not _folder_idx_url_matches(src, board_url):
+                continue
+            try:
+                entries = sorted(src.iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                if not entry.is_file():
+                    continue
+                if not (entry.name.endswith(".dat")
+                        or entry.name.endswith(".idx")):
+                    continue
+                if not entry.name[:-4].isdigit():
+                    continue
+                dest = folder / entry.name
+                if dest.exists():
+                    continue
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                    os.replace(entry, dest)
+                except OSError:
+                    continue
+                if entry.name.endswith(".dat"):
+                    moved += 1
+    return moved
+
+
+def _folder_idx_url_matches(folder: Path, board_url: str) -> bool:
+    """idxの板URL行がこの板と一致するものがあるか。"""
+    wanted = normalize_board_url(board_url)
+    if not wanted:
+        return False
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".idx") \
+                        or not entry.name[:-4].isdigit():
+                    continue
+                try:
+                    with open(entry.path, "rb") as fh:
+                        raw = fh.read(65536)
+                except OSError:
+                    continue
+                lines = raw.decode(
+                    "cp932", errors="replace").splitlines()
+                if len(lines) > 5 and normalize_board_url(
+                        lines[5].strip()) == wanted:
+                    return True
+    except OSError:
+        return False
+    return False
 
 
 def _write_lines(path: Path, lines: list[str]) -> None:
