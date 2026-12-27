@@ -53,9 +53,12 @@ def test_empty_or_non_dat_response_is_not_saved():
 
 
 def test_broken_kako_gzip_falls_through_to_next_candidate():
+    # 取得本体は archive.fetch_archive_dat（EOFError /
+    # zlib.error は OSError ではないので広く捕まえる）
+    archive = _src("archive.py")
+    assert "except Exception:" in archive
     fetch_kako = _body("threadops.py", "def _fetch_kako", "def on_kako")
-    # EOFError / zlib.error は OSError ではない
-    assert "except Exception:" in fetch_kako
+    assert "fetch_archive_dat" in fetch_kako
 
 
 def test_reopening_open_thread_syncs_notice_and_fresh_res():
