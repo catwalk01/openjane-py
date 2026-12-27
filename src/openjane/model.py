@@ -39,6 +39,12 @@ class Thread:
     dat_dropped: bool = False  # DAT落ち・過去ログ（書き込み不可。タブ色用）
     log_broken: bool = False  # 取得失敗・空dat（ログ破損。タブ色用）
     past_log: bool = False  # 一覧表示用の過去ログ行（dat落ち・ローカルdat）
+    # 連鎖NG集合のキャッシュ（threadops._is_ng_res が控える）。
+    # slots なので宣言が無いと代入で AttributeError になり、
+    # ホバー経路の例外が Qt に飲まれてポップアップが
+    # 一切出なくなる（2026-12-27 実機報告）
+    _ng_numbers_cache: object = field(
+        default=None, repr=False, compare=False)
 
     @property
     def dat_url(self) -> str:
