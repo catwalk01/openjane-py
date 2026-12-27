@@ -53,7 +53,7 @@ class WriteOpsMixin:
         else:
             message = (
                 "簡易校正をオフにしました"
-                "（戻すときは設定→基本→校正か"
+                "（戻すときは設定→書く→校正か"
                 "スレメニューの「簡易校正」から）")
         if save_error is not None:
             message += (
@@ -167,7 +167,7 @@ class WriteOpsMixin:
         if not self._memo_panel_enabled():
             self.statusBar().showMessage(
                 "メモ欄はオフです"
-                "（設定→基本→書き込みでオンにできます）")
+                "（設定→書く→書き込みでオンにできます）")
             # 表示メニューのチェックだけ付いたままにしない
             self._sync_memo_panel_action()
             return

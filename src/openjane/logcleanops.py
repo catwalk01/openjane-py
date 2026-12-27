@@ -151,7 +151,7 @@ class LogCleanOpsMixin:
         dont_show_check = QCheckBox(DONT_SHOW_AGAIN_LABEL, dialog)
         dont_show_check.setToolTip(
             "次回からはこのダイアログを出さず、今回選んだ"
-            "選択肢のまま一括削除します。設定→基本→一般で"
+            "選択肢のまま一括削除します。設定→データと接続→ログ削除で"
             "再び表示できます")
         layout.addWidget(tabs_check)
         # 「次回から表示しない」は削除内容の選択肢の後に置く

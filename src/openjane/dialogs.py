@@ -84,7 +84,7 @@ class ThreadView(QTextBrowser):
         # eventFilter→wheelEvent→sendEvent→eventFilter…と再帰する
         # （2026-12-22 実機の RecursionError の真因）
         self._forwarding_scrollbar_wheel = False
-        # ホイールスクロール倍率（設定→外観→表示。1.0=従来通り）
+        # ホイールスクロール倍率（設定→操作→マウスとスクロール。1.0=従来通り）
         self.wheel_scroll_multiplier = 1.0
         self._wheel_scroll_remainder = 0.0
         self.on_image = lambda url: None

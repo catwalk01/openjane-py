@@ -86,7 +86,7 @@ class InputOpsMixin:
                                 in self._tab_wheel_surfaces()]:
             self._tab_middle_candidate = None
         # タブバー上のホイール切替・中クリックで閉じる
-        # （設定→外観→表示。多段タブは tabbar 側のコールバック
+        # （設定→操作→タブとペイン。多段タブは tabbar 側のコールバック
         # 経由で同じ処理へ入る）
         if self._tab_wheel_mouse_event(obj, event):
             return True
@@ -634,7 +634,7 @@ class InputOpsMixin:
                 getattr(self, "settings", None)):
             self.statusBar().showMessage(
                 "空き領域の中クリックで閉じたタブを開く設定が"
-                "オフです（設定→外観→表示）")
+                "オフです（設定→操作→タブとペイン）")
             return True
         # 押した側のグループへ開く（分割の反対側へ勝手に
         # 開かない）。空グループでは _activate_group が

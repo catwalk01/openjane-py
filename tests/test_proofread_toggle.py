@@ -1,6 +1,6 @@
 """校正オン／オフの入口と即反映の回帰テスト。
 
-設定→基本→書き込みの奥に埋もれて見つけられなかったため、
+設定→書く→書き込みの奥に埋もれて見つけられなかったため、
 専用ページ化＋スレメニュー＋校正欄「オフにする」を追加し、
 設定保存・切替が開いているパネルへ即反映されることを固定する。
 """
@@ -21,7 +21,7 @@ def _src(name):
 
 def test_settings_has_dedicated_proofread_page():
     dialog = _src("settings_dialog.py")
-    assert 'add_page("基本", "校正"' in dialog
+    assert 'add_page("書く", "校正"' in dialog
     assert "簡易校正を使う" in dialog
     # オフの間はルール個別・目安を操作できない
     assert "_sync_proofread_controls" in dialog

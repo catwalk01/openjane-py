@@ -711,7 +711,7 @@ class WriteDialog(QDialog):
                 != bool(_settings.account_password):
             self.status_label.setText(
                 "UPLIFTのメールとパスワードを両方入力してください"
-                "（設定→基本→User。書き込みはしていません）")
+                "（設定→書く→アカウント。書き込みはしていません）")
             return
         # Samba待ち中はボタンが無効でも Shift+Enter／直接投稿で
         # 迂回できないようにする（確認画面の再投稿は除く）
@@ -766,7 +766,7 @@ class WriteDialog(QDialog):
                 # 失敗する。BEなしで書かず理由を出して止める
                 self.post_button.setEnabled(True)
                 self.status_label.setText(
-                    "BEパスワードが空です（設定→基本→User で"
+                    "BEパスワードが空です（設定→書く→アカウント で"
                     "入力するか BEIDList.txt を確認してください。"
                     "書き込みはしていません）")
                 return

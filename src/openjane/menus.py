@@ -280,7 +280,7 @@ class MenuMixin:
         self.keyconf.save(self.config_dir / "keyconf.ini")
         self.statusBar().showMessage(
             "keyconf.ini を書き出しました"
-            "（編集は設定→機能→キーコンフィグで即反映）")
+            "（編集は設定→操作→キーコンフィグで即反映）")
 
     def run_action(self, name: str) -> None:
         action = self.actions.get(name)

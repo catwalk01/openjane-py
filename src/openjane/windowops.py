@@ -949,7 +949,7 @@ class WindowOpsMixin:
                            "split_drop_to_split", True):
                 self.statusBar().showMessage(
                     "端へのドロップで分割する設定がオフです"
-                    "（設定→外観→表示）")
+                    "（設定→操作→タブとペイン）")
                 return False
             orientation = Qt.Orientation.Horizontal \
                 if edge_orientation == "horizontal" \

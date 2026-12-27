@@ -336,7 +336,7 @@ class ViewOpsMixin:
     def set_tab_size(self, kind: str = "thread") -> None:
         # 幅・高さを1画面で設定する（以前は2回続けて聞き、
         # 高さでキャンセルすると幅の変更も捨てられていた）。
-        # 設定→外観→表示のスピンとも同じ値を共有する
+        # 設定→操作→タブとペインのスピンとも同じ値を共有する
         from PySide6.QtWidgets import (QComboBox, QDialog,
                                        QDialogButtonBox, QFormLayout,
                                        QLabel, QSpinBox, QVBoxLayout)

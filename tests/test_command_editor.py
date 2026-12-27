@@ -185,7 +185,7 @@ def test_settings_page_wiring():
     settings = (SRC / "settings_dialog.py").read_text(
         encoding="utf-8")
     assert "CommandEditorPage" in settings
-    assert 'add_page("機能", "外部コマンド"' in settings
+    assert 'add_page("操作", "外部コマンド"' in settings
     assert "def command_result" in settings
     assert "def accept" in settings
     assert "validation_errors" in settings

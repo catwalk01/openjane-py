@@ -220,7 +220,7 @@ class CommandOpsMixin:
             act = menu.addAction(
                 "（command.dat に該当項目がありません）")
             act.setEnabled(False)
-        # 編集画面（設定→機能→外部コマンド）への入口。
+        # 編集画面（設定→操作→外部コマンド）への入口。
         # command.dat の項目とは区切って末尾に置く
         menu.addSeparator()
         edit_action = getattr(self, "actions", {}).get(

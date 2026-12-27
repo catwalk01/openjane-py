@@ -42,13 +42,38 @@ from .dialogutil import (ensure_dialog_on_screen,
 
 
 class SettingsDialog(QDialog):
-    """設定ダイアログ（Jane Style式: 左ツリー＋右ページ）。
+    """設定ダイアログ（左ツリー＋右ページ）。
 
-    [基本] 一般/書き込み/User
-    [機能] あぼーん/接続/外部コマンド
-    [外観] スレ覧項目/表示/色・フォント/タブ色
-    [ビューア] キャッシュ
+    分類は実装都合ではなく、ユーザーの作業と対象画面への
+    マッピングで決める（D・A・ノーマン: 可視性／マッピング／
+    一貫性）。新しい設定は、まず下の PAGE_ORDER のどこに
+    属するか決めてから足す。属する場所が無いときだけ、
+    作業名のカテゴリ／ページを新設する。
+
+    [閲覧] テーマとスキン/スレ表示/スレ一覧/文字サイズ/
+           色・フォント/タブ色/画像・動画/サムネイル
+    [書く] 書き込み/校正/アカウント
+    [見つける・隠す] あぼーん/検索・抽出
+    [操作] タブとペイン/マウスとスクロール/メニュー/
+           キーコンフィグ/外部コマンド
+    [データと接続] 起動・復元/保存場所と接続/ログ削除/
+                   バックアップ/Janeからインポート
     """
+
+    # ツリーの表示順はこの表が正。ページ生成の順序と切り離す
+    # ことで、生成コードの都合で分類が崩れないようにする
+    PAGE_ORDER = (
+        ("閲覧", ("テーマとスキン", "スレ表示", "スレ一覧",
+                  "文字サイズ", "色・フォント", "タブ色",
+                  "画像・動画", "サムネイル")),
+        ("書く", ("書き込み", "校正", "アカウント")),
+        ("見つける・隠す", ("あぼーん", "検索・抽出")),
+        ("操作", ("タブとペイン", "マウスとスクロール",
+                  "メニュー", "キーコンフィグ", "外部コマンド")),
+        ("データと接続", ("起動・復元", "保存場所と接続",
+                          "ログ削除", "バックアップ",
+                          "Janeからインポート")),
+    )
 
     COLUMNS = THREAD_COLUMNS
 
@@ -81,33 +106,50 @@ class SettingsDialog(QDialog):
                                  QSizePolicy.Policy.Expanding)
         self._page_index: dict[str, int] = {}
 
+        self._page_keywords: dict[str, str] = {}
+
         def add_page(category: str, name: str, widget: QWidget,
                      scroll: bool = True) -> None:
             # 長いページはスクロールさせる（中身の最小サイズで
             # ダイアログ全体が小さくできなくなるのを防ぐ）。
             # 色・フォント／タブ色はページ内にスクロール済み
+            # 検索でページ名だけでなく項目名でも見つかるよう、
+            # ページ内の表示文言を検索語として集める（可視性）
+            texts = [category, name]
+            for child in widget.findChildren(QWidget):
+                for attr in ("text", "placeholderText", "toolTip"):
+                    getter = getattr(child, attr, None)
+                    if callable(getter):
+                        try:
+                            value = getter()
+                        except Exception:  # noqa: BLE001
+                            value = ""
+                        if value:
+                            texts.append(str(value))
             if scroll:
                 widget = scrollable_page(widget)
             index = self.pages.addWidget(widget)
-            self._page_index[f"{category}/{name}"] = index
-            for i in range(self.tree.topLevelItemCount()):
-                cat_item = self.tree.topLevelItem(i)
-                if cat_item.text(0) == category:
-                    break
-            else:
-                cat_item = QTreeWidgetItem([category])
-                self.tree.addTopLevelItem(cat_item)
-                cat_item.setExpanded(True)
-            item = QTreeWidgetItem([name])
-            item.setData(0, 0x0100, index)
-            cat_item.addChild(item)
+            key = f"{category}/{name}"
+            self._page_index[key] = index
+            self._page_keywords[key] = " ".join(texts).lower()
 
-        def form_page(rows) -> QWidget:
+        def section(text: str) -> QLabel:
+            # ページ内のまとまりを見出しで示す（マッピング）
+            label = QLabel(text, self)
+            font = label.font()
+            font.setBold(True)
+            label.setFont(font)
+            return label
+
+        def form_page(rows, description: str = "") -> QWidget:
             page = QWidget(self)
             form = QFormLayout(page)
             # 長い説明文が1行のまま最小幅を押し広げないよう折り返す
             form.setRowWrapPolicy(
                 QFormLayout.RowWrapPolicy.WrapLongRows)
+            if description:
+                # 何を決めるページか先に示す（可視性・フィードバック）
+                form.addRow(QLabel(description, self))
             for label, widget in rows:
                 if label:
                     form.addRow(label, widget)
@@ -115,7 +157,7 @@ class SettingsDialog(QDialog):
                     form.addRow(widget)
             return page
 
-        # [基本] 一般
+        # [データと接続] 起動・復元／[閲覧] スレ表示／[データと接続] ログ削除
         self.restore_check = QCheckBox(
             "前回開いていた板・スレを復元する", self)
         self.restore_check.setChecked(settings.restore_session)
@@ -165,31 +207,38 @@ class SettingsDialog(QDialog):
         self.theme_combo.setCurrentIndex(
             _THEME_ORDER.index(settings.theme)
             if settings.theme in _THEME_ORDER else 0)
-        add_page("基本", "一般", form_page([
+        add_page("データと接続", "起動・復元", form_page([
             ("", self.restore_check),
             ("", self.restore_position_check),
             ("", QLabel(
                 "開いていたタブと閲覧位置は操作のたびに保存されます。上の2つは、次回開くか・位置へ移動するかだけを決めます。オフの間の状態も記録されます。", self)),
-            ("", self.sound_check),
+            ("", section("通知")),
+            ("", self.sound_check)],
+            "起動したときに前回の続きから開くかどうかを決めます。"))
+        add_page("閲覧", "スレ表示", form_page([
+            ("", section("埋め込みと先読み")),
             ("", self.embed_check),
             ("", self.res_url_prefetch_check),
             ("", QLabel(
                 "レス番付きURLにマウスを乗せると、そのレスを表示します。オフのときは取得済みのスレだけ表示します。クリックではそのレスへ移動します。",
                 self)),
+            ("", section("ポップアップ")),
             ("IDポップアップの最大表示レス数",
              self.id_popup_max_res_spin),
             ("", QLabel(
                 "IDポップアップに表示する上限です。件数が収まるよう文字と行間を自動で縮め、入りきらない分はスクロールします。",
-                self)),
+                self))],
+            "スレ欄の中身の見せ方を決めます。サムネイルの大きさや上限は「サムネイル」で決めます。"))
+        add_page("データと接続", "ログ削除", form_page([
             ("", self.log_delete_confirm_check),
             ("", self.log_delete_image_cache_check),
             ("", self.log_clean_confirm_check),
             ("", QLabel(
                 "オフにすると確認なしで削除し、結果をステータスバーに表示します。ログ削除と一括削除は別々に切り替えられます。一括削除では、最後に選んだ削除内容で実行されます。",
-                self)),
-            ("テーマ", self.theme_combo)]))
+                self))],
+            "削除は取り消せないため、確認を出すかどうかを決めます。"))
 
-        # [基本] バックアップ（config/ 一式の世代管理）
+        # [データと接続] バックアップ（config/ 一式の世代管理）
         from .backup import sanitize_keep as _sanitize_keep
         self.backup_auto_check = QCheckBox(
             "設定を変更するたびに自動でバックアップする", self)
@@ -241,7 +290,7 @@ class SettingsDialog(QDialog):
             "平文入りの可能性がある旧バックアップを整理…", self)
         self.backup_legacy_button.clicked.connect(
             self._cleanup_legacy_backups)
-        add_page("基本", "バックアップ", form_page([
+        add_page("データと接続", "バックアップ", form_page([
             ("", self.backup_auto_check),
             ("", self.backup_periodic_check),
             ("自動バックアップの最短間隔", self.backup_interval_spin),
@@ -251,7 +300,7 @@ class SettingsDialog(QDialog):
             ("", QLabel(
                 "設定フォルダ一式を config/backups/ に保存します（ログは含みません）。既定では認証情報を除外します。平文入りは手動作成時の警告確認後だけです。復元後は再起動が必要です。", self))]))
 
-        # [基本] インポート（既存Janeフォルダから取り込む）
+        # [データと接続] インポート（既存Janeフォルダから取り込む）
         self.jane_import_path = QLineEdit(self)
         self.jane_import_path.setPlaceholderText(
             "Jane / Jane Style / JaneXeno のフォルダ")
@@ -292,7 +341,7 @@ class SettingsDialog(QDialog):
         _import_path_row.addWidget(self.jane_import_scan)
         _import_path_widget = QWidget(self)
         _import_path_widget.setLayout(_import_path_row)
-        add_page("基本", "Janeからインポート", form_page([
+        add_page("データと接続", "Janeからインポート", form_page([
             ("Janeフォルダ", _import_path_widget),
             ("取り込むもの", _import_checks_widget),
             ("", self.jane_import_plan_text),
@@ -303,7 +352,7 @@ class SettingsDialog(QDialog):
                 "Jane2ch.ini・タブ・既読位置は取り込みません。",
                 self))]))
 
-        # [基本] 書き込み
+        # [書く] 書き込み
         self.default_name = QLineEdit(settings.default_name, self)
         self.default_mail = QLineEdit(settings.default_mail, self)
         # 未変更のままOKしたときに、片側だけ空／両方空の全体
@@ -353,7 +402,7 @@ class SettingsDialog(QDialog):
         self.wait_adjust = QSpinBox(self)
         self.wait_adjust.setRange(0, 600)
         self.wait_adjust.setValue(settings.write_wait_adjust)
-        add_page("基本", "書き込み", form_page([
+        add_page("書く", "書き込み", form_page([
             ("固定ハンドルの名前（全体）", self.default_name),
             ("固定ハンドルのメール（全体）", self.default_mail),
             ("", self.kakikomi_check),
@@ -368,7 +417,7 @@ class SettingsDialog(QDialog):
             ("", QLabel(
                 "メールに sage と入れると sage 投稿になります。名前・メールを両方空にして保存すると、全体の固定は解除されます。", self))]))
 
-        # [基本] 校正（書き込みページの奥に埋もれて見つけにくかった
+        # [書く] 校正（書き込みページの奥に埋もれて見つけにくかった
         # ため専用ページ。オン／オフはここが正で、スレメニューと
         # 校正欄の「オフにする」も同じ設定を切り替える）
         def _sync_proofread_controls(checked=None):
@@ -380,7 +429,7 @@ class SettingsDialog(QDialog):
         self.proofread_check.toggled.connect(
             _sync_proofread_controls)
         _sync_proofread_controls()
-        add_page("基本", "校正", form_page([
+        add_page("書く", "校正", form_page([
             ("", self.proofread_check),
             ("", QLabel(
                 "オフにすると校正欄とハイライトが消えます。スレメニューの「簡易校正」でも切り替えられます。", self)),
@@ -393,7 +442,7 @@ class SettingsDialog(QDialog):
             ("", QLabel(
                 "この文字数を超えた文を指摘します。改行も文の区切りとして扱います。", self))]))
 
-        # [基本] User
+        # [書く] アカウント
         self.account_id = QLineEdit(settings.account_id, self)
         self.account_password = QLineEdit(settings.account_password, self)
         self.account_password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -422,7 +471,7 @@ class SettingsDialog(QDialog):
             self._import_be_list)
         self._imported_be_accounts = list(getattr(
             settings, "_session_be_accounts", []) or [])
-        add_page("基本", "User", form_page([
+        add_page("書く", "アカウント", form_page([
             ("UPLIFTメール", self.account_id),
             ("UPLIFTパスワード", self.account_password),
             ("UPLIFT sid（手動）", self.session_id),
@@ -439,7 +488,7 @@ class SettingsDialog(QDialog):
                 "自動取得します（手動sidは予備）。",
                 self))]))
 
-        # [機能] あぼーん
+        # [見つける・隠す] あぼーん
         self.transparent_check = QCheckBox(
             "透明あぼーん（痕跡なく非表示）", self)
         self.transparent_check.setChecked(settings.ng_transparent)
@@ -461,7 +510,7 @@ class SettingsDialog(QDialog):
         ng_button = QPushButton("NG管理を開く", self)
         ng_button.clicked.connect(
             lambda: window.manage_ng() if window else None)
-        add_page("機能", "あぼーん", form_page([
+        add_page("見つける・隠す", "あぼーん", form_page([
             ("", self.transparent_check),
             ("", self.ng_chain_check),
             ("連鎖の深さ", self.ng_chain_depth),
@@ -470,7 +519,7 @@ class SettingsDialog(QDialog):
                 self)),
             ("", ng_button)]))
 
-        # [機能] 接続
+        # [データと接続] 保存場所と接続
         self.proxy_url = QLineEdit(settings.proxy_url, self)
         self.proxy_url.setPlaceholderText("http://127.0.0.1:8080")
         self.external_browser = QLineEdit(settings.external_browser, self)
@@ -549,32 +598,33 @@ class SettingsDialog(QDialog):
             "表示する」をオンにしてください（ログフォルダの"
             "変更は再起動後に反映されます）。", self)
         log_dir_note.setWordWrap(True)
-        add_page("機能", "接続", form_page([
+        add_page("データと接続", "保存場所と接続", form_page([
+            ("", section("保存場所")),
             ("設定フォルダ", config_row),
             ("保存場所", portable_note),
-            ("Proxy", self.proxy_url),
-            ("外部ブラウザのパス", with_browse(self.external_browser)),
             ("ログフォルダのパス",
              with_browse(self.log_dir_path, directory=True)),
             ("", log_dir_note),
-            ("スキンフォルダ",
-             with_browse(self.skin_path, directory=True)),
             ("画像キャッシュフォルダ",
-             with_browse(self.image_cache_path, directory=True))]))
+             with_browse(self.image_cache_path, directory=True)),
+            ("", section("接続と外部連携")),
+            ("Proxy", self.proxy_url),
+            ("外部ブラウザのパス", with_browse(self.external_browser))],
+            "設定・ログの置き場と、外部へつなぐ方法を決めます。"))
 
-        # [機能] 外部コマンド（command.dat 編集）
+        # [操作] 外部コマンド（command.dat 編集）
         from .commandedit_ui import CommandEditorPage
         self.command_editor = CommandEditorPage(
             self, getattr(window, "config_dir", None))
-        add_page("機能", "外部コマンド", self.command_editor)
+        add_page("操作", "外部コマンド", self.command_editor)
 
-        # [機能] キーコンフィグ（keyconf.ini 編集）
+        # [操作] キーコンフィグ（keyconf.ini 編集）
         from .keyconfedit_ui import KeyConfEditorPage
         self.keyconf_editor = KeyConfEditorPage(
             self, getattr(window, "config_dir", None))
-        add_page("機能", "キーコンフィグ", self.keyconf_editor)
+        add_page("操作", "キーコンフィグ", self.keyconf_editor)
 
-        # [外観] スレ覧項目
+        # [閲覧] スレ一覧
         self.column_checks: dict[str, QCheckBox] = {}
         column_rows = []
         for col in self.COLUMNS:
@@ -668,9 +718,9 @@ class SettingsDialog(QDialog):
             "「最終書込（推定）」はレス数の増加から推定した時刻です。")))
         column_rows.append(("", QLabel(
             "列幅は見出しの境界をドラッグして変えられます。タイトル列は境界のダブルクリックで自動幅に戻ります。")))
-        add_page("外観", "スレ覧項目", form_page(column_rows))
+        add_page("閲覧", "スレ一覧", form_page(column_rows, "スレ一覧の列と、目立たせる条件を決めます。"))
 
-        # [外観] 表示
+        # [閲覧] 文字サイズ／テーマとスキン、[操作] タブとペイン等
         self.font_size = QSpinBox(self)
         self.font_size.setRange(8, 40)
         self.font_size.setValue(settings.font_size)
@@ -822,26 +872,47 @@ class SettingsDialog(QDialog):
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default で既定のスキン（保存で即反映）")
-        add_page("外観", "表示", form_page([
-            ("スレ欄フォントサイズ", self.font_size),
-            ("板一覧フォントサイズ", self.font_size_board),
-            ("スレ一覧フォントサイズ", self.font_size_list),
-            ("板タブフォントサイズ", self.font_size_board_tab),
-            ("スレタブフォントサイズ", self.font_size_thread_tab),
-            ("板タブの固定幅",
-             self.board_tab_width),
-            ("板タブの高さ",
-             self.board_tab_height),
-            ("スレタブの固定幅",
-             self.thread_tab_width),
-            ("スレタブの高さ",
-             self.thread_tab_height),
+        add_page("閲覧", "文字サイズ", form_page([
+            ("スレ欄", self.font_size),
+            ("板一覧", self.font_size_board),
+            ("スレ一覧", self.font_size_list),
+            ("板タブ", self.font_size_board_tab),
+            ("スレタブ", self.font_size_thread_tab)],
+            "画面の場所ごとに文字の大きさを決めます。種類や色は「色・フォント」で決めます。"))
+        add_page("閲覧", "テーマとスキン", form_page([
+            ("テーマ", self.theme_combo),
+            ("スキン名", self.skin_name),
+            ("スキンフォルダ",
+             with_browse(self.skin_path, directory=True))],
+            "全体の配色と、スレ表示の見た目を決めます。保存で即反映されます。"))
+        add_page("操作", "タブとペイン", form_page([
+            ("", section("タブの大きさ")),
+            ("板タブの固定幅", self.board_tab_width),
+            ("板タブの高さ", self.board_tab_height),
+            ("スレタブの固定幅", self.thread_tab_width),
+            ("スレタブの高さ", self.thread_tab_height),
             ("", QLabel(
                 "0で自動です。固定幅にすると多段タブが同じ幅でそろいます。タブの右クリックからも変更できます。", self)),
+            ("", section("板一覧")),
+            ("", self.board_edge_hover_check),
+            ("", self.board_pin_check),
+            ("", QLabel(
+                "左端にマウスを寄せると開き、離れると閉じます。板一覧の操作中は閉じません。固定表示にすると常に出たままになります。", self)),
+            ("", section("分割")),
+            ("", self.split_tab_drag_check),
+            ("", self.split_drop_to_split_check),
+            ("", self.split_remember_ratio_check),
+            ("分割の既定の割合", self.split_default_ratio),
+            ("", QLabel(
+                "未分割のとき、スレ表示の右端・下端へドロップすると分割します。", self))],
+            "タブとペインの並び・大きさを決めます。"))
+        add_page("操作", "マウスとスクロール", form_page([
+            ("", section("スクロール")),
             ("ホイールスクロールの倍率",
              self.wheel_scroll_multiplier),
             ("", QLabel(
                 "スレ欄・スレ一覧・板一覧のスクロールに効きます。Ctrl+ホイールの文字サイズ変更には効きません。", self)),
+            ("", section("タブのホイールと中クリック")),
             ("", self.tab_wheel_switch_check),
             ("タブ切り替えの方向",
              self.tab_wheel_direction_combo),
@@ -849,36 +920,27 @@ class SettingsDialog(QDialog):
             ("", self.tab_middle_click_restore_check),
             ("", QLabel(
                 "1ノッチで1タブ進み、端では反対側へ回ります。ロック中のタブは中クリックで閉じません。空きの中クリックでは、閉じたタブを古い順に開きます。",
-                self)),
-            ("", self.board_edge_hover_check),
-            ("", self.board_pin_check),
-            ("", QLabel(
-                "左端にマウスを寄せると開き、離れると閉じます。板一覧の操作中は閉じません。固定表示にすると常に出たままになります。", self)),
+                self))],
+            "マウスの動きに対して何が起きるかを決めます。"))
+        add_page("見つける・隠す", "検索・抽出", form_page([
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
-                "オンにすると抽出結果を別タブで開き、元のタブはそのまま残ります。", self)),
-            ("", self.split_tab_drag_check),
-            ("", self.split_drop_to_split_check),
-            ("", self.split_remember_ratio_check),
-            ("分割の既定の割合",
-             self.split_default_ratio),
-            ("", QLabel(
-                "未分割のとき、スレ表示の右端・下端へドロップすると分割します。", self)),
-            ("スキン名", self.skin_name)]))
+                "オンにすると抽出結果を別タブで開き、元のタブはそのまま残ります。", self))],
+            "検索結果の出し方を決めます。"))
 
-        # [外観] メニュー（表示／順序は MenuConfig.ini、アイコンは設定）
-        add_page("外観", "メニュー",
+        # [操作] メニュー（表示／順序は MenuConfig.ini、アイコンは設定）
+        add_page("操作", "メニュー",
                  self._build_menu_page(settings, window))
 
-        # [外観] 色・フォント（Jane Style「色・フォント」相当）
-        add_page("外観", "色・フォント",
+        # [閲覧] 色・フォント（Jane Style「色・フォント」相当）
+        add_page("閲覧", "色・フォント",
                  self._build_color_font_page(settings), scroll=False)
 
-        # [外観] タブ色（Jane Xeno「タブ色」相当）
-        add_page("外観", "タブ色", self._build_tab_color_page(settings),
+        # [閲覧] タブ色（Jane Xeno「タブ色」相当）
+        add_page("閲覧", "タブ色", self._build_tab_color_page(settings),
                  scroll=False)
 
-        # [ビューア] キャッシュ
+        # [閲覧] 画像・動画／サムネイル
         self.cache_check = QCheckBox(
             "画像・動画ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
@@ -987,22 +1049,29 @@ class SettingsDialog(QDialog):
             " 件（既定8、0=なし）")
         self.thumbnail_video_limit_spin.setValue(
             _thumb_limits.video)
-        add_page("ビューア", "キャッシュ", form_page([
-            ("URLの補正", QLabel(
-                "config/ImageViewURLReplace.dat で、ビューアへ送るURLを補正できます。ファイルの更新時に自動で読み直します。", self)),
-            ("", self.cache_check),
+        add_page("閲覧", "画像・動画", form_page([
+            ("", section("画像ビューア")),
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),
             ("", self.image_fit_check),
+            ("", section("動画ビューア")),
             ("", self.video_in_window_check),
             ("", self.video_repeat_check),
-            ("GIFのフレームレート", self.video_gif_fps_combo),
-            ("GIFの幅", self.video_gif_width_combo),
+            ("GIF切り出しのフレームレート", self.video_gif_fps_combo),
+            ("GIF切り出しの幅", self.video_gif_width_combo),
+            ("", section("キャッシュとURL補正")),
+            ("", self.cache_check),
+            ("URLの補正", QLabel(
+                "config/ImageViewURLReplace.dat で、ビューアへ送るURLを補正できます。ファイルの更新時に自動で読み直します。", self))],
+            "画像・動画を開いたときの見せ方を決めます。"))
+        add_page("閲覧", "サムネイル", form_page([
+            ("", section("表示")),
+            ("サムネイルの表示サイズ",
+             self.thumbnail_size_px_spin),
             ("", self.animate_gif_thumbnails_check),
             ("GIFサムネイルのサイズ上限",
              self.gif_thumbnail_max_mb_spin),
-            ("サムネイルの表示サイズ",
-             self.thumbnail_size_px_spin),
+            ("", section("取得する上限")),
             ("画像サムネイルの上限",
              self.thumbnail_image_limit_spin),
             ("BEアイコンの上限",
@@ -1010,7 +1079,28 @@ class SettingsDialog(QDialog):
             ("動画サムネイルの上限",
              self.thumbnail_video_limit_spin),
             ("", QLabel(
-                "1スレで取得するサムネイルの上限です（0で取得しません）。大きくすると表示が重くなることがあります。", self))]))
+                "1スレで取得するサムネイルの上限です（0で取得しません）。大きくすると表示が重くなることがあります。埋め込み自体は「スレ表示」で切り替えます。", self))],
+            "スレ欄に並ぶサムネイルの大きさと取得量を決めます。"))
+
+        # 制約: 効かない項目は無効にして、理由をツールチップで示す
+        def _sync_gif_thumb_limit(checked=None):
+            on = self.animate_gif_thumbnails_check.isChecked()
+            self.gif_thumbnail_max_mb_spin.setEnabled(on)
+            self.gif_thumbnail_max_mb_spin.setToolTip(
+                "" if on else
+                "GIFサムネイルの再生がオフのため効きません")
+        self.animate_gif_thumbnails_check.toggled.connect(
+            _sync_gif_thumb_limit)
+        _sync_gif_thumb_limit()
+
+        def _sync_board_hover(checked=None):
+            pinned = self.board_pin_check.isChecked()
+            self.board_edge_hover_check.setEnabled(not pinned)
+            self.board_edge_hover_check.setToolTip(
+                "固定表示中は左端ホバーで開閉しません"
+                if pinned else "")
+        self.board_pin_check.toggled.connect(_sync_board_hover)
+        _sync_board_hover()
 
         # テーマをこの画面で変えたら、色プレビュー（選択・絞り込み
         # 一致・タブ色のテーマ既定）も新しいテーマで見せる。
@@ -1023,9 +1113,37 @@ class SettingsDialog(QDialog):
         self.tree.currentItemChanged.connect(
             lambda item, _prev: self._on_tree_clicked(item, 0)
             if item is not None else None)
+        registered = set()
+        for category, names in self.PAGE_ORDER:
+            cat_item = QTreeWidgetItem([category])
+            self.tree.addTopLevelItem(cat_item)
+            cat_item.setExpanded(True)
+            for name in names:
+                key = f"{category}/{name}"
+                if key not in self._page_index:
+                    continue
+                registered.add(key)
+                item = QTreeWidgetItem([name])
+                item.setData(0, 0x0100, self._page_index[key])
+                item.setData(0, 0x0101, key)
+                cat_item.addChild(item)
+        # PAGE_ORDER へ足し忘れたページも隠さず末尾に出す
+        # （追加時に分類を決めるまでの受け皿）
+        leftover = [key for key in self._page_index
+                    if key not in registered]
+        if leftover:
+            cat_item = QTreeWidgetItem(["その他"])
+            self.tree.addTopLevelItem(cat_item)
+            cat_item.setExpanded(True)
+            for key in leftover:
+                item = QTreeWidgetItem([key.split("/", 1)[-1]])
+                item.setData(0, 0x0100, self._page_index[key])
+                item.setData(0, 0x0101, key)
+                cat_item.addChild(item)
         first = self.tree.topLevelItem(0).child(0)
         self.tree.setCurrentItem(first)
-        self.pages.setCurrentIndex(0)
+        self.pages.setCurrentIndex(
+            first.data(0, 0x0100))
 
         # 説明ラベルは折り返して、最小幅を押し広げない
         for label in self.findChildren(QLabel):
@@ -1042,7 +1160,7 @@ class SettingsDialog(QDialog):
         # 項目が増えて下の方のページ（キーコンフィグ等）が
         # 見落とされやすいので、ツリー上部に絞り込み欄を置く
         self.tree_search = QLineEdit(self)
-        self.tree_search.setPlaceholderText("設定項目を検索")
+        self.tree_search.setPlaceholderText("設定項目を検索（項目名でも可）")
         self.tree_search.setClearButtonEnabled(True)
         self.tree_search.textChanged.connect(self._filter_tree)
         _left = QWidget(self)
@@ -1100,19 +1218,41 @@ class SettingsDialog(QDialog):
                 refresh()
 
     def _filter_tree(self, text: str) -> None:
-        query = text.strip().lower()
+        # ページ名だけでなく項目名・説明でも当てる（可視性）。
+        # 複数語はすべて含むページだけ残す
+        terms = text.strip().lower().split()
+        first_match = None
         for i in range(self.tree.topLevelItemCount()):
             cat = self.tree.topLevelItem(i)
             visible_children = 0
             for j in range(cat.childCount()):
                 child = cat.child(j)
-                match = (not query or query in child.text(0).lower()
-                         or query in cat.text(0).lower())
+                key = child.data(0, 0x0101) or ""
+                haystack = self._page_keywords.get(
+                    key, f"{cat.text(0)} {child.text(0)}".lower())
+                match = all(term in haystack for term in terms)
                 child.setHidden(not match)
                 visible_children += bool(match)
+                if match:
+                    # ページ名に当たるものを項目名だけの一致より
+                    # 優先して開く（例: Jane→Janeからインポート）
+                    name_hit = all(
+                        term in child.text(0).lower()
+                        for term in terms)
+                    if first_match is None or (
+                            name_hit and not first_match[0]):
+                        first_match = (name_hit, child)
             cat.setHidden(visible_children == 0)
-            if query and visible_children:
+            if terms and visible_children:
                 cat.setExpanded(True)
+        # 表示中のページが絞り込みで消えたら、最初の一致へ移る
+        # （検索したのに何も変わらない、を避けるフィードバック）
+        current = self.tree.currentItem()
+        if terms and first_match is not None and (
+                current is None or current.isHidden()
+                or (current.parent() is not None
+                    and current.parent().isHidden())):
+            self.tree.setCurrentItem(first_match[1])
 
     def _on_tree_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         index = item.data(0, 0x0100)

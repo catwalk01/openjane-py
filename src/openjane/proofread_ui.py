@@ -66,7 +66,7 @@ class ProofreadPanel(QWidget):
         self.disable_button.setDefault(False)
         self.disable_button.setToolTip(
             "校正機能をオフにします（校正欄とハイライトが消えます）。"
-            "戻すときは設定→基本→校正か、"
+            "戻すときは設定→書く→校正か、"
             "スレメニューの「簡易校正」から")
         # clicked(bool) をそのまま渡さない
         self.disable_button.clicked.connect(

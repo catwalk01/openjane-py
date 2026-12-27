@@ -716,7 +716,7 @@ class DraftEditorWidget(QWidget):
                 if 0 <= index < len(self.be_accounts) else None
             if account is not None and not account.password:
                 reason = ("BEパスワードが空です"
-                          "（設定→基本→User で入力するか "
+                          "（設定→書く→アカウント で入力するか "
                           "BEIDList.txt を確認してください。"
                           "このままでは投稿されません）")
                 self.be_check.setToolTip(reason)

@@ -141,7 +141,7 @@ def test_settings_page_and_save_wiring():
     settings = (SRC / "settings_dialog.py").read_text(
         encoding="utf-8")
     assert "KeyConfEditorPage" in settings
-    assert 'add_page("機能", "キーコンフィグ"' in settings
+    assert 'add_page("操作", "キーコンフィグ"' in settings
     assert "def keyconf_result" in settings
     assert "key_editor.flush_pending()" in settings
     assert "key_editor.disk_changed()" in settings

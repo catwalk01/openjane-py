@@ -24,7 +24,7 @@ LOG_CLEAN_OPTION_FIELDS = {
 
 DONT_SHOW_AGAIN_LABEL = (
     "次回から表示しない"
-    "（設定→基本→一般で再び表示できます）")
+    "（設定→データと接続→ログ削除で再び表示できます）")
 
 
 # QMessageBox.StandardButton.Yes の値（Qt公式の固定値）。
