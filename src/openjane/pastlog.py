@@ -302,8 +302,11 @@ class PastLogOpsMixin:
         """
         cache = self._past_cache()
         gens = getattr(self, "_past_scan_generations", None)
+        dirty = getattr(self, "_past_scan_dirty", None)
         if not board_url:
             cache.clear()
+            if isinstance(dirty, set):
+                dirty.clear()
             scanning = getattr(self, "_past_scanning", None)
             keys = set(gens) if isinstance(gens, dict) else set()
             if isinstance(scanning, dict):
@@ -315,6 +318,8 @@ class PastLogOpsMixin:
             return ""
         folder = self.board_log(real_board_url(board_url)).folder
         cache.pop(str(folder), None)
+        if isinstance(dirty, set):
+            dirty.discard(str(folder))
         self._bump_past_generation(folder)
         if database:
             return self._past_database(folder).invalidate(folder)
@@ -435,6 +440,15 @@ class PastLogOpsMixin:
                     before, after)
             except Exception:  # noqa: BLE001
                 pass
+        # 走査中に保存した分は、走査結果（保存前のスナップ
+        # ショット）でキャッシュを上書きすると一覧から消える。
+        # 汚れた印を付け、走査完了時に読み直させる
+        scanning = getattr(self, "_past_scanning", None)
+        if isinstance(scanning, dict) and str(folder) in scanning:
+            dirty = getattr(self, "_past_scan_dirty", None)
+            if not isinstance(dirty, set):
+                dirty = self._past_scan_dirty = set()
+            dirty.add(str(folder))
         # メモリキャッシュにもその1件だけ反映する（捨てて
         # DBから読み直すと19万件級で一覧詰め直しになる）
         entry = self._past_cache().get(str(folder))
@@ -542,12 +556,24 @@ class PastLogOpsMixin:
                     "（次に開いたとき読み込み直します）")
                 return
             scanned = result["threads"]
+            dirty = getattr(self, "_past_scan_dirty", None)
+            was_dirty = isinstance(dirty, set) and key in dirty
+            if was_dirty:
+                dirty.discard(key)
+            # 走査中に保存された分はこの結果に入っていない
+            # 可能性がある。鮮度を落として読み直し、待って
+            # いたコールバックへも新しい分を届け直す
             cache[key] = {"threads": scanned,
-                          "at": time.monotonic()}
+                          "at": 0.0 if was_dirty
+                          else time.monotonic()}
             while len(cache) > 8:
                 cache.pop(next(iter(cache)))
             for keys, callback, url, _cb_board in callbacks:
                 callback(self._filter_past(scanned, keys, url))
+            if was_dirty and callbacks:
+                for keys, callback, _url, cb_board in callbacks:
+                    self._request_past_threads(
+                        cb_board, keys, on_ready=callback)
             if result.get("db_error"):
                 # 一覧自体は出ている。次回も走査になる理由だけ
                 current = getattr(self, "current_board", None)

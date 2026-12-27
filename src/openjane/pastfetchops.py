@@ -129,6 +129,7 @@ class PastFetchOpsMixin:
             "epoch": getattr(self, "_log_clean_epoch", 0),
             "waiting_title": "",
             "board_urls": {start.board_url},
+            "last_refresh_at": 0.0,
         }
         self._past_fetch_state = state
         self._past_fetch_progress("開始します")
@@ -413,6 +414,11 @@ class PastFetchOpsMixin:
         self._past_fetch_progress(
             f"取得しました: {thread.title}")
         self._past_fetch_advance()
+        # 完了まで待たず、取得済み分を表示中の一覧へ足す。
+        # 数千件を間隔を空けてたどる間、完了時だけの反映
+        # では「取得できていない」ように見える
+        if getattr(self, "_past_fetch_state", None) is state:
+            self._past_fetch_maybe_refresh_list(state)
 
     def _past_fetch_dat_head(self, raw):
         """取得datの冒頭レスと総レス数（全文解析しない）。"""
@@ -475,7 +481,25 @@ class PastFetchOpsMixin:
             pass
         return count
 
-    def _past_fetch_refresh_list(self, state) -> str:
+    # 取得中の逐次反映の間隔。一覧詰め直しを毎件やると
+    # 大きい板で重いので、数秒に1回へ間引く
+    _PAST_FETCH_REFRESH_SECONDS = 5.0
+
+    def _past_fetch_maybe_refresh_list(self, state) -> None:
+        """取得中に、表示中の一覧へ取得済み分を逐次足す。"""
+        if not state.get("fetched"):
+            return
+        now = time.monotonic()
+        if now - state.get("last_refresh_at", 0.0) \
+                < self._PAST_FETCH_REFRESH_SECONDS:
+            return
+        note = self._past_fetch_refresh_list(
+            state, incremental=True)
+        if note:
+            state["last_refresh_at"] = now
+
+    def _past_fetch_refresh_list(self, state,
+                                 incremental: bool = False) -> str:
         """取得分をスレ一覧／過去ログ一覧へ反映し直す。
 
         保存だけでは表示中の一覧は詰め直されず、走査中だった
@@ -483,6 +507,11 @@ class PastFetchOpsMixin:
         取得できたのに一覧に出ないままになる。完了／停止時に
         メモリキャッシュを捨てて（DBは差分同期に任せる）、
         表示中の板なら一覧を出し直す。表示オフなら理由を返す。
+        incremental=True（取得中の逐次反映）ではキャッシュを
+        捨てず、保存時に1件ずつ足したメモリキャッシュで
+        詰め直すだけにする（毎回DBを読み直さない）。走査中
+        は完了コールバックに任せて何もしない（コールバック
+        を積み増やさない）。理由は出さず空を返す。
         """
         if not state or not (state.get("fetched")
                              or state.get("existing")):
@@ -495,7 +524,8 @@ class PastFetchOpsMixin:
         if start is not None and getattr(start, "board_url", ""):
             board_urls.add(start.board_url)
         try:
-            if state.get("fetched"):
+            if not incremental and (state.get("fetched")
+                                    or state.get("existing")):
                 invalidate = getattr(
                     self, "_invalidate_past_cache", None)
                 if callable(invalidate):
@@ -511,28 +541,55 @@ class PastFetchOpsMixin:
             wanted = {normalize_board_url(u) for u in board_urls}
             if normalize_board_url(current_real) not in wanted:
                 return ""
+            if incremental and self._past_fetch_scan_pending(
+                    current):
+                # 走査完了のコールバックが詰め直す。ここで
+                # 要求を積むと完了時に何度も詰め直す
+                return ""
             if is_past_board(current):
                 show = getattr(self, "_show_past_log_list", None)
                 if callable(show):
                     show(current, announce=False)
+                    if not incremental and \
+                            self._past_fetch_scan_pending(current):
+                        return ("取得分を過去ログ一覧へ"
+                                "読み込み中です")
                     return "過去ログ一覧へ反映しました"
                 return ""
             if not getattr(self.settings,
                            "show_past_logs_in_list", False):
+                if incremental:
+                    return ""
                 return ("過去ログ表示がオフのためスレ一覧には"
                         "出ません（スレ覧→「スレ一覧に過去ログも"
                         "表示する」か過去ログ一覧で見られます）")
             source = getattr(self, "_thread_list_source", None)
             if source is not None and source != current.url:
+                if incremental:
+                    return ""
                 return ("別のリストを表示中のため、板タブの"
                         "スレ一覧を開いたときに反映されます")
             ensure = getattr(self, "_ensure_past_logs", None)
             if callable(ensure):
                 ensure(current)
+                if not incremental and \
+                        self._past_fetch_scan_pending(current):
+                    # まだ読み込み中。「反映しました」と
+                    # 言い切らない（完了時に一覧へ足される）
+                    return "取得分をスレ一覧へ読み込み中です"
                 return "スレ一覧へ反映しました"
         except Exception as e:  # noqa: BLE001 - 理由を出す
             return f"一覧へ反映できませんでした: {e}"
         return ""
+
+    def _past_fetch_scan_pending(self, board) -> bool:
+        pending = getattr(self, "_past_scan_pending", None)
+        if callable(pending):
+            try:
+                return bool(pending(board))
+            except Exception:  # noqa: BLE001
+                return False
+        return False
 
     def _past_fetch_finish(self, message: str) -> None:
         state = getattr(self, "_past_fetch_state", None)

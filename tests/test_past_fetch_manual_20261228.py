@@ -143,3 +143,116 @@ def test_known_board_url_same_board_skips_resolver(tmp_path):
     window._past_fetch_known_board_url(other, BOARD)
     window._past_fetch_known_board_url(other, BOARD)
     assert len(calls) == 1
+
+
+def test_incremental_refresh_during_fetch_no_invalidate(tmp_path):
+    window = _Window(tmp_path)
+    window.settings.show_past_logs_in_list = True
+    state = _state(fetched=3)
+    state["last_refresh_at"] = 0.0
+    window._past_fetch_maybe_refresh_list(state)
+    # 取得中はキャッシュを捨てず、表示中一覧だけ詰め直す
+    assert window.invalidated == []
+    assert window.ensured == [BOARD]
+    # 数秒以内の連続取得では間引く
+    window._past_fetch_maybe_refresh_list(state)
+    assert window.ensured == [BOARD]
+
+
+def test_incremental_refresh_skips_when_scanning_or_off(tmp_path):
+    window = _Window(tmp_path)
+    window.settings.show_past_logs_in_list = True
+    window._past_scan_pending = lambda board: True
+    state = _state(fetched=1)
+    state["last_refresh_at"] = 0.0
+    window._past_fetch_maybe_refresh_list(state)
+    assert window.ensured == []
+    # 走査中スキップでは間引き時刻を進めない（次で反映）
+    assert state["last_refresh_at"] == 0.0
+    window._past_scan_pending = lambda board: False
+    window.settings.show_past_logs_in_list = False
+    window._past_fetch_maybe_refresh_list(state)
+    assert window.ensured == []
+    assert state["last_refresh_at"] == 0.0
+
+
+def test_finish_existing_only_also_invalidates(tmp_path):
+    window = _Window(tmp_path)
+    window.settings.show_past_logs_in_list = True
+    note = window._past_fetch_refresh_list(
+        _state(fetched=0, existing=5))
+    assert note == "スレ一覧へ反映しました"
+    assert window.invalidated == [(BOARD, False)]
+
+
+def test_finish_note_says_loading_while_scan_pending(tmp_path):
+    window = _Window(tmp_path)
+    window.settings.show_past_logs_in_list = True
+    window._past_scan_pending = lambda board: True
+    note = window._past_fetch_refresh_list(_state())
+    assert "読み込み中" in note
+    assert "反映しました" not in note
+
+
+def test_save_during_past_scan_is_not_lost(tmp_path, monkeypatch):
+    """走査中に保存したdatが古い走査結果で消えない。"""
+    from types import SimpleNamespace
+
+    from openjane.loglayout import BoardLog
+    from openjane.pastlog import PastLogOpsMixin
+
+    folder = tmp_path / "board"
+    folder.mkdir()
+    log = BoardLog(folder, board_name="板", board_url=BOARD)
+    raw_old = "名無し<><>2026/01/01<> 本文 <>古い\n".encode("cp932")
+    log.save_dat("1700000000", raw_old, "古い", 1, None)
+
+    captured = []
+
+    def fake_run_async(parent, fn, callback, on_error=None,
+                       on_progress=None):
+        captured.append((fn, callback))
+        return SimpleNamespace(set=lambda: None)
+
+    monkeypatch.setattr(
+        "openjane.asyncutil.run_async_cancellable", fake_run_async)
+
+    class _PastWindow(PastLogOpsMixin):
+        ng_filter = SimpleNamespace(rules=[])
+
+        def __init__(self):
+            self.log_dir = tmp_path
+            self.settings = SimpleNamespace(
+                log_dir_path="", show_past_logs_in_list=True)
+            self.messages = []
+
+        def board_log(self, url):
+            return BoardLog(folder, board_name="板",
+                            board_url=url)
+
+        def statusBar(self):
+            return SimpleNamespace(
+                showMessage=self.messages.append)
+
+    window = _PastWindow()
+    board = Board(name="板", url=BOARD, category="外部板")
+    window.current_board = board
+    ready = []
+    assert window._request_past_threads(
+        board, on_ready=ready.append) is None
+    fn, callback = captured[-1]
+    result = fn(lambda value: None, lambda: False)
+    # 走査結果が出る前に新しいdatを保存する（過去ログ取得）
+    raw_new = "名無し<><>2026/01/02<> 本文 <>新しい\n".encode(
+        "cp932")
+    window._save_dat_and_record(
+        Thread(board_url=BOARD, dat_name="1800000000"),
+        raw_new, "新しい", 1, None)
+    callback(result)
+    # 古い結果は一度届くが、読み直しが走って新しい分も届く
+    assert [t.dat_name for t in ready[0]] == ["1700000000"]
+    assert len(captured) == 2
+    fn, callback = captured[-1]
+    callback(fn(lambda value: None, lambda: False))
+    assert [t.dat_name for t in ready[-1]] == [
+        "1800000000", "1700000000"]
