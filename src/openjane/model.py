@@ -51,21 +51,61 @@ class Thread:
         server, _, board = base.rpartition("/")
         return f"{server}/test/read.cgi/{board}/{self.dat_name}/"
 
-    def kako_urls(self) -> list[str]:
-        """過去ログ倉庫のURL候補（仕様メモ準拠）。
+    def _board_host(self) -> str:
+        from urllib.parse import urlparse
+        return (urlparse(self.board_url).hostname or "").lower()
 
-        スレキー10桁: /板/kako/上位4桁/上位5桁/スレキー.dat.gz
-        スレキー9桁:  /板/kako/上位3桁/スレキー.dat.gz
-        .dat.gz がなければ .dat も試す。
+    def kako_urls(self) -> list[str]:
+        """DAT落ち時の過去ログdat候補（試す順）。
+
+        5ch・bbspink は 板/oyster/頭4桁/キー.dat を先に試す。
+        5ch の板サーバー上の旧 kako 倉庫はもう置かれていない
+        ため試さず、最後に kako.5ch.io の閲覧ページ
+        （kako_html_url）へ進む。bbspink と2ch互換板は
+        旧 kako 倉庫（10桁: kako/頭4桁/頭5桁/、9桁:
+        kako/頭3桁/、.dat.gz→.dat）も試す。
+        置き場の決まりが分からない桁数のキーは試さない。
         """
         key = self.dat_name
-        if len(key) >= 10:
+        if not key.isdigit():
+            return []
+        host = self._board_host()
+        is_5ch = host == "5ch.io" or host.endswith(".5ch.io") \
+            or host == "5ch.net" or host.endswith(".5ch.net")
+        is_pink = host == "bbspink.com" \
+            or host.endswith(".bbspink.com")
+        urls: list[str] = []
+        if (is_5ch or is_pink) and len(key) >= 4:
+            urls.append(
+                f"{self.board_url}oyster/{key[:4]}/{key}.dat")
+        if is_5ch:
+            return urls
+        if len(key) == 10:
             base = f"{self.board_url}kako/{key[:4]}/{key[:5]}/{key}"
         elif len(key) == 9:
             base = f"{self.board_url}kako/{key[:3]}/{key}"
         else:
-            return []
-        return [f"{base}.dat.gz", f"{base}.dat"]
+            return urls
+        urls += [f"{base}.dat.gz", f"{base}.dat"]
+        return urls
+
+    def kako_html_url(self) -> str:
+        """kako.5ch.io の過去ログ閲覧ページURL（5ch板のみ）。
+
+        dat がどこにも無い古いスレでも、このページはスレを
+        丸ごと出している。5ch板でなければ空文字。
+        """
+        host = self._board_host()
+        if not (host == "5ch.io" or host.endswith(".5ch.io")
+                or host == "5ch.net" or host.endswith(".5ch.net")):
+            return ""
+        if not self.dat_name.isdigit():
+            return ""
+        board = self.board_url.rstrip("/").rsplit("/", 1)[-1]
+        if not board:
+            return ""
+        return (f"https://kako.5ch.io/test/read.cgi/"
+                f"{board}/{self.dat_name}/")
 
 
 @dataclass(slots=True)
