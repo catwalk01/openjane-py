@@ -183,3 +183,211 @@ def parse_relocation(raw: bytes) -> str | None:
     if not url.endswith("/"):
         url += "/"
     return url
+
+
+def decode_html_bytes(raw: bytes) -> str:
+    """HTMLページのバイト列を文字列へ（charset宣言→UTF-8→CP932）。
+
+    dat は CP932 前提だが、kako.5ch.io の閲覧ページや
+    itest の板ページは UTF-8 のことがある。宣言があれば
+    それを優先し、無ければ UTF-8 として読める場合だけ
+    UTF-8、読めなければ CP932 で読む。
+    """
+    head = raw[:4096].decode("ascii", errors="ignore").lower()
+    m = re.search(r"charset\s*=\s*[\"']?\s*([a-z0-9_-]+)", head)
+    if m:
+        charset = m.group(1)
+        codec = {"shift_jis": "cp932", "shift-jis": "cp932",
+                 "sjis": "cp932", "x-sjis": "cp932",
+                 "euc-jp": "euc_jp", "utf8": "utf-8"}.get(
+                     charset, charset)
+        try:
+            return raw.decode(codec, errors="replace")
+        except LookupError:
+            pass
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return decode(raw)
+
+
+# kako 閲覧ページのレス番号の上限。異常な番号で
+# あぼーん行を際限なく埋めないための歯止め
+_KAKO_MAX_RES = 10000
+
+
+def _dat_field(text: str) -> str:
+    """dat の欄へ入れる文字列（区切り <> と改行を潰す）。"""
+    return (text or "").replace("<>", "＜＞") \
+        .replace("\r", " ").replace("\n", " ").strip()
+
+
+def kako_html_to_dat(raw: bytes) -> bytes:
+    """kako.5ch.io 閲覧ページHTMLを dat バイト列へ変換する。
+
+    レスは <div id="番号" class="clear post"> の塊で、名前は
+    .postusername 内の <b>（mailto リンクがあればメール）、
+    日付は <time class="date">、ID は .uid ボタン、本文は
+    .post-content。本文リンクは文字だけにし、<br> は残す。
+    抜けた番号はあぼーん行で埋めて番号をずらさない。
+    読めなければ空バイト列（呼び出し側は保存しない）。
+    """
+    from html.parser import HTMLParser
+
+    text = decode_html_bytes(raw)
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", text,
+                        re.IGNORECASE | re.DOTALL)
+    title = _dat_field(html.unescape(re.sub(
+        r"<[^>]+>", "", title_m.group(1)))) if title_m else ""
+
+    class _KakoParser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=False)
+            self.posts: dict[int, dict] = {}
+            self.current: dict | None = None
+            self.depth = 0          # 現在のレス div の入れ子深さ
+            self.capture: str | None = None  # name/date/id/body
+            self.capture_depth = 0
+            self.buf: list[str] = []
+
+        def _classes(self, attrs) -> set:
+            return set((dict(attrs).get("class") or "").split())
+
+        def handle_starttag(self, tag, attrs):
+            attr = dict(attrs)
+            classes = self._classes(attrs)
+            if tag == "div" and self.current is None \
+                    and "post" in classes \
+                    and (attr.get("id") or "").isdigit():
+                number = int(attr["id"])
+                if 1 <= number <= _KAKO_MAX_RES \
+                        and number not in self.posts:
+                    self.current = {"number": number, "name": "",
+                                    "mail": "", "date": "",
+                                    "id": "", "body": ""}
+                    self.depth = 1
+                return
+            if self.current is None:
+                return
+            if tag == "div":
+                self.depth += 1
+            if self.capture is not None:
+                if tag == "a" and self.capture == "username":
+                    href = attr.get("href") or ""
+                    if href.lower().startswith("mailto:"):
+                        self.current["mail"] = html.unescape(
+                            href[7:].split("?", 1)[0])
+                elif tag == "br" and self.capture == "body":
+                    self.buf.append("<br>")
+                elif tag == "b" and self.capture == "username":
+                    self.buf.append("\x01")
+                    self.capture_depth += 1
+                elif tag not in ("a",):
+                    self.capture_depth += 1
+                return
+            if tag == "span" and "postusername" in classes:
+                self.capture, self.buf = "username", []
+                self.capture_depth = 1
+            elif tag == "time" and "date" in classes:
+                self.capture, self.buf = "date", []
+                self.capture_depth = 1
+            elif tag == "button" and "uid" in classes:
+                self.capture, self.buf = "id", []
+                self.capture_depth = 1
+            elif tag == "div" and "post-content" in classes:
+                self.capture, self.buf = "body", []
+                self.capture_depth = 1
+            if self.capture == "username" and tag == "a":
+                href = attr.get("href") or ""
+                if href.lower().startswith("mailto:"):
+                    self.current["mail"] = html.unescape(
+                        href[7:].split("?", 1)[0])
+
+        def handle_startendtag(self, tag, attrs):
+            if tag == "br" and self.capture == "body":
+                self.buf.append("<br>")
+
+        def handle_endtag(self, tag):
+            if self.current is None:
+                return
+            if self.capture is not None:
+                if tag == "a" and self.capture in ("body",
+                                                   "username"):
+                    pass  # リンクは文字だけ残す
+                elif tag == "b" and self.capture == "username":
+                    self.buf.append("\x02")
+                    self.capture_depth -= 1
+                else:
+                    self.capture_depth -= 1
+                    if self.capture_depth <= 0:
+                        value = "".join(self.buf)
+                        if self.capture == "username":
+                            # \x01…\x02 が名前の <b>…</b> 部分
+                            if "\x01" in value:
+                                value = value.split(
+                                    "\x01", 1)[1].split(
+                                        "\x02", 1)[0]
+                            self.current["name"] = html.unescape(
+                                re.sub(r"<[^>]+>", "", value))
+                        elif self.capture == "body":
+                            self.current["body"] = value
+                        else:
+                            self.current[self.capture] = \
+                                html.unescape(re.sub(
+                                    r"<[^>]+>", "", value))
+                        self.capture = None
+                        self.buf = []
+            if tag == "div":
+                self.depth -= 1
+                if self.depth <= 0:
+                    self.posts[self.current["number"]] = \
+                        self.current
+                    self.current = None
+                    self.capture = None
+
+        def handle_data(self, data):
+            if self.capture is not None:
+                if self.capture == "username":
+                    # 名前の <b>…</b> を後で切り出すため印を残す
+                    self.buf.append(data)
+                else:
+                    self.buf.append(data)
+
+        def handle_entityref(self, name):
+            if self.capture is not None:
+                self.buf.append(f"&{name};")
+
+        def handle_charref(self, name):
+            if self.capture is not None:
+                self.buf.append(f"&#{name};")
+
+    parser = _KakoParser()
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:  # noqa: BLE001 — 壊れたHTMLは読めない扱い
+        return b""
+    if parser.current is not None:
+        parser.posts[parser.current["number"]] = parser.current
+    if not parser.posts:
+        return b""
+    lines: list[str] = []
+    for number in range(1, max(parser.posts) + 1):
+        post = parser.posts.get(number)
+        if post is None:
+            lines.append("あぼーん<>あぼーん<>あぼーん<> あぼーん <>")
+            continue
+        name = _dat_field(post["name"])
+        mail = _dat_field(post["mail"])
+        date_id = _dat_field(" ".join(
+            part for part in (post["date"].strip(),
+                              post["id"].strip()) if part))
+        body = post["body"].strip()
+        body = re.sub(r"\s*<br>\s*", " <br> ", body).strip()
+        body = body.replace("<>", "＜＞") \
+            .replace("\r", " ").replace("\n", " ")
+        line_title = title if number == 1 else ""
+        lines.append(f"{name}<>{mail}<>{date_id}<> {body} "
+                     f"<>{line_title}")
+    return ("\n".join(lines) + "\n").encode(
+        ENCODING, errors="xmlcharrefreplace")
