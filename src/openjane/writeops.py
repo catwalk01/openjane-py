@@ -496,6 +496,11 @@ class WriteOpsMixin:
                 board_url = parsed.board_url
             elif parsed.kind == "board":
                 board_url = parsed.board_url
+            elif parsed.kind == "itest":
+                return None, None, (
+                    "下書きの宛先が itest／kako のURLで実サーバー"
+                    "が分からないため投稿しません"
+                    "（元の板から開き直してください）")
             elif "://" not in board_url:
                 board_url = f"https://{board_url}"
             from .postguard import normalize_board_url
