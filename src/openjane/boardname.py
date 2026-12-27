@@ -67,6 +67,10 @@ def normalize_board_url(text: str) -> tuple[str, str]:
         return target.board_url, ""
     if target.kind == "invalid":
         return "", target.reason or "URLの形式が分かりません"
+    if target.kind == "itest":
+        return "", ("itest／kako のURLは実サーバーが分からない"
+                    "ため登録できません（アドレスバーで開いて"
+                    "から、その板を登録してください）")
     # external: 深いパスの板だけ拾う
     parsed = urlparse(target.url)
     segments = [s for s in parsed.path.split("/") if s]
