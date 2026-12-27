@@ -5,8 +5,11 @@
   submit=書き込む & FROM & mail & MESSAGE & bbs & key & time
 - スレ立て: submit=新規スレッド作成 & subject（key なし）
 - 確認画面（2ch_X:check / 「書き込み確認」）が返ったら、隠しフィールド
-  （code 等）をそのまま /test/bbs.cgi へ再POSTする
-  （submit=全責任を負うことを承諾して書き込む）
+  （code 等）を引き継いで再POSTする
+  （submit=全責任を負うことを承諾して書き込む）。
+  フォームの送り先は元の書き込み先と同一オリジンの
+  bbs.cgi のときだけ採用し、板・スレ・本文・名前・メール・
+  スレタイは隠しフィールドで書き換えさせない
 - 成功判定: 「書きこみました」「書き込みました」/ 2ch_X:true|false / 302
 - 文字コードは Shift_JIS で URL エンコード、Cookie は保持して送り返す
 """
@@ -40,6 +43,9 @@ class PostResult:
     message: str = ""
     confirm_fields: dict[str, str] = field(default_factory=dict)
     confirm_text: str = ""  # 確認画面の同意文（表示用）
+    # 確認画面フォームの送り先（同一オリジンの bbs.cgi の
+    # ときだけ採用済み。空なら元の書き込み先へ再POST）
+    confirm_url: str = ""
     # X-Resnum ヘッダで分かった自分のレス番（無ければ None。
     # その場合は再取得後の本文一致で探し、駄目なら手動指定）
     res_number: int | None = None
@@ -91,6 +97,17 @@ _SUCCESS_PHRASES = ("書きこみました", "書き込みました",
 
 def _hidden_fields(html_text: str) -> dict[str, str]:
     import html as _html
+    # 確認フォーム（code／承諾文句を含む）がある場合は
+    # その中の隠しフィールドだけを引き継ぐ。検索フォーム等の
+    # 別フォームの項目を投稿へ混ぜない
+    form_re = re.compile(r"<form\b[^>]*>(.*?)</form>",
+                         re.IGNORECASE | re.DOTALL)
+    for inner in form_re.findall(html_text):
+        if 'name="code"' in inner or "name='code'" in inner \
+                or "name=code" in inner \
+                or "全責任を負うことを承諾して書き込む" in inner:
+            html_text = inner
+            break
     fields: dict[str, str] = {}
     for tag in _INPUT_RE.findall(html_text):
         attrs = {}
@@ -108,7 +125,62 @@ def _hidden_fields(html_text: str) -> dict[str, str]:
     return fields
 
 
-def parse_response(html_text: str, http_status: int) -> PostResult:
+_FORM_RE = re.compile(r"<form\b([^>]*)>(.*?)</form>",
+                      re.IGNORECASE | re.DOTALL)
+
+
+def _form_action(html_text: str) -> str:
+    """確認画面フォームの action（無ければ空文字）。
+
+    code 隠しフィールドや承諾文句を含むフォームを優先し、
+    検索フォーム等の別フォームの送り先を拾わない。
+    """
+    import html as _html
+    fallback = ""
+    for attrs_text, inner in _FORM_RE.findall(html_text):
+        attrs = {}
+        for name, dq, sq, bare in _ATTR_RE.findall(attrs_text):
+            attrs[name.lower()] = _html.unescape(dq or sq or bare)
+        action = (attrs.get("action") or "").strip()
+        if not action:
+            continue
+        if not fallback:
+            fallback = action
+        if 'name="code"' in inner or "name='code'" in inner \
+                or "name=code" in inner \
+                or "全責任を負うことを承諾して書き込む" in inner:
+            return action
+    return fallback
+
+
+def confirm_target_url(post_url: str, action: str) -> str:
+    """確認フォームの送り先を採用してよいか判定する。
+
+    元の書き込み先と同一オリジン（スキーム・ホスト・
+    ポート）で、パスが bbs.cgi のときだけそのURLを返す。
+    別オリジン（悪い板が別掲示板へCookie付きで書かせる
+    経路）や bbs.cgi 以外は空文字（元の書き込み先を使う）。
+    """
+    if not post_url or not action:
+        return ""
+    try:
+        base = urllib.parse.urlparse(post_url)
+        dest = urllib.parse.urlparse(
+            urllib.parse.urljoin(post_url, action))
+    except ValueError:
+        return ""
+    if dest.scheme not in ("http", "https"):
+        return ""
+    if (dest.scheme, dest.netloc.lower()) != \
+            (base.scheme, base.netloc.lower()):
+        return ""
+    if not dest.path.rstrip("/").endswith("/test/bbs.cgi"):
+        return ""
+    return urllib.parse.urlunparse(dest._replace(fragment=""))
+
+
+def parse_response(html_text: str, http_status: int,
+                   post_url: str = "") -> PostResult:
     """bbs.cgi の応答HTMLを判定する。
 
     仕様メモ準拠: <title> の中身と 2ch_X タグの両方を見る。
@@ -145,8 +217,11 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
     if strong_confirm:
         text = _TAG_RE.sub(" ", html_text)
         text = re.sub(r"\s+", " ", text).strip()
-        return PostResult(PostStatus.CONFIRM, "書き込み確認", fields,
-                          confirm_text=text[:2000])
+        return PostResult(
+            PostStatus.CONFIRM, "書き込み確認", fields,
+            confirm_text=text[:2000],
+            confirm_url=confirm_target_url(
+                post_url, _form_action(html_text)))
     # エラータイトルも本文中の成功文句（引用等）より優先する
     if re.search(r"ＥＲＲＯＲ|ERROR|エラー", title, re.IGNORECASE):
         bold = re.search(r"<b>(.*?)</b>", html_text,
@@ -171,8 +246,11 @@ def parse_response(html_text: str, http_status: int) -> PostResult:
                 in html_text):
         text = _TAG_RE.sub(" ", html_text)
         text = re.sub(r"\s+", " ", text).strip()
-        return PostResult(PostStatus.CONFIRM, "書き込み確認", fields,
-                          confirm_text=text[:2000])
+        return PostResult(
+            PostStatus.CONFIRM, "書き込み確認", fields,
+            confirm_text=text[:2000],
+            confirm_url=confirm_target_url(
+                post_url, _form_action(html_text)))
     # エラー: 最初の <b> の中身がエラーの内容（仕様メモ）。なければ本文抜粋。
     bold = re.search(r"<b>(.*?)</b>", html_text, re.IGNORECASE | re.DOTALL)
     if bold:
@@ -294,7 +372,7 @@ class Poster:
             # 「送信中…」のまま戻らないのでエラー結果で返す
             return PostResult(PostStatus.ERROR, f"接続に失敗しました: {e}")
         self.save_cookies()
-        result = parse_response(html_text, status)
+        result = parse_response(html_text, status, post_url=url)
         if result.status is PostStatus.SUCCESS:
             from .resmarks import parse_resnum_header
             result.res_number = parse_resnum_header(headers)
@@ -353,14 +431,28 @@ class Poster:
     def confirm(self, board_url: str, fields: dict[str, str], *,
                 name: str, mail: str, message: str,
                 dat_name: str | None = None,
-                subject: str | None = None) -> PostResult:
-        """確認画面の隠しフィールドを引き継いで bbs.cgi へ再POST。"""
+                subject: str | None = None,
+                confirm_url: str = "") -> PostResult:
+        """確認画面の隠しフィールドを引き継いで bbs.cgi へ再POST。
+
+        板・スレ・本文・名前・メール・スレタイは元の書き込み
+        内容を正とし、隠しフィールドで書き換えさせない
+        （大文字小文字違いの同名項目も落とす）。送り先は
+        同一オリジンの bbs.cgi のときだけ採用し、それ以外は
+        元の書き込み先へ送る。
+        """
         origin, board, _ = self._host_and_board(board_url)
-        merged = dict(fields)
-        merged.setdefault("bbs", board)
+        protected = {"bbs", "key", "message", "from", "mail",
+                     "subject", "submit"}
+        merged = {k: v for k, v in (fields or {}).items()
+                  if k.lower() not in protected}
+        merged["bbs"] = board
         if dat_name is not None:
-            merged.setdefault("key", dat_name)
-        merged.setdefault("subject", subject or "")
+            key = dat_name[:-4] if dat_name.endswith(".dat") \
+                else dat_name
+            merged["key"] = key
+        if subject is not None:
+            merged["subject"] = subject
         merged["FROM"] = name
         merged["mail"] = mail
         merged["MESSAGE"] = message
@@ -368,8 +460,11 @@ class Poster:
         merged["submit"] = "全責任を負うことを承諾して書き込む"
         body = "&".join(f"{k}={_enc(v)}" for k, v in merged.items())
         # 確認画面の再POST先は同じ bbs.cgi（subbbs.cgi は現行仕様にない）
+        default_url = f"{origin}/test/bbs.cgi"
+        post_url = confirm_target_url(default_url, confirm_url) \
+            or default_url
         referer = f"{origin}/{board}/" if board else board_url
-        return self._post(f"{origin}/test/bbs.cgi", body, referer)
+        return self._post(post_url, body, referer)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
