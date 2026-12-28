@@ -446,12 +446,16 @@ class VideoOpsMixin:
         for url in urls:
             key = video_thumbnail_resource(url)
             if url not in selected:
-                reason = "上限のため省略" if video_limit <= 0 \
-                    or fetch_allowed or url in cached else \
-                    "自動取得オフ"
+                if not fetch_allowed and url not in cached:
+                    # 自動取得オフ時は取得失敗表示を出さない
+                    self._queue_thumbnail(
+                        view, key,
+                        self._blank_thumbnail_pixmap(),
+                        generation=generation, mosaic=False)
+                    continue
                 self._queue_thumbnail(
                     view, key, self._video_placeholder_pixmap(
-                        url, reason),
+                        url, "上限のため省略"),
                     generation=generation, mosaic=False)
                 continue
             pixmap = self._video_thumb_cache().get(url)

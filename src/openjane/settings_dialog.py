@@ -1093,7 +1093,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.thumbnail_fetch_on_hover_check.setToolTip(
             "画像リンクへマウスを重ねたときに画像を"
             "取得してポップアップします。オフでは"
-            "キャッシュ済みだけを表示し、無ければ理由を出します")
+            "キャッシュ済みだけを表示し、無ければ何も出しません")
         self.animate_gif_thumbnails_check = QCheckBox(
             "GIFサムネイルを再生する"
             "（表示中のみ・同時8件まで）", self)

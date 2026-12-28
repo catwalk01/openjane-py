@@ -946,15 +946,16 @@ class ImageThumbnailOpsMixin:
             forced=forced if fetch_allowed else ())
         if not fetch_allowed:
             selected = [u for u in selected if u in cached]
-            if limits.image > 0:
-                for url in urls:
-                    if url not in cached:
-                        attempted.add(url)
-                        self._queue_thumbnail(
-                            view, url,
-                            self._thumbnail_failure_pixmap(
-                                "自動取得オフ"),
-                            generation=generation, mosaic=False)
+            # 自動取得オフ時は取得失敗表示を出さない。
+            # 未キャッシュ分は透明な1pxを当てて、壊れた画像や
+            # alt文も出さずリンクだけ残す（BEアイコン含む）
+            for url in icons + urls:
+                if url not in cached:
+                    attempted.add(url)
+                    self._queue_thumbnail(
+                        view, url,
+                        self._blank_thumbnail_pixmap(),
+                        generation=generation, mosaic=False)
         for url in selected:
             attempted.add(url)
             pixmap = self._thumbnail_pixmap_cache().get(url)
@@ -1223,6 +1224,14 @@ class ImageThumbnailOpsMixin:
             pass  # ビューが既に閉じられている
 
     @staticmethod
+    def _blank_thumbnail_pixmap() -> QPixmap:
+        """自動取得オフ時の未キャッシュ分を何も出さずに埋める。"""
+        from PySide6.QtCore import Qt as _Qt
+        pixmap = QPixmap(1, 1)
+        pixmap.fill(_Qt.GlobalColor.transparent)
+        return pixmap
+
+    @staticmethod
     def _thumbnail_failure_pixmap(reason: str,
                                   label: str = "画像") -> QPixmap:
         """取得失敗を理由付きで見せるプレースホルダ画像。"""
@@ -1284,6 +1293,17 @@ class ImageThumbnailOpsMixin:
             final.url if final is not None else url, result.body)
         if pixmap is None:
             if from_cache:
+                from .thumblimits import thumbnail_fetch_allowed
+                if not thumbnail_fetch_allowed(
+                        getattr(self, "settings", None), "render"):
+                    # 自動取得オフでは取り直さず、失敗表示も出さない
+                    self._discard_image_cache(url, cache_dir)
+                    if final is not None:
+                        self._discard_image_cache(
+                            final.url, cache_dir)
+                    show(self._blank_thumbnail_pixmap(),
+                         mosaic=False)
+                    return
                 # 壊れたキャッシュは捨てて取り直す（1回だけ。
                 # 取り直し側は from_cache=False なのでループしない。
                 # $EXTRACACHE は取り直しでもサーバーへ行かない）

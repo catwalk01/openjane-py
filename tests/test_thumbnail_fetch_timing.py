@@ -91,11 +91,12 @@ def test_wiring_settings_render_and_hover_paths():
     assert popup.count(
         "cached_only=self._thumbnail_hover_cached_only()") \
         + popup.count("self._thumbnail_hover_cached_only())") >= 4
-    assert "サムネイル自動取得がオフのため" in popup
-    assert "自動取得オフ" in popup
+    # 自動取得オフ時は取得失敗表示を出さない
+    assert "サムネイル自動取得がオフのため" not in popup
+    assert "_blank_thumbnail_pixmap" in popup
     video = (SRC / "videoops.py").read_text(encoding="utf-8")
     assert "fetch_allowed: bool = True" in video
-    assert "自動取得オフ" in video
+    assert "_blank_thumbnail_pixmap" in video
     # $CHOTTO 等の明示操作は cached_only を渡さず従来通り取得
     command = (SRC / "commandops.py").read_text(encoding="utf-8")
     assert "cached_only" not in command

@@ -1285,6 +1285,11 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                 if target.blocked or target.flash or (
                         target.extracache and not
                         self._image_target_cached(target)):
+                    if not target.blocked and not target.flash \
+                            and self._thumbnail_hover_cached_only():
+                        # 自動取得オフ時はキャッシュ無し表示も出さない
+                        self._close_popups_from(level)
+                        return
                     # 開かない／FLASH／キャッシュ無しは理由だけ
                     # 出す（ホバーでサーバーへ取りに行かない）
                     reason = target.reason if target.blocked else (
@@ -1530,7 +1535,7 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         click_url は YouTube サムネイル用で、表示する画像URLと
         クリック先（動画URL）が違う場合に使う。
         cached_only はマウスオーバー自動取得オフ時で、
-        キャッシュ済みだけ表示し、無ければ理由を出して
+        キャッシュ済みだけ表示し、無ければ何も出さず
         サーバーへ取りに行かない（$CHOTTO 等の明示操作は
         従来通り取得する）。
         """
@@ -1556,6 +1561,24 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             entry["widget"]._popup_hover_url = ""
             entry["widget"].raise_()
             return
+        cache_dir = self._image_cache_dir()
+        if cached_only:
+            cached = False
+            if target is not None and hasattr(
+                    self, "_image_target_cached"):
+                cached = self._image_target_cached(target)
+            elif cache_dir is not None:
+                try:
+                    path = image_cache_path(cache_dir, url)
+                    cached = path.exists() \
+                        and path.stat().st_size > 0
+                except OSError:
+                    cached = False
+            if not cached:
+                # 自動取得オフ時は理由ポップアップも出さない。
+                # 同段の旧ポップアップだけ閉じ、親段は残す
+                self._close_popups_from(level)
+                return
         widget = self._popup_widget(level, "image")
         widget._popup_hover_url = ""
         widget._popup_plain_text = ""
@@ -1600,28 +1623,6 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         self._move_popup_on_screen(widget)
         widget.show()
         widget.raise_()
-        cache_dir = self._image_cache_dir()
-        if cached_only:
-            cached = False
-            if target is not None and hasattr(
-                    self, "_image_target_cached"):
-                cached = self._image_target_cached(target)
-            elif cache_dir is not None:
-                try:
-                    path = image_cache_path(cache_dir, url)
-                    cached = path.exists() \
-                        and path.stat().st_size > 0
-                except OSError:
-                    cached = False
-            if not cached:
-                widget._popup_pixmap_base = None
-                widget.setText(
-                    "サムネイル自動取得がオフのため"
-                    "取得しません（クリックで開けます）")
-                self._refit_popup_widget(widget)
-                widget.show()
-                widget.raise_()
-                return
         proxy = self.settings.proxy_url
         epoch = getattr(self, "_log_clean_epoch", 0)
         cache_counter = self._image_cache_counter()
@@ -1635,16 +1636,21 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                 epoch=epoch, cache_counter=cache_counter,
                 cached_only=cached_only),
             on_error=lambda m: self._on_popup_image_error(
-                url, m, widget, level, generation))
+                url, m, widget, level, generation,
+                cached_only=cached_only))
 
     def _on_popup_image_error(self, url: str, message: str,
                               widget, level: int,
-                              generation) -> None:
+                              generation,
+                              cached_only: bool = False) -> None:
         stack = self._popup_stack_list()
         if level >= len(stack) \
                 or stack[level]["widget"] is not widget \
                 or stack[level]["url"] != url \
                 or stack[level].get("generation") != generation:
+            return
+        if cached_only:
+            self._close_popups_from(level)
             return
         widget._popup_pixmap_base = None
         widget.setText(f"取得に失敗（{message}）")
@@ -1695,7 +1701,7 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             if from_cache and result.status == 200 \
                     and not cached_only:
                 # 壊れたキャッシュは捨てて取り直す（1回だけ。
-                # 自動取得オフ時は取り直さず失敗理由を出す。
+                # 自動取得オフ時は取り直さず何も出さない。
                 # $EXTRACACHE は取り直しでもサーバーへ行かない）
                 self._discard_image_cache(url, cache_dir)
                 if final is not None:
@@ -1713,6 +1719,10 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                         cache_counter=self._image_cache_counter()),
                     on_error=lambda m: self._on_popup_image_error(
                         url, m, widget, level, generation))
+                return
+            if cached_only:
+                # 自動取得オフ時は取得失敗表示を出さない
+                self._close_popups_from(level)
                 return
             reason = _fail_reason(result) \
                 if result.status != 200 else "画像として読めません"
