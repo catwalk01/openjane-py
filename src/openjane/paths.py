@@ -106,6 +106,7 @@ CONFIG_FILES = (
     "RecentlyWrote.dat",
     "listmeta.json",
     "favpatrol.json",
+    "image_cache_index.json",
 )
 
 # config/ へ置くフォルダ（旧配置では Log 直下にあった）
@@ -122,7 +123,8 @@ MIGRATION_MARKER = ".migrated-v1"
 # 消した分が旧配置から復活しないように）。今後 CONFIG_FILES
 # へ追加するときはここにも足すこと。
 _LATE_CONFIG_FILES = ("ImageViewURLReplace.dat", "command.dat",
-                      "NGurls.txt", "NGbe.txt")
+                      "NGurls.txt", "NGbe.txt",
+                      "image_cache_index.json")
 
 # 旧配置で exe 直下に置かれていたファイル。
 # BEIDList は大文字小文字違いの旧名も拾い、正規名で移行する。

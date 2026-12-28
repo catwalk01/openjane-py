@@ -75,5 +75,5 @@ def test_exe_icon_is_generated_not_silently_missing():
         # 保存先案内はポータブル配置（exe直下）が正
         assert "APPDATA" not in text, script
     workflow = (ROOT / ".github" / "workflows"
-                / "build-windows.yml").read_text(encoding="utf-8")
+                / "blank.yml").read_text(encoding="utf-8")
     assert "make_icon.py" in workflow

@@ -468,6 +468,8 @@ class _ImagePage:
         self.movie_buffer = None
         self.movie_data = None  # QBufferの元データ（寿命を保持）
         self.movie_started = False
+        # URL不明の旧キャッシュを実体で開いたときの強制モザイク
+        self.force_mosaic = False
 
     @property
     def key(self) -> str:
@@ -498,7 +500,7 @@ class ImageViewerWidget(QWidget):
                  mosaic_revealed=None, ng_url_handler=None,
                  on_switch_viewer=None,
                  switch_target_available=None,
-                 on_pages_changed=None):
+                 on_pages_changed=None, on_cache_saved=None):
         super().__init__(parent)
         self.cache_dir = cache_dir
         self.proxy = proxy
@@ -528,6 +530,8 @@ class ImageViewerWidget(QWidget):
         self._on_switch_viewer = on_switch_viewer
         self._switch_target_available = switch_target_available
         self._on_pages_changed = on_pages_changed
+        # キャッシュ保存の通知（履歴索引への記録用）
+        self._on_cache_saved = on_cache_saved
         self._tab_wheel_remainder = 0.0
         self._tab_middle_candidate = None
         self.pages: list[_ImagePage] = []
@@ -645,7 +649,12 @@ class ImageViewerWidget(QWidget):
             self._on_pages_changed()
 
     def _page_mosaic_needed(self, page) -> bool:
-        if page is None or self._mosaic_provider is None:
+        if page is None:
+            return False
+        if getattr(page, "force_mosaic", False) and \
+                page.url not in self._mosaic_revealed:
+            return True
+        if self._mosaic_provider is None:
             return False
         try:
             return bool(self._mosaic_provider(
@@ -693,6 +702,33 @@ class ImageViewerWidget(QWidget):
     def open_image(self, url: str) -> int:
         """画像をタブで開く。既に開いていればそのタブへ移動。"""
         return self.open_images([url])[0]
+
+    def open_cached_body(self, key: str, body: bytes, *,
+                         force_mosaic: bool = False) -> int:
+        """URL不明の旧キャッシュ実体をそのままタブで開く。
+
+        key は ``cache:<ダイジェスト>`` 形式の同一性キーで、
+        ネットワーク取得はしない。同じキーは既存タブへ移動。
+        """
+        for index, page in enumerate(self.pages):
+            if page.url == key:
+                page.force_mosaic = force_mosaic
+                self.tabs.setCurrentIndex(index)
+                self._refresh()
+                self._notify_pages_changed()
+                return index
+        page = _ImagePage(key)
+        page.force_mosaic = force_mosaic
+        page.load_started = True
+        self.pages.append(page)
+        index = self.tabs.addTab(tab_title(key))
+        self.tabs.setTabToolTip(index, "URL不明の旧キャッシュ")
+        self.tabs.setCurrentIndex(index)
+        if not self._set_body(page, body):
+            page.status = "画像として読めませんでした"
+            self._refresh()
+        self._notify_pages_changed()
+        return index
 
     def open_images(self, urls, *, two_page: bool | None = None
                     ) -> tuple[int, int, int]:
@@ -922,6 +958,10 @@ class ImageViewerWidget(QWidget):
                 page.cache_path.parent.mkdir(
                     parents=True, exist_ok=True)
                 page.cache_path.write_bytes(result.body)
+                if self._on_cache_saved is not None:
+                    self._on_cache_saved(
+                        page.fetch_url, page.url,
+                        len(result.body))
                 if page.url != page.fetch_url and getattr(
                         page.target, "via_extract", False):
                     # 元URLキーへ書くのは $EXTRACT の
@@ -929,6 +969,10 @@ class ImageViewerWidget(QWidget):
                     image_cache_path(
                         page.cache_path.parent,
                         page.url).write_bytes(result.body)
+                    if self._on_cache_saved is not None:
+                        self._on_cache_saved(
+                            page.url, page.url,
+                            len(result.body))
             except OSError:
                 pass
 

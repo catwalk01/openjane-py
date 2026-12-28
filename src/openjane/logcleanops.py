@@ -376,6 +376,23 @@ class LogCleanOpsMixin:
             _gif_player = getattr(self, "_gif_thumb_player", None)
             if _gif_player is not None:
                 _gif_player.clear_all()
+            # キャッシュ履歴索引（URL・タグ・メモ）も一緒に消す
+            # （実体だけ消してURL履歴が残ると「まっさら」に
+            # ならない）
+            store_fn = getattr(self, "_cache_index_store", None)
+            if store_fn is not None:
+                store = store_fn()
+                store.clear_all()
+                error = store.save()
+                if error:
+                    errors.append(
+                        "画像キャッシュ履歴を消せませんでした: "
+                        f"{error}")
+            cache_dialog = getattr(
+                self, "_cache_viewer_dialog", None)
+            if cache_dialog is not None and \
+                    cache_dialog.isVisible():
+                cache_dialog.reload()
 
         removed_external = 0
         if clear_external:
@@ -406,6 +423,8 @@ class LogCleanOpsMixin:
             legacy_names += ["external_boards.json", "jane2ch.brd"]
         if clear_favorites:
             legacy_names.append("favorites.json")
+        if include_cache:
+            legacy_names.append("image_cache_index.json")
         # 追加プロファイルでは旧配置（Log直下・exe直下）を
         # 消さない。あれは既定プロファイルの移行元で、追加分
         # のまっさら化が既定側の状態コピーまで巻き込むと

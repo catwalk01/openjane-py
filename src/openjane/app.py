@@ -52,6 +52,7 @@ from .inputops import InputOpsMixin
 from .image_replace_ops import ImageReplaceOpsMixin
 from .beprofile import BeProfileOpsMixin
 from .popupops import PopupOpsMixin
+from .cacheviewer import CacheViewerOpsMixin
 from .resurlops import ResUrlOpsMixin
 from .popup_widget import HoverPopupBrowser, HoverPopupLabel
 from .threadops import ThreadOpsMixin
@@ -185,7 +186,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  LogDeleteConfirmMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
                  CommandOpsMixin, BackupOpsMixin, ProfileOpsMixin,
-                 JaneImportOpsMixin, VideoOpsMixin, QMainWindow):
+                 JaneImportOpsMixin, VideoOpsMixin,
+                 CacheViewerOpsMixin, QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
                  config_dir: Path | None = None,
                  profile_id: str = "default",
@@ -913,10 +915,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
 
     def closeEvent(self, event) -> None:
-        # 終了中であることを先に立てる。メイン窓の後に届く
-        # 縦バードックの closeEvent をユーザーの×閉じと
-        # 誤判定して、表示オンの設定をオフで保存し直さない
-        # ため（バックアップ復元直後の終了でも同じ）
+        # 終了中を先に立てる（縦バードックの closeEvent を
+        # ユーザーの×閉じと誤判定して設定を戻さないため）
         self._app_closing = True
         self.stop_past_fetch()
         hover_timer = getattr(self, "_board_hover_timer", None)
@@ -928,6 +928,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         if getattr(self, "_backup_restored_pending", False):
             super().closeEvent(event)
             return
+        self.close_cache_viewer_for_exit()
         # 開いている板/スレタブ・選択中・閲覧位置を保存する。
         # 次回開くかどうかは設定 restore_session が決める
         # （オフでも記録しておくと、オンに戻したとき最新の

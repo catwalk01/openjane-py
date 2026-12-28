@@ -52,6 +52,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "switch_media_viewer": ("", "画像／動画ビューアを切り替え"),
     "show_image_viewer": ("", "画像ビューアを表示"),
     "show_video_viewer": ("", "動画ビューアを表示"),
+    "show_cache_viewer": ("", "画像キャッシュ履歴を表示"),
     "search_focus": ("Ctrl+F", "検索バーにフォーカス"),
     "next_tab": ("Ctrl+PgDown", "次のタブ"),
     "prev_tab": ("Ctrl+PgUp", "前のタブ"),

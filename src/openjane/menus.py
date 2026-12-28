@@ -65,6 +65,8 @@ class MenuMixin:
                 self.show_image_viewer_action(),
             "show_video_viewer": lambda:
                 self.show_video_viewer_action(),
+            "show_cache_viewer": lambda:
+                self.show_cache_viewer_action(),
             "search_focus": self.toggle_search_bar,
             "next_tab": lambda: self.cycle_tab(1),
             "prev_tab": lambda: self.cycle_tab(-1),
@@ -457,6 +459,7 @@ class MenuMixin:
         view_menu.addAction(a["switch_media_viewer"])
         view_menu.addAction(a["show_image_viewer"])
         view_menu.addAction(a["show_video_viewer"])
+        view_menu.addAction(a["show_cache_viewer"])
         view_menu.addAction(a["toggle_video_window"])
         self.video_repeat_action = a["toggle_video_repeat"]
         self.video_repeat_action.setCheckable(True)

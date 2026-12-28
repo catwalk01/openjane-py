@@ -51,7 +51,9 @@ class ImageThumbnailOpsMixin:
                 self._image_mosaic_needed(*urls),
                 mosaic_revealed=self._image_mosaic_revealed(),
                 ng_url_handler=lambda pattern:
-                self._add_ng_rule("url", pattern))
+                self._add_ng_rule("url", pattern),
+                on_cache_saved=lambda key, url, size:
+                self.record_image_cache(key, url, size))
         else:
             # 設定でキャッシュ先・プロキシを変えた後も旧い
             # フォルダへ読み書きしない
@@ -65,6 +67,9 @@ class ImageThumbnailOpsMixin:
                 self._image_mosaic_revealed()
             self._image_viewer._ng_url_handler = \
                 lambda pattern: self._add_ng_rule("url", pattern)
+            self._image_viewer._on_cache_saved = \
+                lambda key, url, size: \
+                self.record_image_cache(key, url, size)
         self._wire_media_viewer_switch(self._image_viewer)
         return self._image_viewer
 
@@ -628,6 +633,11 @@ class ImageThumbnailOpsMixin:
         except OSError as e:
             self.statusBar().showMessage(
                 f"画像キャッシュを保存できません: {e}")
+            return
+        # キャッシュ履歴（URL・取得日時）へ記録する
+        record = getattr(self, "record_image_cache", None)
+        if record is not None:
+            record(url, url, len(body))
 
     @staticmethod
     def _discard_image_cache(url: str,

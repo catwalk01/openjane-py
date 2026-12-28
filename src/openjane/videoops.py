@@ -842,8 +842,15 @@ class VideoOpsMixin:
                     == getattr(self, "_log_clean_epoch", 0)):
                 try:
                     cache_dir.mkdir(parents=True, exist_ok=True)
-                    pixmap.save(str(image_cache_path(
-                        cache_dir, url + "#video-thumb")), "PNG")
+                    frame_path = image_cache_path(
+                        cache_dir, url + "#video-thumb")
+                    if pixmap.save(str(frame_path), "PNG"):
+                        record = getattr(
+                            self, "record_image_cache", None)
+                        if record is not None:
+                            record(url + "#video-thumb", url,
+                                   frame_path.stat().st_size,
+                                   kind="video_frame")
                 except Exception:  # noqa: BLE001 - 保存失敗は表示優先
                     pass
             badged = draw_play_badge(pixmap)
