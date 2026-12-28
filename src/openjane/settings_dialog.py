@@ -437,6 +437,16 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.credential_storage_combo.setCurrentIndex(
             STORAGE_VALUES.index(sanitize_storage(
                 getattr(settings, "credential_storage", "session"))))
+        self.external_cookie_check = QCheckBox(
+            "外部板の認証Cookieを保存する（再起動後も残す）", self)
+        self.external_cookie_check.setChecked(
+            getattr(settings, "external_cookie_persist", True)
+            is not False)
+        self.external_cookie_check.setToolTip(
+            "エッヂなど外部板（5ch・bbspink以外）の認証Cookie"
+            "だけを config/external_cookies.txt へ保存します。"
+            "BE・UPLIFTのCookieやsidは上の「認証情報の保存」"
+            "に従い、既定では保存されません")
         self.be_import_button = QPushButton(
             "BEIDList.txt をインポート…", self)
         self.be_import_button.clicked.connect(
@@ -450,14 +460,16 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("BEメール", self.be_mail),
             ("BEパスワード", self.be_password),
             ("認証情報の保存", self.credential_storage_combo),
+            ("", self.external_cookie_check),
             ("", self.be_import_button),
             ("書き込み前の確認", self.be_confirm),
             ("自動チェックアウト", self.be_checkout),
             ("", QLabel(
                 "既定では認証情報を保存しません（セッション中のみ）。"
                 "OS保護は同一Windowsユーザーだけが復号できます。"
-                "平文保存は非推奨です。UPLIFTのsidは通常"
-                "自動取得します（手動sidは予備）。",
+                "平文保存は非推奨です。外部板の認証Cookieは"
+                "上のチェックで保存できます（既定オン）。"
+                "UPLIFTのsidは通常自動取得します。",
                 self))]))
 
         # [見つける・隠す] あぼーん
@@ -1928,6 +1940,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.backup_credential_combo.currentData())
         settings.credential_storage = sanitize_storage(
             self.credential_storage_combo.currentData())
+        settings.external_cookie_persist = \
+            self.external_cookie_check.isChecked()
         settings._session_be_accounts = list(
             getattr(self, "_imported_be_accounts", []) or [])
         settings.theme = self._selected_theme()

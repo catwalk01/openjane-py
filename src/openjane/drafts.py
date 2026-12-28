@@ -14,10 +14,11 @@ class Draft:
     subject: str = ""
     name: str = ""
     mail: str = ""
-    # 空のまま下書きで指定（名無し・メールなし）か、未指定で
-    # 書き込み画面の固定・前回値へ委ねるかを区別する
-    name_set: bool = False
-    mail_set: bool = False
+    # 下書き欄に見えている名前・メールがそのまま指定
+    # （空欄なら名無し・メールなし）。書き込み画面で
+    # 固定・前回値・履歴へ委ねて埋め直すことはしない
+    name_set: bool = True
+    mail_set: bool = True
     # 書き込み画面を閉じて下書き化したときのBE・固定チェックの
     # 意図（None=未指定で開くときの既定に委ねる）。保存しないと
     # BEを外した下書きが開き直しでBEオンに戻ってしまう
@@ -54,9 +55,11 @@ class Draft:
             self.kind = "reply"
         self.name = normalize_name(self.name)
         self.mail = normalize_mail(self.mail)
-        # 旧形式（フラグなし）で値があれば指定済みとみなす
-        self.name_set = truthy_flag(self.name_set) or bool(self.name)
-        self.mail_set = truthy_flag(self.mail_set) or bool(self.mail)
+        # フラグの無い／False の旧形式でも、下書きに保存された
+        # 名前・メール（空欄含む）を指定済みとして扱う。
+        # 空欄の下書きを開いたときに前回値等が復活しないように
+        self.name_set = True
+        self.mail_set = True
         self.be_mail = self.be_mail.strip() \
             if isinstance(self.be_mail, str) else ""
         if isinstance(self.be_occurrence, bool) or not isinstance(

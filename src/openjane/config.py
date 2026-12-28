@@ -346,6 +346,11 @@ class Settings:
     # （exclude=除外既定 / encrypted / plain=手動のみ）
     credential_storage: str = "session"
     backup_credential_policy: str = "exclude"
+    # 外部板（5ch/bbspink以外）の認証Cookieだけは認証情報
+    # 保存設定とは独立に永続化する（既定オン。エッヂ等の
+    # 認証が再起動のたびに外れるのを防ぐ。BE/UPLIFTの
+    # Cookie・sidは credential_storage に従い既定保存しない）
+    external_cookie_persist: bool = True
     # 接続
     proxy_url: str = ""                 # 例: http://127.0.0.1:8080
     external_browser: str = ""          # 外部ブラウザのパス（空=既定）
@@ -783,6 +788,10 @@ class Settings:
             getattr(obj, "credential_storage", "session"))
         obj.backup_credential_policy = sanitize_backup_policy(
             getattr(obj, "backup_credential_policy", "exclude"))
+        # 明示的に False のときだけオフ（手編集の文字列等で
+        # 勝手に切れない）
+        obj.external_cookie_persist = \
+            getattr(obj, "external_cookie_persist", True) is not False
         # 旧平文はこのセッションでは使えるが、次回保存で
         # ポリシーに従って取り除かれる（移行警告用に覚える）
         obj._legacy_plaintext_credentials = \

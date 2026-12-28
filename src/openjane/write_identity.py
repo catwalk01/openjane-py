@@ -10,6 +10,11 @@
 段階は、空でもその値で確定し、下位の段階へは落ちない。
 *_set が False で値だけある旧形式（板別で名前だけ固定等）は、
 その項目だけ採用し、空の項目は下位から補う。
+
+ただし下書きがある場合は例外で、下書き欄に見えている名前・
+メールがそのまま指定になる。空欄なら名無し・メールなしで
+確定し、固定・前回値・履歴で勝手に埋めない（本文だけ書いた
+下書きや、フラグの無い旧形式の下書きも同じ）。
 """
 
 from __future__ import annotations
@@ -86,6 +91,7 @@ def _resolve_field(*stages) -> str:
 def resolve_identity(*, draft_name: str = "", draft_mail: str = "",
                      draft_name_set: bool = False,
                      draft_mail_set: bool = False,
+                     draft_present: bool = False,
                      board_name: str = "", board_mail: str = "",
                      board_set: bool = False,
                      global_name: str = "", global_mail: str = "",
@@ -95,16 +101,21 @@ def resolve_identity(*, draft_name: str = "", draft_mail: str = "",
                      name_history: list[str] | None = None,
                      mail_history: list[str] | None = None,
                      ) -> tuple[str, str]:
+    # 下書きがあるときは、欄に見えている値（空欄含む）が指定。
+    # フラグが立っていない旧下書き・本文だけの下書きでも、
+    # 空欄を固定・前回値・履歴で埋め直さない
     name = _resolve_field(
         (normalize_name(draft_name),
-         draft_name_set or bool(normalize_name(draft_name))),
+         draft_present or draft_name_set
+         or bool(normalize_name(draft_name))),
         (normalize_name(board_name), board_set),
         (normalize_name(global_name), global_set),
         (normalize_name(last_name), last_set),
         (normalize_name((name_history or [None])[0]), False))
     mail = _resolve_field(
         (normalize_mail(draft_mail),
-         draft_mail_set or bool(normalize_mail(draft_mail))),
+         draft_present or draft_mail_set
+         or bool(normalize_mail(draft_mail))),
         (normalize_mail(board_mail), board_set),
         (normalize_mail(global_mail), global_set),
         (normalize_mail(last_mail), last_set),

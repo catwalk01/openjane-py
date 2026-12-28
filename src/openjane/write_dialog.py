@@ -113,6 +113,10 @@ class WriteDialog(QDialog):
             if draft is not None else False,
             draft_mail_set=bool(getattr(draft, "mail_set", False))
             if draft is not None else False,
+            # 下書き欄で空欄だった名前・メールは空欄のまま開く
+            # （残っている前回値・固定・履歴で埋めない。
+            # 直接投稿もこの画面を通るので同じになる）
+            draft_present=draft is not None,
             board_name=board_name, board_mail=board_mail,
             board_set=board_set,
             global_name=global_name, global_mail=global_mail,

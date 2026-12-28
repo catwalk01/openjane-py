@@ -235,14 +235,24 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         # スレッドタブ: key=(board_url, dat_name) → (Thread, QWebEngineView)
         self.tabs: dict[tuple[str, str], tuple[Thread, "ThreadView"]] = {}
         # 各種ストア（Jane Style の設定ファイル群に対応）
-        # Cookieも認証情報。既定（セッションのみ）では
-        # ディスクへ保存せず、明示オプトイン時だけ永続化する
-        _cookie_file = str(self.config_dir / "cookies.txt") \
+        # 外部板Cookieだけ独立設定（既定オン）で残す
+        _persist_external = getattr(
+            self.settings, "external_cookie_persist", True) is not False
+        if not _persist_external:
+            try:
+                (self.config_dir / "external_cookies.txt").unlink(
+                    missing_ok=True)
+            except OSError:
+                pass
+        self.poster = Poster(
+            cookie_file=str(self.config_dir / "cookies.txt")
             if getattr(self.settings, "credential_storage",
-                       "session") in ("os", "plain") else None
-        self.poster = Poster(cookie_file=_cookie_file,
-                             proxy=self.settings.proxy_url,
-                             session_id=self.settings.session_id)
+                       "session") in ("os", "plain") else None,
+            external_cookie_file=str(
+                self.config_dir / "external_cookies.txt"),
+            persist_external_cookies=_persist_external,
+            proxy=self.settings.proxy_url,
+            session_id=self.settings.session_id)
         self.ng_filter = NGFilter.load(self.config_dir / "ng.json")
         self.ng_filter.transparent = self.settings.ng_transparent
         self.ng_filter.chain_enabled = \
@@ -1064,6 +1074,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             _prev_mosaic = self._mosaic_settings_tuple()
             _prev_credential_storage = getattr(
                 self.settings, "credential_storage", "session")
+            _prev_external_cookie = getattr(
+                self.settings, "external_cookie_persist", True) is not False
             dialog.apply_to(self.settings)
             # 保存に失敗しても表示への反映は止めない
             # （例外で止まるとタブサイズ等が旧表示のまま残り、
@@ -1086,15 +1098,21 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 self.settings.ng_chain_enabled is not False
             self.ng_filter.chain_depth = \
                 self.settings.ng_chain_depth
-            # Cookie永続化も保存設定の切替へ即追随（明示的に
-            # セッションのみへ変えたときだけ旧cookies.txtを消す）
+            # Cookie永続化も設定切替へ即追随
             _storage = getattr(self.settings,
                                "credential_storage", "session")
+            _persist_external = getattr(
+                self.settings, "external_cookie_persist", True) is not False
             self.poster.set_cookie_persistence(
                 str(self.config_dir / "cookies.txt")
                 if _storage in ("os", "plain") else None,
                 delete_file=(_storage == "session" and
-                             _prev_credential_storage != "session"))
+                             _prev_credential_storage != "session"),
+                external_cookie_file=str(
+                    self.config_dir / "external_cookies.txt"),
+                persist_external_cookies=_persist_external,
+                delete_external_file=(not _persist_external
+                                      and _prev_external_cookie))
             self.poster.session_id = self.settings.session_id
             # 設定保存経路はこの後 reload_skin が再描画するので
             # テーマ切替側では再描画しない（二重描画回避）

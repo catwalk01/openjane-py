@@ -45,7 +45,8 @@ CREDENTIAL_FIELDS = (
 )
 # バックアップから丸ごと外すファイル（大小文字違い含む）
 CREDENTIAL_FILES = frozenset({
-    "beidlist.txt", "cookies.txt", "credentials.dpapi",
+    "beidlist.txt", "cookies.txt", "external_cookies.txt",
+    "credentials.dpapi",
 })
 STORE_NAME = "credentials.dpapi"
 # zip 内の暗号化済み認証情報エントリ名

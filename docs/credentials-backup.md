@@ -41,7 +41,9 @@
 
 - **認証情報を除外する（既定）**: `config.json` のパスワード／
   トークン／メール系フィールドをマスクし、`BEIDList.txt`、
-  `cookies.txt`、`credentials.dpapi` を含めない。
+  `cookies.txt`、`external_cookies.txt`（外部板の認証Cookie。
+  設定→書く→アカウント「外部板の認証Cookieを保存する」既定
+  オンで永続化する分）、`credentials.dpapi` を含めない。
 - **暗号化済み認証情報のみ含める**: 認証情報を DPAPI で暗号化した
   `_openjane_credentials.dpapi` エントリだけを追加する。暗号化
   できない環境では平文へ落とさず除外し、manifest に理由を残す。

@@ -57,6 +57,7 @@ _SENSITIVE_KEYS = {
     "be_mail", "be_password", "be_last_mail",
     "be_last_occurrence",
     "credential_storage", "backup_credential_policy",
+    "external_cookie_persist",
     "proxy_url", "log_dir_path",
 }
 

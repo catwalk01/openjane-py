@@ -96,6 +96,7 @@ CONFIG_FILES = (
     "SearchHistory.txt",
     "kakikomi.txt",
     "cookies.txt",
+    "external_cookies.txt",
     "session.dat",
     "window_state.txt",
     "window_state_list.txt",

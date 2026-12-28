@@ -2,7 +2,8 @@
 
 バックアップは config/backups/ 配下に zip で置く。既定では
 認証情報（config.json のパスワード／トークン／メール、
-BEIDList.txt、cookies.txt、DPAPI ストア）を除外する。
+BEIDList.txt、cookies.txt、external_cookies.txt、DPAPI
+ストア）を除外する。
 暗号化済みのみ含める／平文も含める（非推奨・手動のみ）は
 設定で明示選択した場合だけ。ポータブル範囲（config/ 配下）
 から出さない。

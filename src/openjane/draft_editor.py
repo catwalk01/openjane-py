@@ -120,9 +120,9 @@ class DraftEditorWidget(QWidget):
         self.message_edit.setPlaceholderText("本文（自動保存）")
         self.subject_edit.textChanged.connect(
             lambda _t: self._autosave())
-        # 名前・メールを触ったら「指定済み」にする（空にしたら
-        # 名無し・メールなしの下書きとして投稿画面へ渡す。
-        # 本文だけの下書きは固定・前回値へ委ねる）
+        # 名前・メール欄に見えている値（空欄含む）が指定。
+        # 本文だけの下書きでも、空欄を書き込み画面で
+        # 固定・前回値・履歴から埋め直さない
         self.name_edit.currentTextChanged.connect(
             lambda _t: self._autosave(identity="name"))
         self.mail_edit.currentTextChanged.connect(
@@ -1033,10 +1033,12 @@ class DraftEditorWidget(QWidget):
             self.name_edit.currentText())
         self._current.mail = normalize_mail(
             self.mail_edit.currentText())
-        if identity == "name":
-            self._current.name_set = True
-        elif identity == "mail":
-            self._current.mail_set = True
+        # 欄に見えている名前・メール（空欄含む）を両方とも
+        # 指定済みにする。本文・件名だけを編集した自動保存でも
+        # 空欄が「未指定」に戻って前回値等で埋まらないように
+        # （identity は呼び出し側の区別用に残す）
+        self._current.name_set = True
+        self._current.mail_set = True
         self._current.message = self.message_edit.toPlainText()
         self._sync_be_to_draft()
         try:

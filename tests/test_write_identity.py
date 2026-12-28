@@ -124,6 +124,51 @@ def test_resolve_empty_identity_set_beats_lower_stages():
         board_name="板", global_mail="sage") == ("板", "sage")
 
 
+def test_blank_draft_identity_is_not_refilled(tmp_path):
+    # 下書き欄が空欄なら、フラグが立っていない旧下書き・
+    # 本文だけの下書きでも空欄で開く（前回値・固定・履歴で
+    # 埋めない）。名前・メール片側だけ空欄でも同じ
+    lower = dict(board_name="板固定", board_mail="sage",
+                 board_set=True, global_name="全体固定",
+                 global_mail="a@b", global_set=True,
+                 last_name="前回", last_mail="sage", last_set=True,
+                 name_history=["履歴名"], mail_history=["sage"])
+    assert resolve_identity(
+        draft_name="", draft_mail="", draft_present=True,
+        **lower) == ("", "")
+    assert resolve_identity(
+        draft_name="下書き名", draft_mail="",
+        draft_present=True, **lower) == ("下書き名", "")
+    assert resolve_identity(
+        draft_name="", draft_mail="sage", draft_present=True,
+        **lower) == ("", "sage")
+    # 下書きが無い通常の書き込み画面では従来どおり自動入力
+    assert resolve_identity(**lower) == ("板固定", "sage")
+
+    # 旧形式 drafts.json（フラグなし／False・空欄）も
+    # 読み込み時点で指定済みになり、保存し直しても空欄のまま
+    from openjane.drafts import Draft, DraftStore
+    path = tmp_path / "drafts.json"
+    path.write_text(
+        '[{"kind": "reply", "name": "", "mail": "",'
+        ' "name_set": false, "mail_set": false,'
+        ' "message": "本文"}]', encoding="utf-8")
+    loaded = DraftStore(path).drafts[0]
+    assert (loaded.name, loaded.mail, loaded.name_set,
+            loaded.mail_set) == ("", "", True, True)
+    assert Draft(kind="reply", message="本文").name_set is True
+    assert Draft(kind="reply", message="本文").mail_set is True
+
+    # 配線: 書き込み画面（直接投稿も同じ画面）は下書きの有無を
+    # 渡し、下書き編集の自動保存は本文だけの編集でも両欄を
+    # 指定済みにする
+    dialog = (SRC / "write_dialog.py").read_text(encoding="utf-8")
+    assert "draft_present=draft is not None" in dialog
+    editor = (SRC / "draft_editor.py").read_text(encoding="utf-8")
+    assert "self._current.name_set = True" in editor
+    assert "self._current.mail_set = True" in editor
+
+
 def test_identity_normalization():
     from openjane.write_identity import normalize_mail, normalize_name
     assert normalize_name("  コテ  ") == "コテ"

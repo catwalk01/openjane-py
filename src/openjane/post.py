@@ -289,19 +289,53 @@ def parse_response(html_text: str, http_status: int,
     return PostResult(PostStatus.ERROR, text[:500] or f"HTTP {http_status}")
 
 
+# 外部板Cookieとして永続化してよいドメインか判定するときの
+# 除外対象。BE（DMDM/MDMD）・UPLIFT（sid/eid）は .5ch.io に
+# 入るので、ドメインで分ければ認証情報保存設定（既定は
+# セッションのみ）側に残る。bbspink・旧2ch系も外部板扱いしない
+_INTERNAL_COOKIE_DOMAINS = ("5ch.io", "5ch.net", "bbspink.com",
+                            "bbspink.org", "2ch.net")
+
+
+def is_external_cookie_domain(domain: str) -> bool:
+    """外部板（5ch/bbspink以外）のCookieドメインか。"""
+    host = str(domain or "").strip().lower().lstrip(".")
+    if not host:
+        return False
+    return not any(host == internal
+                   or host.endswith("." + internal)
+                   for internal in _INTERNAL_COOKIE_DOMAINS)
+
+
 class Poster:
-    """Cookie を保持する書き込みクライアント。"""
+    """Cookie を保持する書き込みクライアント。
+
+    cookie_file は全Cookieの永続化先（認証情報保存の明示
+    オプトイン時のみ）。external_cookie_file は外部板の
+    Cookieだけの永続化先で、こちらは認証情報保存設定とは
+    独立にオン／オフできる（エッヂ等の認証を再起動後も
+    残すため）。外部板ファイルへは5ch/bbspinkのCookieを
+    決して書かず、読み込み時も外部板分だけを取り込む。
+    """
 
     def __init__(self, cookie_file: str | None = None, opener=None,
-                 proxy: str = "", session_id: str = ""):
-        self.jar = http.cookiejar.MozillaCookieJar(cookie_file) \
-            if cookie_file else http.cookiejar.CookieJar()
-        if cookie_file:
-            try:
-                self.jar.load(ignore_discard=True)
-            except (FileNotFoundError, http.cookiejar.LoadError):
-                pass
+                 proxy: str = "", session_id: str = "",
+                 external_cookie_file: str | None = None,
+                 persist_external_cookies: bool = True):
+        self.jar = http.cookiejar.MozillaCookieJar()
         self.cookie_file = cookie_file
+        self.persist_external_cookies = \
+            persist_external_cookies is not False
+        self.external_cookie_file = external_cookie_file \
+            if self.persist_external_cookies else None
+        if cookie_file:
+            self._load_cookie_file(cookie_file, external_only=False)
+        if self.external_cookie_file:
+            # 全Cookie側に無い外部板分も取り込む。外部板
+            # ファイルに5ch分が混ざっていても取り込まない
+            # （sid等の復活防止）
+            self._load_cookie_file(self.external_cookie_file,
+                                   external_only=True)
         # ログイン〜投稿を直列化する（直接投稿と書き込み画面の
         # 同時投稿でBE/UPLIFT Cookieが互いに消し合わないように）
         self.post_lock = threading.Lock()
@@ -314,6 +348,22 @@ class Poster:
             handlers.append(urllib.request.ProxyHandler(
                 {"http": proxy, "https": proxy}))
         self.opener = opener or urllib.request.build_opener(*handlers)
+
+    def _load_cookie_file(self, filename: str, *,
+                          external_only: bool) -> None:
+        temp = http.cookiejar.MozillaCookieJar(filename)
+        try:
+            temp.load(ignore_discard=True)
+        except (FileNotFoundError, http.cookiejar.LoadError,
+                OSError):
+            return
+        for cookie in temp:
+            if cookie.is_expired():
+                continue
+            if external_only and not is_external_cookie_domain(
+                    cookie.domain):
+                continue
+            self.jar.set_cookie(cookie)
 
     @property
     def session_id(self) -> str:
@@ -332,29 +382,71 @@ class Poster:
             # （再起動でcookies.txtの旧sidが復活しないように）
             self.save_cookies()
 
-    def set_cookie_persistence(self, cookie_file: str | None,
-                               *, delete_file: bool = False) -> None:
-        """Cookie永続化先を切り替える（認証情報保存設定の変更時）。
+    def set_cookie_persistence(
+            self, cookie_file: str | None, *,
+            delete_file: bool = False,
+            external_cookie_file: str | None = None,
+            persist_external_cookies: bool | None = None,
+            delete_external_file: bool = False) -> None:
+        """Cookie永続化先を切り替える（設定変更時）。
 
-        セッションのみへ切り替えたら以後のsaveで書き続けず、
-        明示切替時は旧cookies.txtも消す。オプトインへ切り替えた
-        ら再起動を待たず現在のjarを保存する。
+        セッションのみへ切り替えたら以後のsaveで全Cookieを
+        書き続けず、明示切替時は旧cookies.txtも消す。
+        外部板Cookieの永続化は独立で、オフへ切り替えたら
+        外部板ファイルも消して以後書き直さない。オンへ
+        切り替えたら再起動を待たず現在の外部板分を保存する。
+        persist_external_cookies を渡さない旧来の呼び出しでは
+        外部板側の状態を変えない。
         """
         old = self.cookie_file
+        old_external = self.external_cookie_file
         self.cookie_file = cookie_file
-        if cookie_file:
-            self.save_cookies()
-        elif delete_file and old:
-            from pathlib import Path
+        if persist_external_cookies is not None:
+            self.persist_external_cookies = \
+                persist_external_cookies is not False
+            self.external_cookie_file = external_cookie_file \
+                if self.persist_external_cookies else None
+        elif external_cookie_file is not None:
+            self.external_cookie_file = external_cookie_file
+        self.save_cookies()
+        from pathlib import Path
+        if not cookie_file and delete_file and old:
             try:
                 Path(old).unlink(missing_ok=True)
             except OSError:
                 pass
+        if not self.persist_external_cookies \
+                and delete_external_file:
+            for target in {old_external, external_cookie_file}:
+                if target:
+                    try:
+                        Path(target).unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     def save_cookies(self) -> None:
-        if self.cookie_file and isinstance(
-                self.jar, http.cookiejar.MozillaCookieJar):
-            self.jar.save(ignore_discard=True)
+        # 保存失敗（フォルダ消失等）で書き込み自体を落とさない
+        if self.cookie_file:
+            try:
+                self.jar.save(self.cookie_file, ignore_discard=True)
+            except OSError:
+                pass
+        if self.persist_external_cookies \
+                and self.external_cookie_file:
+            # 外部板分だけを別ファイルへ。5ch/bbspinkの
+            # Cookie（BE・UPLIFT含む）はここへ書かない
+            import copy
+            filtered = http.cookiejar.MozillaCookieJar(
+                self.external_cookie_file)
+            for cookie in self.jar:
+                if cookie.is_expired():
+                    continue
+                if is_external_cookie_domain(cookie.domain):
+                    filtered.set_cookie(copy.copy(cookie))
+            try:
+                filtered.save(ignore_discard=True)
+            except OSError:
+                pass
 
     def _post(self, url: str, body: str, referer: str) -> PostResult:
         # UPLIFTのsidはCookieで送るのが現行推奨。確認画面の
