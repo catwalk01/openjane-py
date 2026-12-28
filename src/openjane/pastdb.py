@@ -30,7 +30,113 @@ from .dat import decode, parse_dat_line
 from .model import Thread
 
 DB_FILENAME = "OpenJaneBoard.db"
+# 既存Jane側のDB。形式が違う（あちらは既読位置等まで持つ）
+# ため互換性は無く、こちらでは開く・書く・消すのいずれも
+# しない。検出は共有時の警告表示のためだけに使う
+JANE_BOARD_DB_FILENAME = "BoardDB.db"
 _SCHEMA_VERSION = 1
+
+
+def _board_db_in(folder: Path) -> Path | None:
+    exact = folder / JANE_BOARD_DB_FILENAME
+    try:
+        if exact.is_file():
+            return exact
+    except OSError:
+        return exact
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.casefold() == \
+                        JANE_BOARD_DB_FILENAME.casefold():
+                    try:
+                        if entry.is_file():
+                            return Path(entry.path)
+                    except OSError:
+                        return Path(entry.path)
+    except OSError:
+        pass
+    return None
+
+
+def _child_dir(folder: Path, name: str) -> Path | None:
+    exact = folder / name
+    try:
+        if exact.is_dir():
+            return exact
+    except OSError:
+        return None
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.casefold() == name.casefold():
+                    try:
+                        if entry.is_dir():
+                            return Path(entry.path)
+                    except OSError:
+                        return None
+    except OSError:
+        pass
+    return None
+
+
+def find_jane_board_db(log_dir) -> Path | None:
+    """ログフォルダ内にある既存Janeの BoardDB.db を探す。
+
+    Jane側は板フォルダごと（Logs/2ch/<カテゴリ>/<板名>/）に
+    BoardDB.db を置く。指定が Jane ルートでも Logs 自体でも
+    2ch 自体でも当たるよう、その形だけを浅く見る（dat の
+    ある深さまで走査しない）。大文字小文字違いも拾う。
+    見つからなければ None。
+    """
+    if not str(log_dir or "").strip():
+        return None
+    base = Path(log_dir)
+    roots = [base]
+    for name in ("Logs", "Log"):
+        child = _child_dir(base, name)
+        if child is not None:
+            roots.append(child)
+    for root in roots:
+        found = _board_db_in(root)
+        if found is not None:
+            return found
+        # root が 2ch 自体ならカテゴリ直下、Logs なら
+        # 2ch/<カテゴリ>/<板名> の両形を見る
+        containers = [root]
+        two_ch = _child_dir(root, "2ch")
+        if two_ch is not None:
+            containers.append(two_ch)
+        for container in containers:
+            try:
+                categories = [Path(e.path) for e in
+                              os.scandir(container)
+                              if e.is_dir()]
+            except OSError:
+                continue
+            for category in categories:
+                try:
+                    boards = [Path(e.path) for e in
+                              os.scandir(category)
+                              if e.is_dir()]
+                except OSError:
+                    continue
+                for board in boards:
+                    found = _board_db_in(board)
+                    if found is not None:
+                        return found
+    return None
+
+
+def jane_board_db_warning(log_dir) -> str:
+    """BoardDB.db 検出時の共有警告。無ければ空文字。"""
+    if find_jane_board_db(log_dir) is None:
+        return ""
+    return ("Jane側の BoardDB.db を検出しました。"
+            "データベース形式に互換性は無く、こちらは"
+            " OpenJaneBoard.db だけを使い BoardDB.db には"
+            "触りません。同じ Logs の同時共有は未保証のため、"
+            "同時起動せず、共有前にバックアップを取ってください")
 _IDX_HEAD_BYTES = 65536
 _DAT_FIRST_LINE_BYTES = 1024 * 1024
 

@@ -583,6 +583,12 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             "表示する」をオンにしてください（ログフォルダの"
             "変更は再起動後に反映されます）。", self)
         log_dir_note.setWordWrap(True)
+        jane_db_note = QLabel(
+            "Jane側 BoardDB.db とDB形式の互換性はありません。"
+            "こちらは OpenJaneBoard.db だけを使います。"
+            "同じ Logs の同時共有・同時起動は未保証です。"
+            "移行は Janeからインポートを推奨します。", self)
+        jane_db_note.setWordWrap(True)
         add_page("データと接続", "保存場所と接続", form_page([
             ("", section("保存場所")),
             ("設定フォルダ", config_row),
@@ -590,6 +596,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("ログフォルダのパス",
              with_browse(self.log_dir_path, directory=True)),
             ("", log_dir_note),
+            ("", jane_db_note),
             ("画像キャッシュフォルダ",
              with_browse(self.image_cache_path, directory=True)),
             ("", section("接続と外部連携")),

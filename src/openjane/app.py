@@ -91,6 +91,7 @@ from .paths import (default_app_dir,
                     resolve_configured_path)
 from .model import Board, Thread
 from .ng import NGFilter
+from .pastdb import jane_board_db_warning
 from .post import Poster
 from .readstate import ReadState
 from .replace import Replacer
@@ -1537,6 +1538,11 @@ def main(argv: list[str] | None = None) -> int:
     elif not window.skin.is_valid:
         window.statusBar().showMessage(
             f"スキンを反映できません: {window.skin.load_error}")
+    elif jane_board_db_warning(log_dir):
+        # 既存Janeと Logs を共有している場合の注意。うちは
+        # BoardDB.db に触らないが、同時共有は未保証
+        window.statusBar().showMessage(
+            jane_board_db_warning(log_dir))
     return app.exec()
 
 if __name__ == "__main__":

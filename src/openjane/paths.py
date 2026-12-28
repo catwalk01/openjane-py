@@ -346,6 +346,12 @@ def _merge_missing_tree(src: Path, dest: Path) -> tuple[int, int]:
             rel = source.relative_to(src).as_posix()
             if rel == _LOG_MERGE_MARKER:
                 continue
+            # Jane側DB本体とサイドカーは絶対に動かさない
+            # （検出をすり抜けた配置でも Jane を壊さない）
+            if name.casefold().startswith("boarddb.db"):
+                kept += 1
+                newly_kept.add(rel)
+                continue
             if rel in known_kept:
                 continue
             target = dest / source.relative_to(src)
@@ -410,6 +416,24 @@ def migrate_default_log_dir(
         return target, [], []
     notes: list[str] = []
     errors: list[str] = []
+    # 旧 Log が既存Janeの置き場（板フォルダに BoardDB.db が
+    # ある）なら、リネームも中身の移動もしない。Jane が
+    # 起動中だと DB 本体・ジャーナルを動かすことになり、
+    # Jane側を壊しかねない。Logs が無ければ旧 Log のまま
+    # 使い、両方あれば Logs 側だけ使って旧側は残す
+    try:
+        from .pastdb import find_jane_board_db
+        jane_db = find_jane_board_db(legacy)
+    except Exception:  # noqa: BLE001 - 検出失敗で起動を止めない
+        jane_db = None
+    if jane_db is not None:
+        use = target if target.exists() else legacy
+        errors.append(
+            f"旧ログフォルダ {legacy} に Jane側の BoardDB.db が"
+            "あるため自動では移しませんでした"
+            f"（{use} を使います。DB互換は無く、同じ Logs の"
+            "同時共有は未保証です）")
+        return use, notes, errors
     try:
         if not target.exists():
             # フォルダごとリネーム（リンクならリンク自体）

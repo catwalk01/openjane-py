@@ -65,7 +65,8 @@ NG_FILE_NAMES = ("NGnames.txt", "NGaddrs.txt", "NGwords.txt",
 # ログとしてコピーしないもの（キャッシュ・索引・設定の残骸）
 _LOG_SKIP_DIRS = {"vwcache", "susie", "sound", "skin", "profiles"}
 _LOG_SKIP_FILES = {"search.db", "crash.log", "bbsmenu.dat",
-                   "bbsmenu.idx"}
+                   "bbsmenu.idx", "boarddb.db",
+                   "openjaneboard.db"}
 _LOG_SUFFIXES = {".dat", ".idx", ".idb", ".txt"}
 
 CATEGORY_LABELS = {
@@ -376,6 +377,13 @@ def scan_jane_folder(source, config_dir, log_dir,
              "session.dat（開いていたタブ）は取り込みません")):
         if _find_file(roots, (name,)) is not None:
             plan.warnings.append(note)
+    # BoardDB.db は板フォルダごとにあるので専用検出で見る
+    from .pastdb import find_jane_board_db
+    if find_jane_board_db(source) is not None:
+        plan.warnings.append(
+            "BoardDB.db（Jane側データベース）は形式に互換性が"
+            "無いため取り込みません。過去ログ一覧は"
+            "OpenJaneBoard.db へ作り直します")
     if not plan.items:
         plan.warnings.append(
             "取り込めるものが見つかりませんでした"

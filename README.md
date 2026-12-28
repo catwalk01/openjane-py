@@ -59,3 +59,9 @@ GitHub Actions が push のたびにビルドし、`OpenJane-Py-win64.zip` を
 
 - 開発中のため、挙動は今後変わることがあります [調整中]。
   Windows 実機での確認項目は `WINDOWS-CHECK.md` にまとめています。
+- Jane Style / Jane Xeno の `BoardDB.db` とデータベース形式の
+  互換性はありません（後方互換なし）。OpenJane-Py は
+  `OpenJaneBoard.db` だけを使い、`BoardDB.db` には触りません。
+  同じ `Logs` フォルダを両方で同時共有・同時起動する使い方は
+  未保証です。移行は「Janeからインポート」で別フォルダへ
+  取り込む方法を推奨します。

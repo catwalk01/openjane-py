@@ -21,7 +21,7 @@ from .model import Board, Thread
 from .pastdb import (PastLogCancelled, PastLogDatabase,
                      PastLogRecord, _dat_title, _idx_title_count,
                      folder_fingerprint, idx_title_broken,
-                     scan_past_records)
+                     jane_board_db_warning, scan_past_records)
 
 PAST_LOG_CATEGORY = "過去ログ"
 PAST_LOG_FRAGMENT = "#past-log"
@@ -839,7 +839,18 @@ class PastLogOpsMixin:
             current,
             getattr(self.settings,
                     "show_past_logs_in_list", False))
-        return f"{note}。{hint}" if hint else note
+        if hint:
+            note = f"{note}。{hint}"
+        # 相対パスは exe直下基準（作業フォルダ基準で探して
+        # 別フォルダの BoardDB.db を誤検出しない）
+        target = Path(current) if current else None
+        if target is not None and not target.is_absolute():
+            app_dir = getattr(self, "app_dir", None)
+            if app_dir:
+                target = Path(app_dir) / target
+        warning = jane_board_db_warning(target) \
+            if target is not None else ""
+        return f"{note}。{warning}" if warning else note
 
     def toggle_past_logs_action(self) -> None:
         self.set_show_past_logs(
