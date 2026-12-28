@@ -346,7 +346,7 @@ def test_thumbnail_queue_entry_deleted_while_waiting_not_started():
     assert current(fake, entry[:8] + (2,)) is True
     # 待ち行列ガードの配線（並べた時点で世代を刻む）
     popup = _src("popupops.py")
-    assert "self._image_cache_counter()))" in popup
+    assert "self._image_cache_counter(), bool(manual)))" in popup
     videoops = _src("videoops.py")
     assert "待ちの間にキャッシュ削除された分は開始しない" \
         in videoops
