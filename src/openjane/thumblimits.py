@@ -141,6 +141,17 @@ def thumbnail_fetch_allowed(settings, trigger: str) -> bool:
     return getattr(settings, field, True) is not False
 
 
+def thumbnail_manual_fetch_enabled(settings) -> bool:
+    """□クリックでサムネイルだけ手動取得してよいか。
+
+    既定オン。自動取得がオンでも、描画時取得だけオフなら
+    □が出る。明示的に False のときだけオフで、壊れた値は
+    既定オンへ寄せる。
+    """
+    return getattr(settings, "thumbnail_manual_fetch",
+                   True) is not False
+
+
 def viewport_res_indices(positions, scroll, viewport_height,
                          margin=None) -> list[int]:
     """画面内（前後 margin 込み）にあるレスの表示順index。
