@@ -350,12 +350,30 @@ class VideoOpsMixin:
             return
         self.toggle_video_window()
 
+    def _show_existing_video_viewer(self) -> bool:
+        """開いている動画ビューアを前面へ（切り替え用）。"""
+        player = getattr(self, "_video_player", None)
+        if player is None or not getattr(player, "pages", None):
+            return False
+        self._wire_video_player(player)
+        resume = bool(getattr(
+            self, "_video_resume_on_switch", False))
+        self._video_resume_on_switch = False
+        dialog = getattr(self, "_video_dialog", None)
+        if (dialog is not None and player.parent() is dialog) or \
+                self.settings.video_viewer_in_window:
+            self._show_video_in_window(player, resume=resume)
+        else:
+            self._show_video_in_dock(player, resume=resume)
+        return True
+
     def open_video_player(self, url: str) -> None:
         """動画を内部プレイヤーで開く。別ウィンドウ設定なら窓、
         ビューアドック表示中はドック、そうでなければ窓に
         タブ追加する（画像ビューアと同じ置き方＋分離記憶）。"""
         player = self._ensure_video_player()
         self._wire_video_player(player)
+        self._note_media_viewer_opened("video")
         if not self.settings.video_viewer_in_window and \
                 self.viewer_dock.isVisible():
             self._show_video_in_dock(player)

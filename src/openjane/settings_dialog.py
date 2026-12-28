@@ -1021,6 +1021,22 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
                  scroll=False)
 
         # [閲覧] 画像・動画／サムネイル
+        from .viewerswitch import sanitize_viewer_default_kind
+        self.viewer_default_kind_combo = QComboBox(self)
+        for label, value in (
+                ("最後に開いた方", "last"),
+                ("画像ビューア", "image"),
+                ("動画ビューア", "video")):
+            self.viewer_default_kind_combo.addItem(label, value)
+        _viewer_kind = sanitize_viewer_default_kind(
+            getattr(settings, "viewer_default_kind", "last"))
+        self.viewer_default_kind_combo.setCurrentIndex(
+            ("last", "image", "video").index(_viewer_kind))
+        self.viewer_default_kind_combo.setToolTip(
+            "ビューア表示（Ctrl+I）で出す方です。指定した方が"
+            "開いていなければ、開いている方を出します。"
+            "表示メニューの「画像／動画ビューアを切り替え」"
+            "でもいつでも切り替えられます")
         self.cache_check = QCheckBox(
             "画像・動画ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
@@ -1179,6 +1195,13 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.thumbnail_video_limit_spin.setValue(
             _thumb_limits.video)
         add_page("閲覧", "画像・動画", form_page([
+            ("", section("ビューア切り替え")),
+            ("ビューア表示で出す方",
+             self.viewer_default_kind_combo),
+            ("", QLabel(
+                "表示メニュー「画像／動画ビューアを切り替え」で、"
+                "開いている画像・動画ビューアを行き来できます。"
+                "キー／ジェスチャにも割り当てられます。", self)),
             ("", section("画像ビューア")),
             ("", self.image_two_page_check),
             ("", self.image_rtl_check),
@@ -2065,6 +2088,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.video_in_window_check.isChecked()
         settings.video_repeat = \
             self.video_repeat_check.isChecked()
+        from .viewerswitch import sanitize_viewer_default_kind
+        settings.viewer_default_kind = \
+            sanitize_viewer_default_kind(
+                self.viewer_default_kind_combo.currentData())
         settings.video_gif_fps = \
             self.video_gif_fps_combo.currentData()
         settings.video_gif_width = \

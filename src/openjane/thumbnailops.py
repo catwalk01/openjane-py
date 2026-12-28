@@ -460,6 +460,34 @@ class ImageThumbnailOpsMixin:
             f"選択した画像{len(urls)}件を見開き（{direction}）"
             f"で開きました{note}")
 
+    def _show_existing_image_viewer(self) -> bool:
+        """開いている画像ビューアを前面へ（切り替え用）。"""
+        viewer = getattr(self, "_image_viewer", None)
+        if viewer is None or not getattr(viewer, "pages", None):
+            return False
+        dialog = getattr(self, "_image_dialog", None)
+        if dialog is not None and viewer.parent() is dialog:
+            if dialog.isMinimized():
+                dialog.setWindowState(
+                    dialog.windowState()
+                    & ~Qt.WindowState.WindowMinimized)
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+            viewer.show()
+            viewer.setFocus()
+            return True
+        if viewer.parent() is not self.viewer_dock:
+            self._park_viewer_dock_widget(keep=viewer)
+            self.viewer_dock.setWidget(viewer)
+        viewer.show()
+        if dialog is not None and dialog.isVisible():
+            dialog.hide()  # 空の窓枠だけ片付ける
+        self.viewer_dock.show()
+        self.viewer_dock.raise_()
+        viewer.setFocus()
+        return True
+
     def open_image_viewer(self, url: str) -> None:
         """画像をタブで開く。ビューアドック表示中はドックに、
         そうでなければビューア窓にタブ追加する。"""
@@ -468,12 +496,19 @@ class ImageThumbnailOpsMixin:
     def _open_image_viewer_urls(self, urls, *, two_page=None):
         """複数画像をドック／窓のビューアでまとめて開く。"""
         viewer = self._ensure_image_viewer()
+        self._note_media_viewer_opened("image")
         if self.viewer_dock.isVisible():
             # 窓へ移した後も dock.widget() が古い参照を返すことが
             # あるので、実際の親で判定して付け直す
             if viewer.parent() is not self.viewer_dock:
                 # 動画プレイヤーがドックにいれば一時停止して
-                # 退避してから付け替える（裏で鳴らさない）
+                # 退避してから付け替える（裏で鳴らさない）。
+                # 再生中だったら動画へ切り替えたとき続きから
+                video = getattr(self, "_video_player", None)
+                if video is not None and \
+                        video.parent() is self.viewer_dock and \
+                        video.current_is_playing():
+                    self._video_resume_on_switch = True
                 self._park_viewer_dock_widget(keep=viewer)
                 self.viewer_dock.setWidget(viewer)
                 viewer.show()  # 退避時の hide() を残さない

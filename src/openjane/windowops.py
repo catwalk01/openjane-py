@@ -82,8 +82,124 @@ class WindowOpsMixin:
         # 退避時に hide() 済みでもドック表示で見えるように
         placeholder.show()
 
+    # --- 画像／動画ビューア切り替え ---
+    def _media_viewer_has_pages(self, kind: str) -> bool:
+        widget = getattr(self, "_image_viewer" if kind == "image"
+                         else "_video_player", None)
+        return bool(widget is not None
+                    and getattr(widget, "pages", None))
+
+    def _current_media_viewer_kind(self):
+        """今前面にある方。無ければ最後に開いた方。"""
+        image = getattr(self, "_image_viewer", None)
+        video = getattr(self, "_video_player", None)
+        image_dialog = getattr(self, "_image_dialog", None)
+        video_dialog = getattr(self, "_video_dialog", None)
+        dock = getattr(self, "viewer_dock", None)
+        if dock is not None and dock.isVisible():
+            if image is not None and image.parent() is dock:
+                return "image"
+            if video is not None and video.parent() is dock:
+                return "video"
+        if video_dialog is not None and video_dialog.isVisible() \
+                and video is not None \
+                and video.parent() is video_dialog:
+            return "video"
+        if image_dialog is not None and image_dialog.isVisible() \
+                and image is not None \
+                and image.parent() is image_dialog:
+            return "image"
+        last = getattr(self, "_last_media_viewer_kind", None)
+        return last if last in ("image", "video") else None
+
+    def _note_media_viewer_opened(self, kind: str) -> None:
+        if kind in ("image", "video"):
+            self._last_media_viewer_kind = kind
+
+    def show_media_viewer(self, kind: str) -> bool:
+        """開いている画像／動画ビューアを前面へ出す。
+
+        同じドックを共有している場合は中身を付け替え、
+        別ウィンドウの場合はその窓を前面へ出す。タブは
+        どちらも保持し、動画は切り替え前に再生中だった
+        場合だけ戻ったときに続きを再生する。
+        """
+        if kind not in ("image", "video"):
+            return False
+        if not self._media_viewer_has_pages(kind):
+            label = "画像ビューア" if kind == "image" \
+                else "動画ビューア"
+            self.statusBar().showMessage(
+                f"{label}は開いていません"
+                f"（{'画像' if kind == 'image' else '動画'}を"
+                "開いてから切り替えてください）")
+            return False
+        video = getattr(self, "_video_player", None)
+        if kind == "image" and video is not None:
+            playing = getattr(video, "current_is_playing", None)
+            if playing is not None and playing():
+                self._video_resume_on_switch = True
+        shown = self._show_existing_image_viewer() \
+            if kind == "image" else \
+            self._show_existing_video_viewer()
+        if shown:
+            self._note_media_viewer_opened(kind)
+            label = "画像ビューア" if kind == "image" \
+                else "動画ビューア"
+            self.statusBar().showMessage(f"{label}を表示しました")
+        return bool(shown)
+
+    def show_image_viewer_action(self) -> None:
+        self.show_media_viewer("image")
+
+    def show_video_viewer_action(self) -> None:
+        self.show_media_viewer("video")
+
+    def switch_media_viewer_action(self) -> None:
+        from .viewerswitch import other_viewer_kind
+        current = self._current_media_viewer_kind()
+        if current is None:
+            # どちらも開いていない／前面判定できない場合は
+            # 開いている方を出す。無ければ理由表示に寄せる
+            for kind in ("image", "video"):
+                if self._media_viewer_has_pages(kind):
+                    self.show_media_viewer(kind)
+                    return
+            self.statusBar().showMessage(
+                "画像／動画ビューアは開いていません"
+                "（画像か動画を開いてから切り替えてください）")
+            return
+        self.show_media_viewer(other_viewer_kind(current))
+
     def toggle_viewer(self) -> None:
+        # 別ウィンドウだけ出ている場合はそれを隠す。ドックと
+        # 別窓が両方出ている場合は従来通りドックを切り替える
+        image_dialog = getattr(self, "_image_dialog", None)
+        video_dialog = getattr(self, "_video_dialog", None)
+        image = getattr(self, "_image_viewer", None)
+        video = getattr(self, "_video_player", None)
         if not self.viewer_dock.isVisible():
+            if video_dialog is not None \
+                    and video_dialog.isVisible() and video is not None \
+                    and video.parent() is video_dialog:
+                if hasattr(video, "pause_all"):
+                    video.pause_all()
+                video_dialog.hide()
+                return
+            if image_dialog is not None \
+                    and image_dialog.isVisible() and image is not None \
+                    and image.parent() is image_dialog:
+                image_dialog.hide()
+                return
+            from .viewerswitch import choose_viewer_kind
+            kind = choose_viewer_kind(
+                getattr(self.settings, "viewer_default_kind", "last"),
+                getattr(self, "_last_media_viewer_kind", None),
+                self._media_viewer_has_pages("image"),
+                self._media_viewer_has_pages("video"))
+            if kind is not None:
+                self.show_media_viewer(kind)
+                return
             self._ensure_viewer_dock_content()
         self.viewer_dock.setVisible(not self.viewer_dock.isVisible())
 

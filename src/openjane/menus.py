@@ -58,6 +58,12 @@ class MenuMixin:
             "next_res": lambda: self.scroll_res(1),
             "prev_res": lambda: self.scroll_res(-1),
             "toggle_viewer": self.toggle_viewer,
+            "switch_media_viewer": lambda:
+                self.switch_media_viewer_action(),
+            "show_image_viewer": lambda:
+                self.show_image_viewer_action(),
+            "show_video_viewer": lambda:
+                self.show_video_viewer_action(),
             "search_focus": self.toggle_search_bar,
             "next_tab": lambda: self.cycle_tab(1),
             "prev_tab": lambda: self.cycle_tab(-1),
@@ -446,6 +452,9 @@ class MenuMixin:
         view_menu = menu_bar.addMenu("表示(&V)")
         self.view_menu = view_menu
         view_menu.addAction(a["toggle_viewer"])
+        view_menu.addAction(a["switch_media_viewer"])
+        view_menu.addAction(a["show_image_viewer"])
+        view_menu.addAction(a["show_video_viewer"])
         view_menu.addAction(a["toggle_video_window"])
         self.video_repeat_action = a["toggle_video_repeat"]
         self.video_repeat_action.setCheckable(True)
