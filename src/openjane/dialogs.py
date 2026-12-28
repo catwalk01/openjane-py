@@ -109,6 +109,10 @@ class ThreadView(QTextBrowser):
         self._restore_position_pending = None
         self._gesture_points: list = []
         self.on_hover = lambda url: None
+        # 未取得サムネイルの□クリック。手動取得で消費したら True
+        self.on_thumbnail_placeholder = lambda resource: False
+        self._press_image_resource = ""
+        self._press_pos = None
         self._digit_buffer = ""
         # このタブで使っているスキンと、ローカル画像/CSSを
         # 読んでよいフォルダ（板別スキン＋既定スキン）。
@@ -853,9 +857,34 @@ class ThreadView(QTextBrowser):
             else:
                 self.on_external(text)
 
+    def _image_resource_at(self, pos) -> str:
+        """座標にある画像の資源キー（無ければ空）。"""
+        try:
+            cursor = self.cursorForPosition(pos)
+            block = cursor.block()
+            if not block.isValid():
+                return ""
+            iterator = block.begin()
+            while not iterator.atEnd():
+                fragment = iterator.fragment()
+                fmt = fragment.charFormat()
+                start = fragment.position()
+                if fmt.isImageFormat() and start <= \
+                        cursor.position() < \
+                        start + fragment.length():
+                    return fmt.toImageFormat().name() or ""
+                iterator += 1
+        except (AttributeError, RuntimeError):
+            return ""
+        return ""
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.RightButton:
             self._gesture_points = [event.pos()]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_image_resource = \
+                self._image_resource_at(event.pos())
+            self._press_pos = event.pos()
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -874,6 +903,22 @@ class ThreadView(QTextBrowser):
                 self.on_gesture(seq)
                 return
         self._gesture_points = []
+        if event.button() == Qt.MouseButton.LeftButton:
+            resource = getattr(
+                self, "_press_image_resource", "")
+            press_pos = getattr(self, "_press_pos", None)
+            self._press_image_resource = ""
+            self._press_pos = None
+            # ドラッグ選択の離し際では手動取得しない。押した
+            # □と同じ画像の上で、ほぼ動かず離したときだけ
+            if resource and press_pos is not None and \
+                    (event.pos() - press_pos).manhattanLength() \
+                    <= 6 and \
+                    self._image_resource_at(event.pos()) == \
+                    resource and \
+                    self.on_thumbnail_placeholder(resource):
+                event.accept()
+                return
         super().mouseReleaseEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
