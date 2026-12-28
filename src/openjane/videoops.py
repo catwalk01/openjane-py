@@ -447,10 +447,25 @@ class VideoOpsMixin:
             key = video_thumbnail_resource(url)
             if url not in selected:
                 if not fetch_allowed and url not in cached:
-                    # 自動取得オフ時は取得失敗表示を出さない
+                    # 自動取得オフ時は取得失敗表示を出さない。
+                    # 手動取得オンなら小さな□を出し、クリック
+                    # した分だけフレームを取る（再生はしない）
+                    from .thumblimits import \
+                        thumbnail_manual_fetch_enabled
+                    context = getattr(
+                        view, "_thumbnail_context", None)
+                    if video_limit > 0 and context and \
+                            thumbnail_manual_fetch_enabled(
+                                getattr(self, "settings", None)):
+                        context.setdefault("manual", {})[key] = {
+                            "kind": "video", "url": url,
+                            "state": "pending"}
+                        pixmap = \
+                            self._manual_thumbnail_pixmap()
+                    else:
+                        pixmap = self._blank_thumbnail_pixmap()
                     self._queue_thumbnail(
-                        view, key,
-                        self._blank_thumbnail_pixmap(),
+                        view, key, pixmap,
                         generation=generation, mosaic=False)
                     continue
                 self._queue_thumbnail(
@@ -497,7 +512,8 @@ class VideoOpsMixin:
 
     def _enqueue_frame_capture(self, view, url: str,
                                cache_dir: Path | None,
-                               generation=None) -> None:
+                               generation=None,
+                               manual: bool = False) -> bool:
         queue = getattr(self, "_video_capture_queue", None)
         if queue is None:
             queue = self._video_capture_queue = []
@@ -513,7 +529,7 @@ class VideoOpsMixin:
                  self._image_cache_counter()
                  if hasattr(self, "_image_cache_counter")
                  else 0))
-            return
+            return True
         # 上限変更・再描画で旧世代になった待ち分は先に捨てる
         # （残すと新しい上限分の取得が「待ち行列上限」で
         # 弾かれ、不要な取得が枠を占め続ける）
@@ -521,11 +537,13 @@ class VideoOpsMixin:
         from .thumblimits import limits_from_settings
         if len(queue) >= limits_from_settings(
                 self.settings).video_queue:
-            self._queue_thumbnail(
-                view, video_thumbnail_resource(url),
-                self._video_placeholder_pixmap(url, "待ち行列上限"),
-                generation=generation, mosaic=False)
-            return
+            if not manual:
+                self._queue_thumbnail(
+                    view, video_thumbnail_resource(url),
+                    self._video_placeholder_pixmap(
+                        url, "待ち行列上限"),
+                    generation=generation, mosaic=False)
+            return False
         self._video_capture_keys.add(url)
         queue.append((view, url, cache_dir,
                       getattr(self, "_log_clean_epoch", 0),
@@ -534,6 +552,7 @@ class VideoOpsMixin:
                       if hasattr(self, "_image_cache_counter")
                       else 0))
         self._pump_frame_captures()
+        return True
 
     def _prune_stale_frame_captures(self) -> None:
         """旧世代だけが待つ動画取得を待ち行列から捨てる。
@@ -720,6 +739,10 @@ class VideoOpsMixin:
                          deleted_at.get(url, 0),
                          deleted_at.get(
                              url + "#video-thumb", 0))]
+            if hasattr(self, "_set_manual_thumbnail_state"):
+                self._set_manual_thumbnail_state(
+                    view, video_thumbnail_resource(url),
+                    generation, "pending")
             if fresh:
                 first, rest = fresh[0], fresh[1:]
                 self._enqueue_frame_capture(
@@ -751,10 +774,16 @@ class VideoOpsMixin:
             badged = draw_play_badge(pixmap)
             self._video_thumb_cache().put(url, badged)
             for target, gen in views:
+                if hasattr(self, "_clear_manual_thumbnail"):
+                    self._clear_manual_thumbnail(
+                        target, key, gen)
                 self._queue_thumbnail(
                     target, key, badged, generation=gen)
         else:
             for target, gen in views:
+                if hasattr(self, "_set_manual_thumbnail_state"):
+                    self._set_manual_thumbnail_state(
+                        target, key, gen, "pending")
                 self._queue_thumbnail(
                     target, key,
                     self._video_placeholder_pixmap(url, reason),
