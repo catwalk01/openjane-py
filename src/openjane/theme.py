@@ -34,7 +34,12 @@ QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {
 QPushButton { background: #ffffff; border: 1px solid #d8dce3;
               border-radius: 8px; padding: 7px 16px; }
 QPushButton:hover { background: #eef1f6; }
+QPushButton:checked { background: #e3ebfd; font-weight: 600; }
+QPushButton:checked:hover { background: #eef1f6; }
 QPushButton:default { background: #2f6fed; color: #ffffff; border: none; }
+QToolTip { background: #ffffff; color: #1c1e21;
+           border: 1px solid #d8dce3; border-radius: 6px;
+           padding: 4px 8px; }
 QTreeWidget, QTableWidget, QTableView, QListWidget {
     background: #ffffff; border: none; outline: none;
     alternate-background-color: #f8f9fb; }
@@ -98,7 +103,12 @@ QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {
 QPushButton { background: #2a2e35; border: 1px solid #3a3f48;
               border-radius: 8px; padding: 7px 16px; }
 QPushButton:hover { background: #333842; }
+QPushButton:checked { background: #2c3a57; font-weight: 600; }
+QPushButton:checked:hover { background: #333842; }
 QPushButton:default { background: #2f6fed; color: #ffffff; border: none; }
+QToolTip { background: #23262c; color: #e6e8eb;
+           border: 1px solid #33373f; border-radius: 6px;
+           padding: 4px 8px; }
 QTreeWidget, QTableWidget, QTableView, QListWidget {
     background: #1f2126; border: none; outline: none;
     alternate-background-color: #23262c; }
