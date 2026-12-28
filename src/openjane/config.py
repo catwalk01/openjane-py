@@ -104,6 +104,9 @@ class Settings:
     thumbnail_auto_fetch: bool = True
     thumbnail_fetch_on_render: bool = True
     thumbnail_fetch_on_hover: bool = True
+    # 自動取得オフ時、未取得サムネイルの小さな□をクリック
+    # した分だけ手動取得する（大きな画像は開かない）
+    thumbnail_manual_fetch: bool = True
     # 画像モザイク。全体は既定オフ、NG URLに当たる画像だけ
     # 既定オン（登録した時点で効く）。クリックでその画像だけ
     # セッション中解除できる
@@ -703,6 +706,7 @@ class Settings:
                 ("thumbnail_auto_fetch", True),
                 ("thumbnail_fetch_on_render", True),
                 ("thumbnail_fetch_on_hover", True),
+                ("thumbnail_manual_fetch", True),
                 ("image_mosaic_all", False),
                 ("image_mosaic_ng_url", True),
                 ("animate_gif_thumbnails", False),
