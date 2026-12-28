@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+# UAの版表記は認証・規制判定を変えないためα版でも据え置く
 USER_AGENT = "Monazilla/1.00 OpenJane-Py/0.1.0"
 
 

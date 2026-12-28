@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QComboBox, QLineEdit, QMessageBox, QToolBar
 
+from .version import VERSION_LABEL
 from .keyconf import KeyConf, load_gestures
 from .model import Thread
 
@@ -969,7 +970,8 @@ class MenuMixin:
     def show_about(self) -> None:
         QMessageBox.about(
             self, "OpenJane-Py",
-            "OpenJane-Py 0.1.0\n"
+            f"OpenJane-Py {VERSION_LABEL}\n"
+            "α版です。挙動は今後変わることがあります。\n"
             "dat互換・3ペイン・スキン対応の現代版2ch/5chブラウザ\n"
             "Delphi製OpenJaneのPython置き換え\n\n"
             "Project Open Jane / Jane Style / Jane Xeno / 5ch とは無関係の"
