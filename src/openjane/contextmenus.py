@@ -1999,6 +1999,9 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             self.settings.wheel_scroll_multiplier)
         view._thread_ref = dup
         view.on_image = self.open_image_viewer
+        view.on_thumbnail_placeholder = \
+            lambda resource, v=view: \
+            self._manual_thumbnail_click(v, resource)
         view.on_image_replace_link = self.open_link_url
         view.on_video = self.open_video_player
         view.on_font_size = lambda delta, t=dup: \
