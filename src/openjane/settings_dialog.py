@@ -1094,6 +1094,18 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             "画像リンクへマウスを重ねたときに画像を"
             "取得してポップアップします。オフでは"
             "キャッシュ済みだけを表示し、無ければ何も出しません")
+        self.thumbnail_manual_fetch_check = QCheckBox(
+            "小さな□をクリックしてサムネイルを手動で取得する",
+            self)
+        self.thumbnail_manual_fetch_check.setChecked(
+            getattr(settings, "thumbnail_manual_fetch", True)
+            is not False)
+        self.thumbnail_manual_fetch_check.setToolTip(
+            "自動取得がオフのとき、未取得の画像・動画"
+            "サムネイルに小さな□を出します。クリックした"
+            "分だけサムネイルを取得し、大きな画像や動画は"
+            "開きません。オフでは□を出さず、リンクだけ"
+            "残します")
         self.animate_gif_thumbnails_check = QCheckBox(
             "GIFサムネイルを再生する"
             "（表示中のみ・同時8件まで）", self)
@@ -1188,6 +1200,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", self.thumbnail_auto_fetch_check),
             ("", self.thumbnail_fetch_on_render_check),
             ("", self.thumbnail_fetch_on_hover_check),
+            ("", self.thumbnail_manual_fetch_check),
             ("", section("表示")),
             ("サムネイルの表示サイズ",
              self.thumbnail_size_px_spin),
@@ -2065,6 +2078,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.thumbnail_fetch_on_render_check.isChecked()
         settings.thumbnail_fetch_on_hover = \
             self.thumbnail_fetch_on_hover_check.isChecked()
+        settings.thumbnail_manual_fetch = \
+            self.thumbnail_manual_fetch_check.isChecked()
         settings.animate_gif_thumbnails = \
             self.animate_gif_thumbnails_check.isChecked()
         from .thumblimits import sanitize_gif_thumb_max_mb
