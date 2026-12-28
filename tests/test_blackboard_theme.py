@@ -80,7 +80,8 @@ def test_list_and_tab_defaults_blackboard():
     assert table_theme_defaults("bogus") == table_theme_defaults("light")
     tabs = theme_tab_defaults("blackboard")
     assert tabs["active"]["default"] == "#f5f2e2"
-    assert tabs["inactive"]["default"] == "#b7c2ae"
+    # 多段タブのホバー地でも読める明るさ（コントラスト比4.5以上）
+    assert tabs["inactive"]["default"] == "#c0cdb6"
     assert theme_tab_defaults("bogus") == theme_tab_defaults("light")
 
 

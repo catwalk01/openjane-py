@@ -65,6 +65,24 @@ def normalize_ng_pattern(kind: str, pattern: str) -> str:
         if m:
             return m.group(1).lstrip("0") or "0"
         return text
+    if kind == "ex":
+        # 条件ごとの表記ゆれ（be:000123 / be:BE:123-2BP(2000) /
+        # id:ID:xxxx 等）で同じ複合条件を二重登録しないよう、
+        # 各条件の値を種別ごとの正規化へ通す。読めない条件は
+        # そのまま残し、ng_pattern_error 側で弾く
+        conds = []
+        for cond in pattern.split("&"):
+            cond_kind, sep, cond_pat = cond.partition(":")
+            cond_kind = cond_kind.strip().lower()
+            if sep and cond_kind in (
+                    "name", "mail", "id", "be", "word", "url",
+                    "regex", "thread"):
+                conds.append(
+                    f"{cond_kind}:"
+                    f"{normalize_ng_pattern(cond_kind, cond_pat)}")
+            else:
+                conds.append(cond.strip())
+        return "&".join(conds)
     return pattern
 
 
@@ -571,22 +589,22 @@ def ng_id_from_selection(selected: str) -> tuple[str, str]:
     return "", ""
 
 
-_BE_SELECTION_RE = re.compile(
-    r"(?<![A-Za-z0-9_:])BE:(\d{1,20})"
-    r"(?:-[A-Za-z0-9]+(?:\(\d[\d,]*\))?)?"
-    r"(?![A-Za-z0-9])", re.IGNORECASE)
-
-
 def ng_be_from_selection(selected: str) -> tuple[str, str]:
     """選択文字列からBE基礎番号を取り出す。(number, error)。
 
     「BE:662593167-2BP(2000)」形式を受ける。素の数字だけは
     レス番等と区別できないので受けない。BEらしくない選択は
     ("", "")（項目自体を出さない）。
+
+    判定は日付欄のBE抽出（skin.extract_be）と共通にする。
+    選択専用の緩い正規表現だと、ID値の中の BE:番号
+    （ID:abc/BE:123）や壊れた接尾辞（BE:123-2BP(2000)abc）の
+    途中までを拾い、別人の基礎番号を登録しかねない。
     """
-    m = _BE_SELECTION_RE.search(selected or "")
-    if m:
-        return m.group(1).lstrip("0") or "0", ""
+    from .skin import extract_be
+    found = extract_be(selected or "")
+    if found:
+        return found[0].lstrip("0") or "0", ""
     if re.search(r"(?<![A-Za-z0-9_:])BE:", selected or "",
                  re.IGNORECASE):
         return "", "BE基礎番号として読めません"

@@ -120,7 +120,8 @@ MIGRATION_MARKER = ".migrated-v1"
 # 試行済みはマーカーの late_files に記録する（config 側で
 # 消した分が旧配置から復活しないように）。今後 CONFIG_FILES
 # へ追加するときはここにも足すこと。
-_LATE_CONFIG_FILES = ("ImageViewURLReplace.dat", "command.dat")
+_LATE_CONFIG_FILES = ("ImageViewURLReplace.dat", "command.dat",
+                      "NGurls.txt", "NGbe.txt")
 
 # 旧配置で exe 直下に置かれていたファイル。
 # BEIDList は大文字小文字違いの旧名も拾い、正規名で移行する。

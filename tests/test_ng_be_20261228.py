@@ -69,6 +69,66 @@ def test_ng_be_txt_roundtrip(tmp_path):
     assert loaded.rules[0].kind == "be"
 
 
+def test_ng_be_selection_rejects_id_internal_and_broken():
+    # ID値の中の BE: は日付欄のBEではない（extract_be と同じ判定）。
+    # 選択経路だけ拾うと、IDに BE:番号 を含む別人をNGしてしまう
+    assert ng_be_from_selection("ID:abc/BE:123")[0] == ""
+    assert ng_be_from_selection("ID:abc/BE:123")[1]
+    # ID内BEの後ろに本物のBEがあればそちらを拾う
+    assert ng_be_from_selection(
+        "ID:abc/BE:999 BE:123-2BP(2000)") == ("123", "")
+    # 壊れた接尾辞は途中まで一致させない（別人の番号にしない）
+    for broken in ("BE:123-", "BE:123-2BP(2000)abc",
+                   "BE:123-2BP(2000", "BE:123-2BP()",
+                   "BE:123-(2000)"):
+        number, error = ng_be_from_selection(broken)
+        assert number == "" and error, broken
+    # 通常の選択（日付欄ごと・括弧囲み）は従来どおり拾う
+    assert ng_be_from_selection(
+        "2026/12/28 ID:abcd BE:123-2BP(2000)") == ("123", "")
+    assert ng_be_from_selection("「BE:123」") == ("123", "")
+
+
+def test_ng_ex_be_variants_dedupe():
+    # NGEx の be: 条件も表記ゆれ（先行ゼロ・BE:番号-2BP形式）で
+    # 同じ条件を二重登録しない
+    ng = NGFilter()
+    assert ng.add("ex", "be:000123&word:x")
+    assert not ng.add("ex", "be:123&word:x")
+    assert not ng.add("ex", "be:BE:123-2BP(2000)&word:x")
+    assert len(ng.rules) == 1
+    assert ng.rules[0].pattern == "be:123&word:x"
+
+
+def test_ng_be_late_migration(tmp_path, monkeypatch):
+    # 移行マーカー導入後に増えた NGbe.txt / NGurls.txt は、
+    # 移行済みの旧Logからでも1回だけ config へ移行される
+    # （消した分は復活しない）
+    import json
+    from openjane.paths import migrate_to_config
+    monkeypatch.chdir(tmp_path)
+    app = tmp_path / "app"
+    log = app / "Log"
+    config = app / "config"
+    log.mkdir(parents=True)
+    config.mkdir(parents=True)
+    (config / ".migrated-v1").write_text(json.dumps(
+        {"sources": [str(log.resolve()), str(app.resolve())]}),
+        encoding="utf-8")
+    (log / "NGbe.txt").write_text("123\n", encoding="utf-8")
+    (log / "NGurls.txt").write_text("example.com\n",
+                                     encoding="utf-8")
+    migrated, errors = migrate_to_config(config, [log], app_dir=app)
+    assert errors == []
+    assert (config / "NGbe.txt").read_text(
+        encoding="utf-8") == "123\n"
+    assert (config / "NGurls.txt").read_text(
+        encoding="utf-8") == "example.com\n"
+    (config / "NGbe.txt").unlink()
+    migrate_to_config(config, [log], app_dir=app)
+    assert not (config / "NGbe.txt").exists()
+
+
 def test_ng_be_entry_points_wired():
     context = (SRC / "contextmenus.py").read_text(encoding="utf-8")
     assert "このBEをNGに追加" in context

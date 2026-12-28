@@ -75,7 +75,9 @@ _THEME_DEFAULTS = {
             "important": "#f2b8c6", "auto_reload": "#9fd8d2",
         },
         "inactive": {
-            "default": "#b7c2ae", "loading": "#f2d492",
+            # 多段タブのホバー地（#355847）でもコントラスト比
+            # 4.5以上になる明るさ（旧 #b7c2ae は約4.3で埋もれた）
+            "default": "#c0cdb6", "loading": "#f2d492",
             "log_broken": "#ffa198", "write_ng": "#7d9184",
             "unfetched": "#9fd8d2", "new": "#a8c8e8",
             "important": "#f2b8c6", "auto_reload": "#9fd8d2",

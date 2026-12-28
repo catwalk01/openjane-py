@@ -44,6 +44,42 @@ def test_tooltip_colors_readable_all_themes():
         assert _contrast(background, foreground) >= 4.5, name
 
 
+def test_tab_default_text_readable_on_hover_all_themes():
+    # 多段タブ（ボタン）と通常タブの両方で、既定状態の
+    # アクティブ／非アクティブ文字がホバー・選択地に埋もれない
+    from openjane.tabcolors import theme_tab_defaults
+    for name, qss in THEMES.items():
+        defaults = theme_tab_defaults(name)
+        active_bgs = [
+            _color(_rule(qss, "QPushButton:checked"), "background"),
+            _color(_rule(qss, "QPushButton:checked:hover"),
+                   "background"),
+            _color(_rule(qss, "QTabBar::tab:selected"),
+                   "background"),
+        ]
+        inactive_bgs = [
+            _color(_rule(qss, "QPushButton:hover"), "background"),
+            _color(_rule(qss, "QTabBar::tab:hover:!selected"),
+                   "background"),
+        ]
+        for background in active_bgs:
+            assert _contrast(
+                background,
+                defaults["active"]["default"]) >= 4.5, \
+                (name, "active", background)
+        for background in inactive_bgs:
+            assert _contrast(
+                background,
+                defaults["inactive"]["default"]) >= 4.5, \
+                (name, "inactive", background)
+        # ビューア等の通常タブ（状態色なし）はテーマ文字色のまま
+        foreground = _color(_rule(qss, "QMainWindow, QWidget"),
+                            "color")
+        for background in active_bgs[2:] + inactive_bgs[1:]:
+            assert _contrast(background, foreground) >= 4.5, \
+                (name, "plain-tab", background)
+
+
 def test_checked_button_hover_readable_all_themes():
     # 多段タブのアクティブボタン（checked）をホバーしても、
     # テーマ既定の文字色が地色に埋もれない

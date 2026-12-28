@@ -1541,7 +1541,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         """
         from .ng import (clean_ng_name, is_generic_ng_name,
                          ng_be_from_selection,
-                         ng_id_from_selection, normalize_ng_word)
+                         ng_id_from_selection, normalize_ng_pattern,
+                         normalize_ng_word)
         from .popup_chain import internal_res_number
         from .skin import extract_be, extract_id
 
@@ -1753,13 +1754,15 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 act.setEnabled(False)
             found_be = extract_be(res.date_id or "")
             if found_be and masked:
-                existing_be = found_be[0]
+                # 選択側は正規化済み（先行ゼロなし）で来るので、
+                # 同じBEの項目を「（選択）」として重ねないよう揃える
+                existing_be = normalize_ng_pattern("be", found_be[0])
                 menu.addAction(
                     "このBEをNGに追加（あぼーん中）",
                     lambda _checked=False, b=found_be[0]:
                     self._add_ng_rule("be", b, masked=True))
             elif found_be:
-                existing_be = found_be[0]
+                existing_be = normalize_ng_pattern("be", found_be[0])
                 menu.addAction(
                     f"このBEをNGに追加「BE:{found_be[0]}」",
                     lambda _checked=False, b=found_be[0]:
@@ -1786,7 +1789,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         elif anchor.startswith("be:"):
             from .beprofile import valid_be_number
             be_number = valid_be_number(anchor[3:])
-            existing_be = be_number
+            existing_be = normalize_ng_pattern("be", be_number) \
+                if be_number else ""
             if be_number:
                 menu.addAction(
                     f"このBEをNGに追加「BE:{be_number}」",
