@@ -10,6 +10,7 @@ if not exist .venv-win (
 call .venv-win\Scripts\activate.bat
 python -m pip install --upgrade pip || goto :error
 python -m pip install "PySide6>=6.6" pyinstaller pillow || goto :error
+python packaging\make_icon.py || goto :error
 
 rem 既定は onedir。単一 exe にしたい場合は次行の rem を外す
 rem set ONEFILE=1
@@ -17,7 +18,7 @@ python -m PyInstaller --noconfirm --clean packaging\openjane.spec || goto :error
 
 echo.
 echo ビルド完了: dist\OpenJane-Py\OpenJane-Py.exe
-echo ログ・設定は %%APPDATA%%\OpenJane-Py に保存されます。
+echo ログ・設定は exe 直下の Logs / config に保存されます。
 pause
 exit /b 0
 

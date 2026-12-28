@@ -11,6 +11,7 @@ if (-not (Test-Path ".venv-win")) {
 & ".venv-win\Scripts\Activate.ps1"
 python -m pip install --upgrade pip
 python -m pip install "PySide6>=6.6" pyinstaller pillow
+python packaging\make_icon.py
 
 if ($OneFile) { $env:ONEFILE = "1" }
 python -m PyInstaller --noconfirm --clean packaging\openjane.spec
@@ -20,4 +21,4 @@ if ($OneFile) {
 } else {
     Write-Host "ビルド完了: dist\OpenJane-Py\OpenJane-Py.exe"
 }
-Write-Host "ログ・設定は $env:APPDATA\OpenJane-Py に保存されます。"
+Write-Host "ログ・設定は exe 直下の Logs / config に保存されます。"

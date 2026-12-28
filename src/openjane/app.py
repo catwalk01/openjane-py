@@ -36,6 +36,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .appicon import (apply_app_icon, make_app_icon,
+                      set_windows_app_user_model_id)
 from .bbsmenu import BbsMenuStore
 from .boardcfg import BoardCustomize
 from .brd import BrdStore
@@ -190,6 +192,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  profile_name: str = "既定",
                  profile_managed: bool = True):
         super().__init__()
+        # タスクバーボタンのアイコン。QApplication 側でも
+        # 設定するが、直接構築された場合も欠けないよう明示する
+        self.setWindowIcon(make_app_icon())
         self.profile_id = profile_id
         self.profile_name = profile_name
         self.profile_managed = profile_managed
@@ -1414,7 +1419,11 @@ def main(argv: list[str] | None = None) -> int:
     registry = store.load()
     profile = None
     profile_managed = not args.config_dir
+    # タスクバーボタンが作られる前に識別子を固定し、
+    # 窓を作る前にアプリ全体のアイコンを設定する
+    set_windows_app_user_model_id()
     app = QApplication(sys.argv)
+    apply_app_icon(app)
     if profile_managed:
         if args.profile:
             profile = store.find(registry, args.profile)

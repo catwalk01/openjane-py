@@ -11,10 +11,21 @@ OpenJane-Py.exe が起動ファイルになる。
 """
 
 import os
+import runpy
 from pathlib import Path
 
 ROOT = Path(SPECPATH).parent
 ONEFILE = os.environ.get("ONEFILE") == "1"
+
+# exe ファイルのアイコン。icon.ico は生成物でリポジトリに無い
+# ため、無ければここで生成する。生成できないまま無言で
+# アイコン無しの exe を作らない（タスクバー／エクスプローラー
+# で既定アイコンになってしまう）。
+ICON = ROOT / "packaging" / "icon.ico"
+if not ICON.exists():
+    runpy.run_path(str(ROOT / "packaging" / "make_icon.py"))
+if not ICON.exists():
+    raise SystemExit("packaging/icon.ico を生成できませんでした")
 
 # 使わない Qt モジュールを除外してサイズを削る
 EXCLUDES = [
@@ -60,8 +71,7 @@ exe_kwargs = dict(
     strip=False,
     upx=False,  # UPX は QtWebEngine を壊し、誤検知も増えるため無効
     console=False,  # GUI アプリ（コンソール窓を出さない）
-    icon=str(ROOT / "packaging" / "icon.ico")
-    if (ROOT / "packaging" / "icon.ico").exists() else None,
+    icon=str(ICON),
     version=str(ROOT / "packaging" / "version_info.txt"),
 )
 
