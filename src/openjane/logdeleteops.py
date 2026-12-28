@@ -45,8 +45,8 @@ class LogDeleteOpsMixin:
                 failed += 1
         return closed, locked, failed
 
-    def _log_delete_folders(self, thread: Thread) -> list:
-        """削除対象datがあり得る板フォルダ一覧（重複除去）。
+    def _log_delete_board_folders(self, thread: Thread) -> list:
+        """板単位の候補フォルダ（一括削除でキャッシュ可）。
 
         板レジストリ・開いている板・外部板・現在の板で
         カテゴリ／板名の解決が食い違うと board_log の
@@ -88,16 +88,30 @@ class LogDeleteOpsMixin:
             add(find_board_folder(
                 self.log_dir, getattr(board, "category", "") or "",
                 getattr(board, "name", "") or "", thread.board_url))
-        # 仮名（板キー）フォルダに残った複製も消す。正式側
-        # だけ消すと次回起動時のフォルダ統合で復活する。
-        # idxの板URLが一致する分だけ（同キー別ホストは除く）
+        return folders
+
+    def _log_delete_folders(self, thread: Thread,
+                            board_folders=None) -> list:
+        """削除対象datがあり得る板フォルダ一覧（重複除去）。
+
+        板単位候補（board_folders、キャッシュ可）に、datごとに
+        変わる仮名（板キー）フォルダの複製を毎回足す。仮名側は
+        そのdatのidxが一致する場合だけ含まれるため、板単位
+        キャッシュへ混ぜると一括削除で先のスレの結果を再利用
+        して複製が残り、次回統合で復活する。
+        """
+        folders = list(board_folders) if board_folders is not None \
+            else self._log_delete_board_folders(thread)
+        seen = {str(f) for f in folders}
         from .loglayout import split_key_folders
         dat_key = thread_identity(
             thread.board_url, thread.dat_name)[1]
         try:
             for folder in split_key_folders(
                     self.log_dir, thread.board_url, dat_key):
-                add(folder)
+                if str(folder) not in seen:
+                    seen.add(str(folder))
+                    folders.append(folder)
         except Exception:  # noqa: BLE001 - 候補列挙は続ける
             pass
         return folders
@@ -253,16 +267,16 @@ class LogDeleteOpsMixin:
         # 一括削除では同一板の候補フォルダを再利用する
         # （候補列挙は板レジストリ全件のURL正規化を伴うため、
         # 件数分繰り返すと大量選択で固まる）
-        folders = None
+        board_folders = None
         if stats is not None:
             cache = stats.setdefault("_folders_cache", {})
             cache_key = thread_identity(thread.board_url, "")[0]
-            folders = cache.get(cache_key)
-            if folders is None:
-                folders = cache[cache_key] = \
-                    self._log_delete_folders(thread)
-        if folders is None:
-            folders = self._log_delete_folders(thread)
+            board_folders = cache.get(cache_key)
+            if board_folders is None:
+                board_folders = cache[cache_key] = \
+                    self._log_delete_board_folders(thread)
+        folders = self._log_delete_folders(
+            thread, board_folders=board_folders)
         # 過去ログDBは該当行だけ消す（板全体を捨てると
         # 次回表示で全再構築になる）。照合用に削除前の
         # フォルダ指紋を控える

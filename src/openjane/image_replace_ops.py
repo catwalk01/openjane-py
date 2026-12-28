@@ -127,7 +127,13 @@ class ImageReplaceOpsMixin:
             if hasattr(self, "_image_cache_dir") else None
         if cache_dir is None:
             return False
-        for url in (target.url, target.original_url):
+        # 実際に読むキーだけ見る（通常補正で元URLだけ
+        # キャッシュがあると、補正先を取りに行ってしまう）
+        urls = [target.url]
+        if target.extracache or target.via_extract \
+                or target.needs_extract:
+            urls.append(target.original_url)
+        for url in urls:
             try:
                 path = image_cache_path(cache_dir, url)
                 if path.exists() and path.stat().st_size > 0:
@@ -219,7 +225,8 @@ class ImageReplaceOpsMixin:
         return False
 
     def fetch_image_target(self, target: ImageTarget,
-                           cache_dir, proxy: str):
+                           cache_dir, proxy: str,
+                           cache_only: bool = False):
         """ワーカースレッド用: 補正・抽出・リファラ付き取得。
 
         戻り値は (FetchResult, キャッシュからか, 最終ターゲット)。
@@ -234,4 +241,5 @@ class ImageReplaceOpsMixin:
             or ImageURLReplacer()
         return fetch_target_image(
             target, cache_dir, proxy, fetch, image_cache_path,
-            replacer=replacer, allow_cache_write=False)
+            replacer=replacer, allow_cache_write=False,
+            cache_only=cache_only)

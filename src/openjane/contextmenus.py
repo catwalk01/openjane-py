@@ -763,6 +763,21 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             return
         self._add_ng_rule("id", ident)
 
+    def ng_add_be_selection_action(self) -> None:
+        from .ng import ng_be_from_selection
+        selected = self._selected_thread_text()
+        if not selected:
+            self.statusBar().showMessage(
+                "NGBEに追加するBEが選択されていません")
+            return
+        number, error = ng_be_from_selection(selected)
+        if not number:
+            self.statusBar().showMessage(
+                "NGBEに追加できません（"
+                + (error or "選択がBEとして読めません") + "）")
+            return
+        self._add_ng_rule("be", number)
+
     def ng_add_name_selection_action(self) -> None:
         selected = self._selected_thread_text()
         if not selected.strip():
@@ -1223,6 +1238,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
     # --- NG追加（レス番／ID／選択ワード右クリック） ---
     _NG_LABELS = {"name": "NGネーム", "word": "NGワード",
                   "id": "NGID", "mail": "NGメール",
+                  "be": "NGBE",
                   "regex": "NG正規表現", "thread": "NGThread",
                   "url": "NG URL",
                   "ex": "NGEx"}
@@ -1524,9 +1540,10 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         表示中やポップアップ表示中でも正しいレスを指す。
         """
         from .ng import (clean_ng_name, is_generic_ng_name,
+                         ng_be_from_selection,
                          ng_id_from_selection, normalize_ng_word)
         from .popup_chain import internal_res_number
-        from .skin import extract_id
+        from .skin import extract_be, extract_id
 
         def short(text: str) -> str:
             # QMenu の & はニーモニック指定。名前・ワードに & が
@@ -1538,6 +1555,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         added = False
         res = None
         existing_ident = ""
+        existing_be = ""
         # レス番号ヘッダ（resnum:N）だけでなく本文中の >>N
         # アンカー（#resN）でも参照先レスを対象にする
         anchor_number = None
@@ -1733,6 +1751,23 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                     if "ID:" in (res.date_id or "") else "IDなし"
                 act = menu.addAction(f"NGIDに追加（{reason}）")
                 act.setEnabled(False)
+            found_be = extract_be(res.date_id or "")
+            if found_be and masked:
+                existing_be = found_be[0]
+                menu.addAction(
+                    "このBEをNGに追加（あぼーん中）",
+                    lambda _checked=False, b=found_be[0]:
+                    self._add_ng_rule("be", b, masked=True))
+            elif found_be:
+                existing_be = found_be[0]
+                menu.addAction(
+                    f"このBEをNGに追加「BE:{found_be[0]}」",
+                    lambda _checked=False, b=found_be[0]:
+                    self._add_ng_rule("be", b))
+            else:
+                act = menu.addAction(
+                    "このBEをNGに追加（BEなし）")
+                act.setEnabled(False)
             added = True
         elif anchor.startswith("id:"):
             # href は生成側でエスケープしていないので unquote
@@ -1746,6 +1781,21 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             else:
                 act = menu.addAction(
                     "NGIDに追加（IDなし（ID:???））")
+                act.setEnabled(False)
+            added = True
+        elif anchor.startswith("be:"):
+            from .beprofile import valid_be_number
+            be_number = valid_be_number(anchor[3:])
+            existing_be = be_number
+            if be_number:
+                menu.addAction(
+                    f"このBEをNGに追加「BE:{be_number}」",
+                    lambda _checked=False, b=be_number:
+                    self._add_ng_rule("be", b))
+            else:
+                act = menu.addAction(
+                    "このBEをNGに追加"
+                    "（BE基礎番号として読めません）")
                 act.setEnabled(False)
             added = True
         # 返信ツリー表示中は、レス番号が無い場所（透明あぼーんで
@@ -1793,6 +1843,18 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             elif id_error and not existing_ident:
                 act = menu.addAction(
                     f"NGIDに追加（{id_error}）")
+                act.setEnabled(False)
+            be_number, be_error = ng_be_from_selection(selected)
+            if be_number and be_number != existing_be:
+                label = "このBEをNGに追加（選択）" \
+                    if existing_be else "このBEをNGに追加"
+                menu.addAction(
+                    f"{label}「BE:{be_number}」",
+                    lambda _checked=False, b=be_number:
+                    self._add_ng_rule("be", b))
+            elif be_error and not existing_be:
+                act = menu.addAction(
+                    f"このBEをNGに追加（{be_error}）")
                 act.setEnabled(False)
         return added
 

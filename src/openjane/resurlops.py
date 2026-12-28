@@ -447,10 +447,10 @@ class ResUrlOpsMixin:
                 target.res_start, target.res_end,
                 len(existing.res_list))
             if lo:
-                pending = getattr(self, "_pending_res_jumps", None)
-                if pending:
-                    pending.pop(thread_identity(
-                        target.board_url, target.dat_name), None)
+                self._pop_pending_res_jump(
+                    thread_identity(target.board_url,
+                                    target.dat_name),
+                    id(existing))
                 self._jump_to_res_url_res(existing, lo)
                 return True
             # 未取得／指定レスがまだ無い: 取得してからジャンプ
@@ -475,11 +475,30 @@ class ResUrlOpsMixin:
             pending = self._pending_res_jumps = {}
         # 重複タブ（バックグラウンドで開いた新しいタブ）宛ての
         # 保留を、既存タブ側の取得完了で解いてしまわないよう
-        # 対象Threadを覚える
-        pending[thread_identity(target.board_url,
-                                target.dat_name)] = (
+        # 対象Threadごとに保持する（同一スレの別レス番URLを
+        # 続けて開いても先のタブの保留を上書きしない）
+        identity = thread_identity(target.board_url,
+                                   target.dat_name)
+        target_id = id(thread) if thread is not None else 0
+        entry = pending.get(identity)
+        if not isinstance(entry, dict):
+            entry = pending[identity] = {}
+        entry[target_id] = (
             target.res_start, target.res_end, bool(background),
-            id(thread) if thread is not None else 0)
+            target_id)
+
+    def _pop_pending_res_jump(self, identity, target_id) -> None:
+        pending = getattr(self, "_pending_res_jumps", None)
+        if not pending:
+            return
+        entry = pending.get(identity)
+        if isinstance(entry, dict):
+            entry.pop(target_id, None)
+            entry.pop(0, None)
+            if not entry:
+                pending.pop(identity, None)
+        else:
+            pending.pop(identity, None)
 
     def _pending_res_jump_spec(self, thread):
         pending = getattr(self, "_pending_res_jumps", None)
@@ -487,9 +506,15 @@ class ResUrlOpsMixin:
             return None, None
         identity = thread_identity(
             thread.board_url, thread.dat_name)
-        spec = pending.get(identity)
-        if spec is None:
+        entry = pending.get(identity)
+        if entry is None:
             return None, None
+        if isinstance(entry, dict):
+            spec = entry.get(id(thread), entry.get(0))
+            if spec is None:
+                return None, None
+        else:
+            spec = entry  # 旧形式
         # 旧形式（2要素）も読めるようにする
         start, end = spec[0], spec[1]
         background = bool(spec[2]) if len(spec) > 2 else False
@@ -512,10 +537,9 @@ class ResUrlOpsMixin:
         identity, spec = self._pending_res_jump_spec(thread)
         if spec is None:
             return
-        start, end, background, _target_id = spec
-        pending = self._pending_res_jumps
+        start, end, background, target_id = spec
         if reason and not thread.res_list:
-            pending.pop(identity, None)
+            self._pop_pending_res_jump(identity, target_id)
             self.statusBar().showMessage(reason)
             return
         lo, _hi, note = resolve_res_range(
@@ -525,7 +549,7 @@ class ResUrlOpsMixin:
                     (thread.board_url, thread.dat_name)
                     in getattr(self, "_refreshing_threads", set())):
                 return  # 取得完了を待つ
-            pending.pop(identity, None)
+            self._pop_pending_res_jump(identity, target_id)
             self.statusBar().showMessage(
                 note or "指定レスへジャンプできませんでした")
             return
@@ -544,11 +568,11 @@ class ResUrlOpsMixin:
             if self._jump_to_res_url_res(
                     thread, lo, activate=False,
                     clear_extraction=False):
-                pending.pop(identity, None)
+                self._pop_pending_res_jump(identity, target_id)
             return
         if self._jump_to_res_url_res(
                 thread, lo, activate=not background):
-            pending.pop(identity, None)
+            self._pop_pending_res_jump(identity, target_id)
 
     def _apply_pending_res_jump_on_tab_change(self, thread) -> None:
         """タブ表示時にバックグラウンド保留ジャンプを当てる。"""

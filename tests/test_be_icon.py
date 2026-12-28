@@ -129,7 +129,8 @@ def test_popup_image_also_cached_with_reason():
     body = app[app.index("def show_image_popup"):]
     body = body[:body.index("def decode_image")]
     # ホバーポップアップも VwCache 経由（アイコンでも同じ）
-    assert "_fetch_image_cached(url, cache_dir, proxy)" in body
+    assert "_fetch_image_cached(" in body
+    assert "cache_only=cached_only" in body
     assert "_save_image_cache(" in body
     assert "via_extract" in body
     assert "epoch=epoch" in body  # 一括削除前の取得は書き戻さない

@@ -55,7 +55,7 @@ def test_placeholder_and_click_paths():
     assert "and limits.image > 0" in thumb
     # 明示取得は自動取得オフでも待ち行列で開始できる
     assert "manual=len(entry) > 9" in thumb
-    assert "if not manual and (" in thumb
+    assert "if not manual and not cache_only and (" in thumb
     # 失敗したら□クリックで取り直せる状態へ戻す
     assert thumb.count('"pending")') >= 3
     video = _read("videoops.py")

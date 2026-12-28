@@ -347,14 +347,28 @@ class ThreadOpsMixin:
                 if pending_jumps:
                     identity = thread_identity(
                         thread.board_url, thread.dat_name)
-                    spec = pending_jumps.get(identity)
-                    target_id = spec[3] if spec is not None \
-                        and len(spec) > 3 else 0
-                    if target_id == id(thread) or not any(
-                            thread_identity(
-                                t.board_url, t.dat_name) == identity
-                            for t, _v in self.tabs.values()):
-                        pending_jumps.pop(identity, None)
+                    entry = pending_jumps.get(identity)
+                    if isinstance(entry, dict):
+                        # 閉じたタブ宛ての分だけ捨てる（同一
+                        # スレの別タブ宛て保留は残す）
+                        entry.pop(id(thread), None)
+                        if not any(
+                                thread_identity(
+                                    t.board_url, t.dat_name)
+                                == identity
+                                for t, _v in self.tabs.values()):
+                            pending_jumps.pop(identity, None)
+                        elif not entry:
+                            pending_jumps.pop(identity, None)
+                    elif entry is not None:
+                        target_id = entry[3] \
+                            if len(entry) > 3 else 0
+                        if target_id == id(thread) or not any(
+                                thread_identity(
+                                    t.board_url, t.dat_name)
+                                == identity
+                                for t, _v in self.tabs.values()):
+                            pending_jumps.pop(identity, None)
         group.removeTab(index)
         sync_buttons = getattr(
             self, "_sync_find_extract_buttons", None)

@@ -1628,9 +1628,13 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         cache_counter = self._image_cache_counter()
         run_async(
             self,
-            lambda: self.fetch_image_target(target, cache_dir, proxy)
+            lambda: self.fetch_image_target(
+                target, cache_dir, proxy,
+                cache_only=cached_only)
             if target is not None else
-            self._fetch_image_cached(url, cache_dir, proxy),
+            self._fetch_image_cached(
+                url, cache_dir, proxy,
+                cache_only=cached_only),
             lambda r: self._on_popup_image(
                 url, r, cache_dir, widget, level, generation,
                 epoch=epoch, cache_counter=cache_counter,

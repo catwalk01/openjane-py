@@ -149,6 +149,7 @@ class MenuMixin:
             "ng_add_id_selection": self.ng_add_id_selection_action,
             "ng_add_name_selection":
                 self.ng_add_name_selection_action,
+            "ng_add_be_selection": self.ng_add_be_selection_action,
             "find_bar": self.toggle_find_bar,
             "list_search_bar": self.toggle_list_search_bar_action,
             "find_extract": lambda:

@@ -56,12 +56,21 @@ def normalize_ng_pattern(kind: str, pattern: str) -> str:
     if kind == "id" and pattern[:3].lower() == "id:":
         # NGid.txt や手入力の「ID:xxxx」形式も素の ID に揃える
         return pattern[3:].strip()
+    if kind == "be":
+        # 「BE:662593167-2BP(2000)」形式も基礎番号だけに揃える
+        text = pattern[3:].strip() \
+            if pattern[:3].lower() == "be:" else pattern
+        m = re.fullmatch(r"(\d{1,20})(?:-[A-Za-z0-9]+"
+                         r"(?:\(\d[\d,]*\))?)?", text)
+        if m:
+            return m.group(1).lstrip("0") or "0"
+        return text
     return pattern
 
 
 @dataclass
 class NGRule:
-    kind: str  # name / mail / id / word / url / regex / thread / ex
+    kind: str  # name / mail / id / be / word / url / regex / thread / ex
     pattern: str
     hits: int = 0  # あぼーん回数（NGnames2.txt 相当）
 
@@ -85,6 +94,14 @@ class NGRule:
             if not ident or set(ident) == {"?"}:
                 return False
             return normalize_ng_pattern("id", self.pattern) == ident
+        if self.kind == "be":
+            # 日付欄のBE基礎番号と完全一致。ID値の中の BE: や
+            # 本文の偽装文字列は extract_be が拾わない
+            from .skin import extract_be
+            found = extract_be(res.date_id or "")
+            return found is not None and \
+                normalize_ng_pattern("be", self.pattern) == \
+                (found[0].lstrip("0") or "0")
         if self.kind == "word":
             # 選択文字列は表示側で空白が潰れる（連続空白・NBSP等）
             # ので、本文側も空白を潰して比べる。潰さないと
@@ -302,7 +319,7 @@ class NGFilter:
     _JANE_FILES = {"name": "NGnames.txt", "mail": "NGaddrs.txt",
                    "word": "NGwords.txt", "id": "NGid.txt",
                    "ex": "NGEx.txt", "thread": "NGThread.txt",
-                   "url": "NGurls.txt"}
+                   "url": "NGurls.txt", "be": "NGbe.txt"}
 
     def export_jane_txt(self, folder: str | Path) -> None:
         folder = Path(folder)
@@ -463,6 +480,9 @@ def ng_pattern_error(kind: str, pattern: str) -> str:
                 or "[" in pattern or "]" in pattern \
                 or not any(c.isalnum() for c in pattern):
             return "IDとして読めない文字列です"
+    elif kind == "be":
+        if not pattern.isdigit() or len(pattern) > 20:
+            return "BE基礎番号（数字）として読めない文字列です"
     elif kind == "url":
         from .imagemask import url_ng_pattern_error
         return url_ng_pattern_error(pattern)
@@ -475,7 +495,7 @@ def ng_pattern_error(kind: str, pattern: str) -> str:
         for cond in pattern.split("&"):
             cond_kind, sep, cond_pat = cond.partition(":")
             if not sep or cond_kind.strip() not in (
-                    "name", "mail", "id", "word", "url",
+                    "name", "mail", "id", "be", "word", "url",
                     "regex", "thread") or not cond_pat.strip():
                 return "NGEx の条件が読めません"
             error = ng_pattern_error(
@@ -548,4 +568,26 @@ def ng_id_from_selection(selected: str) -> tuple[str, str]:
             and any(c.isalpha() for c in text) \
             and any(c.isdigit() for c in text):
         return text, ""
+    return "", ""
+
+
+_BE_SELECTION_RE = re.compile(
+    r"(?<![A-Za-z0-9_:])BE:(\d{1,20})"
+    r"(?:-[A-Za-z0-9]+(?:\(\d[\d,]*\))?)?"
+    r"(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def ng_be_from_selection(selected: str) -> tuple[str, str]:
+    """選択文字列からBE基礎番号を取り出す。(number, error)。
+
+    「BE:662593167-2BP(2000)」形式を受ける。素の数字だけは
+    レス番等と区別できないので受けない。BEらしくない選択は
+    ("", "")（項目自体を出さない）。
+    """
+    m = _BE_SELECTION_RE.search(selected or "")
+    if m:
+        return m.group(1).lstrip("0") or "0", ""
+    if re.search(r"(?<![A-Za-z0-9_:])BE:", selected or "",
+                 re.IGNORECASE):
+        return "", "BE基礎番号として読めません"
     return "", ""

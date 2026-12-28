@@ -35,6 +35,12 @@ _BOARD_FILES = {"subject.txt", "subject.idb", "head.txt", "head.idb",
                 "setting.txt", "setting.idb",
                 "bbsmenu.dat", "bbsmenu.idx"}
 _LOG_SUFFIXES = {".dat", ".idx"}
+
+
+def _is_jane_board_db(path: Path) -> bool:
+    # 既存JaneのDB（サイドカー含む）は、画像キャッシュの
+    # 指し先がJaneのLogs等でも絶対に消さない
+    return path.name.casefold().startswith("boarddb.db")
 # Log 直下に残った旧配置の設定系フォルダ（中身はログではない）
 # profiles/ は他プロファイルの設定・分離ログ置き場。
 # log_dir が exe直下でも一括削除で巻き込まない
@@ -335,6 +341,8 @@ def scan_log_dir(log_dir: str | Path,
     idx_url_cache: dict[Path, str] = {}
 
     def add_cache(path: Path) -> None:
+        if _is_jane_board_db(path):
+            return
         try:
             size = path.lstat().st_size
         except OSError:
@@ -418,7 +426,8 @@ def delete_scanned(scan: LogCleanScan, log_dir: str | Path,
         # 集計後に差し替えられたリンク先等を消さないよう再確認
         allowed_root = scan.cache_dir if is_cache \
             and scan.cache_dir is not None else root
-        if not _within(path, allowed_root) \
+        if _is_jane_board_db(path) \
+                or not _within(path, allowed_root) \
                 or is_legacy_config_file(path, root) \
                 or (not is_cache and _is_excluded(path, excluded)):
             result.errors.append(

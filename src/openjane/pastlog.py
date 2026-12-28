@@ -841,15 +841,14 @@ class PastLogOpsMixin:
                     "show_past_logs_in_list", False))
         if hint:
             note = f"{note}。{hint}"
-        # 相対パスは exe直下基準（作業フォルダ基準で探して
-        # 別フォルダの BoardDB.db を誤検出しない）
-        target = Path(current) if current else None
-        if target is not None and not target.is_absolute():
-            app_dir = getattr(self, "app_dir", None)
-            if app_dir:
-                target = Path(app_dir) / target
-        warning = jane_board_db_warning(target) \
-            if target is not None else ""
+        # 相対パスは exe直下基準、~ は展開する。空欄は
+        # 既定 Logs へ戻るのでそちらも判定する（作業
+        # フォルダ基準で探して誤検出しない）
+        from .paths import resolve_configured_path
+        app_dir = getattr(self, "app_dir", None)
+        target = resolve_configured_path(
+            current or "Logs", app_dir)
+        warning = jane_board_db_warning(target)
         return f"{note}。{warning}" if warning else note
 
     def toggle_past_logs_action(self) -> None:

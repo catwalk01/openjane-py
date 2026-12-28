@@ -123,6 +123,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "ng_add_word_selection": ("", "選択ワードでNGワード追加"),
     "ng_add_id_selection": ("", "選択IDでNGID追加"),
     "ng_add_name_selection": ("", "選択文字列でNGネーム追加"),
+    "ng_add_be_selection": ("", "選択BEでNGBE追加"),
     "find_bar": ("", "スレ内検索バーの表示切替"),
     "list_search_bar": ("", "スレ一覧検索バーの表示切替"),
     "find_extract": ("", "検索語で抽出"),

@@ -193,8 +193,12 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  profile_managed: bool = True):
         super().__init__()
         # タスクバーボタンのアイコン。QApplication 側でも
-        # 設定するが、直接構築された場合も欠けないよう明示する
-        self.setWindowIcon(make_app_icon())
+        # 設定するが、直接構築された場合も欠けないよう明示する。
+        # 生成に失敗しても起動は止めない
+        try:
+            self.setWindowIcon(make_app_icon())
+        except Exception:  # noqa: BLE001
+            pass
         self.profile_id = profile_id
         self.profile_name = profile_name
         self.profile_managed = profile_managed
@@ -1536,22 +1540,27 @@ def main(argv: list[str] | None = None) -> int:
         profile_managed=profile_managed)
     window._launch_skin = args.skin or ""
     window.show()
+    startup_notes = []
     if registry.error and profile_managed:
-        window.statusBar().showMessage(registry.error)
-    elif paths.errors or log_migration_errors:
-        window.statusBar().showMessage(
+        startup_notes.append(registry.error)
+    if paths.errors or log_migration_errors:
+        startup_notes.append(
             "設定フォルダへの移行で問題がありました: "
             + "／".join([*log_migration_errors, *paths.errors]))
-    elif skin_message:
-        window.statusBar().showMessage(skin_message)
+    if skin_message:
+        startup_notes.append(skin_message)
     elif not window.skin.is_valid:
-        window.statusBar().showMessage(
+        startup_notes.append(
             f"スキンを反映できません: {window.skin.load_error}")
-    elif jane_board_db_warning(log_dir):
-        # 既存Janeと Logs を共有している場合の注意。うちは
-        # BoardDB.db に触らないが、同時共有は未保証
+    # 既存Janeと Logs を共有している場合の注意。うちは
+    # BoardDB.db に触らないが、同時共有は未保証。
+    # 他の起動時メッセージと重なっても消さない
+    board_db_note = jane_board_db_warning(log_dir)
+    if board_db_note:
+        startup_notes.append(board_db_note)
+    if startup_notes:
         window.statusBar().showMessage(
-            jane_board_db_warning(log_dir))
+            "／".join(startup_notes))
     return app.exec()
 
 if __name__ == "__main__":

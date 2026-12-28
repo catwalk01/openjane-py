@@ -273,7 +273,7 @@ class BoardOpsMixin:
             self.open_itest_target(target)
         elif target.kind == "external":
             # 画像・ImageViewURLReplace.dat 対象はビューア等へ
-            if not self.open_link_url(target.url):
+            if not self.open_link_url(target.url, background_thread=False):
                 self.statusBar().showMessage(
                     "板／スレURLではないため外部ブラウザで"
                     f"開きます: {target.url}")
@@ -315,6 +315,50 @@ class BoardOpsMixin:
         self.load_thread(thread, activate=False)
         return thread
 
+    def _selected_url_mosaic_blocked(self, url: str) -> bool:
+        """一括オープンでモザイクを迂回するURLか。
+
+        画像ビューア行きはビューア側でもモザイクが保たれる
+        ので開いてよい。動画プレイヤー・URLExec・外部遷移
+        （FLASH／$EXTRACACHE含む）にはモザイクが無いため、
+        NG URL／全モザイク対象のメディアは開かずに数える
+        （単体クリックの1回目＝解除だけ、と揃える）。
+        """
+        if not getattr(getattr(self, "settings", None),
+                       "embed_images", True):
+            return False
+        needed = getattr(self, "_image_mosaic_needed", None)
+        if needed is None:
+            return False
+        from .render import is_image_url
+        from .video import is_video_url, youtube_video_id
+        target = None
+        resolve = getattr(self, "resolve_image_target", None)
+        if resolve is not None:
+            try:
+                target = resolve(url, "open")
+            except Exception:  # noqa: BLE001
+                target = None
+        urls = [url]
+        if target is not None and target.url:
+            urls.append(target.url)
+        if not needed(*urls):
+            return False
+        if target is not None and target.matched:
+            if target.flash:
+                return True
+            if target.extracache:
+                cached = getattr(
+                    self, "_image_target_cached", None)
+                return not (cached is not None
+                            and cached(target))
+            if target.opens_in_viewer():
+                return False
+            return True
+        if is_image_url(url):
+            return False
+        return bool(is_video_url(url) or youtube_video_id(url))
+
     def open_selected_urls(self, selected: str) -> None:
         """選択範囲内のURLをすべて開く。
 
@@ -354,7 +398,11 @@ class BoardOpsMixin:
         background = self._open_thread_link_in_background()
         opened = 0
         failed = 0
+        mosaic_skipped = 0
         for url in urls:
+            if self._selected_url_mosaic_blocked(url):
+                mosaic_skipped += 1
+                continue
             try:
                 if self.open_link_url(
                         url, reveal_mosaic=False,
@@ -389,6 +437,11 @@ class BoardOpsMixin:
             notes.append(
                 f"上限{self.SELECTED_URLS_MAX}件を超えた"
                 f"{overflow}件は開いていません")
+        if mosaic_skipped:
+            notes.append(
+                f"モザイク対象の{mosaic_skipped}件は"
+                "開いていません（サムネイルをクリックして"
+                "解除してから開いてください）")
         if failed:
             notes.append(f"{failed}件は開けませんでした")
         suffix = f"（{'／'.join(notes)}）" if notes else ""

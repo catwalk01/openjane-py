@@ -31,7 +31,7 @@ _ACTION_ICONS: dict[str, str] = {
     "open_next_new_favorite": "star", "open_one_new": "star",
     "ng_add": "block", "ng_manage": "block",
     "ng_add_word_selection": "block", "ng_add_id_selection": "block",
-    "ng_add_name_selection": "block",
+    "ng_add_name_selection": "block", "ng_add_be_selection": "block",
     "settings": "gear", "keyconf_update": "gear",
     "gesture_edit": "gear", "menu_customize": "gear",
     "menu_icons_toggle": "image",

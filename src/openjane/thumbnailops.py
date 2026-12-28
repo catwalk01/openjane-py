@@ -588,7 +588,8 @@ class ImageThumbnailOpsMixin:
 
     @staticmethod
     def _fetch_image_cached(url: str, cache_dir: Path | None,
-                            proxy: str):
+                            proxy: str,
+                            cache_only: bool = False):
         """VwCache にあればそれを、無ければ取得する（ワーカースレッド用）。
 
         ファイルとネットワークだけ触り、GUI には触らない。
@@ -601,6 +602,10 @@ class ImageThumbnailOpsMixin:
                 body = b""
             if body:
                 return FetchResult(status=200, body=body), True
+        if cache_only:
+            return FetchResult(
+                status=0, body=b"",
+                error="キャッシュがありません"), False
         return fetch(url, proxy=proxy), False
 
     def _save_image_cache(self, url: str, body: bytes,
@@ -732,7 +737,8 @@ class ImageThumbnailOpsMixin:
         return player
 
     def _register_gif_thumbnail(self, view, url, body, pixmap,
-                                generation) -> None:
+                                generation,
+                                mosaic_urls=()) -> None:
         if not self._gif_thumbnails_enabled():
             return
         if not self._thumbnail_generation_current(view, generation):
@@ -740,7 +746,8 @@ class ImageThumbnailOpsMixin:
         if is_be_icon_https_url(url) or \
                 is_youtube_thumbnail_url(url):
             return  # BEアイコン・YouTubeは静止画のまま
-        if self._image_mosaic_needed(url):
+        if self._image_mosaic_needed(
+                url, *[u for u in mosaic_urls if u]):
             return  # アニメGIFのフレームでモザイクをすり抜けない
         player = self._gif_thumbnail_player(create=True)
         if not player.register(view, url, body, pixmap, generation):
@@ -809,6 +816,7 @@ class ImageThumbnailOpsMixin:
                 "videos": [],
                 "generated": set(),
                 "direct": set(),
+                "sources": {},
             }
             seen = set(record["icons"])
             for url in image_urls(
@@ -827,6 +835,9 @@ class ImageThumbnailOpsMixin:
                 if kind == "youtube":
                     thumb = youtube_thumbnail_url(video_id)
                     record["generated"].add(thumb)
+                    # NG URL が視聴URL側に当たる場合も
+                    # サムネイルを伏せるため元URLを覚える
+                    record["sources"][thumb] = url
                     if thumb not in seen:
                         seen.add(thumb)
                         record["urls"].append(thumb)
@@ -932,11 +943,13 @@ class ImageThumbnailOpsMixin:
         videos: list[str] = []
         generated_thumbs: set[str] = set()
         direct_urls: set[str] = set()
+        source_urls: dict[str, str] = {}
         seen: set[str] = set()
         for index in indices:
             record = records[index]
             generated_thumbs.update(record["generated"])
             direct_urls.update(record["direct"])
+            source_urls.update(record.get("sources") or {})
             for url in record["icons"]:
                 if url not in seen:
                     seen.add(url)
@@ -1003,6 +1016,7 @@ class ImageThumbnailOpsMixin:
                             "kind": "image", "url": url,
                             "generated": url in generated_thumbs,
                             "direct": url in direct_urls,
+                            "source": source_urls.get(url, ""),
                             "state": "pending"}
                         pixmap = \
                             self._manual_thumbnail_pixmap()
@@ -1016,7 +1030,8 @@ class ImageThumbnailOpsMixin:
             pixmap = self._thumbnail_pixmap_cache().get(url)
             if pixmap is not None:
                 self._queue_thumbnail(
-                    view, url, pixmap, generation=generation)
+                    view, url, pixmap, generation=generation,
+                    mosaic_urls=(source_urls.get(url, ""),))
                 if url not in icon_set:
                     self._register_gif_thumbnail(
                         view, url,
@@ -1030,7 +1045,9 @@ class ImageThumbnailOpsMixin:
                 self.resolve_image_target(url, "open")
             self._enqueue_thumbnail_fetch(
                 view, url, target, cache_dir, cache_dir, proxy,
-                epoch, generation)
+                epoch, generation,
+                cache_only=not fetch_allowed,
+                source_url=source_urls.get(url, ""))
 
     def _thumb_resized(
             self, previous) -> None:
@@ -1101,10 +1118,13 @@ class ImageThumbnailOpsMixin:
         # 動くよう設定属性を直接見る）
         _settings = getattr(self, "settings", None)
         manual = len(entry) > 9 and bool(entry[9])
+        cache_only = len(entry) > 10 and bool(entry[10])
         if getattr(_settings, "embed_images", True) is False:
             return False
-        # □クリックの明示取得は自動取得オフでも開始する
-        if not manual and (
+        # □クリックの明示取得と、キャッシュ済み分の表示
+        # （cache_only、ネットワークへは行かない）は
+        # 自動取得オフでも開始する
+        if not manual and not cache_only and (
                 getattr(_settings, "thumbnail_auto_fetch",
                         True) is False or getattr(
                     _settings, "thumbnail_fetch_on_render",
@@ -1132,13 +1152,16 @@ class ImageThumbnailOpsMixin:
     def _enqueue_thumbnail_fetch(self, view, url, target,
                                  save_cache_dir, fetch_cache_dir,
                                  proxy, epoch, generation,
-                                 manual: bool = False) -> None:
+                                 manual: bool = False,
+                                 cache_only: bool = False,
+                                 source_url: str = "") -> None:
         # 削除世代は並べた時点で刻む（待ちの間の削除を
         # 開始時に無かったことにしないため）
         self._thumbnail_fetch_queue().enqueue((
             view, url, target, save_cache_dir, fetch_cache_dir,
             proxy, epoch, generation,
-            self._image_cache_counter(), bool(manual)))
+            self._image_cache_counter(), bool(manual),
+            bool(cache_only), source_url or ""))
         self._pump_thumbnail_fetches()
 
     def _pump_thumbnail_fetches(self) -> None:
@@ -1165,12 +1188,18 @@ class ImageThumbnailOpsMixin:
             entry = entry[:8] + (self._image_cache_counter(),)
         if len(entry) <= 9:
             entry = entry + (False,)
+        if len(entry) <= 10:
+            entry = entry + (False,)
+        if len(entry) <= 11:
+            entry = entry + ("",)
+        cache_only = bool(entry[10])
         run_async(
             self,
-            lambda u=url, t=target, d=fetch_cache_dir, p=proxy:
-            self.fetch_image_target(t, d, p)
+            lambda u=url, t=target, d=fetch_cache_dir, p=proxy,
+            co=cache_only:
+            self.fetch_image_target(t, d, p, cache_only=co)
             if t is not None else
-            self._fetch_image_cached(u, d, p),
+            self._fetch_image_cached(u, d, p, cache_only=co),
             lambda r, e=entry: self._finish_thumbnail_fetch(e, r),
             on_error=lambda m, e=entry:
             self._fail_thumbnail_fetch(e, m))
@@ -1185,7 +1214,9 @@ class ImageThumbnailOpsMixin:
                 view, url, packed, save_cache_dir, epoch=epoch,
                 generation=generation,
                 cache_counter=cache_counter,
-                manual=len(entry) > 9 and bool(entry[9]))
+                manual=len(entry) > 9 and bool(entry[9]),
+                cache_only=len(entry) > 10 and bool(entry[10]),
+                source_url=entry[11] if len(entry) > 11 else "")
         finally:
             # 壊れたキャッシュの取り直しを _on_thumbnail が
             # 待ち行列へ入れた場合も、ここで枠が空いて進む
@@ -1229,7 +1260,8 @@ class ImageThumbnailOpsMixin:
             and entry[1] == generation
 
     def _queue_thumbnail(self, view, url: str, pixmap,
-                         generation=None, mosaic: bool = True) -> None:
+                         generation=None, mosaic: bool = True,
+                         mosaic_urls=()) -> None:
         """サムネイル表示を少し溜めてまとめて当てる。
 
         1枚ごとに文書全体を markContentsDirty して位置を
@@ -1247,7 +1279,9 @@ class ImageThumbnailOpsMixin:
             if url.startswith("ojvideo-thumb:"):
                 from urllib.parse import unquote
                 target_url = unquote(url[len("ojvideo-thumb:"):])
-            pixmap = self._mosaic_pixmap_for(target_url, pixmap)
+            pixmap = self._mosaic_pixmap_for(
+                target_url, pixmap,
+                *[u for u in mosaic_urls if u])
         pending = getattr(self, "_pending_thumbnails", None)
         if pending is None:
             pending = self._pending_thumbnails = {}
@@ -1382,7 +1416,8 @@ class ImageThumbnailOpsMixin:
                 view, url, target, cache_dir, cache_dir,
                 self.settings.proxy_url,
                 getattr(self, "_log_clean_epoch", 0),
-                generation, manual=True)
+                generation, manual=True,
+                source_url=entry.get("source", ""))
         self.statusBar().showMessage(
             "サムネイルを取得しています")
         return True
@@ -1411,7 +1446,9 @@ class ImageThumbnailOpsMixin:
                       epoch: int | None = None,
                       generation=None,
                       cache_counter: int | None = None,
-                      manual: bool = False) -> None:
+                      manual: bool = False,
+                      cache_only: bool = False,
+                      source_url: str = "") -> None:
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
         if final is not None and result.status == 200:
@@ -1436,11 +1473,38 @@ class ImageThumbnailOpsMixin:
                 return
 
         def show(pixmap, mosaic=True) -> None:
+            extra = [source_url]
+            if final is not None:
+                extra += [final.url, final.original_url]
             self._queue_thumbnail(
                 view, url, pixmap, generation=generation,
-                mosaic=mosaic)
+                mosaic=mosaic,
+                mosaic_urls=tuple(u for u in extra if u))
+
+        def show_manual_or_blank() -> None:
+            # 自動取得オフでキャッシュが読めなかった分は
+            # 失敗表示を出さず、□クリックで取り直せる状態へ
+            context = getattr(view, "_thumbnail_context", None)
+            if context is not None and \
+                    context.get("generation") == generation and \
+                    thumbnail_manual_fetch_enabled(
+                        getattr(self, "settings", None)) and \
+                    not is_be_icon_https_url(url):
+                context.setdefault("manual", {})[url] = {
+                    "kind": "image", "url": url,
+                    "generated": is_youtube_thumbnail_url(url),
+                    "direct": not is_youtube_thumbnail_url(url),
+                    "state": "pending"}
+                show(self._manual_thumbnail_pixmap(),
+                     mosaic=False)
+            else:
+                show(self._blank_thumbnail_pixmap(),
+                     mosaic=False)
 
         if result.status != 200:
+            if cache_only:
+                show_manual_or_blank()
+                return
             reason = _fail_reason(result)
             label = "動画サムネイル" \
                 if is_youtube_thumbnail_url(url) else "画像"
@@ -1464,8 +1528,7 @@ class ImageThumbnailOpsMixin:
                     if final is not None:
                         self._discard_image_cache(
                             final.url, cache_dir)
-                    show(self._blank_thumbnail_pixmap(),
-                         mosaic=False)
+                    show_manual_or_blank()
                     return
                 # 壊れたキャッシュは捨てて取り直す（1回だけ。
                 # 取り直し側は from_cache=False なのでループしない。
@@ -1479,7 +1542,8 @@ class ImageThumbnailOpsMixin:
                 # キャッシュ無し、保存先は元の cache_dir
                 self._enqueue_thumbnail_fetch(
                     view, url, final, cache_dir, None, proxy,
-                    epoch, generation, manual=manual)
+                    epoch, generation, manual=manual,
+                    source_url=source_url)
                 return
             if manual:
                 self._set_manual_thumbnail_state(
@@ -1528,5 +1592,10 @@ class ImageThumbnailOpsMixin:
             player = self._gif_thumbnail_player(create=True)
             player.remember_body(url, result.body)
             self._register_gif_thumbnail(
-                view, url, result.body, pixmap, generation)
+                view, url, result.body, pixmap, generation,
+                mosaic_urls=tuple(u for u in (
+                    source_url,
+                    final.url if final is not None else "",
+                    final.original_url
+                    if final is not None else "") if u))
 

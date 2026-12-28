@@ -70,7 +70,7 @@ TRIGGER_FILES = frozenset({
     "BEIDList.txt", "favorites.json",
     "external_boards.json", "ng.json", "NGnames.txt",
     "NGaddrs.txt", "NGwords.txt", "NGid.txt", "NGEx.txt",
-    "NGThread.txt", "NGurls.txt", "ReplaceStr.txt", "AAList.txt",
+    "NGThread.txt", "NGurls.txt", "NGbe.txt", "ReplaceStr.txt", "AAList.txt",
     "URLExec.dat", "ImageViewURLReplace.dat", "command.dat",
     "SearchEngineList.ini", "brdcustomize.ini", "DeniedSPI.txt",
     "mtoolbar.txt",
@@ -79,6 +79,14 @@ TRIGGER_DIRS = ("skin",)
 
 _EXCLUDE_DIRS = {BACKUP_DIR_NAME, "Susie", "__pycache__",
                  "import-backups"}
+# config がログフォルダと重なった場合（--config-dir 指定や
+# フォールバック）でも、ログツリーと既存Janeの BoardDB.db
+# （サイドカー含む）を読み・上書き・削除しないための除外。
+# 直下の 2ch/・VwCache/ と、どこにあっても BoardDB.db*・
+# 自前DB・検索索引は設定ではない
+_LOG_TREE_DIRS_FOLDED = {"2ch", "vwcache"}
+_LOG_DB_PREFIXES = ("boarddb.db", "openjaneboard.db",
+                    "search.db")
 _EXCLUDE_DIRS_FOLDED = {d.casefold() for d in _EXCLUDE_DIRS}
 # 移行マーカーはこの環境固有（旧配置の絶対パス入り）。
 # バックアップへ入れず、復元でも消さない（消すと旧配置
@@ -143,7 +151,8 @@ def sanitize_keep_map(values: dict | None) -> dict:
 def _is_excluded_file(name: str) -> bool:
     lower = name.casefold()
     return lower.endswith((".tmp", ".restore-tmp")) \
-        or ".bak" in lower
+        or ".bak" in lower \
+        or lower.startswith(_LOG_DB_PREFIXES)
 
 
 def collect_config_files(config_dir: str | Path) -> list[Path]:
@@ -160,6 +169,8 @@ def collect_config_files(config_dir: str | Path) -> list[Path]:
             d for d in dirnames
             if not (rel_dir == Path(".")
                     and d.casefold() in _EXCLUDE_DIRS_FOLDED)
+            and not (rel_dir == Path(".")
+                     and d.casefold() in _LOG_TREE_DIRS_FOLDED)
             and d.casefold() != "__pycache__"
             and not (Path(dirpath) / d).is_symlink()]
         for name in filenames:
@@ -525,7 +536,7 @@ def _validate_entry_name(name: str) -> str:
             or "." in pure.parts:
         raise BackupError(f"不正なパスが含まれています: {name!r}")
     if pure.parts and pure.parts[0].casefold() \
-            in _EXCLUDE_DIRS_FOLDED:
+            in _EXCLUDE_DIRS_FOLDED | _LOG_TREE_DIRS_FOLDED:
         raise BackupError(
             f"復元対象外のパスが含まれています: {name!r}")
     from .credentials import BACKUP_ENTRY_NAME
@@ -603,7 +614,7 @@ def _apply_payloads(root: Path,
     for dirpath, dirnames, _filenames in os.walk(root, topdown=False):
         rel = Path(dirpath).relative_to(root)
         if rel == Path(".") or rel.parts[0].casefold() \
-                in _EXCLUDE_DIRS_FOLDED:
+                in _EXCLUDE_DIRS_FOLDED | _LOG_TREE_DIRS_FOLDED:
             continue
         try:
             Path(dirpath).rmdir()

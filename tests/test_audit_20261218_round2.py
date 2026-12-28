@@ -128,7 +128,7 @@ def test_masked_ng_add_does_not_leak():
     assert 'shown = "（あぼーん中）" if masked' in body
     assert "このパターン（あぼーん中）" in body
     # あぼーん中メニューからは masked=True で渡す
-    assert ctx.count("masked=True") == 2
+    assert ctx.count("masked=True") == 3
 
 
 def test_broken_config_numbers_do_not_crash(tmp_path):

@@ -500,9 +500,38 @@ class VideoOpsMixin:
                     view, key, pixmap, generation=generation)
                 continue
             if cache_dir is not None:
-                cached = QPixmap(str(image_cache_path(
+                cached_pixmap = QPixmap(str(image_cache_path(
                     cache_dir, url + "#video-thumb")))
-                if not cached.isNull():
+                if cached_pixmap.isNull() and not fetch_allowed:
+                    # 壊れた動画サムネイルキャッシュ: 自動取得
+                    # オフではフレーム取得を始めず、捨てて
+                    # □／透明へ戻す（失敗表示も出さない）
+                    try:
+                        image_cache_path(
+                            cache_dir,
+                            url + "#video-thumb").unlink(
+                                missing_ok=True)
+                    except OSError:
+                        pass
+                    from .thumblimits import \
+                        thumbnail_manual_fetch_enabled
+                    context = getattr(
+                        view, "_thumbnail_context", None)
+                    if video_limit > 0 and context and \
+                            thumbnail_manual_fetch_enabled(
+                                getattr(self, "settings", None)):
+                        context.setdefault("manual", {})[key] = {
+                            "kind": "video", "url": url,
+                            "state": "pending"}
+                        pixmap = \
+                            self._manual_thumbnail_pixmap()
+                    else:
+                        pixmap = self._blank_thumbnail_pixmap()
+                    self._queue_thumbnail(
+                        view, key, pixmap,
+                        generation=generation, mosaic=False)
+                    continue
+                if not cached_pixmap.isNull():
                     # ファイルキャッシュは取得時のサイズで保存
                     # されている。表示サイズを下げた場合は枠へ
                     # 縮小して合わせる（上げた場合は原寸情報が
@@ -513,17 +542,19 @@ class VideoOpsMixin:
                     box_w, box_h = thumbnail_box(
                         thumbnail_size_from_settings(
                             self.settings), "video")
-                    if cached.width() > box_w \
-                            or cached.height() > box_h:
-                        cached = cached.scaled(
+                    if cached_pixmap.width() > box_w \
+                            or cached_pixmap.height() > box_h:
+                        cached_pixmap = cached_pixmap.scaled(
                             box_w, box_h,
                             Qt.AspectRatioMode.KeepAspectRatio,
                             Qt.TransformationMode
                             .SmoothTransformation)
-                    cached = draw_play_badge(cached)
-                    self._video_thumb_cache().put(url, cached)
+                    cached_pixmap = draw_play_badge(cached_pixmap)
+                    self._video_thumb_cache().put(
+                        url, cached_pixmap)
                     self._queue_thumbnail(
-                        view, key, cached, generation=generation)
+                        view, key, cached_pixmap,
+                        generation=generation)
                     continue
             self._queue_thumbnail(
                 view, key, self._video_placeholder_pixmap(url),
@@ -549,7 +580,7 @@ class VideoOpsMixin:
                 (view, generation,
                  self._image_cache_counter()
                  if hasattr(self, "_image_cache_counter")
-                 else 0))
+                 else 0, bool(manual)))
             return True
         # 上限変更・再描画で旧世代になった待ち分は先に捨てる
         # （残すと新しい上限分の取得が「待ち行列上限」で
@@ -766,10 +797,33 @@ class VideoOpsMixin:
                     generation, "pending")
             if fresh:
                 first, rest = fresh[0], fresh[1:]
-                self._enqueue_frame_capture(
+                started = self._enqueue_frame_capture(
                     first[0], url, cache_dir,
-                    generation=first[1])
-                if rest:
+                    generation=first[1],
+                    manual=len(first) > 3 and bool(first[3]))
+                if not started:
+                    # 待ち行列上限で再投入できなかった分は
+                    # fetching のまま固めず、□へ戻して
+                    # クリックで取り直せるようにする
+                    for waiter in fresh:
+                        if hasattr(
+                                self,
+                                "_set_manual_thumbnail_state"):
+                            self._set_manual_thumbnail_state(
+                                waiter[0],
+                                video_thumbnail_resource(url),
+                                waiter[1], "pending")
+                        if len(waiter) > 3 and waiter[3] and \
+                                hasattr(
+                                    self,
+                                    "_manual_thumbnail_pixmap"):
+                            self._queue_thumbnail(
+                                waiter[0],
+                                video_thumbnail_resource(url),
+                                self._manual_thumbnail_pixmap(),
+                                generation=waiter[1],
+                                mosaic=False)
+                elif rest:
                     pending = getattr(
                         self, "_video_capture_waiters", None)
                     if pending is None:

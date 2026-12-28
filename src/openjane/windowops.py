@@ -96,20 +96,30 @@ class WindowOpsMixin:
         image_dialog = getattr(self, "_image_dialog", None)
         video_dialog = getattr(self, "_video_dialog", None)
         dock = getattr(self, "viewer_dock", None)
+        visible_kinds = []
         if dock is not None and dock.isVisible():
             if image is not None and image.parent() is dock:
-                return "image"
+                visible_kinds.append("image")
             if video is not None and video.parent() is dock:
-                return "video"
+                visible_kinds.append("video")
         if video_dialog is not None and video_dialog.isVisible() \
                 and video is not None \
                 and video.parent() is video_dialog:
-            return "video"
+            visible_kinds.append("video")
         if image_dialog is not None and image_dialog.isVisible() \
                 and image is not None \
                 and image.parent() is image_dialog:
-            return "image"
+            visible_kinds.append("image")
         last = getattr(self, "_last_media_viewer_kind", None)
+        if len(set(visible_kinds)) > 1:
+            # 両方出ているときは表示順の優先で固定せず、
+            # 最後に前面へ出した方を現在側にする
+            # （切り替えが一方へ固定されないように）
+            if last in visible_kinds:
+                return last
+            return visible_kinds[0]
+        if visible_kinds:
+            return visible_kinds[0]
         return last if last in ("image", "video") else None
 
     def _note_media_viewer_opened(self, kind: str) -> None:
@@ -162,11 +172,21 @@ class WindowOpsMixin:
         video = getattr(self, "_video_player", None)
         if kind == "image" and video is not None:
             playing = getattr(video, "current_is_playing", None)
-            if playing is not None and playing():
+            dock = getattr(self, "viewer_dock", None)
+            # 実際にドックから退避・一時停止される場合だけ
+            # 再開フラグを立てる。別窓で再生が続く場合に
+            # 残すと、後で手動停止した動画が勝手に再生する
+            if playing is not None and playing() and \
+                    dock is not None and \
+                    video.parent() is dock:
                 self._video_resume_on_switch = True
+            else:
+                self._video_resume_on_switch = False
         shown = self._show_existing_image_viewer() \
             if kind == "image" else \
             self._show_existing_video_viewer()
+        if not shown:
+            self._video_resume_on_switch = False
         if shown:
             self._note_media_viewer_opened(kind)
             label = "画像ビューア" if kind == "image" \

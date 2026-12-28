@@ -726,7 +726,8 @@ def decode_page_text(body: bytes) -> str:
 def fetch_target_image(target: ImageTarget, cache_dir,
                        proxy: str, fetch_fn, cache_path_fn,
                        replacer: ImageURLReplacer | None = None,
-                       allow_cache_write: bool = True):
+                       allow_cache_write: bool = True,
+                       cache_only: bool = False):
     """補正済みターゲットの画像を取得する（ワーカースレッド用）。
 
     戻り値は (FetchResult, キャッシュから読んだか, 最終ターゲット)。
@@ -767,11 +768,11 @@ def fetch_target_image(target: ImageTarget, cache_dir,
             if body:
                 return FetchResult(status=200, body=body), True, \
                     current
-            if current.extracache:
+            if current.extracache or cache_only:
                 return (FetchResult(
                     status=0, body=b"",
                     error="キャッシュがありません"
-                    "（$EXTRACACHE のためサーバーへは"
+                    "（自動取得オフのためサーバーへは"
                     "アクセスしません）"), False, current)
             step = current.extract
             page = fetch_fn(step.page_url, proxy=proxy)
@@ -798,11 +799,11 @@ def fetch_target_image(target: ImageTarget, cache_dir,
             body = read_cache(current.original_url)
         if body:
             return FetchResult(status=200, body=body), True, current
-        if current.extracache:
+        if current.extracache or cache_only:
             return (FetchResult(
                 status=0, body=b"",
                 error="キャッシュがありません"
-                "（$EXTRACACHE のためサーバーへは"
+                "（自動取得オフのためサーバーへは"
                 "アクセスしません）"), False, current)
         if current.flash:
             return (FetchResult(

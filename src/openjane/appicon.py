@@ -88,7 +88,11 @@ def apply_app_icon(app):
     トップレベル窓（メイン・プロファイル選択・分離窓・ダイアログ）
     はここで設定したアイコンを継承する。
     """
-    icon = make_app_icon()
+    try:
+        icon = make_app_icon()
+    except Exception:  # noqa: BLE001 - アイコン都合で起動を止めない
+        from PySide6.QtGui import QIcon
+        icon = QIcon()
     app.setWindowIcon(icon)
     app.setApplicationName("OpenJane-Py")
     app.setApplicationDisplayName("OpenJane-Py")

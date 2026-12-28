@@ -111,7 +111,8 @@ def test_wiring_all_display_surfaces():
     assert "すべての画像にモザイクを掛ける" in dialog
     popup = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
     # サムネイル投入口・ホバー・クリック解除・GIF除外
-    assert "_mosaic_pixmap_for(target_url, pixmap)" in popup
+    assert "_mosaic_pixmap_for(" in popup
+    assert "target_url, pixmap" in popup
     assert "_reveal_image_mosaic(entry[\"url\"], click_url)" in popup
     assert "アニメGIFのフレームでモザイクをすり抜けない" in popup
     viewer = (SRC / "image_viewer.py").read_text(encoding="utf-8")

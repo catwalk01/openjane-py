@@ -1303,6 +1303,7 @@ class NGDialog(QDialog):
 
     KINDS = [("word", "NGワード（本文）"), ("name", "NGネーム"),
              ("mail", "NGメール"), ("id", "NG ID"),
+             ("be", "NGBE（BE基礎番号）"),
              ("url", "NG URL（画像）"),
              ("regex", "正規表現（本文）")]
 
@@ -1315,7 +1316,8 @@ class NGDialog(QDialog):
             self.kind_combo.addItem(label)
         self.pattern_edit = QLineEdit(self)
         self.pattern_edit.setPlaceholderText(
-            "NG URLは example.com / example.com/path / URL")
+            "NG URLは example.com / example.com/path / URL、"
+            "NGBEは基礎番号（BE:番号-2BP(2000) 形式も可）")
         form = QFormLayout()
         form.addRow("種別", self.kind_combo)
         form.addRow("パターン", self.pattern_edit)
@@ -1477,7 +1479,7 @@ class NGManagerDialog(QDialog):
                 self, "NG書き出し", f"書き出せませんでした: {e}")
             return
         # 正規表現はJane形式に対応ファイルが無く書き出されない。
-        # NG URLは NGurls.txt へ書き出す
+        # NG URLは NGurls.txt、NGBEは NGbe.txt へ書き出す
         # 移行したつもりで失わないよう件数を明示する
         regex_count = sum(
             1 for r in self.ng_filter.rules if r.kind == "regex")

@@ -340,7 +340,7 @@ class CommandOpsMixin(TitleSearchOpsMixin):
             self.statusBar().showMessage(
                 f"$VIEW のURLが不正です: {url}")
             return
-        if self.open_link_url(url):
+        if self.open_link_url(url, background_thread=False):
             return
         # $VIEW は明示的な開く操作なので、リンク用設定が
         # オンでも開いたスレへ移動する

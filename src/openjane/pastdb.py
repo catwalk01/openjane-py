@@ -37,18 +37,36 @@ JANE_BOARD_DB_FILENAME = "BoardDB.db"
 _SCHEMA_VERSION = 1
 
 
+_JANE_BOARD_DB_NAMES = {
+    JANE_BOARD_DB_FILENAME.casefold(),
+    JANE_BOARD_DB_FILENAME.casefold() + "-wal",
+    JANE_BOARD_DB_FILENAME.casefold() + "-shm",
+    JANE_BOARD_DB_FILENAME.casefold() + "-journal",
+}
+# 板フォルダではない既知フォルダ（配下のコピーで警告しない）
+_NON_BOARD_DIRS = {
+    "vwcache", "config", "profiles", "backups", "skin",
+    "susie", "sound", "import-backups", "__pycache__",
+}
+
+
 def _board_db_in(folder: Path) -> Path | None:
-    exact = folder / JANE_BOARD_DB_FILENAME
-    try:
-        if exact.is_file():
+    # 本体だけでなくサイドカーだけ残った状態も検出する
+    # （移行でフォルダごと動かすとジャーナルが離れるため）
+    for name in (JANE_BOARD_DB_FILENAME,
+                 JANE_BOARD_DB_FILENAME + "-wal",
+                 JANE_BOARD_DB_FILENAME + "-shm",
+                 JANE_BOARD_DB_FILENAME + "-journal"):
+        exact = folder / name
+        try:
+            if exact.is_file():
+                return exact
+        except OSError:
             return exact
-    except OSError:
-        return exact
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
-                if entry.name.casefold() == \
-                        JANE_BOARD_DB_FILENAME.casefold():
+                if entry.name.casefold() in _JANE_BOARD_DB_NAMES:
                     try:
                         if entry.is_file():
                             return Path(entry.path)
@@ -111,14 +129,23 @@ def find_jane_board_db(log_dir) -> Path | None:
             try:
                 categories = [Path(e.path) for e in
                               os.scandir(container)
-                              if e.is_dir()]
+                              if e.is_dir()
+                              and e.name.casefold()
+                              not in _NON_BOARD_DIRS]
             except OSError:
                 continue
             for category in categories:
+                # カテゴリ階層なし（Logs/<板>/BoardDB.db）や
+                # カテゴリフォルダ自体を指定した場合も拾う
+                found = _board_db_in(category)
+                if found is not None:
+                    return found
                 try:
                     boards = [Path(e.path) for e in
                               os.scandir(category)
-                              if e.is_dir()]
+                              if e.is_dir()
+                              and e.name.casefold()
+                              not in _NON_BOARD_DIRS]
                 except OSError:
                     continue
                 for board in boards:
