@@ -15,7 +15,8 @@ from .render import (
     be_icon_urls, image_urls, is_be_icon_https_url, selected_image_urls, selected_media_urls, selected_urls)
 from .video import (
     classify_video_url, is_youtube_thumbnail_url, video_thumbnail_resource, video_urls, youtube_thumbnail_url)
-from .thumblimits import thumbnail_fetch_allowed
+from .thumblimits import (thumbnail_fetch_allowed,
+                          thumbnail_manual_fetch_enabled)
 
 
 class ImageThumbnailOpsMixin:
@@ -799,6 +800,8 @@ class ImageThumbnailOpsMixin:
             "windowed": set(),
             "attempted": set(),
             "attempted_videos": set(),
+            # □クリック待ち。資源キー -> 取得情報
+            "manual": {},
         }
         try:
             view._thumbnail_context = context
@@ -947,14 +950,27 @@ class ImageThumbnailOpsMixin:
         if not fetch_allowed:
             selected = [u for u in selected if u in cached]
             # 自動取得オフ時は取得失敗表示を出さない。
-            # 未キャッシュ分は透明な1pxを当てて、壊れた画像や
-            # alt文も出さずリンクだけ残す（BEアイコン含む）
+            # 手動取得オンなら画像・YouTubeだけ小さな□を出し、
+            # クリックした分だけ取る。オフ／BEアイコンは
+            # 透明な1pxを当ててリンクだけ残す
+            manual = thumbnail_manual_fetch_enabled(
+                getattr(self, "settings", None)) \
+                and limits.image > 0
             for url in icons + urls:
                 if url not in cached:
                     attempted.add(url)
+                    if manual and url not in icon_set:
+                        context.setdefault("manual", {})[url] = {
+                            "kind": "image", "url": url,
+                            "generated": url in generated_thumbs,
+                            "direct": url in direct_urls,
+                            "state": "pending"}
+                        pixmap = \
+                            self._manual_thumbnail_pixmap()
+                    else:
+                        pixmap = self._blank_thumbnail_pixmap()
                     self._queue_thumbnail(
-                        view, url,
-                        self._blank_thumbnail_pixmap(),
+                        view, url, pixmap,
                         generation=generation, mosaic=False)
         for url in selected:
             attempted.add(url)
@@ -1045,11 +1061,15 @@ class ImageThumbnailOpsMixin:
         # （thumbnail_fetch_allowed と同じ判定。抽出テストでも
         # 動くよう設定属性を直接見る）
         _settings = getattr(self, "settings", None)
-        if getattr(_settings, "embed_images", True) is False \
-                or getattr(_settings, "thumbnail_auto_fetch",
-                           True) is False or getattr(
+        manual = len(entry) > 9 and bool(entry[9])
+        if getattr(_settings, "embed_images", True) is False:
+            return False
+        # □クリックの明示取得は自動取得オフでも開始する
+        if not manual and (
+                getattr(_settings, "thumbnail_auto_fetch",
+                        True) is False or getattr(
                     _settings, "thumbnail_fetch_on_render",
-                    True) is False:
+                    True) is False):
             return False
         if not self._thumbnail_generation_current(
                 view, generation):
@@ -1072,13 +1092,14 @@ class ImageThumbnailOpsMixin:
 
     def _enqueue_thumbnail_fetch(self, view, url, target,
                                  save_cache_dir, fetch_cache_dir,
-                                 proxy, epoch, generation) -> None:
+                                 proxy, epoch, generation,
+                                 manual: bool = False) -> None:
         # 削除世代は並べた時点で刻む（待ちの間の削除を
         # 開始時に無かったことにしないため）
         self._thumbnail_fetch_queue().enqueue((
             view, url, target, save_cache_dir, fetch_cache_dir,
             proxy, epoch, generation,
-            self._image_cache_counter()))
+            self._image_cache_counter(), bool(manual)))
         self._pump_thumbnail_fetches()
 
     def _pump_thumbnail_fetches(self) -> None:
@@ -1103,6 +1124,8 @@ class ImageThumbnailOpsMixin:
          _epoch, _generation) = entry[:8]
         if len(entry) <= 8:
             entry = entry[:8] + (self._image_cache_counter(),)
+        if len(entry) <= 9:
+            entry = entry + (False,)
         run_async(
             self,
             lambda u=url, t=target, d=fetch_cache_dir, p=proxy:
@@ -1122,7 +1145,8 @@ class ImageThumbnailOpsMixin:
             self._on_thumbnail(
                 view, url, packed, save_cache_dir, epoch=epoch,
                 generation=generation,
-                cache_counter=cache_counter)
+                cache_counter=cache_counter,
+                manual=len(entry) > 9 and bool(entry[9]))
         finally:
             # 壊れたキャッシュの取り直しを _on_thumbnail が
             # 待ち行列へ入れた場合も、ここで枠が空いて進む
@@ -1132,6 +1156,10 @@ class ImageThumbnailOpsMixin:
 
     def _fail_thumbnail_fetch(self, entry, message) -> None:
         try:
+            if len(entry) > 9 and entry[9]:
+                # □は残し、もう一度クリックで取り直せる
+                self._set_manual_thumbnail_state(
+                    entry[0], entry[1], entry[7], "pending")
             self.statusBar().showMessage(f"エラー: {message}")
         finally:
             self._start_thumbnail_fetches(
@@ -1232,6 +1260,95 @@ class ImageThumbnailOpsMixin:
         return pixmap
 
     @staticmethod
+    def _manual_thumbnail_pixmap() -> QPixmap:
+        """手動取得待ちの小さな□。"""
+        from PySide6.QtGui import QColor, QPainter
+        pixmap = QPixmap(28, 28)
+        pixmap.fill(QColor("#f5f5f5"))
+        painter = QPainter(pixmap)
+        painter.setPen(QColor("#888888"))
+        painter.drawRect(1, 1, 25, 25)
+        painter.setPen(QColor("#555555"))
+        painter.drawText(9, 20, "□")
+        painter.end()
+        return pixmap
+
+    def _manual_thumbnail_entry(self, view, resource,
+                                generation=None):
+        context = getattr(view, "_thumbnail_context", None)
+        if not context:
+            return None
+        if generation is not None and \
+                context.get("generation") != generation:
+            return None
+        return context.setdefault("manual", {}).get(resource)
+
+    def _set_manual_thumbnail_state(self, view, resource,
+                                    generation, state) -> None:
+        entry = self._manual_thumbnail_entry(
+            view, resource, generation)
+        if entry is not None:
+            entry["state"] = state
+
+    def _clear_manual_thumbnail(self, view, resource,
+                                generation=None) -> None:
+        context = getattr(view, "_thumbnail_context", None)
+        if context and (generation is None or
+                        context.get("generation") == generation):
+            context.setdefault("manual", {}).pop(resource, None)
+
+    def _manual_thumbnail_click(self, view, resource) -> bool:
+        """□クリックでそのサムネイルだけ取得する。
+
+        大きな画像ビューア／動画プレイヤーは開かない。
+        消費したら True（通常のリンククリックへ進めない）。
+        """
+        if not thumbnail_manual_fetch_enabled(
+                getattr(self, "settings", None)):
+            return False
+        context = getattr(view, "_thumbnail_context", None)
+        if not context:
+            return False
+        entry = context.setdefault("manual", {}).get(resource)
+        if entry is None:
+            return False
+        if entry.get("state") == "fetching":
+            self.statusBar().showMessage(
+                "サムネイルを取得しています")
+            return True
+        generation = context["generation"]
+        entry["state"] = "fetching"
+        if entry.get("kind") == "video":
+            started = self._enqueue_frame_capture(
+                view, entry["url"], self._image_cache_dir(),
+                generation=generation, manual=True)
+            if not started:
+                entry["state"] = "pending"
+                self._queue_thumbnail(
+                    view, resource,
+                    self._manual_thumbnail_pixmap(),
+                    generation=generation, mosaic=False)
+                self.statusBar().showMessage(
+                    "動画サムネイルの待ち行列が上限のため、"
+                    "少し待って□をもう一度クリックしてください")
+                return True
+        else:
+            url = entry["url"]
+            target = None if (
+                entry.get("generated")
+                and not entry.get("direct")) else \
+                self.resolve_image_target(url, "open")
+            cache_dir = self._image_cache_dir()
+            self._enqueue_thumbnail_fetch(
+                view, url, target, cache_dir, cache_dir,
+                self.settings.proxy_url,
+                getattr(self, "_log_clean_epoch", 0),
+                generation, manual=True)
+        self.statusBar().showMessage(
+            "サムネイルを取得しています")
+        return True
+
+    @staticmethod
     def _thumbnail_failure_pixmap(reason: str,
                                   label: str = "画像") -> QPixmap:
         """取得失敗を理由付きで見せるプレースホルダ画像。"""
@@ -1254,7 +1371,8 @@ class ImageThumbnailOpsMixin:
                       cache_dir: Path | None = None,
                       epoch: int | None = None,
                       generation=None,
-                      cache_counter: int | None = None) -> None:
+                      cache_counter: int | None = None,
+                      manual: bool = False) -> None:
         result, from_cache = packed[:2]
         final = packed[2] if len(packed) > 2 else None
         if final is not None and result.status == 200:
@@ -1273,6 +1391,9 @@ class ImageThumbnailOpsMixin:
                 keys += [final.url, final.original_url]
             if any(deleted_at.get(key, 0) > cache_counter
                    for key in keys if key):
+                if manual:
+                    self._set_manual_thumbnail_state(
+                        view, url, generation, "pending")
                 return
 
         def show(pixmap, mosaic=True) -> None:
@@ -1284,6 +1405,9 @@ class ImageThumbnailOpsMixin:
             reason = _fail_reason(result)
             label = "動画サムネイル" \
                 if is_youtube_thumbnail_url(url) else "画像"
+            if manual:
+                self._set_manual_thumbnail_state(
+                    view, url, generation, "pending")
             show(self._thumbnail_failure_pixmap(reason, label),
                  mosaic=False)
             self.statusBar().showMessage(
@@ -1294,7 +1418,7 @@ class ImageThumbnailOpsMixin:
         if pixmap is None:
             if from_cache:
                 from .thumblimits import thumbnail_fetch_allowed
-                if not thumbnail_fetch_allowed(
+                if not manual and not thumbnail_fetch_allowed(
                         getattr(self, "settings", None), "render"):
                     # 自動取得オフでは取り直さず、失敗表示も出さない
                     self._discard_image_cache(url, cache_dir)
@@ -1316,8 +1440,11 @@ class ImageThumbnailOpsMixin:
                 # キャッシュ無し、保存先は元の cache_dir
                 self._enqueue_thumbnail_fetch(
                     view, url, final, cache_dir, None, proxy,
-                    epoch, generation)
+                    epoch, generation, manual=manual)
                 return
+            if manual:
+                self._set_manual_thumbnail_state(
+                    view, url, generation, "pending")
             show(self._thumbnail_failure_pixmap(
                 "画像として読めません"), mosaic=False)
             self.statusBar().showMessage(
@@ -1352,6 +1479,8 @@ class ImageThumbnailOpsMixin:
             from .videoops import draw_play_badge
             pixmap = draw_play_badge(pixmap)
         self._thumbnail_pixmap_cache().put(url, pixmap)
+        if manual:
+            self._clear_manual_thumbnail(view, url, generation)
         show(pixmap)
         # GIF本文は設定オフでも候補分だけ保持し、後からオンへ
         # 変えた再描画でキャッシュ読み直しなしに再生できるように
