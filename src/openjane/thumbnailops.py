@@ -12,7 +12,7 @@ from .image_viewer import clamp_geometry, delete_image_cache_files, image_cache_
 from .model import Thread
 from .net import FetchResult, fetch
 from .render import (
-    be_icon_urls, image_urls, is_be_icon_https_url, selected_image_urls, selected_media_urls)
+    be_icon_urls, image_urls, is_be_icon_https_url, selected_image_urls, selected_media_urls, selected_urls)
 from .video import (
     classify_video_url, is_youtube_thumbnail_url, video_thumbnail_resource, video_urls, youtube_thumbnail_url)
 from .thumblimits import thumbnail_fetch_allowed
@@ -86,7 +86,22 @@ class ImageThumbnailOpsMixin:
     SELECTED_IMAGES_MAX = 100
 
     def _add_selected_images_menu_item(self, menu, selected: str) -> None:
-        """右クリックメニューへ選択画像の一括オープンを足す。"""
+        """右クリックメニューへ選択URL／画像の一括オープンを足す。"""
+        all_urls = selected_urls(selected)
+        if not all_urls:
+            act = menu.addAction(
+                "選択したURLをすべて開く（URLなし）")
+            act.setEnabled(False)
+        else:
+            cap = getattr(self, "SELECTED_URLS_MAX", 100)
+            label = f"選択したURLをすべて開く（{len(all_urls)}件）" \
+                if len(all_urls) <= cap else \
+                f"選択したURLをすべて開く（{cap}件まで／" \
+                f"全{len(all_urls)}件）"
+            menu.addAction(
+                label,
+                lambda _checked=False, t=selected:
+                self.open_selected_urls(t))
         urls = selected_image_urls(
             selected, classifier=self.image_classifier)
         if not urls:

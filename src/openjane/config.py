@@ -128,6 +128,11 @@ class Settings:
     # オフでは取得済みログがあるときだけポップアップし、
     # 表示しただけでサーバーへ取りに行かない）
     res_url_popup_prefetch: bool = True
+    # 本文／ポップアップのスレURLリンクを、現在のスレへ
+    # フォーカスを残したまま新しいタブで開く（既定オフ＝
+    # 従来通り開いたスレへ移動。アドレスバー・ドロップ・
+    # 外部コマンド等の明示的な開く操作には効かない）
+    open_thread_link_in_background_tab: bool = False
     # 前スレリンクをたどる過去ログのバックグラウンド取得。
     # スレを開いただけでは始めず、右クリック等で自分で選んだ
     # ときだけ手動開始する（旧 past_thread_auto_fetch は
@@ -644,6 +649,10 @@ class Settings:
         # レスURL先読みも既定オン。明示的に False のときだけオフ
         obj.res_url_popup_prefetch = \
             obj.res_url_popup_prefetch is not False
+        # 既定オフ。明示的に True のときだけバックグラウンドで
+        # 開く（手編集の文字列等で勝手にオンにならない）
+        obj.open_thread_link_in_background_tab = \
+            obj.open_thread_link_in_background_tab is True
         # 過去ログ取得は手動選択時のみ。旧設定で自動オンでも
         # スレを開いただけで始めないよう常にオフへ寄せる
         obj.past_thread_auto_fetch = False

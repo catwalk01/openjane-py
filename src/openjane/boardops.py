@@ -282,7 +282,121 @@ class BoardOpsMixin:
             self.statusBar().showMessage(
                 f"URLを開けません: {target.reason}")
 
-    def open_thread_link(self, url_text: str) -> bool:
+    # 選択URL一括オープンで一度に開く上限と確認を出す件数。
+    # 全選択からの誤クリックで外部ブラウザ／タブを大量に
+    # 作らないため（選択したスレ全部タブと同じ考え方）
+    SELECTED_URLS_MAX = 100
+    SELECTED_URLS_CONFIRM_THRESHOLD = 50
+
+    def _open_thread_link_in_background(self) -> bool:
+        return getattr(
+            getattr(self, "settings", None),
+            "open_thread_link_in_background_tab", False) is True
+
+    def _open_thread_in_background_tab(self, thread: Thread):
+        """スレを新しいタブで取得し、現在のタブへ移動しない。
+
+        既に開いているスレでも重複タブを新しく作る（リンクを
+        「新しいタブで開く」操作として、既存タブへ飛ばない）。
+        取得完了時の再描画・既読・履歴は通常取得と同じで、
+        非表示タブの完了で表示中スレのタイトル／ステータスは
+        上書きされない（threadops.on_dat 側で判定済み）。
+        """
+        existing = None
+        finder = getattr(self, "_existing_tab_thread", None)
+        if finder is not None:
+            existing = finder(thread)
+        if existing is not None:
+            view = self.open_thread_new_tab(
+                existing, activate=False)
+            dup = getattr(view, "_thread_ref", None) or existing
+            self.load_thread(dup, activate=False)
+            return dup
+        self.load_thread(thread, activate=False)
+        return thread
+
+    def open_selected_urls(self, selected: str) -> None:
+        """選択範囲内のURLをすべて開く。
+
+        各URLはリンククリックと同じ順序で開く
+        （ImageViewURLReplace／画像→URLExec→スレ→動画→外部）。
+        スレURLは設定「スレURLリンクをバックグラウンドの
+        新しいタブで開く」に従い、オンなら現在のスレに
+        フォーカスを残したまま新しいタブで取得する。
+        画像は一括オープンとしてビューアで開き、サムネイルの
+        モザイク解除クリックとしては扱わない。
+        """
+        from .render import selected_urls
+        urls = selected_urls(selected or "")
+        if not urls:
+            self.statusBar().showMessage(
+                "選択範囲にURLがありません"
+                "（http/https・ttp・// で始まるURLが対象）")
+            return
+        total = len(urls)
+        overflow = max(0, total - self.SELECTED_URLS_MAX)
+        urls = urls[:self.SELECTED_URLS_MAX]
+        if len(urls) > self.SELECTED_URLS_CONFIRM_THRESHOLD:
+            confirm = QMessageBox(self)
+            confirm.setWindowTitle("選択したURLをすべて開く")
+            confirm.setText(
+                f"選択した{len(urls)}件のURLをすべて開きますか？\n"
+                "タブ・ビューア・外部ブラウザが大量に開く"
+                "可能性があります。")
+            confirm.setStandardButtons(
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No)
+            confirm.setDefaultButton(QMessageBox.StandardButton.No)
+            if confirm.exec() != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage(
+                    f"{len(urls)}件のURLを開くのをやめました")
+                return
+        background = self._open_thread_link_in_background()
+        opened = 0
+        failed = 0
+        for url in urls:
+            try:
+                if self.open_link_url(
+                        url, reveal_mosaic=False,
+                        background_thread=background):
+                    opened += 1
+                    continue
+                if self.ensure_commands().run_url_exec(url):
+                    opened += 1
+                    continue
+                if self.open_thread_link(
+                        url, background=background):
+                    opened += 1
+                    continue
+                from .video import is_video_url
+                if is_video_url(url):
+                    self.open_video_player(url)
+                else:
+                    self.open_external(url)
+                opened += 1
+            except Exception:  # noqa: BLE001
+                # 1件の失敗で残りを止めない。理由は件数で出し、
+                # 詳細は crash.log に残す
+                failed += 1
+                from .crashlog import append_current_exception
+                append_current_exception(
+                    getattr(self, "log_dir", None))
+        notes = []
+        if background:
+            notes.append(
+                "スレURLはバックグラウンドの新しいタブ")
+        if overflow:
+            notes.append(
+                f"上限{self.SELECTED_URLS_MAX}件を超えた"
+                f"{overflow}件は開いていません")
+        if failed:
+            notes.append(f"{failed}件は開けませんでした")
+        suffix = f"（{'／'.join(notes)}）" if notes else ""
+        self.statusBar().showMessage(
+            f"選択したURL {opened}件を開きました{suffix}")
+
+    def open_thread_link(self, url_text: str,
+                         background: bool | None = None) -> bool:
         """本文／ポップアップのリンクがスレURLなら内部で開く。
 
         アドレスバー・ドロップと同じ判別（urlinput）を使うが、
@@ -290,7 +404,16 @@ class BoardOpsMixin:
         板URLの形は一般サイトのURL（例: x.com/user/status/…）
         と区別が付かないため、板としては開かず外部ブラウザへ
         任せる。開いたら True（呼び出し側は外部へ流さない）。
+
+        background=None は設定に従う。明示的な開く操作
+        （外部コマンド $VIEW 等）は False を渡して従来通り
+        開いたスレへ移動する。バックグラウンド時は現在の
+        スレ・ペイン・アドレスバーを変えず、新しいタブで
+        取得する（既に開いているスレは重複タブを作る）。
+        スレタイ検索・板（subback）は板タブなので対象外。
         """
+        if background is None:
+            background = self._open_thread_link_in_background()
         from .titlesearch import parse_search_url
         found = parse_search_url(url_text)
         if found is not None:
@@ -301,22 +424,33 @@ class BoardOpsMixin:
         if target.kind == "itest":
             # itest／kako の形は一般サイトと区別が付くので
             # 板（subback）・スレとも内部で開く
-            return self.open_itest_target(target)
+            return self.open_itest_target(
+                target, background=background)
         if target.kind != "thread":
             return False
         if target.has_res_spec:
             # レス番付きURLは開いてそのレスへジャンプ
-            # （既に開いていればそのタブでジャンプ）
-            return self.open_res_url_target(target, url_text)
+            # （バックグラウンド時は新しいタブの中でジャンプ
+            # 位置を保ち、現在のスレから移動しない）
+            return self.open_res_url_target(
+                target, url_text, background=background)
+        thread = Thread(board_url=target.board_url,
+                        dat_name=target.dat_name, title="")
+        if background:
+            self.statusBar().showMessage(
+                "スレッドをバックグラウンドの新しいタブで"
+                f"開きます: {target.url}")
+            self._open_thread_in_background_tab(thread)
+            return True
         self.show_pane_right_side("review")
         self.url_edit.setText(target.url)
         self.statusBar().showMessage(
             f"スレッドを開きます: {target.url}")
-        self.load_thread(Thread(board_url=target.board_url,
-                                dat_name=target.dat_name, title=""))
+        self.load_thread(thread)
         return True
 
-    def open_itest_target(self, target) -> bool:
+    def open_itest_target(self, target,
+                          background: bool = False) -> bool:
         """サーバー名の無い itest／kako URL を解決して開く。
 
         覚えた解決結果（30分）→ DAT落ち（kako由来）なら
@@ -331,7 +465,8 @@ class BoardOpsMixin:
             cache = self._itest_server_cache = ServerCache()
         host = cache.get(target.domain, target.board_key)
         if host:
-            self._open_resolved_itest(target, host)
+            self._open_resolved_itest(
+                target, host, background=background)
             return True
         if target.archived:
             external = getattr(
@@ -356,7 +491,8 @@ class BoardOpsMixin:
                 # しれないので、生きているスレで使わない）
                 from urllib.parse import urlparse
                 self._open_resolved_itest(
-                    target, urlparse(board_url).hostname or "")
+                    target, urlparse(board_url).hostname or "",
+                    background=background)
                 return True
         page = subback_url(target.domain, target.board_key)
         self.statusBar().showMessage(
@@ -374,7 +510,8 @@ class BoardOpsMixin:
         def done(host):
             if host:
                 cache.put(target.domain, target.board_key, host)
-                self._open_resolved_itest(target, host)
+                self._open_resolved_itest(
+                    target, host, background=background)
             else:
                 self.statusBar().showMessage(
                     "板のサーバーが分かりませんでした"
@@ -385,8 +522,13 @@ class BoardOpsMixin:
                       f"板のサーバーを探せませんでした: {m}"))
         return True
 
-    def _open_resolved_itest(self, target, host: str) -> None:
-        """実サーバーが分かった itest／kako URL を開く。"""
+    def _open_resolved_itest(self, target, host: str,
+                             background: bool = False) -> None:
+        """実サーバーが分かった itest／kako URL を開く。
+
+        板（subback）は板タブなので background でも従来通り
+        移動し、スレだけ新しいタブで取得する。
+        """
         from dataclasses import replace
         board_url = f"https://{host}/{target.board_key}/"
         if not target.dat_name:
@@ -400,14 +542,22 @@ class BoardOpsMixin:
         resolved = replace(target, kind="thread",
                            url=thread_url, board_url=board_url)
         if resolved.has_res_spec:
-            self.open_res_url_target(resolved, thread_url)
+            self.open_res_url_target(
+                resolved, thread_url, background=background)
+            return
+        thread = Thread(board_url=board_url,
+                        dat_name=target.dat_name, title="")
+        if background:
+            self.statusBar().showMessage(
+                "スレッドをバックグラウンドの新しいタブで"
+                f"開きます: {thread_url}")
+            self._open_thread_in_background_tab(thread)
             return
         self.show_pane_right_side("review")
         self.url_edit.setText(thread_url)
         self.statusBar().showMessage(
             f"スレッドを開きます: {thread_url}")
-        self.load_thread(Thread(board_url=board_url,
-                                dat_name=target.dat_name, title=""))
+        self.load_thread(thread)
 
     def close_board_tab(self, index: int,
                         record_history: bool = True) -> bool:

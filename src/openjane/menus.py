@@ -200,6 +200,8 @@ class MenuMixin:
                 page=("機能", "キーコンフィグ")),
             "menu_icons_toggle": lambda: self.toggle_menu_icons(),
             "post_submit": self.post_submit_action,
+            "open_selected_urls":
+                self.open_selected_urls_action,
             "open_selected_images_spread":
                 self.open_selected_images_spread_action,
             "delete_selected_image_cache":
@@ -366,6 +368,7 @@ class MenuMixin:
         thread_menu.addAction(self.proofread_action)
         thread_menu.addAction(a["check_new"])
         thread_menu.addAction(a["select_all_thread"])
+        thread_menu.addAction(a["open_selected_urls"])
         thread_menu.addAction(a["open_selected_images_spread"])
         thread_menu.addAction(a["delete_selected_image_cache"])
         thread_menu.addSeparator()

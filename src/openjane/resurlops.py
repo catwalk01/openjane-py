@@ -398,19 +398,49 @@ class ResUrlOpsMixin:
 
     # --- クリック／アドレスバー／ドロップで開いてジャンプ -------
 
-    def open_res_url_target(self, target, url_text: str = "") -> bool:
-        """レス番付きスレURLを開き、そのレスへジャンプする。"""
-        self.show_pane_right_side("review")
-        if target.res_start < 0:
-            spec = f"l{-target.res_start}"
-        elif target.res_end and target.res_end != target.res_start:
-            spec = f"{target.res_start}-{target.res_end}"
-        elif target.res_end == 0 and target.res_start:
-            spec = f"{target.res_start}-"
-        else:
-            spec = str(target.res_start)
-        self.url_edit.setText(f"{target.url}{spec}")
+    def open_res_url_target(self, target, url_text: str = "",
+                            background: bool = False) -> bool:
+        """レス番付きスレURLを開き、そのレスへジャンプする。
+
+        background=True では現在のスレ・ペイン・アドレスバーを
+        変えず、新しいタブ（既に開いていれば重複タブ）で取得
+        する。ジャンプ位置はそのタブに保留し、取得完了時に
+        表示中ならその場で、非表示ならタブを表示したときに
+        当てる（隠れたタブへスクロールしても位置が残らない
+        ため）。抽出解除も、現在のスレを見ている間は行わず
+        そのタブを表示したときに行う。
+        """
+        if not background:
+            self.show_pane_right_side("review")
+            if target.res_start < 0:
+                spec = f"l{-target.res_start}"
+            elif target.res_end and \
+                    target.res_end != target.res_start:
+                spec = f"{target.res_start}-{target.res_end}"
+            elif target.res_end == 0 and target.res_start:
+                spec = f"{target.res_start}-"
+            else:
+                spec = str(target.res_start)
+            self.url_edit.setText(f"{target.url}{spec}")
         existing = self._res_url_open_thread(target)
+        if background:
+            if existing is not None:
+                view = self.open_thread_new_tab(
+                    existing, activate=False)
+                thread = getattr(view, "_thread_ref", None) \
+                    or existing
+            else:
+                cached = self._res_url_cached_thread(target)
+                thread = cached if cached is not None else Thread(
+                    board_url=self._res_url_board_url(target),
+                    dat_name=target.dat_name, title="")
+            self._set_pending_res_jump(
+                target, background=True, thread=thread)
+            self.statusBar().showMessage(
+                "スレッドをバックグラウンドの新しいタブで"
+                f"開きます: {target.url}")
+            self.load_thread(thread, activate=False)
+            return True
         if existing is not None:
             self.open_tab(existing)
             lo, _hi, _note = resolve_res_range(
@@ -424,49 +454,111 @@ class ResUrlOpsMixin:
                 self._jump_to_res_url_res(existing, lo)
                 return True
             # 未取得／指定レスがまだ無い: 取得してからジャンプ
-            self._set_pending_res_jump(target)
+            self._set_pending_res_jump(target, thread=existing)
             self.load_thread(existing)
             return True
         cached = self._res_url_cached_thread(target)
         thread = cached if cached is not None else Thread(
             board_url=self._res_url_board_url(target),
             dat_name=target.dat_name, title="")
-        self._set_pending_res_jump(target)
+        self._set_pending_res_jump(target, thread=thread)
         self.statusBar().showMessage(
             f"スレッドを開きます: {target.url}")
         self.load_thread(thread)
         return True
 
-    def _set_pending_res_jump(self, target) -> None:
+    def _set_pending_res_jump(self, target,
+                              background: bool = False,
+                              thread=None) -> None:
         pending = getattr(self, "_pending_res_jumps", None)
         if pending is None:
             pending = self._pending_res_jumps = {}
+        # 重複タブ（バックグラウンドで開いた新しいタブ）宛ての
+        # 保留を、既存タブ側の取得完了で解いてしまわないよう
+        # 対象Threadを覚える
         pending[thread_identity(target.board_url,
                                 target.dat_name)] = (
-            target.res_start, target.res_end)
+            target.res_start, target.res_end, bool(background),
+            id(thread) if thread is not None else 0)
 
-    def _consume_pending_res_jump(self, thread,
-                                  reason: str = "") -> None:
-        """取得完了／失敗時に保留ジャンプを解く（threadopsから）。"""
+    def _pending_res_jump_spec(self, thread):
         pending = getattr(self, "_pending_res_jumps", None)
         if not pending:
-            return
-        spec = pending.pop(thread_identity(
-            thread.board_url, thread.dat_name), None)
+            return None, None
+        identity = thread_identity(
+            thread.board_url, thread.dat_name)
+        spec = pending.get(identity)
+        if spec is None:
+            return None, None
+        # 旧形式（2要素）も読めるようにする
+        start, end = spec[0], spec[1]
+        background = bool(spec[2]) if len(spec) > 2 else False
+        target_id = spec[3] if len(spec) > 3 else 0
+        if target_id and target_id != id(thread):
+            return None, None
+        return identity, (start, end, background, target_id)
+
+    def _consume_pending_res_jump(self, thread,
+                                  reason: str = "",
+                                  from_tab_change: bool = False
+                                  ) -> None:
+        """保留ジャンプを解く（取得完了／失敗・タブ表示時）。
+
+        バックグラウンド宛てでタブが非表示の間は保留を残し、
+        タブを表示したとき（from_tab_change）に当てる。
+        タブ表示時点でまだ取得中・指定レス未到達なら保留を
+        残し、取得完了側で解く。
+        """
+        identity, spec = self._pending_res_jump_spec(thread)
         if spec is None:
             return
+        start, end, background, _target_id = spec
+        pending = self._pending_res_jumps
         if reason and not thread.res_list:
+            pending.pop(identity, None)
             self.statusBar().showMessage(reason)
             return
         lo, _hi, note = resolve_res_range(
-            spec[0], spec[1], len(thread.res_list))
+            start, end, len(thread.res_list))
         if not lo:
+            if from_tab_change and (
+                    (thread.board_url, thread.dat_name)
+                    in getattr(self, "_refreshing_threads", set())):
+                return  # 取得完了を待つ
+            pending.pop(identity, None)
             self.statusBar().showMessage(
                 note or "指定レスへジャンプできませんでした")
             return
-        self._jump_to_res_url_res(thread, lo)
+        if background and not from_tab_change:
+            view = next((v for t, v in list(
+                getattr(self, "tabs", {}).values())
+                if t is thread), None)
+            visible = view is not None and (
+                not hasattr(view, "isVisible")
+                or view.isVisible())
+            if not visible:
+                return  # タブ表示時に当てる
+            # 分割の反対側等で見えている場合は、現在のスレから
+            # 移動せずそのタブの中でだけジャンプする。抽出解除は
+            # 現在の表示を変えるのでタブ表示時まで保留する
+            if self._jump_to_res_url_res(
+                    thread, lo, activate=False,
+                    clear_extraction=False):
+                pending.pop(identity, None)
+            return
+        if self._jump_to_res_url_res(
+                thread, lo, activate=not background):
+            pending.pop(identity, None)
 
-    def _jump_to_res_url_res(self, thread, number: int) -> None:
+    def _apply_pending_res_jump_on_tab_change(self, thread) -> None:
+        """タブ表示時にバックグラウンド保留ジャンプを当てる。"""
+        if thread is not None:
+            self._consume_pending_res_jump(
+                thread, from_tab_change=True)
+
+    def _jump_to_res_url_res(self, thread, number: int,
+                             activate: bool = True,
+                             clear_extraction: bool = True) -> bool:
         view = next((v for t, v in list(
             getattr(self, "tabs", {}).values()) if t is thread),
             None)
@@ -474,22 +566,25 @@ class ResUrlOpsMixin:
             self.statusBar().showMessage(
                 "対象スレのタブが閉じているため"
                 "ジャンプできません")
-            return
-        group = self._group_of(view) \
-            if hasattr(self, "_group_of") else None
-        if group is not None:
-            group.setCurrentWidget(view)
-            self.active_group = group
-        else:
-            for window in list(
-                    getattr(self, "detached_windows", [])):
-                if getattr(window, "view", None) is view:
-                    window.show()
-                    window.raise_()
-                    window.activateWindow()
-                    break
+            return False
+        if activate:
+            group = self._group_of(view) \
+                if hasattr(self, "_group_of") else None
+            if group is not None:
+                group.setCurrentWidget(view)
+                self.active_group = group
+            else:
+                for window in list(
+                        getattr(self, "detached_windows", [])):
+                    if getattr(window, "view", None) is view:
+                        window.show()
+                        window.raise_()
+                        window.activateWindow()
+                        break
         shown = getattr(view, "_visible_res_numbers", None)
         if shown is not None and number not in shown:
+            if not clear_extraction:
+                return False
             # 抽出で隠れているなら抽出を解除してから飛ぶ
             # （クリックしたのに無反応／理由だけ、にしない）
             cleared = False
@@ -515,7 +610,8 @@ class ResUrlOpsMixin:
                 self.statusBar().showMessage(
                     f">>{number} は現在の表示（抽出・NG等）では"
                     "表示されていません")
-                return
+                return False
         self.reveal_collapsed_res(thread, number, view=view)
         self.jump_to_res(number, view=view)
         self.statusBar().showMessage(f">>{number} へジャンプしました")
+        return True

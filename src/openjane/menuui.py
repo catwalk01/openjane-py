@@ -73,6 +73,7 @@ _ACTION_ICONS: dict[str, str] = {
     "open_thread_board": "folder",
     "save_session_now": "save",
     "config_backup_now": "save", "config_backup_restore": "folder",
+    "open_selected_urls": "link",
     "open_selected_images_spread": "image",
     "delete_selected_image_cache": "close",
     "select_all_thread": "copy",

@@ -88,6 +88,18 @@ class LogDeleteOpsMixin:
             add(find_board_folder(
                 self.log_dir, getattr(board, "category", "") or "",
                 getattr(board, "name", "") or "", thread.board_url))
+        # 仮名（板キー）フォルダに残った複製も消す。正式側
+        # だけ消すと次回起動時のフォルダ統合で復活する。
+        # idxの板URLが一致する分だけ（同キー別ホストは除く）
+        from .loglayout import split_key_folders
+        dat_key = thread_identity(
+            thread.board_url, thread.dat_name)[1]
+        try:
+            for folder in split_key_folders(
+                    self.log_dir, thread.board_url, dat_key):
+                add(folder)
+        except Exception:  # noqa: BLE001 - 候補列挙は続ける
+            pass
         return folders
 
     def _thread_media_urls(self, thread: Thread) -> list:

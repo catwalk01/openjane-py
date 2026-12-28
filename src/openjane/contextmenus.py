@@ -979,6 +979,27 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             return
         self.open_selected_images_spread(selected)
 
+    def open_selected_urls_action(self) -> None:
+        """選択範囲のURLをすべて開く（キー／ジェスチャ）。"""
+        if not self._action_context():
+            kind = self._action_focus_kind()
+            if kind is not None:
+                self.statusBar().showMessage(
+                    "ビューアにフォーカスがある間は選択した"
+                    "URLを開きません（スレ表示で選択してから"
+                    "実行してください）"
+                    if kind == "viewer" else
+                    "入力欄にフォーカスがある間は選択した"
+                    "URLを開きません（スレ表示で選択してから"
+                    "実行してください）")
+                return
+        selected = self._selected_thread_text()
+        if not selected.strip():
+            self.statusBar().showMessage(
+                "URLを含む範囲が選択されていません")
+            return
+        self.open_selected_urls(selected)
+
     def delete_selected_image_cache_action(self) -> None:
         """選択範囲の画像URLのキャッシュ削除（キー／ジェスチャ）。"""
         if not self._action_context():

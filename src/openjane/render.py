@@ -202,6 +202,43 @@ _SELECTED_IMAGE_URL_RE = re.compile(
     re.IGNORECASE)
 
 
+def selected_urls(text: str) -> list[str]:
+    """選択テキスト中のURLを順序保持・重複除去で返す。
+
+    「選択したURLをすべて開く」用。http/https に加え、
+    5chでよくある h 抜き（ttp://／ttps://）とプロトコル相対
+    （//host/…）も読み替える。BEアイコンの sssp:// は
+    開く対象ではないので除く。文末の句読点・閉じ括弧は
+    URLに含めない。mailto: 等のWeb以外のスキームは、
+    一括で外部アプリを起動しないよう対象にしない。
+    """
+    from urllib.parse import urlparse
+    urls: list[str] = []
+    seen: set[str] = set()
+    plain = (text or "").replace("\u2029", "\n").replace(
+        "\u2028", "\n")
+    for token in _SELECTED_IMAGE_URL_RE.findall(plain):
+        core, _suffix = split_url_trailing_punct(token)
+        lower = core.lower()
+        if lower.startswith("sssp://"):
+            continue  # BEアイコン
+        if lower.startswith("ttps://"):
+            core = "https://" + core[len("ttps://"):]
+        elif lower.startswith("ttp://"):
+            core = "http://" + core[len("ttp://"):]
+        elif core.startswith("//"):
+            core = "https:" + core
+        try:
+            if not urlparse(core).netloc:
+                continue
+        except ValueError:
+            continue
+        if core not in seen:
+            seen.add(core)
+            urls.append(core)
+    return urls
+
+
 def selected_media_urls(text: str, classifier=None) -> list[str]:
     """選択テキスト中の画像・動画URL（キャッシュ削除用）。
 

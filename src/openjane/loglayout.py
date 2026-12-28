@@ -254,29 +254,100 @@ def merge_split_board_logs(log_dir, category, board_name,
             # idxで板URLを確認できたフォルダだけ統合する
             if not _folder_idx_url_matches(src, board_url):
                 continue
+            # dat/idxは対で移す。フォルダ単位の一致だけでは、
+            # 同キー別ホストのdatが混ざったフォルダで別板の
+            # ログまで統合してしまうため、移す分はそのidxの
+            # 板URLで1件ずつ確認する（正式側に既にある分は
+            # 開かずに飛ばす。19万件級の重複で固まらない）。
+            # datだけ／idxだけの分は板を確認できない・対が
+            # 欠けるので移さない。正式側に片方だけある場合も
+            # 対を割らないよう触らない
             try:
-                entries = sorted(src.iterdir())
+                entries = list(src.iterdir())
             except OSError:
                 continue
+            names = {entry.name for entry in entries}
             for entry in entries:
-                if not entry.is_file():
+                if not entry.name.endswith(".dat") \
+                        or not entry.name[:-4].isdigit():
                     continue
-                if not (entry.name.endswith(".dat")
-                        or entry.name.endswith(".idx")):
+                key = entry.name[:-4]
+                if f"{key}.idx" not in names:
                     continue
-                if not entry.name[:-4].isdigit():
+                dest_dat = folder / entry.name
+                dest_idx = folder / f"{key}.idx"
+                if dest_dat.exists() or dest_idx.exists():
                     continue
-                dest = folder / entry.name
-                if dest.exists():
+                if not _idx_url_matches(src / f"{key}.idx",
+                                        board_url):
                     continue
                 try:
                     folder.mkdir(parents=True, exist_ok=True)
-                    os.replace(entry, dest)
+                    os.replace(entry, dest_dat)
+                    try:
+                        os.replace(src / f"{key}.idx", dest_idx)
+                    except OSError:
+                        # 対を割ったまま残さない（戻せなければ
+                        # datだけ正式側に残るが、次回は片方
+                        # 存在で触らないため二重にはならない）
+                        os.replace(dest_dat, entry)
+                        raise
                 except OSError:
                     continue
-                if entry.name.endswith(".dat"):
-                    moved += 1
+                moved += 1
     return moved
+
+
+def _idx_url_matches(idx_path: Path, board_url: str) -> bool:
+    """そのidxの板URL行がこの板と一致するか。"""
+    wanted = normalize_board_url(board_url)
+    if not wanted:
+        return False
+    try:
+        with open(idx_path, "rb") as fh:
+            raw = fh.read(65536)
+    except OSError:
+        return False
+    lines = raw.decode("cp932", errors="replace").splitlines()
+    return len(lines) > 5 and normalize_board_url(
+        lines[5].strip()) == wanted
+
+
+def split_key_folders(log_dir, board_url: str,
+                      dat_key: str) -> list[Path]:
+    """仮名（板キー）フォルダのうち、そのdatのidx板URLが
+    この板と一致するもの。
+
+    ログ削除で正式フォルダだけ消すと、仮名側に残った複製が
+    次回起動時の統合で復活する。削除対象に含めるための列挙。
+    同キー別ホストのフォルダはidxで弾く（無関係な板のdatを
+    消さない）。idxが無い分は統合でも移らないので対象外。
+    """
+    key_name = safe_name(
+        board_url.rstrip("/").rsplit("/", 1)[-1]) \
+        if board_url else ""
+    if not key_name or not str(dat_key).isdigit():
+        return []
+    root = Path(log_dir)
+    found = []
+    seen = set()
+    for base in (root / "2ch", root / "Log" / "2ch",
+                 root / "Logs" / "2ch", root):
+        candidates = [base / key_name]
+        try:
+            candidates += [child / key_name
+                           for child in sorted(base.iterdir())
+                           if child.is_dir()]
+        except OSError:
+            pass
+        for cand in candidates:
+            if str(cand) in seen or not cand.is_dir():
+                continue
+            seen.add(str(cand))
+            if _idx_url_matches(
+                    cand / f"{dat_key}.idx", board_url):
+                found.append(cand)
+    return found
 
 
 def _folder_idx_url_matches(folder: Path, board_url: str) -> bool:
@@ -284,21 +355,20 @@ def _folder_idx_url_matches(folder: Path, board_url: str) -> bool:
     wanted = normalize_board_url(board_url)
     if not wanted:
         return False
+    # 板URL行が空のidxばかりの巨大フォルダで全件開いて
+    # GUIを塞がないよう、開く件数に上限を付ける（通常は
+    # 先頭のidxで一致する。見つからなければ統合しない側へ）
+    opened = 0
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
+                if opened >= 200:
+                    break
                 if not entry.name.endswith(".idx") \
                         or not entry.name[:-4].isdigit():
                     continue
-                try:
-                    with open(entry.path, "rb") as fh:
-                        raw = fh.read(65536)
-                except OSError:
-                    continue
-                lines = raw.decode(
-                    "cp932", errors="replace").splitlines()
-                if len(lines) > 5 and normalize_board_url(
-                        lines[5].strip()) == wanted:
+                opened += 1
+                if _idx_url_matches(Path(entry.path), board_url):
                     return True
     except OSError:
         return False

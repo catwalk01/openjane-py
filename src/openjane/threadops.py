@@ -152,6 +152,13 @@ class ThreadOpsMixin:
                 if note or getattr(self, "_filter_note_shown", False):
                     self.statusBar().showMessage(note)
                 self._filter_note_shown = bool(note)
+            # バックグラウンドで開いたレス番付きリンクの保留
+            # ジャンプは、そのタブを表示したときに当てる
+            apply_jump = getattr(
+                self, "_apply_pending_res_jump_on_tab_change",
+                None)
+            if apply_jump is not None:
+                apply_jump(thread)
 
     # --- スレッドタブ ---
     @property
@@ -328,16 +335,23 @@ class ThreadOpsMixin:
                     self, "_on_thread_tab_closed", None)
                 if on_closed is not None:
                     on_closed(thread)
-                # 同じスレのタブが他に無ければ保留ジャンプも捨てる
+                # 同じスレのタブが他に無ければ保留ジャンプも捨てる。
+                # バックグラウンド重複タブ宛ての保留は、そのタブを
+                # 閉じた時点で捨てる（既存タブが残っていても、
+                # 宛先が無い保留を残さない）
                 pending_jumps = getattr(
                     self, "_pending_res_jumps", None)
-                if pending_jumps and not any(
-                        thread_identity(t.board_url, t.dat_name)
-                        == thread_identity(thread.board_url,
-                                           thread.dat_name)
-                        for t, _v in self.tabs.values()):
-                    pending_jumps.pop(thread_identity(
-                        thread.board_url, thread.dat_name), None)
+                if pending_jumps:
+                    identity = thread_identity(
+                        thread.board_url, thread.dat_name)
+                    spec = pending_jumps.get(identity)
+                    target_id = spec[3] if spec is not None \
+                        and len(spec) > 3 else 0
+                    if target_id == id(thread) or not any(
+                            thread_identity(
+                                t.board_url, t.dat_name) == identity
+                            for t, _v in self.tabs.values()):
+                        pending_jumps.pop(identity, None)
         group.removeTab(index)
         sync_buttons = getattr(
             self, "_sync_find_extract_buttons", None)

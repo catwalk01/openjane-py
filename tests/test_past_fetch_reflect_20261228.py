@@ -148,3 +148,88 @@ def test_past_fetch_start_turns_display_on(tmp_path):
     assert window.start_past_fetch(thread, manual=True) is True
     assert turned == [True]
     assert window.settings.show_past_logs_in_list is True
+
+
+def test_merge_split_mixed_folder_moves_only_matching_board(tmp_path):
+    """仮名フォルダに同キー別ホストが混ざっても誤統合しない。"""
+    saved = tmp_path / "2ch" / "外部板" / "hololiveneet"
+    _save(saved, "1798369261", "hololive 9852", BOARD)
+    _save(saved, "1798369000", "別板のスレ",
+          "https://example.com/hololiveneet/")
+    # datだけ（idxなし）は板を確認できないので移さない
+    (saved / "1798368000.dat").write_bytes(b"x\n")
+    canon = tmp_path / "2ch" / "外部板" / "hololive"
+    _save(canon, "1798371874", "hololive 9853", BOARD)
+    assert merge_split_board_logs(
+        tmp_path, "外部板", "hololive", BOARD, canon) == 1
+    assert (canon / "1798369261.dat").is_file()
+    assert not (canon / "1798369000.dat").exists()
+    assert (saved / "1798369000.dat").is_file()
+    assert (saved / "1798368000.dat").is_file()
+
+
+def test_merge_split_does_not_split_pair(tmp_path):
+    """正式側にdatだけある分へ仮名側のidxを被せない。"""
+    saved = tmp_path / "2ch" / "外部板" / "hololiveneet"
+    _save(saved, "1798369261", "仮名側", BOARD)
+    canon = tmp_path / "2ch" / "外部板" / "hololive"
+    canon.mkdir(parents=True)
+    (canon / "1798369261.dat").write_bytes(b"y\n")
+    assert merge_split_board_logs(
+        tmp_path, "外部板", "hololive", BOARD, canon) == 0
+    assert not (canon / "1798369261.idx").exists()
+    assert (saved / "1798369261.idx").is_file()
+
+
+def test_split_key_folders_for_delete(tmp_path):
+    """削除対象に仮名側の複製（idx一致分だけ）が入る。"""
+    from openjane.loglayout import split_key_folders
+    saved = tmp_path / "2ch" / "外部板" / "hololiveneet"
+    _save(saved, "1798369261", "hololive 9852", BOARD)
+    other = tmp_path / "2ch" / "別カテゴリ" / "hololiveneet"
+    _save(other, "1798369261", "別板",
+          "https://example.com/hololiveneet/")
+    assert split_key_folders(
+        tmp_path, BOARD, "1798369261") == [saved]
+    assert split_key_folders(
+        tmp_path, BOARD, "1798000000") == []
+
+
+def test_past_fetch_queue_survives_sync_finish():
+    """待機分が同期終了を挟んでも消えない。"""
+    messages = []
+
+    class _Window(PastFetchOpsMixin):
+        def __init__(self):
+            self.settings = Settings()
+            self.settings.show_past_logs_in_list = True
+            self.tabs = {}
+            self.begun = []
+
+        def statusBar(self):
+            return SimpleNamespace(showMessage=messages.append)
+
+        def _past_fetch_begin(self, start, manual):
+            self.begun.append(start.dat_name)
+            if start.dat_name == "2":
+                # 開始直後に同期終了する分
+                self._past_fetch_state = {
+                    "queue": [], "fetched": 0, "existing": 0,
+                    "timer": None, "board_urls": set(),
+                    "start": start}
+                self._past_fetch_finish("終了")
+            else:
+                self._past_fetch_state = {
+                    "queue": [], "fetched": 0, "existing": 0,
+                    "timer": None, "board_urls": set(),
+                    "start": start}
+
+    window = _Window()
+    window._past_fetch_state = {
+        "queue": [(Thread(board_url=BOARD, dat_name="2"), True),
+                  (Thread(board_url=BOARD, dat_name="3"), True)],
+        "fetched": 1, "existing": 0, "timer": None,
+        "board_urls": {BOARD},
+        "start": Thread(board_url=BOARD, dat_name="1")}
+    window._past_fetch_finish("終了")
+    assert window.begun == ["2", "3"]

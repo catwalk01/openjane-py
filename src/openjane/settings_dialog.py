@@ -921,6 +921,18 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.split_default_ratio.setSuffix(" %")
         self.split_default_ratio.setValue(sanitize_ratio_percent(
             getattr(settings, "split_default_ratio_percent", 50)))
+        self.open_thread_link_background_check = QCheckBox(
+            "スレURLリンクをバックグラウンドの新しいタブで開く",
+            self)
+        self.open_thread_link_background_check.setChecked(
+            getattr(settings,
+                    "open_thread_link_in_background_tab", False)
+            is True)
+        self.open_thread_link_background_check.setToolTip(
+            "本文やポップアップのスレURLリンクと、選択したURLを"
+            "すべて開くときのスレURLに効きます。現在のスレに"
+            "フォーカスを残したまま新しいタブで取得します。"
+            "アドレスバーやドロップで開くときは移動します")
         self.find_extract_new_tab_check = QCheckBox(
             "検索の抽出を別タブで開く", self)
         self.find_extract_new_tab_check.setChecked(
@@ -936,6 +948,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
              with_browse(self.skin_path, directory=True))],
             "全体の配色と、スレ表示の見た目を決めます。保存で即反映されます。"))
         add_page("操作", "タブとペイン", form_page([
+            ("", section("リンク")),
+            ("", self.open_thread_link_background_check),
+            ("", QLabel(
+                "オンにすると、スレURLリンクを開いても現在のスレから移動しません。選択範囲のURLをすべて開くときも、スレURLはバックグラウンドの新しいタブで取得します。", self)),
             ("", section("タブの大きさ")),
             ("板タブの固定幅", self.board_tab_width),
             ("板タブの高さ", self.board_tab_height),
@@ -1828,6 +1844,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         settings.embed_images = self.embed_check.isChecked()
         settings.res_url_popup_prefetch = \
             self.res_url_prefetch_check.isChecked()
+        settings.open_thread_link_in_background_tab = \
+            self.open_thread_link_background_check.isChecked()
         # 過去ログ取得は手動選択時のみ（旧自動設定は無効化）
         settings.past_thread_auto_fetch = False
         from .pastfetch import (

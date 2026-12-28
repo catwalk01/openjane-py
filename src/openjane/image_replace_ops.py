@@ -164,13 +164,21 @@ class ImageReplaceOpsMixin:
             return True
         return False
 
-    def open_link_url(self, url: str) -> bool:
+    def open_link_url(self, url: str, *,
+                      reveal_mosaic: bool = True,
+                      background_thread: bool | None = None) -> bool:
         """本文リンク等を開く共通経路。処理したら True。
 
         ImageViewURLReplace.dat にマッチしたURLは補正結果で
         開き、マッチしなければ画像直リンクだけビューアで
         開く（動画・スレ・外部は呼び出し側の従来経路）。
         BEアイコン（sssp://）は対象外。
+
+        reveal_mosaic=False は「選択したURLをすべて開く」等の
+        明示的な一括オープン用で、サムネイルのモザイク解除
+        クリックとしては扱わずビューアで開く。
+        background_thread は補正後がスレURLだった場合に
+        open_thread_link へそのまま渡す（None=設定に従う）。
         """
         text = (url or "").strip()
         if not text or is_be_icon_url(text) \
@@ -184,7 +192,8 @@ class ImageReplaceOpsMixin:
         media = is_image_url(text) or is_video_url(text) \
             or bool(youtube_video_id(text)) \
             or (target.matched and target.opens_in_viewer())
-        if media and getattr(self.settings, "embed_images", True):
+        if reveal_mosaic and media and getattr(
+                self.settings, "embed_images", True):
             reveal = getattr(
                 self, "_reveal_image_mosaic", None)
             if reveal is not None and reveal(text, target.url):
@@ -196,7 +205,8 @@ class ImageReplaceOpsMixin:
             corrected = target.url
             if self.ensure_commands().run_url_exec(corrected):
                 return True
-            if self.open_thread_link(corrected):
+            if self.open_thread_link(
+                    corrected, background=background_thread):
                 return True
             if is_video_url(corrected):
                 self.open_video_player(corrected)

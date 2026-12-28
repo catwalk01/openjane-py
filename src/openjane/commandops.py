@@ -342,7 +342,9 @@ class CommandOpsMixin(TitleSearchOpsMixin):
             return
         if self.open_link_url(url):
             return
-        if self.open_thread_link(url):
+        # $VIEW は明示的な開く操作なので、リンク用設定が
+        # オンでも開いたスレへ移動する
+        if self.open_thread_link(url, background=False):
             return
         from .video import is_video_url
         if is_video_url(url):

@@ -161,12 +161,17 @@ class PastFetchOpsMixin:
         timer = state.get("timer")
         if timer is not None:
             timer.stop()
+        queued = len(state.get("queue") or [])
         self._past_fetch_generation = getattr(
             self, "_past_fetch_generation", 0) + 1
         self._past_fetch_state = None
         self._past_fetch_hide_progress()
         self._past_fetch_sync_actions()
         note = self._past_fetch_refresh_list(state)
+        if queued:
+            # 停止は待機分も取り消す。無言で消さない
+            note = (f"待機{queued}件も取り消しました"
+                    + (f"／{note}" if note else ""))
         if reason:
             self.statusBar().showMessage(
                 f"過去ログ取得を{reason}"
@@ -498,8 +503,14 @@ class PastFetchOpsMixin:
         if not state.get("fetched"):
             return
         now = time.monotonic()
-        if now - state.get("last_refresh_at", 0.0) \
-                < self._PAST_FETCH_REFRESH_SECONDS:
+        # 一覧が大きい板では詰め直し自体が重い（19万件級で
+        # 行レコード生成・ソート当て直し）。逐次反映の間隔を
+        # 広げ、完了時の反映で必ずそろえる
+        total = getattr(self, "_thread_list_display_total", 0) \
+            or 0
+        interval = 30.0 if total > 50000 \
+            else self._PAST_FETCH_REFRESH_SECONDS
+        if now - state.get("last_refresh_at", 0.0) < interval:
             return
         note = self._past_fetch_refresh_list(
             state, incremental=True)
@@ -616,11 +627,18 @@ class PastFetchOpsMixin:
             f"過去ログ取得: {message}"
             f"（取得{fetched}件・既存{existing}件）"
             + (f"／{note}" if note else ""))
-        if queue:
+        # 待機分を順に始める。開始直後に同期終了する分
+        # （前スレリンクなし等）があると、その終了処理は
+        # 新しい状態の空キューしか見ないため、残りをここで
+        # 引き継がないと待機分が無言で消える
+        while queue:
             start, manual = queue.pop(0)
             self._past_fetch_begin(start, manual)
-            if queue and self._past_fetch_state is not None:
-                self._past_fetch_state["queue"] = queue
+            if getattr(self, "_past_fetch_state", None) \
+                    is not None:
+                if queue:
+                    self._past_fetch_state["queue"] = queue
+                break
 
     # --- 補助 ---------------------------------------------------
 
