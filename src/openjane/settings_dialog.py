@@ -1035,8 +1035,9 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.viewer_default_kind_combo.setToolTip(
             "ビューア表示（Ctrl+I）で出す方です。指定した方が"
             "開いていなければ、開いている方を出します。"
-            "表示メニューの「画像／動画ビューアを切り替え」"
-            "でもいつでも切り替えられます")
+            "表示メニューの「画像／動画ビューアを切り替え」や、"
+            "ビューア内の「動画ビューアへ／画像ビューアへ」"
+            "ボタンでもいつでも切り替えられます")
         self.cache_check = QCheckBox(
             "画像・動画ビューアのキャッシュを使う", self)
         self.cache_check.setChecked(settings.image_cache)
@@ -1199,8 +1200,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("ビューア表示で出す方",
              self.viewer_default_kind_combo),
             ("", QLabel(
-                "表示メニュー「画像／動画ビューアを切り替え」で、"
-                "開いている画像・動画ビューアを行き来できます。"
+                "表示メニュー「画像／動画ビューアを切り替え」や、"
+                "ビューア内の「動画ビューアへ／画像ビューアへ」"
+                "ボタンで、開いている画像・動画ビューアを"
+                "行き来できます。"
                 "キー／ジェスチャにも割り当てられます。", self)),
             ("", section("画像ビューア")),
             ("", self.image_two_page_check),

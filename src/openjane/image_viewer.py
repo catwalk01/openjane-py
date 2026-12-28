@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPushButton,
     QScrollArea,
     QTabBar,
     QVBoxLayout,
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from .asyncutil import _fail_reason, run_async
 from .net import fetch
+from .viewerswitch import switch_button_label, switch_button_state
 
 
 # --- 純粋ロジック（テスト対象） -------------------------------------
@@ -493,7 +495,10 @@ class ImageViewerWidget(QWidget):
                  fit: bool = True, on_settings_changed=None,
                  replacer_provider=None, tab_wheel_provider=None,
                  delete_cache_handler=None, mosaic_provider=None,
-                 mosaic_revealed=None, ng_url_handler=None):
+                 mosaic_revealed=None, ng_url_handler=None,
+                 on_switch_viewer=None,
+                 switch_target_available=None,
+                 on_pages_changed=None):
         super().__init__(parent)
         self.cache_dir = cache_dir
         self.proxy = proxy
@@ -518,6 +523,11 @@ class ImageViewerWidget(QWidget):
         self._mosaic_revealed = mosaic_revealed \
             if mosaic_revealed is not None else set()
         self._ng_url_handler = ng_url_handler
+        # 動画ビューアへの切り替え（本体が show_media_viewer を
+        # 渡す）。単独利用では切り替え先が無いので無効表示
+        self._on_switch_viewer = on_switch_viewer
+        self._switch_target_available = switch_target_available
+        self._on_pages_changed = on_pages_changed
         self._tab_wheel_remainder = 0.0
         self._tab_middle_candidate = None
         self.pages: list[_ImagePage] = []
@@ -575,11 +585,64 @@ class ImageViewerWidget(QWidget):
             lambda pos: self._context_menu(
                 self.scroll.viewport().mapToGlobal(pos)))
 
+        # タブ行の右端に動画ビューアへの切り替えボタン。
+        # フォーカスを持たせない（Space の GIF 一時停止等を
+        # ボタンが奪わない。動画側の閉じるボタンと同じ作法）
+        self.switch_btn = QPushButton(
+            switch_button_label("video"), self)
+        self.switch_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.switch_btn.setAutoDefault(False)
+        self.switch_btn.setDefault(False)
+        self.switch_btn.clicked.connect(
+            lambda _checked=False: self.request_switch_viewer())
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(0, 0, 0, 0)
+        tab_row.addWidget(self.tabs, 1)
+        tab_row.addWidget(self.switch_btn)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.tabs)
+        layout.addLayout(tab_row)
         layout.addWidget(self.scroll, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.refresh_switch_button()
+
+    # --- 動画ビューアへの切り替えボタン --------------------------
+    def set_switch_viewer_handler(self, handler, available=None,
+                                  on_pages_changed=None) -> None:
+        self._on_switch_viewer = handler
+        self._switch_target_available = available
+        if on_pages_changed is not None:
+            self._on_pages_changed = on_pages_changed
+        self.refresh_switch_button()
+
+    def refresh_switch_button(self) -> None:
+        available = True
+        if self._switch_target_available is not None:
+            try:
+                available = bool(
+                    self._switch_target_available("video"))
+            except Exception:  # noqa: BLE001 — 判定失敗で落とさない
+                available = False
+        enabled, tooltip = switch_button_state(
+            "video", available,
+            has_handler=self._on_switch_viewer is not None)
+        self.switch_btn.setEnabled(enabled)
+        self.switch_btn.setToolTip(tooltip)
+
+    def request_switch_viewer(self) -> bool:
+        if self._on_switch_viewer is None:
+            self.refresh_switch_button()
+            return False
+        shown = bool(self._on_switch_viewer("video"))
+        self.refresh_switch_button()
+        return shown
+
+    def _notify_pages_changed(self) -> None:
+        # 自分のボタンと、もう一方のビューアのボタン（こちらが
+        # 切り替え先になる）の有効状態をそろえる
+        self.refresh_switch_button()
+        if self._on_pages_changed is not None:
+            self._on_pages_changed()
 
     def _page_mosaic_needed(self, page) -> bool:
         if page is None or self._mosaic_provider is None:
@@ -699,6 +762,7 @@ class ImageViewerWidget(QWidget):
             self._settings_changed()
         else:
             self._refresh()
+        self._notify_pages_changed()
         return (current, added, len(selected) - added)
 
     def refresh_targets(self, replacer) -> None:
@@ -818,6 +882,7 @@ class ImageViewerWidget(QWidget):
         del self.pages[index]
         self.tabs.removeTab(index)
         self._refresh()
+        self._notify_pages_changed()
 
     def close_other_tabs(self, keep: int) -> None:
         for i in range(len(self.pages) - 1, -1, -1):
@@ -1336,6 +1401,9 @@ class ImageViewerWidget(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        # 隠れている間に動画タブが増減していたらボタンの
+        # 有効状態を合わせ直す
+        self.refresh_switch_button()
         # 隠れている間止めたGIFを再開し、ドック⇔窓の
         # 付け替え直後のレイアウト未確定にも当て直す
         self._refresh()
@@ -1625,6 +1693,11 @@ class ImageViewerWidget(QWidget):
                                 & Qt.WindowType.WindowStaysOnTopHint))
             top.triggered.connect(window.set_always_on_top)
         menu.addSeparator()
+        switch = menu.addAction(
+            f"{switch_button_label('video')}切り替え",
+            lambda _checked=False: self.request_switch_viewer())
+        switch.setEnabled(self.switch_btn.isEnabled())
+        switch.setToolTip(self.switch_btn.toolTip())
         menu.addAction("このタブを閉じる",
                        lambda: self.close_tab(self.tabs.currentIndex()))
         menu.addAction("他のタブを全て閉じる",
@@ -1688,7 +1761,9 @@ class ImageViewerDialog(QDialog):
                  two_page: bool = False, right_to_left: bool = True,
                  fit: bool = True, on_settings_changed=None,
                  viewer: ImageViewerWidget | None = None,
-                 tab_wheel_provider=None):
+                 tab_wheel_provider=None, on_switch_viewer=None,
+                 switch_target_available=None,
+                 on_pages_changed=None):
         super().__init__(parent)
         # 最大化・最小化ボタン付きでリサイズ可能にし、保存
         # ジオメトリが無い初回も画面からはみ出して開かない
@@ -1713,7 +1788,10 @@ class ImageViewerDialog(QDialog):
             open_external=open_external, two_page=two_page,
             right_to_left=right_to_left, fit=fit,
             on_settings_changed=on_settings_changed,
-            tab_wheel_provider=tab_wheel_provider)
+            tab_wheel_provider=tab_wheel_provider,
+            on_switch_viewer=on_switch_viewer,
+            switch_target_available=switch_target_available,
+            on_pages_changed=on_pages_changed)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.viewer)

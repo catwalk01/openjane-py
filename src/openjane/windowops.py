@@ -116,6 +116,28 @@ class WindowOpsMixin:
         if kind in ("image", "video"):
             self._last_media_viewer_kind = kind
 
+    def _wire_media_viewer_switch(self, widget) -> None:
+        """ビューア内の切り替えボタンへ本体の切り替えを渡す。
+
+        ボタンは行き先を明示して show_media_viewer を呼ぶ
+        （表示メニューのトグルと違い、両方の窓が出ていても
+        押した側と反対へ確実に移る）。タブ増減では両方の
+        ボタンの有効状態をそろえる。
+        """
+        setter = getattr(widget, "set_switch_viewer_handler", None)
+        if setter is not None:
+            setter(self.show_media_viewer,
+                   lambda kind: self._media_viewer_has_pages(kind),
+                   on_pages_changed=
+                   self._refresh_media_viewer_switch_buttons)
+
+    def _refresh_media_viewer_switch_buttons(self) -> None:
+        for attr in ("_image_viewer", "_video_player"):
+            widget = getattr(self, attr, None)
+            refresh = getattr(widget, "refresh_switch_button", None)
+            if refresh is not None:
+                refresh()
+
     def show_media_viewer(self, kind: str) -> bool:
         """開いている画像／動画ビューアを前面へ出す。
 
@@ -127,6 +149,9 @@ class WindowOpsMixin:
         if kind not in ("image", "video"):
             return False
         if not self._media_viewer_has_pages(kind):
+            # ボタンの有効状態が古いまま押された場合もここで
+            # 理由を出して状態を合わせ直す
+            self._refresh_media_viewer_switch_buttons()
             label = "画像ビューア" if kind == "image" \
                 else "動画ビューア"
             self.statusBar().showMessage(
@@ -147,6 +172,7 @@ class WindowOpsMixin:
             label = "画像ビューア" if kind == "image" \
                 else "動画ビューア"
             self.statusBar().showMessage(f"{label}を表示しました")
+        self._refresh_media_viewer_switch_buttons()
         return bool(shown)
 
     def show_image_viewer_action(self) -> None:

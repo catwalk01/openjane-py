@@ -65,6 +65,7 @@ class ImageThumbnailOpsMixin:
                 self._image_mosaic_revealed()
             self._image_viewer._ng_url_handler = \
                 lambda pattern: self._add_ng_rule("url", pattern)
+        self._wire_media_viewer_switch(self._image_viewer)
         return self._image_viewer
 
     def _save_image_viewer_settings(self, two_page: bool,
@@ -518,6 +519,7 @@ class ImageThumbnailOpsMixin:
                 self._image_dialog.hide()
             result = viewer.open_images(urls, two_page=two_page)
             viewer.setFocus()
+            self._refresh_media_viewer_switch_buttons()
             return result
         if self._image_dialog is None:
             self._image_dialog = ImageViewerDialog(
@@ -566,8 +568,10 @@ class ImageThumbnailOpsMixin:
             self._image_dialog.viewer = viewer
             self._image_dialog.layout().addWidget(viewer)
             viewer.show()  # 退避時の hide() を残さない
-        return self._image_dialog.open_images(
+        result = self._image_dialog.open_images(
             urls, two_page=two_page)
+        self._refresh_media_viewer_switch_buttons()
+        return result
 
     def _image_cache_dir(self) -> Path | None:
         """VwCache フォルダ（設定で無効なら None）。"""

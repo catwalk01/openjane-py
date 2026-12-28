@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 
 from .asyncutil import _fail_reason, run_async
 from .image_viewer import image_cache_path, reorder
+from .viewerswitch import switch_button_label, switch_button_state
 from .net import download, fetch
 from .video import (GIF_FPS_CHOICES, GIF_WIDTH_CHOICES,
                     PLAYBACK_RATES, ab_loop_target,
@@ -1131,7 +1132,9 @@ class VideoPlayerWidget(QWidget):
                  gif_fps: int = 10, gif_width: int = 480,
                  on_settings_changed=None,
                  on_gif_settings_changed=None, notify=None,
-                 tab_wheel_provider=None):
+                 tab_wheel_provider=None, on_switch_viewer=None,
+                 switch_target_available=None,
+                 on_pages_changed=None):
         super().__init__(parent)
         self.proxy = proxy
         self.cache_dir = cache_dir
@@ -1146,6 +1149,11 @@ class VideoPlayerWidget(QWidget):
         self._notify = notify
         # タブホイール設定（切替・方向反転・中クリック閉じ）
         self._tab_wheel_provider = tab_wheel_provider
+        # 画像ビューアへの切り替え（本体が show_media_viewer を
+        # 渡す）。単独利用では切り替え先が無いので無効表示
+        self._on_switch_viewer = on_switch_viewer
+        self._switch_target_available = switch_target_available
+        self._on_pages_changed = on_pages_changed
         self._tab_wheel_remainder = 0.0
         self._tab_middle_candidate = None
         self.pages: list[_VideoPage] = []
@@ -1169,6 +1177,16 @@ class VideoPlayerWidget(QWidget):
         self.stack.addWidget(self.empty_label)
 
         self._in_window = False
+        # 画像ビューアへの切り替えボタン（タブ行の右端側）。
+        # フォーカスを持たせない（Space の再生/一時停止を
+        # ボタンが奪わない。閉じるボタンと同じ作法）
+        self.switch_btn = QPushButton(
+            switch_button_label("image"), self)
+        self.switch_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.switch_btn.setAutoDefault(False)
+        self.switch_btn.setDefault(False)
+        self.switch_btn.clicked.connect(
+            lambda _checked=False: self.request_switch_viewer())
         self.window_btn = QPushButton("別ウィンドウ", self)
         self.window_btn.setToolTip(
             "独立ウィンドウにして移動・サイズ変更できるようにする")
@@ -1190,6 +1208,7 @@ class VideoPlayerWidget(QWidget):
         tab_row = QHBoxLayout()
         tab_row.setContentsMargins(0, 0, 0, 0)
         tab_row.addWidget(self.tabs, 1)
+        tab_row.addWidget(self.switch_btn)
         tab_row.addWidget(self.window_btn)
         tab_row.addWidget(self.close_btn)
         layout = QVBoxLayout(self)
@@ -1197,6 +1216,45 @@ class VideoPlayerWidget(QWidget):
         layout.addLayout(tab_row)
         layout.addWidget(self.stack, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.refresh_switch_button()
+
+    # --- 画像ビューアへの切り替えボタン --------------------------
+    def set_switch_viewer_handler(self, handler, available=None,
+                                  on_pages_changed=None) -> None:
+        self._on_switch_viewer = handler
+        self._switch_target_available = available
+        if on_pages_changed is not None:
+            self._on_pages_changed = on_pages_changed
+        self.refresh_switch_button()
+
+    def refresh_switch_button(self) -> None:
+        available = True
+        if self._switch_target_available is not None:
+            try:
+                available = bool(
+                    self._switch_target_available("image"))
+            except Exception:  # noqa: BLE001 — 判定失敗で落とさない
+                available = False
+        enabled, tooltip = switch_button_state(
+            "image", available,
+            has_handler=self._on_switch_viewer is not None)
+        self.switch_btn.setEnabled(enabled)
+        self.switch_btn.setToolTip(tooltip)
+
+    def request_switch_viewer(self) -> bool:
+        if self._on_switch_viewer is None:
+            self.refresh_switch_button()
+            return False
+        shown = bool(self._on_switch_viewer("image"))
+        self.refresh_switch_button()
+        return shown
+
+    def _notify_pages_changed(self) -> None:
+        # 自分のボタンと、もう一方のビューアのボタン（こちらが
+        # 切り替え先になる）の有効状態をそろえる
+        self.refresh_switch_button()
+        if self._on_pages_changed is not None:
+            self._on_pages_changed()
 
     def forget_youtube_thumbs(self, urls) -> int:
         return sum(1 for page in self.pages
@@ -1208,6 +1266,7 @@ class VideoPlayerWidget(QWidget):
             if page.url == url:
                 self.tabs.setCurrentIndex(i)
                 page.play()
+                self._notify_pages_changed()
                 return i
         page = _VideoPage(
             self, url, proxy=self.proxy, cache_dir=self.cache_dir,
@@ -1224,6 +1283,7 @@ class VideoPlayerWidget(QWidget):
         self.tabs.setCurrentIndex(index)
         self.stack.setCurrentWidget(page)
         page.play()
+        self._notify_pages_changed()
         return index
 
     def _page_settings_changed(self, volume: float,
@@ -1423,6 +1483,7 @@ class VideoPlayerWidget(QWidget):
         page.deleteLater()
         self.tabs.removeTab(index)
         self._on_tab_changed(self.tabs.currentIndex())
+        self._notify_pages_changed()
 
     def close_other_tabs(self, keep: int) -> None:
         for i in range(len(self.pages) - 1, -1, -1):
@@ -1470,6 +1531,12 @@ class VideoPlayerWidget(QWidget):
     def pause_all(self) -> None:
         for page in self.pages:
             page.pause()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # 隠れている間に画像タブが増減していたらボタンの
+        # 有効状態を合わせ直す
+        self.refresh_switch_button()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         # 窓を閉じる・ドックを隠す・付け替えで音が残らないように
@@ -1565,6 +1632,11 @@ class VideoPlayerWidget(QWidget):
                     "A-B区間をGIFに切り出し…",
                     lambda _c=False: page.export_gif())
             menu.addSeparator()
+        switch = menu.addAction(
+            f"{switch_button_label('image')}切り替え",
+            lambda _checked=False: self.request_switch_viewer())
+        switch.setEnabled(self.switch_btn.isEnabled())
+        switch.setToolTip(self.switch_btn.toolTip())
         menu.addAction(
             "ドックに戻す" if self._in_window else "別ウィンドウで開く",
             lambda _checked=False: self.request_window_toggle())

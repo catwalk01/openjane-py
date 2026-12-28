@@ -264,6 +264,7 @@ class VideoOpsMixin:
         player.on_close_requested = close_player
         player.on_window_toggle_requested = \
             self.toggle_video_window
+        self._wire_media_viewer_switch(player)
 
     def _show_video_in_window(self, player, *, resume=False):
         was_in_dock = player.parent() is self.viewer_dock
@@ -379,9 +380,11 @@ class VideoOpsMixin:
             self._show_video_in_dock(player)
             player.open_video(url)
             player.setFocus()
+            self._refresh_media_viewer_switch_buttons()
             return
         dialog = self._show_video_in_window(player)
         dialog.open_video(url)
+        self._refresh_media_viewer_switch_buttons()
 
     # --- 動画ファイルのフレームサムネイル ------------------------------
 
