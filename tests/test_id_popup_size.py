@@ -268,9 +268,11 @@ def test_text_popup_is_browser_with_anchor_hover():
     # 窓の大きさは文書の実寸で決める
     assert "doc.idealWidth()" in ops
     assert "doc.setTextWidth" in ops
-    # 子段表示で猶予タイマーを止め、近傍では閉じ判定を延ばす
+    # 子段表示で猶予タイマーを止める。閉じ判定は近傍では
+    # 締切まで待ち、遠ければ早く閉じ、締切は延ばさない
     assert "timer.stop()" in ops
-    assert "geo[0] - 96" in ops
+    assert "popup_close_decision(" in ops
+    assert "_popup_close_deadline" in ops
 
 
 def test_anchor_popup_width_avoids_tall_narrow():

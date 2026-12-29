@@ -16,7 +16,7 @@ from .dialogs import ThreadView
 from .image_viewer import image_cache_path
 from .model import Thread
 from .popup_chain import (
-    MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS, internal_res_number, is_image_popup_url, levels_to_close, popup_ancestor_allows, popup_copy_text, popup_plain_text, popup_res_segments)
+    MAX_POPUP_DEPTH, POPUP_CLOSE_GRACE_MS, POPUP_CLOSE_POLL_MS, internal_res_number, is_image_popup_url, levels_to_close, popup_ancestor_allows, popup_close_decision, popup_copy_text, popup_plain_text, popup_res_segments)
 from .popup_widget import HoverPopupBrowser, HoverPopupLabel
 from .render import body_to_html, is_be_icon_https_url, selected_media_urls
 from .video import (
@@ -477,20 +477,18 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         """猶予後にカーソル位置で閉じる段を決める。
 
         親から子へ移る途中・リンクからポップアップへ移る途中で
-        閉じないための猶予。満了時にカーソルが入っている段は
-        残し、それより深い段だけ閉じる。どこにも無ければ全段。
+        閉じないための猶予。ただし猶予は上限で、判定は短い
+        間隔で繰り返し、遠くへ離れたら満了を待たず閉じる。
+        近傍に居るたび張り直すと無期限に残るので、判定中は
+        締切を延ばさない（2026-12-29 実機報告）。
         """
         stack = self._popup_stack_list()
         if not stack:
             return
         if getattr(self, "_popup_menu_open", False):
-            # 右クリックメニュー表示中。メニューへマウスが
-            # 移った leave でポップアップを閉じない
             return
         if any(getattr(e["widget"], "_popup_selecting", False)
                for e in stack):
-            # 本文を選択ドラッグ中。外へはみ出しても閉じず、
-            # 離したとき（on_select_end）に判定を再開する
             return
         timer = getattr(self, "_popup_close_timer", None)
         if timer is None:
@@ -498,28 +496,20 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             timer.setSingleShot(True)
             timer.timeout.connect(self._popup_close_timeout)
         if timer.isActive():
-            # リンク外を移動し続けるたびに猶予を延ばすと、
-            # 離れたポップアップがマウスを止めるまで残る。
-            # ポップアップ近傍（親→子へ移る途中）でだけ延ばす
-            pos = QCursor.pos()
-            near = False
-            for entry in stack:
-                widget = entry["widget"]
-                if not widget.isVisible():
-                    continue
-                geo = widget.geometry()
-                if geo.x() - 96 <= pos.x() \
-                        < geo.x() + geo.width() + 96 \
-                        and geo.y() - 96 <= pos.y() \
-                        < geo.y() + geo.height() + 96:
-                    near = True
-                    break
-            if not near:
-                return
-        timer.start(POPUP_CLOSE_GRACE_MS)
+            return  # 締切は延ばさない
+        import time as _time
+        self._popup_close_deadline = (
+            _time.monotonic() + POPUP_CLOSE_GRACE_MS / 1000)
+        timer.start(POPUP_CLOSE_POLL_MS)
 
     def _popup_close_timeout(self) -> None:
         stack = self._popup_stack_list()
+        if not stack:
+            return
+        if getattr(self, "_popup_menu_open", False) or any(
+                getattr(e["widget"], "_popup_selecting", False)
+                for e in stack):
+            return
         geometries = []
         for entry in stack:
             widget = entry["widget"]
@@ -529,24 +519,19 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                     (geo.x(), geo.y(), geo.width(), geo.height()))
             else:
                 geometries.append(None)
+        import time as _time
+        deadline = getattr(self, "_popup_close_deadline", 0)
         pos = QCursor.pos()
-        close_from = levels_to_close(
-            geometries, (pos.x(), pos.y()))
-        if 0 < close_from < len(stack):
-            # 親の中に居て子段が開いている。子へ移る途中
-            # （子段の近傍）なら閉じずに判定を延ばす。子段が
-            # 親リンクを覆って linkHovered("") が来た直後に
-            # 子段が消える経路を防ぐ。遠くへ離れたら閉じる
-            geo = geometries[close_from]
-            if geo is not None and \
-                    geo[0] - 96 <= pos.x() < geo[0] + geo[2] + 96 \
-                    and geo[1] - 96 <= pos.y() \
-                    < geo[1] + geo[3] + 96:
-                timer = getattr(self, "_popup_close_timer", None)
-                if timer is not None:
-                    timer.start(POPUP_CLOSE_GRACE_MS)
-                    return
-        self._close_popups_from(close_from)
+        close_from = popup_close_decision(
+            geometries, (pos.x(), pos.y()),
+            expired=_time.monotonic() >= deadline)
+        if close_from is None:
+            timer = getattr(self, "_popup_close_timer", None)
+            if timer is not None:
+                timer.start(POPUP_CLOSE_POLL_MS)
+            return
+        if close_from < len(stack):
+            self._close_popups_from(close_from)
 
     def _popup_entered(self, level: int) -> None:
         timer = getattr(self, "_popup_close_timer", None)

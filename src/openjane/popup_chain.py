@@ -15,8 +15,18 @@ from urllib.parse import urlparse
 # ホバーしても開かない（循環と画面占有の防止）
 MAX_POPUP_DEPTH = 5
 
-# 親から子へマウスを移す途中で閉じないための猶予（ms）
+# 親から子へマウスを移す途中で閉じないための猶予（ms）。
+# これは上限で、遠くへ離れたら下の間隔で判定して早く閉じる。
+# 以前は近傍に居るたび猶予を張り直していたため、親の中で
+# 子の近傍に居続けると子が無期限に残り、閉じる反応が遅い
+# ときがあった（2026-12-29 実機報告、原因はコード確認済み）
 POPUP_CLOSE_GRACE_MS = 350
+
+# 猶予中のカーソル位置判定間隔（ms）
+POPUP_CLOSE_POLL_MS = 50
+
+# この距離（px）より遠くへ離れたら猶予満了を待たず閉じる
+POPUP_CLOSE_NEAR_PX = 96
 
 
 def popup_chain_allows(chain_keys, key, level: int) -> bool:
@@ -122,6 +132,37 @@ def deepest_level_at(geometries, pos, margin: int = 4) -> int:
                 and y - margin <= py < y + height + margin:
             deepest = level
     return deepest
+
+
+def _near_geometry(geo, pos, margin: int) -> bool:
+    if geo is None:
+        return False
+    x, y, width, height = geo
+    return x - margin <= pos[0] < x + width + margin \
+        and y - margin <= pos[1] < y + height + margin
+
+
+def popup_close_decision(geometries, pos, expired: bool,
+                         near_px: int = POPUP_CLOSE_NEAR_PX):
+    """猶予中の判定。閉じ始める段、待つなら None を返す。
+
+    カーソルが最深段の中なら段数（何も閉じない）。閉じる
+    対象の段から遠く離れていれば猶予満了を待たず閉じる。
+    近傍（親→子へ移る途中）では猶予満了まで待つが、満了
+    したら近傍でも閉じる（無期限に延ばさない）。
+    """
+    close_from = levels_to_close(geometries, pos)
+    if close_from >= len(geometries):
+        return close_from
+    if expired:
+        return close_from
+    if close_from == 0:
+        near = any(_near_geometry(geo, pos, near_px)
+                   for geo in geometries)
+    else:
+        near = _near_geometry(
+            geometries[close_from], pos, near_px)
+    return None if near else close_from
 
 
 def levels_to_close(geometries, pos, margin: int = 4) -> int:

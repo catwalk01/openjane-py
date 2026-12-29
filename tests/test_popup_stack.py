@@ -7,7 +7,7 @@ from openjane.popup_chain import (MAX_POPUP_DEPTH,
                                   internal_res_number,
                                   is_image_popup_url, levels_to_close,
                                   popup_ancestor_allows,
-                                  popup_chain_allows, popup_copy_text,
+                                  popup_chain_allows, popup_close_decision, popup_copy_text,
                                   popup_key_identity,
                                   popup_plain_text)
 
@@ -236,3 +236,25 @@ def test_popup_context_menu_copy_and_selection():
     # 選択ドラッグ終端のリンク誤爆防止
     assert "_popup_drag_selected" in widget
     assert "_popup_drag_selected" in ops
+
+
+def test_popup_close_decision_fast_when_far_bounded_when_near():
+    geos = [(0, 0, 600, 400), (300, 50, 300, 200)]
+    # 遠くへ離れたら猶予満了を待たず全段閉じる
+    assert popup_close_decision(geos, (900, 900), False) == 0
+    # 近傍（移る途中）は満了まで待つ
+    assert popup_close_decision(geos, (650, 100), False) is None
+    # 満了したら近傍でも閉じる（無期限に延ばさない）
+    assert popup_close_decision(geos, (650, 100), True) == 0
+    # 親の中・子の近傍: 満了までは待ち、満了で子だけ閉じる
+    assert popup_close_decision(geos, (290, 60), False) is None
+    assert popup_close_decision(geos, (290, 60), True) == 1
+    # 親の中でも子から遠ければすぐ子だけ閉じる
+    assert popup_close_decision(geos, (10, 10), False) == 1
+    # 最深段の中なら何も閉じない
+    assert popup_close_decision(geos, (350, 75), True) == 2
+    # 配線: 判定中は締切を延ばさず短間隔で判定する
+    ops = _src("popupops.py")
+    assert "popup_close_decision(" in ops
+    assert "timer.start(POPUP_CLOSE_POLL_MS)" in ops
+    assert "_popup_close_deadline" in ops
