@@ -91,3 +91,20 @@ def test_startup_background_queue():
     boardops = _src("boardops.py")
     assert "thread_favs[-1]" in boardops
     assert "_lazy_pending = True" in boardops
+
+
+def test_lazy_tabs_show_no_unloaded_label():
+    # 未読込タブを開くときに文言が目に入るのが邪魔なので、
+    # 本文欄へ理由文を書かない（取得中はステータスバー側）
+    for name in ("boardops.py", "contextmenus.py", "sessionops.py"):
+        src = _src(name)
+        assert "未読込のタブです" not in src
+        assert "このタブを表示すると読み込みます" not in src
+        # 遅延の印自体は残す（表示時に読み込むため）
+        assert "_lazy_pending = True" in src
+    # 既に内容のあるタブは遅延扱いに戻さない
+    session = _src("sessionops.py")
+    assert "thread.res_list or thread.notice" in session
+    # 読み込み中はステータスバーで知らせる既存経路を使う
+    assert "を 取得中" not in _src("threadops.py")
+    assert "を取得中…" in _src("threadops.py")

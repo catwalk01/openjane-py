@@ -2141,10 +2141,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         index = group.addTab(view, dup.title[:24] or "スレッド")
         group.setTabToolTip(index, dup.title)
         if lazy:
+            # 未読込の文言は出さない（表示時に読み込む）
             view._lazy_pending = True
-            view.setPlainText(
-                "未読込のタブです。"
-                "このタブを表示すると読み込みます。")
         elif activate:
             group.setCurrentIndex(index)
             self.active_group = group

@@ -79,10 +79,9 @@ class BoardOpsMixin:
                     view = self.open_tab(thread, activate=False)
                     if view is not None and not (
                             thread.res_list or thread.notice):
+                        # 未読込の文言は出さない（表示時に
+                        # 読み込み、取得中はステータスバーで知らせる）
                         view._lazy_pending = True
-                        view.setPlainText(
-                            "未読込のタブです。"
-                            "このタブを表示すると読み込みます。")
 
     def reload_bbsmenu(self) -> None:
         self.statusBar().showMessage("板一覧を取得中…")

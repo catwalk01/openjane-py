@@ -645,13 +645,13 @@ class SessionOpsMixin:
             else:
                 seen.add(key)
                 view = self.open_tab(thread, activate=False)
-                if lazy and view is not None:
+                if lazy and view is not None and not (
+                        thread.res_list or thread.notice):
+                    # 未読込の文言は出さない（表示時に読み込み、
+                    # 取得中はステータスバーで知らせる）。既に
+                    # 内容のあるタブ（スタートアップお気に入り等で
+                    # 先に開いていたもの）は遅延扱いに戻さない
                     view._lazy_pending = True
-                    # 空白のままだと描画不良に見えるので理由を出す
-                    # （本文・サムネイル枠には触らない最小表示）
-                    view.setPlainText(
-                        "未読込のタブです。"
-                        "このタブを表示すると読み込みます。")
             views.append(view)
             threads.append(thread)
             if item["group"] == -1:
