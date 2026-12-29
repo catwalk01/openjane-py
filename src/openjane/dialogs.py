@@ -129,6 +129,9 @@ class ThreadView(QTextBrowser):
         # スクロールのたびに文書先頭から全走査すると、末尾
         # 付近で1000レス分を毎回なめて詰まる
         self._anchor_positions_cache = None
+        # 画像フラグメント位置のキャッシュ（URL→文字位置）。
+        # サムネイル挿入で文書全体を再レイアウトしないため
+        self._image_fragment_positions = None
         self._pending_defer_if_no_anchor = False
         self._scroll_snapshot = None
         # 最新レス固定中か。新着チェックで新着があったら末尾へ
@@ -258,6 +261,7 @@ class ThreadView(QTextBrowser):
 
     def setHtml(self, html: str) -> None:  # noqa: N802 - Qt名
         self._anchor_positions_cache = None
+        self._image_fragment_positions = None
         super().setHtml(html)
         # 日時・ID欄だけ縦ヒンティングで滑らかにする。
         # 本文は文書既定フォントの Qt 既定描画のまま
@@ -394,7 +398,8 @@ class ThreadView(QTextBrowser):
         return anchor
 
     def restore_scroll_anchor(self, anchor,
-                              defer_if_no_anchor: bool = False) -> None:
+                              defer_if_no_anchor: bool = False,
+                              settle_delays=(0, 50, 150, 400)) -> None:
         """覚えた位置へ戻す。レイアウト確定後にもう一度当てる。
 
         setHtml 直後はレイアウトが未確定で、スクロール値を
@@ -421,7 +426,7 @@ class ThreadView(QTextBrowser):
         # 1回の当て直しでは最大値に切り詰められたまま終わる
         # ことがある。イベントループを跨いで複数回当てる
         # （世代が変わっていたら＝ユーザーが動いたら何もしない）
-        for delay in (0, 50, 150, 400):
+        for delay in settle_delays:
             QTimer.singleShot(
                 delay, self,
                 lambda: self._apply_pending_scroll_anchor(generation))

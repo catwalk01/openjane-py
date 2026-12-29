@@ -367,7 +367,7 @@ class ImageThumbnailOpsMixin:
             if thumbs is not None:
                 for key in all_keys:
                     thumbs.discard(key)
-        # 60ms溜めて表示待ちのサムネイルも捨てる（残すと
+        # 溜めて表示待ちのサムネイルも捨てる（残すと
         # 削除直後の flush で古いピクスマップが文書へ戻る。
         # 動画フレームは専用資源キーで溜まる）
         resource_keys = set(all_keys) | {
@@ -1390,7 +1390,10 @@ class ImageThumbnailOpsMixin:
 
         1枚ごとに文書全体を markContentsDirty して位置を
         戻すと、上限分だけ全再レイアウトが走り固まる。
-        60ms 溜めて、位置保持も再レイアウトも1回で済ませる。
+        取得完了が静まるまで（最大600ms）溜めて、位置保持も
+        再レイアウトもまとめて済ませる。タブ復帰時は前後
+        数画面分が少しずつ届くため、60ms固定ではそのたび
+        再レイアウトが走ってスクロールが詰まっていた。
         旧世代（再描画・上限変更前）の結果は当てない。
         """
         if not self._thumbnail_generation_current(
@@ -1409,19 +1412,73 @@ class ImageThumbnailOpsMixin:
         pending = getattr(self, "_pending_thumbnails", None)
         if pending is None:
             pending = self._pending_thumbnails = {}
+        import time
+        from .perfcache import thumbnail_flush_delay_ms
+        now = time.monotonic()
         entry = pending.get(id(view))
         if entry is None:
-            entry = pending[id(view)] = [view, {}]
-            QTimer.singleShot(
-                60, lambda vid=id(view): self._flush_thumbnails(vid))
+            timer = QTimer()
+            timer.setSingleShot(True)
+            timer.timeout.connect(
+                lambda: self._flush_thumbnails(id(view)))
+            entry = pending[id(view)] = [view, {}, timer, now]
+        elif len(entry) < 4:
+            # 旧形式の溜め込み（テスト等の手組み）へ寄せる
+            timer = QTimer()
+            timer.setSingleShot(True)
+            timer.timeout.connect(
+                lambda: self._flush_thumbnails(id(view)))
+            entry.extend([timer, now])
         entry[1][url] = pixmap
+        entry[2].start(thumbnail_flush_delay_ms(entry[3], now))
+
+    def _image_fragment_positions(self, view, urls):
+        """画像フラグメントの文字位置（URL→位置一覧）。
+
+        文書全体の走査は1文書につき1回だけにし、結果を
+        ビューへキャッシュする（setHtml で捨てられる）。
+        見つからないURLが混ざる場合は None（呼び出し側が
+        文書全体の再レイアウトへ戻す）。
+        """
+        cache = getattr(view, "_image_fragment_positions", None)
+        if cache is None:
+            cache = {}
+            document = view.document()
+            block = document.begin()
+            while block.isValid():
+                iterator = block.begin()
+                while not iterator.atEnd():
+                    fragment = iterator.fragment()
+                    if fragment.isValid():
+                        fmt = fragment.charFormat()
+                        if fmt.isImageFormat():
+                            name = fmt.toImageFormat().name()
+                            if name:
+                                cache.setdefault(name, []).append(
+                                    fragment.position())
+                    iterator += 1
+                block = block.next()
+            try:
+                view._image_fragment_positions = cache
+            except (AttributeError, RuntimeError):
+                pass
+        if any(url not in cache for url in urls):
+            return None
+        return {url: cache[url] for url in urls}
 
     def _flush_thumbnails(self, view_id: int) -> None:
         pending = getattr(self, "_pending_thumbnails", None) or {}
         entry = pending.pop(view_id, None)
         if entry is None:
             return
-        view, pixmaps = entry
+        view, pixmaps = entry[0], entry[1]
+        if len(entry) > 2 and entry[2] is not None:
+            try:
+                entry[2].stop()
+            except (AttributeError, RuntimeError):
+                pass
+        if not pixmaps:
+            return
         # 溜め込み中にタブを閉じていたら、孤児ビューへ
         # サムネイルとスクロール復元を当てない
         tabs = getattr(self, "tabs", None)
@@ -1430,21 +1487,61 @@ class ImageThumbnailOpsMixin:
             return
         from PySide6.QtGui import QTextDocument
         try:
-            # 画像が入ると上側の高さが増えて見ていたレスが
-            # 下へずれるので、レス番号基準で位置を保持する
-            anchor = view.capture_scroll_anchor() \
-                if hasattr(view, "capture_scroll_anchor") else None
             document = view.document()
+            positions = self._image_fragment_positions(
+                view, list(pixmaps))
+            # 画像が入ると上側の高さが増えて見ていたレスが
+            # 下へずれるので、レス番号基準で位置を保持する。
+            # ただし画面上端より下の画像だけなら上端は動かず、
+            # 当て直し（文書全体のレイアウト確定＋アンカー
+            # 走査）は省ける。タブ復帰直後はこれが大半で、
+            # 毎回当て直すとスクロール入力が詰まっていた
+            min_top = None
+            if positions is not None:
+                layout = document.documentLayout()
+                tops = []
+                for url_positions in positions.values():
+                    for pos in url_positions:
+                        block = document.findBlock(pos)
+                        if block.isValid():
+                            tops.append(
+                                layout.blockBoundingRect(block).top())
+                min_top = min(tops) if tops else None
+            from .perfcache import thumbnail_needs_scroll_restore
+            bar = view.verticalScrollBar()
+            needs_restore = thumbnail_needs_scroll_restore(
+                min_top, bar.value() if bar is not None else 0,
+                pinned_latest=bool(
+                    getattr(view, "_pinned_latest", False)),
+                pending_anchor=getattr(
+                    view, "_pending_scroll_anchor", None) is not None)
+            anchor = view.capture_scroll_anchor() \
+                if needs_restore and hasattr(
+                    view, "capture_scroll_anchor") else None
             for url, pixmap in pixmaps.items():
                 document.addResource(
                     QTextDocument.ResourceType.ImageResource,
                     QUrl(url), pixmap)
-            document.markContentsDirty(0, document.characterCount())
+            if positions is None:
+                document.markContentsDirty(
+                    0, document.characterCount())
+            else:
+                # 画像のある場所だけ再レイアウトする。文書全体を
+                # dirtyにすると1000レス分が毎回レイアウトし直し
+                # になり（VM計測で約100ms）、スクロールが詰まる
+                for url_positions in positions.values():
+                    for pos in url_positions:
+                        document.markContentsDirty(pos, 1)
+                view.viewport().update()
             if anchor is not None:
                 # 理由表示・抽出0件の文書に古いサムネイルが
-                # 届いても、保留中の位置を消さない
+                # 届いても、保留中の位置を消さない。文書は
+                # 既にレイアウト済みなので当て直しは即時＋
+                # 次のイベントループの2回で足りる（setHtml直後の
+                # ような未確定さは無い）
                 view.restore_scroll_anchor(
-                    anchor, defer_if_no_anchor=True)
+                    anchor, defer_if_no_anchor=True,
+                    settle_delays=(0,))
         except RuntimeError:
             pass  # ビューが既に閉じられている
 

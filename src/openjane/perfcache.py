@@ -126,6 +126,36 @@ def split_render_targets(pairs, current=None):
     return now, later
 
 
+def thumbnail_flush_delay_ms(first_queued_at, now,
+                             quiet_ms: int = 180,
+                             max_wait_ms: int = 600) -> int:
+    """サムネイル表示の溜め込み待ち時間。
+
+    取得完了が少しずつ届く間は静まるまで待ち（quiet_ms）、
+    ただし最初に溜めてから max_wait_ms を超えて表示を
+    遅らせない。60ms固定だと、タブ復帰時に前後数画面分が
+    少しずつ届くたび文書の再レイアウトが走り、スクロール
+    入力がその合間に詰まる。
+    """
+    elapsed_ms = max(0.0, (now - first_queued_at) * 1000.0)
+    return int(max(0.0, min(quiet_ms, max_wait_ms - elapsed_ms)))
+
+
+def thumbnail_needs_scroll_restore(min_image_top, scroll,
+                                   pinned_latest: bool = False,
+                                   pending_anchor: bool = False) -> bool:
+    """サムネイル挿入後にスクロール位置を当て直す必要があるか。
+
+    画面上端より下の画像が伸びても上端の内容は動かない
+    ので、当て直し（文書全体のレイアウト確定＋アンカー
+    走査）は省ける。末尾固定中・当て直し保留中・画像位置
+    が分からない場合は従来通り当てる。
+    """
+    if pinned_latest or pending_anchor or min_image_top is None:
+        return True
+    return min_image_top < scroll
+
+
 def anchor_positions_slice(positions, target=None, upto_y=None):
     """アンカー位置一覧から必要な分だけ切り取る。
 
