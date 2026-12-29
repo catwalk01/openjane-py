@@ -1015,6 +1015,27 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             return
         self.open_selected_urls(selected)
 
+    def open_selected_urls_in_browser_action(self) -> None:
+        """選択範囲のURLを外部ブラウザで開く（キー／ジェスチャ）。"""
+        if not self._action_context():
+            kind = self._action_focus_kind()
+            if kind is not None:
+                self.statusBar().showMessage(
+                    "ビューアにフォーカスがある間は選択した"
+                    "URLをブラウザで開きません（スレ表示で"
+                    "選択してから実行してください）"
+                    if kind == "viewer" else
+                    "入力欄にフォーカスがある間は選択した"
+                    "URLをブラウザで開きません（スレ表示で"
+                    "選択してから実行してください）")
+                return
+        selected = self._selected_thread_text()
+        if not selected.strip():
+            self.statusBar().showMessage(
+                "URLを含む範囲が選択されていません")
+            return
+        self.open_selected_urls_in_browser(selected)
+
     def delete_selected_image_cache_action(self) -> None:
         """選択範囲の画像URLのキャッシュ削除（キー／ジェスチャ）。"""
         if not self._action_context():
@@ -1916,8 +1937,6 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                     "この画像のキャッシュを削除",
                     lambda _checked=False, u=anchor:
                     self.delete_image_cache_urls([u]))
-                self._add_image_ng_menu_items(menu, anchor)
-        elif anchor.lower().startswith(("http://", "https://")):
             # 画像でないリンクでもURL／ドメインをNG登録できる
             self._add_image_ng_menu_items(menu, anchor)
         # このレスを全部選択: レス番号上では _ng_menu_items
@@ -1971,6 +1990,24 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         menu.addSeparator()
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
+        if anchor.lower().startswith(
+                ("http://", "https://", "mailto:")):
+            # リンク上ではそのリンク自体が対象。下の
+            # 「ブラウザで開く」はスレURL用なので混同しない
+            # よう別項目で出す（選択範囲があるときは選択側の
+            # 「選択したURLをブラウザで開く」が優先される）。
+            # mailto:（名前欄）はブラウザではなくメールアプリ
+            # 行きになるためコピーだけ出す
+            if anchor.lower().startswith(
+                    ("http://", "https://")):
+                menu.addAction(
+                    "リンクをブラウザで開く",
+                    lambda _checked=False, u=anchor:
+                    self.open_external(u))
+            menu.addAction(
+                "リンクURLをコピー",
+                lambda _checked=False, u=anchor:
+                self._copy_text(u))
         menu.addAction("ブラウザで開く(&Z)", lambda:
                        self._open_thread_browser(thread))
         copy_menu = menu.addMenu("コピー(&L)")

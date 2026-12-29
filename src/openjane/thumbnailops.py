@@ -99,6 +99,9 @@ class ImageThumbnailOpsMixin:
             act = menu.addAction(
                 "選択したURLをすべて開く（URLなし）")
             act.setEnabled(False)
+            act = menu.addAction(
+                "選択したURLをブラウザで開く（URLなし）")
+            act.setEnabled(False)
         else:
             cap = getattr(self, "SELECTED_URLS_MAX", 100)
             label = f"選択したURLをすべて開く（{len(all_urls)}件）" \
@@ -109,6 +112,15 @@ class ImageThumbnailOpsMixin:
                 label,
                 lambda _checked=False, t=selected:
                 self.open_selected_urls(t))
+            browser_label = \
+                f"選択したURLをブラウザで開く（{len(all_urls)}件）" \
+                if len(all_urls) <= cap else \
+                f"選択したURLをブラウザで開く（{cap}件まで／" \
+                f"全{len(all_urls)}件）"
+            menu.addAction(
+                browser_label,
+                lambda _checked=False, t=selected:
+                self.open_selected_urls_in_browser(t))
         urls = selected_image_urls(
             selected, classifier=self.image_classifier)
         if not urls:

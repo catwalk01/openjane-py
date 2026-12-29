@@ -14,8 +14,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -1303,29 +1302,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         append_step_log(getattr(self, "log_dir", None), message)
 
     # --- 右クリックコンテクストメニュー（Xeno参考） ---
-
-
-    def open_external(self, url: str) -> None:
-        """外部ブラウザで開く（設定パス優先、失敗時は既定ブラウザ）。"""
-        browser = self.settings.external_browser.strip()
-        if browser:
-            import subprocess
-            try:
-                # 相対パスは作業フォルダではなく exe直下基準。
-                # パス区切りが無い名前は PATH 検索に任せる
-                if "/" in browser or "\\" in browser:
-                    browser = str(resolve_configured_path(
-                        browser, getattr(self, "app_dir", None)))
-                subprocess.Popen(
-                    [browser, url],
-                    cwd=getattr(self, "app_dir", default_app_dir()))
-                return
-            except OSError as e:
-                self.statusBar().showMessage(
-                    f"外部ブラウザを起動できません: {e}")
-        if not QDesktopServices.openUrl(QUrl(url)):
-            import webbrowser
-            webbrowser.open(url)
 
 
     def do_search(self) -> None:

@@ -282,6 +282,45 @@ class BoardOpsMixin:
             self.statusBar().showMessage(
                 f"URLを開けません: {target.reason}")
 
+    def open_external(self, url: str) -> bool:
+        """外部ブラウザで開く（設定パス優先、失敗時は既定）。
+
+        開けたら True（設定ブラウザ失敗でも既定で開けたら
+        エラー表示を残さない）。全滅時だけ理由を出して False。
+        """
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from .paths import (default_app_dir,
+                            resolve_configured_path)
+        browser = self.settings.external_browser.strip()
+        error = None
+        if browser:
+            import subprocess
+            try:
+                # 相対パスは exe直下基準、名前だけなら PATH 任せ
+                if "/" in browser or "\\" in browser:
+                    browser = str(resolve_configured_path(
+                        browser, getattr(self, "app_dir", None)))
+                subprocess.Popen(
+                    [browser, url],
+                    cwd=getattr(self, "app_dir", default_app_dir()))
+                return True
+            except OSError as e:
+                error = e
+        if QDesktopServices.openUrl(QUrl(url)):
+            return True
+        import webbrowser
+        try:
+            if webbrowser.open(url):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        self.statusBar().showMessage(
+            f"外部ブラウザを起動できません: {error}"
+            if error is not None else
+            f"外部ブラウザで開けませんでした: {url}")
+        return False
+
     # 選択URL一括オープンで一度に開く上限と確認を出す件数。
     # 全選択からの誤クリックで外部ブラウザ／タブを大量に
     # 作らないため（選択したスレ全部タブと同じ考え方）
@@ -315,7 +354,8 @@ class BoardOpsMixin:
         self.load_thread(thread, activate=False)
         return thread
 
-    def _selected_url_mosaic_blocked(self, url: str) -> bool:
+    def _selected_url_mosaic_blocked(
+            self, url: str, external: bool = False) -> bool:
         """一括オープンでモザイクを迂回するURLか。
 
         画像ビューア行きはビューア側でもモザイクが保たれる
@@ -323,9 +363,14 @@ class BoardOpsMixin:
         （FLASH／$EXTRACACHE含む）にはモザイクが無いため、
         NG URL／全モザイク対象のメディアは開かずに数える
         （単体クリックの1回目＝解除だけ、と揃える）。
+        external=True（外部ブラウザで開く）ではビューア行き
+        の画像もブラウザ側にモザイクが無いため止める。
+        サムネイル埋め込みオフでもビューア／ブラウザ表示の
+        モザイク設定は生きるので、その場合は素通りさせない。
         """
-        if not getattr(getattr(self, "settings", None),
-                       "embed_images", True):
+        if not external and not getattr(
+                getattr(self, "settings", None),
+                "embed_images", True):
             return False
         needed = getattr(self, "_image_mosaic_needed", None)
         if needed is None:
@@ -345,6 +390,10 @@ class BoardOpsMixin:
         if not needed(*urls):
             return False
         if target is not None and target.matched:
+            if external:
+                # ImageViewURLReplace 対象は画像表示が目的。
+                # ブラウザで開くと無モザイクで見えてしまう
+                return True
             if target.flash:
                 return True
             if target.extracache:
@@ -356,7 +405,7 @@ class BoardOpsMixin:
                 return False
             return True
         if is_image_url(url):
-            return False
+            return external
         return bool(is_video_url(url) or youtube_video_id(url))
 
     def open_selected_urls(self, selected: str) -> None:
@@ -419,8 +468,9 @@ class BoardOpsMixin:
                 from .video import is_video_url
                 if is_video_url(url):
                     self.open_video_player(url)
-                else:
-                    self.open_external(url)
+                elif self.open_external(url) is False:
+                    failed += 1
+                    continue
                 opened += 1
             except Exception:  # noqa: BLE001
                 # 1件の失敗で残りを止めない。理由は件数で出し、
@@ -447,6 +497,75 @@ class BoardOpsMixin:
         suffix = f"（{'／'.join(notes)}）" if notes else ""
         self.statusBar().showMessage(
             f"選択したURL {opened}件を開きました{suffix}")
+
+    def open_selected_urls_in_browser(self, selected: str) -> None:
+        """選択範囲内のURLを外部ブラウザで開く。
+
+        「選択したURLをすべて開く」と違い、スレURLも画像も
+        内部タブ／ビューアへ振り分けず、そのまま外部ブラウザ
+        へ渡す（ttp／ttps／// は読み替え、重複除去）。
+        モザイク対象のメディアはブラウザ側にモザイクが無い
+        ため一括オープンと同じく開かずに数える。
+        """
+        from .render import selected_urls
+        urls = selected_urls(selected or "")
+        if not urls:
+            self.statusBar().showMessage(
+                "選択範囲にURLがありません"
+                "（http/https・ttp・// で始まるURLが対象）")
+            return
+        total = len(urls)
+        overflow = max(0, total - self.SELECTED_URLS_MAX)
+        urls = urls[:self.SELECTED_URLS_MAX]
+        if len(urls) > self.SELECTED_URLS_CONFIRM_THRESHOLD:
+            confirm = QMessageBox(self)
+            confirm.setWindowTitle(
+                "選択したURLをブラウザで開く")
+            confirm.setText(
+                f"選択した{len(urls)}件のURLをブラウザで"
+                "開きますか？\n"
+                "ブラウザのタブが大量に開く可能性があります。")
+            confirm.setStandardButtons(
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No)
+            confirm.setDefaultButton(QMessageBox.StandardButton.No)
+            if confirm.exec() != QMessageBox.StandardButton.Yes:
+                self.statusBar().showMessage(
+                    f"{len(urls)}件のURLをブラウザで開くのを"
+                    "やめました")
+                return
+        opened = failed = mosaic_skipped = 0
+        for url in urls:
+            if self._selected_url_mosaic_blocked(
+                    url, external=True):
+                mosaic_skipped += 1
+                continue
+            try:
+                if self.open_external(url) is False:
+                    failed += 1
+                else:
+                    opened += 1
+            except Exception:  # noqa: BLE001
+                failed += 1
+                from .crashlog import append_current_exception
+                append_current_exception(
+                    getattr(self, "log_dir", None))
+        notes = []
+        if overflow:
+            notes.append(
+                f"上限{self.SELECTED_URLS_MAX}件を超えた"
+                f"{overflow}件は開いていません")
+        if mosaic_skipped:
+            notes.append(
+                f"モザイク対象の{mosaic_skipped}件は"
+                "開いていません（サムネイルをクリックして"
+                "解除してから開いてください）")
+        if failed:
+            notes.append(f"{failed}件は開けませんでした")
+        suffix = f"（{'／'.join(notes)}）" if notes else ""
+        self.statusBar().showMessage(
+            f"選択したURL {opened}件をブラウザで"
+            f"開きました{suffix}")
 
     def open_thread_link(self, url_text: str,
                          background: bool | None = None) -> bool:

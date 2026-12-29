@@ -1145,6 +1145,13 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                     "リンクを開く",
                     lambda _checked=False, lv=level, u=anchor:
                     self._popup_link_clicked(lv, u))
+                # mailto: はブラウザ行きではないので出さない
+                if link_url.lower().startswith(
+                        ("http://", "https://")):
+                    menu.addAction(
+                        "リンクをブラウザで開く",
+                        lambda _checked=False, u=link_url:
+                        self.open_external(u))
             elif entry.get("kind") == "image":
                 menu.addAction(
                     "画像／動画を開く",
