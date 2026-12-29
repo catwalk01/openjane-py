@@ -40,6 +40,11 @@ Project Open Jane、Jane Style、Jane Xeno、5ch とは無関係です。
   出すことがあります。その場合は「詳細情報」→「実行」で
   起動できます。配布元がこのリポジトリの Release /
   Actions 成果物であることを確認してから実行してください。
+  また、Windows Defender が
+  `Trojan:Win32/Wacatac.B!ml` として検疫することがあります
+  （機械学習判定による誤検知）。その場合の復元・除外の
+  手順は [トラブルシュート](docs/troubleshooting.md) を
+  参照してください。
 
 ### 不具合の報告
 
@@ -85,6 +90,9 @@ GitHub Actions が push のたびにビルドし、`OpenJane-Py-win64.zip` を
   画像／動画・外部コマンド・検索などの詳しい仕様
 - [トラブルシュート](docs/troubleshooting.md): 設定が戻る、
   ログやキャッシュ、検索、スキンなどで困ったときの対処
+- [Defender 誤検知への対応](docs/defender-false-positive.md):
+  Microsoft への誤検知申告の文面・手順と、コード署名の
+  申請下準備
 - [WINDOWS-CHECK.md](WINDOWS-CHECK.md): Windows 実機での確認項目
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): 依存ライブラリの表示
 
@@ -96,6 +104,18 @@ GitHub Actions が push のたびにビルドし、`OpenJane-Py-win64.zip` を
 
 依存ライブラリ等の表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 を参照してください。PySide6 / Qt は LGPLv3 で使用しています。
+本プロジェクト自体は MIT ライセンスです（`LICENSE`）。
+
+### コード署名ポリシー
+
+現時点では exe は未署名です。コード署名を導入する場合は、
+署名するのはこの公開リポジトリ
+（https://github.com/catwalk01/openjane-py ）の GitHub Actions で
+ビルドした成果物だけで、ローカルでビルドしたバイナリは
+署名しません。署名の申請下準備（SignPath Foundation の
+無償署名を想定）は
+[Defender 誤検知への対応](docs/defender-false-positive.md) に
+まとめています。
 
 ### 備考
 

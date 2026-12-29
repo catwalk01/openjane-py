@@ -15,6 +15,9 @@ VSVersionInfo(
         StringTable(
           '041104b0',
           [
+            StringStruct('Comments',
+                         'Open source (MIT): '
+                         'https://github.com/catwalk01/openjane-py'),
             StringStruct('CompanyName', 'OpenJane-Py'),
             StringStruct('FileDescription',
                          'OpenJane-Py 0.1.0 α版 — dat互換3ペイン2ch/5chブラウザ'),

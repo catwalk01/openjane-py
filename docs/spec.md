@@ -8,9 +8,12 @@ OpenJane-Py の詳しい仕様です。実行方法は
 
 現在は 0.1.0 α版です。α版の注意（バックアップ、Jane Xeno との
 Logs 同時共有不可、UPLIFT/DPAPI 等の未検証、未署名 exe と
-SmartScreen、不具合報告の書き方）は
+SmartScreen / Defender 誤検知、不具合報告の書き方）は
 [README の「α版について」](../README.md#α版について最初に読んでください)
-を参照してください。
+を参照してください。Defender 誤検知
+（`Trojan:Win32/Wacatac.B!ml`）への申告・署名の下準備は
+[Defender 誤検知への対応](defender-false-positive.md) に
+まとめています。
 
 ## ディレクトリとポータブル仕様
 
