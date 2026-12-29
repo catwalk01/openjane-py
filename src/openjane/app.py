@@ -1133,6 +1133,13 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             if past_action is not None:
                 past_action.setChecked(
                     self.settings.show_past_logs_in_list is True)
+            # 設定画面で変えた新着追従を更新メニューへ同期
+            follow_action = getattr(
+                self, "follow_latest_action", None)
+            if follow_action is not None:
+                follow_action.setChecked(
+                    self.settings.follow_latest_on_update
+                    is not False)
             self.refresh_proofread_panels()
             # メニュー表示／順序（MenuConfig.ini）とアイコンを
             # 即反映。保存失敗でも他の設定は保存済みなので、

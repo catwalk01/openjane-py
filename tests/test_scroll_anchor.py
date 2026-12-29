@@ -337,3 +337,23 @@ def test_scrollbar_self_heal_wiring():
     doc_changed = view[view.index("def _on_document_size_changed"):]
     assert "_ensure_scrollable" in doc_changed[
         :doc_changed.index("def _repin_latest")]
+
+
+def test_follow_latest_setting_in_settings_dialog():
+    # 設定→閲覧→スレ表示でも切り替えられる（更新メニューと
+    # 同じ follow_latest_on_update、既定オン）。設定画面で
+    # 変えたら更新メニューのチェックも同期する
+    dialog = _src("settings_dialog.py")
+    assert "リロード・新着チェックで最新レスへ移動する" in dialog
+    assert "self.follow_latest_check" in dialog
+    assert "settings.follow_latest_on_update" in dialog
+    assert '"閲覧", "スレ表示"' in dialog
+    app = _src("app.py")
+    assert "follow_latest_action" in app
+    assert "follow_action.setChecked" in app
+    # オフでも新着件数はステータスバーに出る
+    threadops = _src("threadops.py")
+    assert 'f"新着 {new_count} 件"' in threadops
+    # 投稿後の再取得も同じ設定に従う
+    writeops = _src("writeops.py")
+    assert writeops.count("follow_latest_on_update") >= 2

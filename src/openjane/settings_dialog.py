@@ -143,6 +143,11 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.embed_check = QCheckBox(
             "画像・動画サムネイルを埋め込む", self)
         self.embed_check.setChecked(settings.embed_images)
+        self.follow_latest_check = QCheckBox(
+            "リロード・新着チェックで最新レスへ移動する", self)
+        self.follow_latest_check.setChecked(
+            getattr(settings, "follow_latest_on_update", True)
+            is not False)
         self.res_url_prefetch_check = QCheckBox(
             "レス番付きURLのホバーで未取得のスレを先読みする", self)
         self.res_url_prefetch_check.setChecked(
@@ -188,6 +193,11 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", self.sound_check)],
             "起動したときに前回の続きから開くかどうかを決めます。"))
         add_page("閲覧", "スレ表示", form_page([
+            ("", section("リロード時の位置")),
+            ("", self.follow_latest_check),
+            ("", QLabel(
+                "オフにすると、リロード・新着チェック・オートリロード・投稿後の再取得でも見ていた位置に留まり、その次のレスから読めます。新着の件数はステータスバーに出ます。更新メニュー「新着があったら最新レスへ移動」と同じ設定です。",
+                self)),
             ("", section("埋め込みと先読み")),
             ("", self.embed_check),
             ("", self.res_url_prefetch_check),
@@ -1921,6 +1931,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.restore_position_check.isChecked()
         settings.sound_on_update = self.sound_check.isChecked()
         settings.embed_images = self.embed_check.isChecked()
+        settings.follow_latest_on_update = \
+            self.follow_latest_check.isChecked()
         settings.res_url_popup_prefetch = \
             self.res_url_prefetch_check.isChecked()
         settings.open_thread_link_in_background_tab = \
