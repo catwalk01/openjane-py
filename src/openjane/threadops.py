@@ -963,6 +963,10 @@ class ThreadOpsMixin:
                     "ログ検索結果は更新できません"
                     "（元の板から開き直してください）")
             return
+        if not notify_busy and self._stop_auto_reload_if_terminal(
+                thread):
+            # 終端まで読み込み済みなら取り直さずに切る
+            return
         if notify_busy:
             self.clear_popular_on_reload()
         key = (thread.board_url, thread.dat_name)
@@ -1004,17 +1008,19 @@ class ThreadOpsMixin:
                 if consume is not None:
                     consume(thread)
                 self._finish_thread_refresh(thread)
+                if self._stop_auto_reload_if_terminal(thread):
+                    return
                 self.statusBar().showMessage("新着はありません")
                 self._play_sound("no")
                 return
             # 304でもローカルが無い場合は on_dat が取り直すので、
             # 終了判定（ガード解除）は on_dat 側に任せる
-            self.on_dat(
+            stopped = self.on_dat(
                 thread, payload,
                 follow_latest=self.settings.follow_latest_on_update,
                 prev_count=prev_count)
             new_count = len(thread.res_list) - prev_count
-            if new_count > 0:
+            if new_count > 0 and not stopped:
                 self.statusBar().showMessage(f"新着 {new_count} 件")
 
         run_async(self, job, done,
@@ -1138,7 +1144,7 @@ class ThreadOpsMixin:
                 self, "_consume_pending_res_jump", None)
             if consume is not None:
                 consume(thread, reason=thread.notice)
-            return
+            return self._stop_auto_reload_if_terminal(thread)
         else:
             fail_note = (f"dat の取得に失敗（{_fail_reason(result)}）"
                          "— ローカルログを表示中")
@@ -1195,7 +1201,7 @@ class ThreadOpsMixin:
                 self, "_consume_pending_res_jump", None)
             if consume is not None:
                 consume(thread, reason=thread.notice)
-            return
+            return self._stop_auto_reload_if_terminal(thread)
         thread.notice = ""
         if not fail_note:
             thread.dat_dropped = False
@@ -1270,6 +1276,9 @@ class ThreadOpsMixin:
         consume = getattr(self, "_consume_pending_res_jump", None)
         if consume is not None:
             consume(thread)
+        # 終端（1000レス到達・DAT落ち）まで読み込んだら
+        # オートリロードを切る（表示中スレのみ）
+        return self._stop_auto_reload_if_terminal(thread)
 
     def _fetch_kako(self, thread: Thread):
         """DAT落ちスレの過去ログを探す（archive.fetch_archive_dat）。
@@ -1317,7 +1326,7 @@ class ThreadOpsMixin:
                 self, "_consume_pending_res_jump", None)
             if consume is not None:
                 consume(thread, reason=thread.notice)
-            return
+            return self._stop_auto_reload_if_terminal(thread)
         thread.notice = ""
         thread.log_broken = False
         title = (thread.res_list[0].title
@@ -1365,6 +1374,8 @@ class ThreadOpsMixin:
         consume = getattr(self, "_consume_pending_res_jump", None)
         if consume is not None:
             consume(thread)
+        # 過去ログはこれ以上増えないのでオートリロードを切る
+        return self._stop_auto_reload_if_terminal(thread)
 
     def _rerender_same_thread_tabs(self, thread: Thread) -> None:
         """同じスレ（板URL+キー）のタブを全部描き直す。

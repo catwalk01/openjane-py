@@ -15,6 +15,11 @@ from urllib.parse import urlsplit
 RES_LIMIT = 1000
 
 
+def res_limit_applies(board_url: str) -> bool:
+    """1000レス上限が効く板か（5ch.io系のみ）。"""
+    return _res_limit_applies(board_url)
+
+
 def _res_limit_applies(board_url: str) -> bool:
     if not board_url:
         return True  # URL不明の旧呼び出し互換

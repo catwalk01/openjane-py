@@ -1628,7 +1628,66 @@ class ViewOpsMixin:
             + ("ON" if self.settings.follow_latest_on_update
                else "OFF（見ていた位置を保持）"))
 
+    def _stop_auto_reload_if_terminal(self, thread=None) -> bool:
+        """表示中スレが終端まで読み込まれていたら自動で切る。
+
+        DAT落ち・過去ログ、5chの1000レス到達まで読み込んだ
+        スレはこれ以上増えないので、間隔ごとに取り直し続け
+        ない。対象はオートリロードが実際に更新する表示中
+        スレだけ（全タブチェック等で非表示タブが終端でも、
+        表示中の生きているスレのオートリロードは切らない）。
+        切ったら True（理由はステータスバーに出す）。
+        """
+        if not getattr(self.settings, "auto_reload", False):
+            return False
+        if thread is None:
+            thread = getattr(self, "current_thread", None)
+        if thread is None:
+            return False
+        is_current = getattr(self, "_is_current_thread", None)
+        if callable(is_current) and not is_current(thread):
+            return False
+        from .autoreload import terminal_reason
+        reason = terminal_reason(thread)
+        if not reason:
+            return False
+        self.settings.auto_reload = False
+        save_error = ""
+        try:
+            self.settings.save(self.config_dir / "config.json")
+        except Exception as e:  # noqa: BLE001
+            # 保存できなくても今回のタイマーは止める。
+            # 次回起動で戻る可能性があることは理由に添える
+            save_error = f"（設定を保存できませんでした: {e}）"
+        action = getattr(self, "auto_reload_action", None)
+        if action is not None:
+            action.setChecked(False)
+        timer = getattr(self, "auto_reload_timer", None)
+        if timer is not None:
+            timer.stop()
+        refresh = getattr(self, "refresh_tab_colors", None)
+        if callable(refresh):
+            refresh()
+        self.statusBar().showMessage(
+            f"オートリロードOFF（{reason}のため"
+            f"これ以上増えません）{save_error}")
+        return True
+
     def toggle_auto_reload(self) -> None:
+        if not self.settings.auto_reload:
+            # 終端スレでは有効にしても次で切れるだけなので、
+            # ONにせず理由を出す（手動チェックは従来通り可）
+            from .autoreload import terminal_reason
+            thread = getattr(self, "current_thread", None)
+            reason = terminal_reason(thread)
+            if reason:
+                action = getattr(self, "auto_reload_action", None)
+                if action is not None:
+                    action.setChecked(False)
+                self.statusBar().showMessage(
+                    f"オートリロードは有効にできません"
+                    f"（{reason}のためこれ以上増えません）")
+                return
         self.settings.auto_reload = not self.settings.auto_reload
         if hasattr(self, "auto_reload_action"):
             self.auto_reload_action.setChecked(self.settings.auto_reload)
