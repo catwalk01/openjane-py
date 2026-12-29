@@ -12,6 +12,24 @@ def has_fetched_unread(read: int, res_count: int) -> bool:
     return bool(read) and res_count > read
 
 
+def should_fetch_unread_tab(*, enabled: bool, read: int,
+                            total: int, terminal: bool = False,
+                            refreshing: bool = False,
+                            restoring: bool = False,
+                            fetchable: bool = True) -> bool:
+    """未読タブ選択で新着取得するか。
+
+    未読はタブ色・一覧の「新着あり」と同じ材料（既読があり、
+    既知レス数が既読を上回る）で見る。未取得（read=0）は
+    遅延タブ表示時の通常読み込みに任せ、ここでは取りに行か
+    ない。終端（DAT落ち・1000レス読み込み済み）・取得中・
+    起動時復元中・取得先の無いタブでは無駄取得しない。
+    """
+    return bool(enabled) and fetchable and not terminal \
+        and not refreshing and not restoring \
+        and has_fetched_unread(read, total)
+
+
 def unread_first_order(flags: list[bool]) -> list[int]:
     """新着ありを上位へ寄せる安定分割の行順を返す。
 

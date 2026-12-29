@@ -1191,8 +1191,14 @@ class WindowOpsMixin:
         # 即当て直す（定期タイマー任せだと最大1秒無色になる）
         self.refresh_tab_colors()
         if sync_current and current is not None:
-            self.on_thread_tab_changed(
-                self.thread_tabs.indexOf(current))
+            # 分割解除の同期はタブ選択ではないので、未読タブ
+            # 選択取得は始めない
+            self._suppress_unread_tab_fetch = True
+            try:
+                self.on_thread_tab_changed(
+                    self.thread_tabs.indexOf(current))
+            finally:
+                self._suppress_unread_tab_fetch = False
         if not _collapse:
             self.statusBar().showMessage(
                 "分割を解除してタブを重ねて表示しました")

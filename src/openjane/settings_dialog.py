@@ -962,6 +962,15 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             "すべて開くときのスレURLに効きます。現在のスレに"
             "フォーカスを残したまま新しいタブで取得します。"
             "アドレスバーやドロップで開くときは移動します")
+        self.fetch_unread_tab_select_check = QCheckBox(
+            "未読があるスレタブを選択すると新着を取得する", self)
+        self.fetch_unread_tab_select_check.setChecked(
+            getattr(settings, "fetch_unread_on_tab_select", False)
+            is True)
+        self.fetch_unread_tab_select_check.setToolTip(
+            "新着あり（未読）のスレタブへ切り替えたときに"
+            "差分取得します。未読なし・取得中・DAT落ちや"
+            "1000レス到達のスレでは取得しません")
         self.find_extract_new_tab_check = QCheckBox(
             "検索の抽出を別タブで開く", self)
         self.find_extract_new_tab_check.setChecked(
@@ -981,6 +990,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", self.open_thread_link_background_check),
             ("", QLabel(
                 "オンにすると、スレURLリンクを開いても現在のスレから移動しません。選択範囲のURLをすべて開くときも、スレURLはバックグラウンドの新しいタブで取得します。", self)),
+            ("", section("タブ選択")),
+            ("", self.fetch_unread_tab_select_check),
+            ("", QLabel(
+                "オンにすると、未読（新着あり）のスレタブを選択したときに新着を取得します。既定はオフで、選択だけでは取得しません。未読なし・取得中・終端（DAT落ち・1000レス到達）のスレでは取得しません。最新レスへ移動するかは閲覧→スレ表示の設定に従います。", self)),
             ("", section("タブの大きさ")),
             ("板タブの固定幅", self.board_tab_width),
             ("板タブの高さ", self.board_tab_height),
@@ -1937,6 +1950,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.res_url_prefetch_check.isChecked()
         settings.open_thread_link_in_background_tab = \
             self.open_thread_link_background_check.isChecked()
+        settings.fetch_unread_on_tab_select = \
+            self.fetch_unread_tab_select_check.isChecked()
         # 過去ログ取得は手動選択時のみ（旧自動設定は無効化）
         settings.past_thread_auto_fetch = False
         from .pastfetch import (

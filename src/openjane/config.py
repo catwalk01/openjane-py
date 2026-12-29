@@ -192,6 +192,10 @@ class Settings:
     # （オフなら見ていた位置を保持。途中を読んでいる最中に
     # オートリロードで末尾へ飛ぶのが困る場合はオフにする）
     follow_latest_on_update: bool = True
+    # 未読（新着あり）のスレタブを選択したら新着取得する
+    # （既定オフ＝従来通り選択だけでは取得しない。オンでも
+    # 未読なし・取得中・終端スレでは取得しない）
+    fetch_unread_on_tab_select: bool = False
     auto_reload_interval: int = 30      # オートリロード間隔（秒）
     image_cache: bool = True            # ビューアのキャッシュ（VwCache）
     image_two_page: bool = False        # 画像ビューア見開き（二画面）
@@ -472,6 +476,10 @@ class Settings:
         # 既定はオン。明示的に False のときだけオフにする
         obj.follow_latest_on_update = \
             obj.follow_latest_on_update is not False
+        # 既定オフ。明示的に True のときだけタブ選択で取得する
+        # （手編集の文字列等で勝手にオンにならない）
+        obj.fetch_unread_on_tab_select = \
+            obj.fetch_unread_on_tab_select is True
         # 起動時復元・閲覧位置ジャンプも既定オン。明示的に
         # False のときだけオフ（手編集の文字列等で勝手に切れない）
         obj.restore_session = obj.restore_session is not False

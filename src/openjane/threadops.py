@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QDialog, QMessageBox, QTabWidget
 from .asyncutil import _fail_reason, run_async
 from .dat import parse_dat, split_incomplete_dat_tail
 from .dialogs import NGDialog, ThreadView
+from .autoreload import terminal_reason
+from .list_order import should_fetch_unread_tab
 from .logdeleteconfirm import (discard_thread_key,
                                thread_identity, thread_key_in)
 from .model import Board, Thread
@@ -154,11 +156,100 @@ class ThreadOpsMixin:
                 self._filter_note_shown = bool(note)
             # バックグラウンドで開いたレス番付きリンクの保留
             # ジャンプは、そのタブを表示したときに当てる
+            # （保留ジャンプがあるタブでは未読取得を始めない。
+            # 明示的なレス指定を最新追従で上書きしないため）
+            pending_spec = getattr(
+                self, "_pending_res_jump_spec", None)
+            had_pending_jump = bool(
+                pending_spec is not None
+                and pending_spec(thread)[1])
             apply_jump = getattr(
                 self, "_apply_pending_res_jump_on_tab_change",
                 None)
             if apply_jump is not None:
                 apply_jump(thread)
+            if not had_pending_jump:
+                maybe_fetch = getattr(
+                    self, "_maybe_fetch_unread_on_tab_select", None)
+                if maybe_fetch is not None:
+                    maybe_fetch(thread)
+
+    def _unread_tab_fetch_eligible(self, thread) -> bool:
+        """未読タブ選択で取得してよい状態か（予約時・実行時共通）。"""
+        if thread is None:
+            return False
+        board_url = getattr(thread, "board_url", "") or ""
+        dat_name = getattr(thread, "dat_name", "") or ""
+        pending = getattr(self, "_pending_res_jump_spec", None)
+        has_pending_jump = bool(
+            pending is not None and pending(thread)[1])
+        fetchable = bool(board_url and dat_name) \
+            and not board_url.startswith("local://") \
+            and not getattr(thread, "log_broken", False) \
+            and not getattr(self, "_app_closing", False) \
+            and not getattr(
+                self, "_suppress_unread_tab_fetch", False) \
+            and not has_pending_jump \
+            and not thread_key_in(
+                getattr(self, "_log_deleted_keys", set()),
+                board_url, dat_name)
+        read_state = getattr(self, "read_state", None)
+        read = read_state.read_count(board_url, dat_name) \
+            if read_state is not None and board_url else 0
+        total = max(getattr(thread, "res_count", 0) or 0,
+                    len(getattr(thread, "res_list", None) or ()))
+        return should_fetch_unread_tab(
+            enabled=getattr(
+                self.settings,
+                "fetch_unread_on_tab_select", False) is True,
+            read=read, total=total,
+            terminal=bool(terminal_reason(thread)),
+            refreshing=(board_url, dat_name) in getattr(
+                self, "_refreshing_threads", set()),
+            restoring=bool(getattr(
+                self, "_restoring_session", False)),
+            fetchable=fetchable)
+
+    def _maybe_fetch_unread_on_tab_select(self, thread) -> bool:
+        """未読タブを選択したら新着取得する（設定オン時のみ）。
+
+        未読はタブ色・一覧の「新着あり」と同じ材料（既読が
+        あり既知レス数が上回る）で見る。未読なし・取得中・
+        終端（DAT落ち・1000レス読み込み済み）・起動時復元中・
+        ログ検索結果・ログ削除済み・取得失敗表示中・保留
+        ジャンプありでは取得しない（選択だけで削除済みログを
+        復活させない）。人気レス抽出は解除しない（オート
+        リロードと同じ扱い）。
+
+        取得は少し遅らせて予約し、実行時に再判定する。一括
+        クローズや高速タブ切替で一瞬だけ選択された中間タブを
+        無駄取得せず、最終的に表示中のタブだけ取得するため。
+        予約したら True。
+        """
+        if not self._unread_tab_fetch_eligible(thread):
+            return False
+        token = getattr(self, "_unread_tab_fetch_token", 0) + 1
+        self._unread_tab_fetch_token = token
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(
+            250,
+            lambda t=thread, n=token:
+            self._fetch_unread_on_tab_select(t, n))
+        return True
+
+    def _fetch_unread_on_tab_select(self, thread,
+                                    token: int) -> None:
+        if token != getattr(self, "_unread_tab_fetch_token", 0):
+            return  # 後から別タブが選択された
+        current = getattr(self, "current_thread", None)
+        if current is None or not (
+                current is thread or (
+                    current.board_url == thread.board_url
+                    and current.dat_name == thread.dat_name)):
+            return  # 既に別タブへ移った／閉じられた
+        if not self._unread_tab_fetch_eligible(thread):
+            return  # 設定オフ・既読化・取得開始等で不要になった
+        self.check_new_only(thread, notify_busy=False)
 
     # --- スレッドタブ ---
     @property
