@@ -416,14 +416,21 @@ class VideoOpsMixin:
 
     def _video_thumb_cache(self):
         cache = getattr(self, "_video_pixmap_cache", None)
+        from .fastmode import pixmap_bytes
         from .thumblimits import limits_from_settings
-        capacity = limits_from_settings(self.settings).video_cache
+        limits = limits_from_settings(self.settings)
+        capacity = limits.video_cache
         if cache is None:
             from .perfcache import BoundedCache
-            cache = self._video_pixmap_cache = \
-                BoundedCache(capacity)
-        elif cache.limit != capacity:
-            cache.resize(capacity)
+            cache = self._video_pixmap_cache = BoundedCache(
+                capacity, byte_limit=limits.video_cache_bytes,
+                value_size=pixmap_bytes)
+        elif cache.limit != capacity or \
+                cache.byte_limit != limits.video_cache_bytes:
+            if cache._value_size is None:
+                cache._value_size = pixmap_bytes
+            cache.resize(
+                capacity, byte_limit=limits.video_cache_bytes)
         return cache
 
     def _load_video_thumbnails(self, view, urls: list[str],

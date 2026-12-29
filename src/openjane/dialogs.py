@@ -125,6 +125,10 @@ class ThreadView(QTextBrowser):
         # スクロール位置保持まわり。_pending は再描画後の当て直し待ち、
         # _snapshot はリサイズ（幅変更で折り返しが変わる）前の位置
         self._pending_scroll_anchor = None
+        # レス番号アンカー位置のキャッシュ（文書指紋付き）。
+        # スクロールのたびに文書先頭から全走査すると、末尾
+        # 付近で1000レス分を毎回なめて詰まる
+        self._anchor_positions_cache = None
         self._pending_defer_if_no_anchor = False
         self._scroll_snapshot = None
         # 最新レス固定中か。新着チェックで新着があったら末尾へ
@@ -253,6 +257,7 @@ class ThreadView(QTextBrowser):
             pass
 
     def setHtml(self, html: str) -> None:  # noqa: N802 - Qt名
+        self._anchor_positions_cache = None
         super().setHtml(html)
         # 日時・ID欄だけ縦ヒンティングで滑らかにする。
         # 本文は文書既定フォントの Qt 既定描画のまま
@@ -275,8 +280,39 @@ class ThreadView(QTextBrowser):
 
         表示順（ツリー表示では番号順とは限らない）で返す。
         target が見つかったら、upto_y を超えたアンカーを
-        1つ含めたら、そこで打ち切る（全走査を避ける）。
+        1つ含めたら、そこで打ち切る。
+
+        一覧自体は文書指紋（revision・文字数・文書サイズ・
+        ビューポート幅）が同じ間キャッシュする。スクロール
+        通知と位置保持のたびに先頭から全走査すると、末尾
+        付近では1000レス分を毎回なめてスクロールが詰まる。
+        サムネイル挿入・リサイズ・再描画では指紋が変わる
+        ので取り直す。
         """
+        document = self.document()
+        try:
+            size = document.documentLayout().documentSize()
+            fingerprint = (
+                id(document), document.revision(),
+                document.characterCount(),
+                round(size.width()), round(size.height()),
+                self.viewport().width())
+        except (AttributeError, RuntimeError):
+            fingerprint = None
+        cache = getattr(self, "_anchor_positions_cache", None)
+        if fingerprint is not None and cache is not None \
+                and cache[0] == fingerprint:
+            positions = cache[1]
+        else:
+            positions = self._scan_res_anchor_positions()
+            if fingerprint is not None:
+                self._anchor_positions_cache = (
+                    fingerprint, positions)
+        from .perfcache import anchor_positions_slice
+        return anchor_positions_slice(positions, target, upto_y)
+
+    def _scan_res_anchor_positions(self):
+        """アンカー位置を文書先頭から全走査する（キャッシュ用）。"""
         import re as _re
         document = self.document()
         layout = document.documentLayout()
@@ -303,10 +339,6 @@ class ThreadView(QTextBrowser):
                     if line.isValid():
                         y += line.rect().top()
                     positions.append((number, y))
-                    if number == target:
-                        return positions
-                    if upto_y is not None and y > upto_y:
-                        return positions
                 iterator += 1
             block = block.next()
         return positions

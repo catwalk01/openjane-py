@@ -98,6 +98,10 @@ class Settings:
     log_clean_close_tabs: bool = True
     sound_on_update: bool = False       # スレッド更新時に効果音
     embed_images: bool = True           # 画像・動画サムネイル埋め込み
+    # 高速モード。デコード済みサムネイル・本文HTMLを多めに
+    # メモリ保持し、先読み範囲と同時取得数を広げる（既定
+    # オフ。オンでは最大約700MBほど多く使うことがある）
+    fast_mode: bool = False
     # サムネイル取得タイミング（既定は全てオン＝従来通り）。
     # 自動取得は全体の入口で、オフでは描画・ホバーのどちらでも
     # 新規取得しない（キャッシュ済み表示とクリック取得は残る）
@@ -719,6 +723,7 @@ class Settings:
                 ("image_mosaic_all", False),
                 ("image_mosaic_ng_url", True),
                 ("animate_gif_thumbnails", False),
+                ("fast_mode", False),
                 ("record_kakikomi", True), ("be_confirm", False),
                 ("ng_transparent", False), ("image_cache", True),
                 ("ng_chain_enabled", True),

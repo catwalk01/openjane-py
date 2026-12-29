@@ -31,6 +31,52 @@ class ImageThumbnailOpsMixin:
             return pixmap
         return None
 
+    @staticmethod
+    def _decode_qimage_worker(body: bytes, box,
+                              upscale: bool = False):
+        """ワーカースレッド用: デコードと縮小をGUI外で行う。
+
+        QPixmap はGUIスレッド専用だが QImage はワーカーで
+        作れる。大きい画像のデコード＋Smooth縮小をGUIで
+        やると、その間スクロールが詰まる。Qtで読めない
+        形式（Susieプラグイン分）は None を返し、呼び出し
+        側がGUIで decode_image へフォールバックする。
+        """
+        if not body:
+            return None
+        from PySide6.QtGui import QImage
+        image = QImage.fromData(body)
+        if image.isNull():
+            return None
+        box_w, box_h = box
+        if upscale or image.width() > box_w \
+                or image.height() > box_h:
+            image = image.scaled(
+                box_w, box_h, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+        return image
+
+    def _fetch_with_decode(self, fetch_fn, box,
+                           upscale: bool = False):
+        """ワーカースレッド用: 取得結果へデコード済みを添える。
+
+        戻り値は取得結果タプルの末尾に QImage（読めなければ
+        None）を足したもの。取得失敗時はデコードしない。
+        """
+        packed = fetch_fn()
+        result = packed[0]
+        image = None
+        if getattr(result, "status", None) == 200:
+            image = self._decode_qimage_worker(
+                result.body, box, upscale=upscale)
+        # 取得経路でタプル長が違う（キャッシュ経路は2要素、
+        # 補正経路は3要素）ので、末尾へ足す前に
+        # (結果, キャッシュからか, 最終ターゲット, QImage)
+        # へ揃える。揃えないと受け側が QImage を最終
+        # ターゲットと取り違える
+        normalized = tuple(packed) + (None,) * (3 - len(packed))
+        return normalized[:3] + (image,)
+
     def _ensure_image_viewer(self) -> ImageViewerWidget:
         """タブ式ビューアを1つだけ保持する（設定は config に保存）。"""
         if self._image_viewer is None:
@@ -884,7 +930,8 @@ class ImageThumbnailOpsMixin:
         self._load_thumbnail_window(view)
 
     def _thumbnail_window_indices(self, view, records) -> list:
-        """画面内＋前後1画面分のレスindex。非表示なら空。"""
+        """画面内＋前後（通常1画面・高速モード3画面）分の
+        レスindex。非表示なら空。"""
         from .thumblimits import (centered_res_indices,
                                   viewport_res_indices)
         try:
@@ -901,14 +948,19 @@ class ImageThumbnailOpsMixin:
             scroll = view.verticalScrollBar().value()
         except (AttributeError, RuntimeError):
             pass
+        from .fastmode import profile_from_settings
+        profile = profile_from_settings(
+            getattr(self, "settings", None))
+        margin = height * profile.viewport_margin_screens
         positions = []
         anchor_positions = getattr(
             view, "_res_anchor_positions", None)
         if callable(anchor_positions):
             try:
-                # 先読み分（画面1つ分下）までで走査を打ち切る
+                # 先読み分（通常画面1つ分・高速モード3つ分下）
+                # までで走査を打ち切る
                 positions = anchor_positions(
-                    upto_y=scroll + height * 2)
+                    upto_y=scroll + height + margin)
             except (AttributeError, RuntimeError, TypeError):
                 positions = []
         if positions:
@@ -919,7 +971,8 @@ class ImageThumbnailOpsMixin:
             # から可視判定する（ツリー表示でも順序が保たれる）
             mapped = [(number, y) for number, y in positions
                       if number in by_number]
-            chosen = viewport_res_indices(mapped, scroll, height)
+            chosen = viewport_res_indices(
+                mapped, scroll, height, margin=margin)
             indices = [by_number[mapped[i][0]] for i in chosen]
             if indices:
                 # 画面中心に近いレスから上限枠を使う
@@ -943,7 +996,9 @@ class ImageThumbnailOpsMixin:
                 if record["number"] == anchor.number:
                     center_index = index
                     break
-        return centered_res_indices(len(records), center_index)
+        return centered_res_indices(
+            len(records), center_index,
+            radius=profile.centered_radius)
 
     def _load_thumbnail_window(self, view) -> None:
         """画面内へ入ったレス分だけサムネイルを取得・表示する。"""
@@ -1104,23 +1159,63 @@ class ImageThumbnailOpsMixin:
 
     def _thumbnail_pixmap_cache(self):
         cache = getattr(self, "_thumb_pixmap_cache", None)
+        from .fastmode import pixmap_bytes
         from .thumblimits import limits_from_settings
-        capacity = limits_from_settings(self.settings).image_cache
+        limits = limits_from_settings(self.settings)
+        capacity = limits.image_cache
         if cache is None:
             from .perfcache import BoundedCache
-            cache = self._thumb_pixmap_cache = \
-                BoundedCache(capacity)
-        elif cache.limit != capacity:
-            # 上限設定の変更へ追随（下げたら古い分から捨てる）
-            cache.resize(capacity)
+            cache = self._thumb_pixmap_cache = BoundedCache(
+                capacity, byte_limit=limits.image_cache_bytes,
+                value_size=pixmap_bytes)
+        elif cache.limit != capacity or \
+                cache.byte_limit != limits.image_cache_bytes:
+            # 上限設定・高速モードの変更へ追随（下げたら
+            # 古い分から捨てる）
+            if cache._value_size is None:
+                cache._value_size = pixmap_bytes
+            cache.resize(
+                capacity, byte_limit=limits.image_cache_bytes)
         return cache
+
+    def _apply_fast_mode_settings(self) -> None:
+        """高速モード切替を設定OK直後に即反映する。
+
+        保持容量は各キャッシュの取得時に追随するが、オフへ
+        戻したときに保持分が次回利用まで残らないよう、ここで
+        縮める。同時取得枠を広げた場合は待ち行列も進める。
+        """
+        for getter in ("_thumbnail_pixmap_cache",
+                       "_video_thumb_cache"):
+            fn = getattr(self, getter, None)
+            if fn is not None:
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    pass
+        body_cache = getattr(self, "_body_html_cache", None)
+        if body_cache is not None:
+            from .fastmode import profile_from_settings
+            body_cache.resize(profile_from_settings(
+                self.settings).body_html_cache)
+        queue = getattr(self, "_thumb_fetch_queue", None)
+        if queue is not None:
+            self._thumbnail_fetch_queue()
+            self._pump_thumbnail_fetches()
 
     def _thumbnail_fetch_queue(self):
         queue = getattr(self, "_thumb_fetch_queue", None)
+        from .thumblimits import (ThumbnailFetchQueue,
+                                  limits_from_settings)
+        active = limits_from_settings(
+            getattr(self, "settings", None)).fetch_active
         if queue is None:
-            from .thumblimits import ThumbnailFetchQueue
             queue = self._thumb_fetch_queue = \
-                ThumbnailFetchQueue()
+                ThumbnailFetchQueue(max_active=active)
+        elif queue.max_active != active:
+            # 高速モード切替へ追随。下げても実行中は止めず、
+            # 次の開始から新しい枠になる
+            queue.max_active = active
         return queue
 
     def _thumbnail_fetch_current(self, entry) -> bool:
@@ -1215,13 +1310,20 @@ class ImageThumbnailOpsMixin:
         if len(entry) <= 11:
             entry = entry + ("",)
         cache_only = bool(entry[10])
+        from .thumblimits import (thumbnail_box,
+                                  thumbnail_size_from_settings)
+        box = thumbnail_box(
+            thumbnail_size_from_settings(self.settings))
         run_async(
             self,
             lambda u=url, t=target, d=fetch_cache_dir, p=proxy,
-            co=cache_only:
-            self.fetch_image_target(t, d, p, cache_only=co)
-            if t is not None else
-            self._fetch_image_cached(u, d, p, cache_only=co),
+            co=cache_only, b=box:
+            self._fetch_with_decode(
+                lambda: self.fetch_image_target(
+                    t, d, p, cache_only=co)
+                if t is not None else
+                self._fetch_image_cached(u, d, p, cache_only=co),
+                b),
             lambda r, e=entry: self._finish_thumbnail_fetch(e, r),
             on_error=lambda m, e=entry:
             self._fail_thumbnail_fetch(e, m))
@@ -1538,8 +1640,16 @@ class ImageThumbnailOpsMixin:
             self.statusBar().showMessage(
                 f"{label}を取得できません（{reason}）: {url}")
             return
-        pixmap = self.decode_image(
-            final.url if final is not None else url, result.body)
+        # デコード＋縮小はワーカースレッド済み（packed末尾の
+        # QImage）。Qtで読めなかった分だけGUIでSusie含め
+        # フォールバックする
+        predecoded = packed[3] if len(packed) > 3 else None
+        if predecoded is not None:
+            pixmap = QPixmap.fromImage(predecoded)
+        else:
+            pixmap = self.decode_image(
+                final.url if final is not None else url,
+                result.body)
         if pixmap is None:
             if from_cache:
                 from .thumblimits import thumbnail_fetch_allowed

@@ -1187,6 +1187,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                 self._image_viewer.fit = self.settings.image_fit
                 self._image_viewer._refresh()
             self._thumb_resized(pts)
+            # 高速モード切替は保持容量・同時取得枠へ即反映
+            _apply_fast = getattr(
+                self, "_apply_fast_mode_settings", None)
+            if _apply_fast is not None:
+                _apply_fast()
             # ImageViewURLReplace.dat は設定OKでも再読込する
             # （再描画はこの後の reload_skin がまとめて行う）
             self.ensure_image_replacer(

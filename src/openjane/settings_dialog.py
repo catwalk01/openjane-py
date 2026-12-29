@@ -1095,6 +1095,19 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.video_gif_width_combo.setCurrentIndex(
             GIF_WIDTH_CHOICES.index(
                 sanitize_gif_width(settings.video_gif_width)))
+        from .fastmode import FAST_MODE_MEMORY_NOTE
+        self.fast_mode_check = QCheckBox(
+            "高速モード（メモリを多く使って読み込みを早くする）",
+            self)
+        self.fast_mode_check.setChecked(
+            getattr(settings, "fast_mode", False) is True)
+        self.fast_mode_check.setToolTip(
+            "デコード済みサムネイルと本文を多めにメモリへ"
+            "保持し、先読み範囲（前後1画面→3画面）と同時"
+            "取得数（16→24件）を広げます。タブへ戻ったときや"
+            "スクロール時の再読み込みが減ります。"
+            + FAST_MODE_MEMORY_NOTE
+            + "。オフで従来通りに戻ります")
         self.thumbnail_auto_fetch_check = QCheckBox(
             "サムネイルを自動で取得する", self)
         self.thumbnail_auto_fetch_check.setChecked(
@@ -1110,8 +1123,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             getattr(settings, "thumbnail_fetch_on_render", True)
             is not False)
         self.thumbnail_fetch_on_render_check.setToolTip(
-            "画面内と前後1画面分のレスだけサムネイルを"
-            "取得し、スクロールで入った分をその都度取得"
+            "画面内と前後（通常1画面・高速モード3画面）分の"
+            "レスだけサムネイルを取得し、スクロールで入った分をその都度取得"
             "します。スレ全体を一度に取得しません。オフでは"
             "キャッシュ済みだけを表示します")
         self.thumbnail_fetch_on_hover_check = QCheckBox(
@@ -1234,6 +1247,14 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
                 "config/ImageViewURLReplace.dat で、ビューアへ送るURLを補正できます。ファイルの更新時に自動で読み直します。", self))],
             "画像・動画を開いたときの見せ方を決めます。"))
         add_page("閲覧", "サムネイル", form_page([
+            ("", section("高速モード")),
+            ("", self.fast_mode_check),
+            ("", QLabel(
+                "メモリを多く使って、サムネイルと本文を"
+                "多めに保持します。タブへ戻る／スクロール"
+                "するときの詰まりが減ることがあります。"
+                "最大で約700MBほど多く使うことがあります。",
+                self)),
             ("", section("取得タイミング")),
             ("", self.thumbnail_auto_fetch_check),
             ("", self.thumbnail_fetch_on_render_check),
@@ -2116,6 +2137,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         from .thumblimits import (sanitize_be_icon_limit,
                                   sanitize_image_limit,
                                   sanitize_video_limit)
+        settings.fast_mode = self.fast_mode_check.isChecked()
         settings.thumbnail_auto_fetch = \
             self.thumbnail_auto_fetch_check.isChecked()
         settings.thumbnail_fetch_on_render = \

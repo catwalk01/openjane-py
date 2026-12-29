@@ -17,9 +17,35 @@ class BoundedCache:
     値は呼び出し側が不変として扱うこと（共有される）。
     """
 
-    def __init__(self, limit: int = 2000):
+    def __init__(self, limit: int = 2000, byte_limit: int = 0,
+                 value_size=None):
         self.limit = max(1, limit)
+        # byte_limit>0 のときは件数に加えて概算バイト数でも
+        # 頭打ちにする（大きなピクスマップを件数だけで保持
+        # するとメモリが際限なく膨らむため）。value_size は
+        # 値→概算バイト数。0 以下はバイト上限なし
+        self.byte_limit = max(0, int(byte_limit or 0))
+        self._value_size = value_size
+        self._sizes: dict = {}
+        self._total_bytes = 0
         self._items: dict = {}
+
+    def _size_of(self, value) -> int:
+        if not self.byte_limit or self._value_size is None:
+            return 0
+        try:
+            return max(0, int(self._value_size(value)))
+        except (TypeError, ValueError):
+            return 0
+
+    def _evict(self) -> None:
+        while len(self._items) > self.limit or (
+                self.byte_limit
+                and self._total_bytes > self.byte_limit
+                and len(self._items) > 1):
+            key = next(iter(self._items))
+            self._items.pop(key)
+            self._total_bytes -= self._sizes.pop(key, 0)
 
     def get(self, key, default=None):
         # ヒットしたら新しさだけ更新する（よく使うものを残す）
@@ -32,22 +58,42 @@ class BoundedCache:
 
     def put(self, key, value) -> None:
         self._items.pop(key, None)
+        self._total_bytes -= self._sizes.pop(key, 0)
         self._items[key] = value
-        while len(self._items) > self.limit:
-            self._items.pop(next(iter(self._items)))
+        size = self._size_of(value)
+        self._sizes[key] = size
+        self._total_bytes += size
+        self._evict()
 
-    def resize(self, limit: int) -> None:
-        """容量を変更し、超えた分は古い順に捨てる。"""
+    def resize(self, limit: int, byte_limit=None) -> None:
+        """容量を変更し、超えた分は古い順に捨てる。
+
+        byte_limit を渡すとバイト上限も切り替える。バイト
+        上限を新たに付けた場合は保持済みの分も数え直す
+        （付けた直後から上限が効くように）。
+        """
         self.limit = max(1, limit)
-        while len(self._items) > self.limit:
-            self._items.pop(next(iter(self._items)))
+        if byte_limit is not None:
+            self.byte_limit = max(0, int(byte_limit or 0))
+            self._sizes = {
+                key: self._size_of(value)
+                for key, value in self._items.items()}
+            self._total_bytes = sum(self._sizes.values())
+        self._evict()
 
     def clear(self) -> None:
         self._items.clear()
+        self._sizes.clear()
+        self._total_bytes = 0
 
     def discard(self, key) -> bool:
         """1件だけ捨てる。捨てたら True。"""
+        self._total_bytes -= self._sizes.pop(key, 0)
         return self._items.pop(key, None) is not None
+
+    @property
+    def total_bytes(self) -> int:
+        return self._total_bytes
 
     def __len__(self) -> int:
         return len(self._items)
@@ -78,3 +124,20 @@ def split_render_targets(pairs, current=None):
         else:
             later.append((thread, view))
     return now, later
+
+
+def anchor_positions_slice(positions, target=None, upto_y=None):
+    """アンカー位置一覧から必要な分だけ切り取る。
+
+    target が見つかったら、upto_y を超えたアンカーを
+    1つ含めたら、そこで打ち切る（従来の走査打ち切りと
+    同じ結果を、キャッシュ済み一覧から返す）。
+    """
+    result = []
+    for number, y in positions:
+        result.append((number, y))
+        if number == target:
+            break
+        if upto_y is not None and y > upto_y:
+            break
+    return result

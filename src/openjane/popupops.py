@@ -1645,13 +1645,15 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         cache_counter = self._image_cache_counter()
         run_async(
             self,
-            lambda: self.fetch_image_target(
-                target, cache_dir, proxy,
-                cache_only=cached_only)
-            if target is not None else
-            self._fetch_image_cached(
-                url, cache_dir, proxy,
-                cache_only=cached_only),
+            lambda: self._fetch_with_decode(
+                lambda: self.fetch_image_target(
+                    target, cache_dir, proxy,
+                    cache_only=cached_only)
+                if target is not None else
+                self._fetch_image_cached(
+                    url, cache_dir, proxy,
+                    cache_only=cached_only),
+                (480, 360), upscale=True),
             lambda r: self._on_popup_image(
                 url, r, cache_dir, widget, level, generation,
                 epoch=epoch, cache_counter=cache_counter,
@@ -1716,8 +1718,16 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             self._remember_image_cache_final(
                 final.original_url, final.url)
         decode_url = final.url if final is not None else url
-        pixmap = self.decode_image(decode_url, result.body) \
-            if result.status == 200 else None
+        # デコード＋縮小はワーカースレッド済み。Qtで読め
+        # なかった分だけGUIでSusie含めフォールバックする
+        predecoded = packed[3] if len(packed) > 3 else None
+        if result.status != 200:
+            pixmap = None
+        elif predecoded is not None:
+            from PySide6.QtGui import QPixmap as _QPixmap
+            pixmap = _QPixmap.fromImage(predecoded)
+        else:
+            pixmap = self.decode_image(decode_url, result.body)
         if pixmap is None:
             if from_cache and result.status == 200 \
                     and not cached_only:
@@ -1730,10 +1740,12 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                 proxy = self.settings.proxy_url
                 run_async(
                     self,
-                    lambda: self.fetch_image_target(
-                        final, None, proxy)
-                    if final is not None else
-                    self._fetch_image_cached(url, None, proxy),
+                    lambda: self._fetch_with_decode(
+                        lambda: self.fetch_image_target(
+                            final, None, proxy)
+                        if final is not None else
+                        self._fetch_image_cached(url, None, proxy),
+                        (480, 360), upscale=True),
                     lambda r: self._on_popup_image(
                         url, r, cache_dir, widget, level,
                         generation, epoch=epoch,
@@ -1771,9 +1783,10 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                     self._save_image_cache(
                         url, result.body, cache_dir, epoch=epoch,
                         cache_counter=cache_counter)
-            scaled = pixmap.scaled(
-                480, 360, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation)
+            scaled = pixmap if predecoded is not None else \
+                pixmap.scaled(
+                    480, 360, Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation)
             if is_youtube_thumbnail_url(url):
                 from .videoops import draw_play_badge
                 scaled = draw_play_badge(scaled)

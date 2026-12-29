@@ -107,6 +107,14 @@ class ThumbnailLimits:
     image: int = DEFAULT_IMAGE_LIMIT
     be_icon: int = DEFAULT_BE_ICON_LIMIT
     video: int = DEFAULT_VIDEO_LIMIT
+    # 高速モード（メモリを多く使う設定）。取得上限件数は
+    # 変えず、保持容量・同時実行・先読みだけ広げる
+    fast_mode: bool = False
+
+    @property
+    def _profile(self):
+        from .fastmode import FAST_PROFILE, NORMAL_PROFILE
+        return FAST_PROFILE if self.fast_mode else NORMAL_PROFILE
 
     @property
     def video_queue(self) -> int:
@@ -114,11 +122,24 @@ class ThumbnailLimits:
 
     @property
     def image_cache(self) -> int:
-        return max(MIN_IMAGE_CACHE, self.image + self.be_icon)
+        return max(self._profile.image_cache_count,
+                   self.image + self.be_icon)
+
+    @property
+    def image_cache_bytes(self) -> int:
+        return self._profile.image_cache_bytes
 
     @property
     def video_cache(self) -> int:
-        return max(MIN_VIDEO_CACHE, self.video)
+        return max(self._profile.video_cache_count, self.video)
+
+    @property
+    def video_cache_bytes(self) -> int:
+        return self._profile.video_cache_bytes
+
+    @property
+    def fetch_active(self) -> int:
+        return self._profile.fetch_active
 
 
 def thumbnail_fetch_allowed(settings, trigger: str) -> bool:
@@ -215,7 +236,9 @@ def centered_res_indices(count, center_index, radius=30) -> list[int]:
 
 def limits_from_settings(settings) -> ThumbnailLimits:
     """設定オブジェクト（旧版・手編集含む）から安全な上限を得る。"""
+    from .fastmode import fast_mode_enabled
     return ThumbnailLimits(
+        fast_mode=fast_mode_enabled(settings),
         image=sanitize_image_limit(
             getattr(settings, "thumbnail_image_limit",
                     DEFAULT_IMAGE_LIMIT)),

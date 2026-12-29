@@ -1673,9 +1673,14 @@ class ThreadOpsMixin:
         if embed_images is None:
             embed_images = self.settings.embed_images
         cache = getattr(self, "_body_html_cache", None)
+        from .fastmode import profile_from_settings
+        capacity = profile_from_settings(
+            self.settings).body_html_cache
         if cache is None:
             from .perfcache import BoundedCache
-            cache = self._body_html_cache = BoundedCache(4000)
+            cache = self._body_html_cache = BoundedCache(capacity)
+        elif cache.limit != capacity:
+            cache.resize(capacity)
         key = (body, embed_images,
                self.settings.link_color,
                self.settings.anchor_link_color,
