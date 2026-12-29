@@ -5,9 +5,18 @@
     pyinstaller packaging\\openjane.spec            # onedir（推奨・起動が速い）
     set ONEFILE=1 && pyinstaller packaging\\openjane.spec   # 単一 exe
 
-QtWebEngine は大きいため、単一 exe（onefile）は起動のたびに
-数百MBを一時展開して遅い。既定は onedir で、dist\\OpenJane-Py\\
-OpenJane-Py.exe が起動ファイルになる。
+単一 exe（onefile）は起動のたびに一時展開して遅いため、既定は
+onedir で、dist\\OpenJane-Py\\OpenJane-Py.exe が起動ファイルになる。
+
+配布サイズの内訳（2026-12-29、Linuxで同specをビルドして計測。
+Windowsでも構成はほぼ同じはずだが実サイズはCI/実機未確認）:
+全体約220MBのうちPySide6/Qtが約145MBで大半を占める。内訳は
+ICUデータ約38MB、FFmpeg（avcodec等）約20MB、QtQuick/Qml約17MB
+（FFmpegメディアプラグインが依存するので動画再生に必要）、
+QtGui/Widgets/Core約27MB、翻訳ファイル約7.5MB、Pillow約16MB。
+自前コード（PYZ）は約4MBしかないため、コードのリファクタリング
+では配布サイズはほぼ変わらない。削れるのは「使っていないのに
+フックが拾う同梱物」だけなので、以下で除外する。
 """
 
 import os
@@ -27,22 +36,57 @@ if not ICON.exists():
 if not ICON.exists():
     raise SystemExit("packaging/icon.ico を生成できませんでした")
 
-# 使わない Qt モジュールを除外してサイズを削る
-EXCLUDES = [
-    "PySide6.Qt3DAnimation", "PySide6.Qt3DCore", "PySide6.Qt3DExtras",
-    "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DRender",
-    "PySide6.QtBluetooth", "PySide6.QtCharts", "PySide6.QtDataVisualization",
-    # QtWebEngine は QtQuick/Qml/Multimedia に依存するので除外しない
-    # QtMultimedia / QtMultimediaWidgets は内部動画プレイヤーで
-    # 使うので除外しない（FFmpegメディアプラグインと
-    # libavcodec 等は PyInstaller の PySide6 フック
-    # hook-PySide6.QtMultimedia が同梱する）
-    "PySide6.QtNfc", "PySide6.QtPositioning",
-    "PySide6.QtRemoteObjects",
-    "PySide6.QtScxml", "PySide6.QtSensors", "PySide6.QtSerialPort",
-    "PySide6.QtSpatialAudio", "PySide6.QtTextToSpeech",
-    "tkinter", "unittest", "pydoc",
+# 使う Qt モジュールは QtCore / QtGui / QtWidgets / QtNetwork
+# （QNetworkProxyのみ）/ QtMultimedia / QtMultimediaWidgets だけ。
+# それ以外は将来の誤importでも同梱されないよう全部除外する。
+# なお QtQuick / QtQml の「ライブラリ」は FFmpegメディア
+# プラグインが依存するため同梱される（動画再生に必要）。
+# Pythonモジュールとしての QtQuick / QtQml は使わないので除外可。
+_UNUSED_QT = [
+    "Qt3DAnimation", "Qt3DCore", "Qt3DExtras", "Qt3DInput",
+    "Qt3DLogic", "Qt3DRender", "QtBluetooth", "QtCanvasPainter",
+    "QtCharts", "QtConcurrent", "QtDBus", "QtDataVisualization",
+    "QtDesigner", "QtGraphs", "QtGraphsWidgets", "QtHelp",
+    "QtHttpServer", "QtLabsStyleKit", "QtLocation", "QtNetworkAuth",
+    "QtNfc", "QtOpenGL", "QtOpenGLWidgets", "QtPdf", "QtPdfWidgets",
+    "QtPositioning", "QtPrintSupport", "QtQml", "QtQmlFeatures",
+    "QtQuick", "QtQuick3D", "QtQuickControls2", "QtQuickTest",
+    "QtQuickWidgets", "QtRemoteObjects", "QtScxml", "QtSensors",
+    "QtSerialBus", "QtSerialPort", "QtSpatialAudio", "QtSql",
+    "QtStateMachine", "QtSvg", "QtSvgWidgets", "QtTest",
+    "QtTextToSpeech", "QtUiTools", "QtWebChannel", "QtWebEngineCore",
+    "QtWebEngineQuick", "QtWebEngineWidgets", "QtWebSockets",
+    "QtWebView", "QtXml",
 ]
+# Pillow は動画GIF切り出し（RGB→アニメーションGIF書き出し）
+# だけに使う。preinitで読まれる BMP/GIF/JPEG/PPM/PNG 以外の
+# プラグインは除外する（PIL.Image.init は読めないプラグインを
+# 黙って飛ばすので、除外してもGIF書き出しは壊れない）。
+_UNUSED_PIL = [
+    "AvifImagePlugin", "BlpImagePlugin", "BufrStubImagePlugin",
+    "CurImagePlugin", "DcxImagePlugin", "DdsImagePlugin",
+    "EpsImagePlugin", "FitsImagePlugin", "FliImagePlugin",
+    "FpxImagePlugin", "FtexImagePlugin", "GbrImagePlugin",
+    "GimpGradientFile", "GimpPaletteFile", "GribStubImagePlugin",
+    "Hdf5StubImagePlugin", "IcnsImagePlugin", "IcoImagePlugin",
+    "ImImagePlugin", "ImageChops", "ImageCms", "ImageFilter",
+    "ImageOps", "ImageQt", "ImageShow", "ImageTk", "ImtImagePlugin",
+    "IptcImagePlugin", "Jpeg2KImagePlugin", "JpegPresets",
+    "McIdasImagePlugin", "MicImagePlugin", "MpegImagePlugin",
+    "MpoImagePlugin", "MspImagePlugin", "PalmImagePlugin",
+    "PcdImagePlugin", "PcxImagePlugin", "PdfImagePlugin",
+    "PdfParser", "PixarImagePlugin", "PsdImagePlugin",
+    "QoiImagePlugin", "SgiImagePlugin", "SpiderImagePlugin",
+    "SunImagePlugin", "TgaImagePlugin", "TiffImagePlugin",
+    "TiffTags", "WebPImagePlugin", "WmfImagePlugin",
+    "XVThumbImagePlugin", "XbmImagePlugin", "XpmImagePlugin",
+]
+EXCLUDES = (
+    [f"PySide6.{name}" for name in _UNUSED_QT]
+    + [f"PIL.{name}" for name in _UNUSED_PIL]
+    + ["tkinter", "unittest", "pydoc", "idlelib", "lib2to3",
+       "ensurepip", "venv"]
+)
 
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
@@ -62,6 +106,39 @@ a = Analysis(
     noarchive=False,
 )
 
+# フックが拾った同梱物のうち、使っていないものを落とす。
+# 削減見込みはLinux計測ベースの推定（Windows実サイズ未確認）。
+def _keep_bundle(dest: str) -> bool:
+    path = dest.replace("\\", "/").lower()
+    name = path.rsplit("/", 1)[-1]
+    # Qt翻訳は日本語だけ残す（標準ダイアログ用）。約7MB削減見込み
+    if "/translations/" in path and path.endswith(".qm"):
+        return path.endswith("_ja.qm")
+    # PDFを画像として開く機能はない。qpdfプラグインと
+    # QtPdfライブラリで約4.5MB削減見込み
+    if "plugins/imageformats/" in path and "qpdf" in name:
+        return False
+    if name.startswith(("libqt6pdf", "qt6pdf")):
+        return False
+    # Qt仮想キーボードは使わない（日本語入力はWindows IME）。
+    # プラグインとライブラリで約0.7MB削減見込み。
+    # QtQuick/Qmlライブラリ自体はFFmpegプラグインが依存する
+    # ため残す
+    if "virtualkeyboard" in name:
+        return False
+    # Pillowの未使用形式（AVIF/WebP/カラーマネジメント/Tk連携）。
+    # GIF書き出しに必要な _imaging 本体とその依存
+    # （libjpeg/libtiff等）は残す。約6MB削減見込み
+    if name.startswith(("_avif", "_webp", "_imagingcms",
+                        "_imagingtk", "libavif", "libwebp",
+                        "libsharpyuv", "liblcms2")):
+        return False
+    return True
+
+
+a.binaries = [b for b in a.binaries if _keep_bundle(b[0])]
+a.datas = [d for d in a.datas if _keep_bundle(d[0])]
+
 pyz = PYZ(a.pure)
 
 exe_kwargs = dict(
@@ -69,7 +146,7 @@ exe_kwargs = dict(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=False,  # UPX は QtWebEngine を壊し、誤検知も増えるため無効
+    upx=False,  # UPX は誤検知を増やすため無効
     console=False,  # GUI アプリ（コンソール窓を出さない）
     icon=str(ICON),
     version=str(ROOT / "packaging" / "version_info.txt"),
