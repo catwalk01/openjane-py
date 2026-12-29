@@ -196,7 +196,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                         lambda _checked=False, n=folder.name:
                         self._set_board_skin(board, n))
         menu.addSeparator()
-        menu.addAction("ブラウザで開く(&Z)",
+        menu.addAction("板をブラウザで開く(&Z)",
                        lambda: self.open_external(real_url))
         info_act = menu.addAction(
             "看板を表示(&V)",
@@ -324,7 +324,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                            lambda: self.open_write_dialog(
                                False, thread=thread))
             menu.addSeparator()
-            menu.addAction("ブラウザで開く(&Z)", lambda:
+            menu.addAction("スレッドをブラウザで開く(&Z)", lambda:
                            self._open_thread_browser(thread))
             copy_menu = menu.addMenu("コピー(&L)")
             copy_menu.addAction("スレタイをコピー",
@@ -1156,7 +1156,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         menu.addSeparator()
         menu.addAction("お気に入りに追加(&A)",
                        lambda: self._add_thread_favorite(thread))
-        menu.addAction("ブラウザで開く(&Z)", lambda:
+        menu.addAction("スレッドをブラウザで開く(&Z)", lambda:
                        self._open_thread_browser(thread))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("スレタイをコピー",
@@ -1993,7 +1993,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         if anchor.lower().startswith(
                 ("http://", "https://", "mailto:")):
             # リンク上ではそのリンク自体が対象。下の
-            # 「ブラウザで開く」はスレURL用なので混同しない
+            # 「スレッドをブラウザで開く」はスレURL用なので
+            # 混同しない
             # よう別項目で出す（選択範囲があるときは選択側の
             # 「選択したURLをブラウザで開く」が優先される）。
             # mailto:（名前欄）はブラウザではなくメールアプリ
@@ -2008,7 +2009,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 "リンクURLをコピー",
                 lambda _checked=False, u=anchor:
                 self._copy_text(u))
-        menu.addAction("ブラウザで開く(&Z)", lambda:
+        menu.addAction("スレッドをブラウザで開く(&Z)", lambda:
                        self._open_thread_browser(thread))
         copy_menu = menu.addMenu("コピー(&L)")
         copy_menu.addAction("スレタイをコピー",
@@ -2028,7 +2029,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                     lambda _checked=False, u=be_url:
                     self._copy_text(u))
                 menu.addAction(
-                    "BEプロフィールを開く",
+                    "BEプロフィールをブラウザで開く",
                     lambda _checked=False, u=be_url:
                     self.open_external(u))
         menu.addSeparator()

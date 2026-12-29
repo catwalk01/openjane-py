@@ -121,7 +121,7 @@ def test_wiring_source():
     # タブ・ホイール・メニュー
     assert "tabCloseRequested.connect(self.close_tab)" in viewer
     assert "QEvent.Type.Wheel" in viewer
-    for label in ("外部ブラウザで開く", "URLをコピー", "画像を保存",
+    for label in ("画像をブラウザで開く", "URLをコピー", "画像を保存",
                   "見開き（二画面）", "右開き（マンガ式）",
                   "画面にフィット", "このタブを閉じる",
                   "次の画像", "前の画像"):

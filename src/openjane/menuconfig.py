@@ -72,7 +72,7 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
         "タブ固定幅・サイズの設定", "複数のタブを閉じる", "新着を1つ開く",
         "お気に入りに追加", "スレッド新規作成", "板別スキン",
         "過去ログ一覧を新しいタブで開く", "ボードを再構成",
-        "ブラウザで開く", "看板を表示", "コピー", "再読み込み",
+        "板をブラウザで開く", "看板を表示", "コピー", "再読み込み",
     ],
     "context.thread_tab": [
         "このタブを閉じる", "タブをロック", "多段タブ",
@@ -81,7 +81,7 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
         "このタブを新しいウィンドウで開く", "分割表示",
         "お気に入りに追加", "新着チェック", "全タブの新着チェック",
         "更新だけチェック", "オートリロード",
-        "レス", "ブラウザで開く", "コピー", "次スレ候補検索",
+        "レス", "スレッドをブラウザで開く", "コピー", "次スレ候補検索",
         "次スレ候補を開く", "前スレ候補検索", "前スレ候補を開く",
         "前スレをたどって過去ログを取得", "過去ログ取得を停止",
         "この板を開く", "このログ削除", "再読み込み",
@@ -89,7 +89,7 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
     "context.thread_list": [
         "開く", "選択したスレを全部タブで開く", "新しいタブで開く",
         "新しいウィンドウで開く", "お気に入りに追加",
-        "ブラウザで開く", "コピー", "次スレ候補検索",
+        "スレッドをブラウザで開く", "コピー", "次スレ候補検索",
         "次スレ候補を開く", "前スレ候補検索", "前スレ候補を開く",
         "前スレをたどって過去ログを取得", "過去ログ取得を停止",
         "過去ログ一覧を新しいタブで開く",
@@ -121,7 +121,8 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
         "レス", "新着チェック", "更新だけチェック",
         "オートリロード",
         "お気に入りに追加", "リンクをブラウザで開く",
-        "リンクURLをコピー", "ブラウザで開く", "次スレ候補検索",
+        "リンクURLをコピー", "スレッドをブラウザで開く",
+        "次スレ候補検索",
         "次スレ候補を開く", "前スレ候補検索", "前スレ候補を開く",
         "前スレをたどって過去ログを取得", "過去ログ取得を停止",
         "この板を開く", "このタブを閉じる",
@@ -158,12 +159,26 @@ CONTEXT_CATALOG: dict[str, list[str]] = {
     ],
 }
 
+# 旧名称 → 新名称。同じ旧名でもメニューの種類で対象が
+# 違うもの（「ブラウザで開く」は板タブでは板、スレ系では
+# スレッド）は種類ごとに寄せる。種類なしの照合では
+# どちらにも寄せない（誤って別対象に当たらない）
+LEGACY_LABEL_ALIASES: dict[str, dict[str, str]] = {
+    "context.board_tab": {"ブラウザで開く": "板をブラウザで開く"},
+    "context.thread_tab": {
+        "ブラウザで開く": "スレッドをブラウザで開く"},
+    "context.thread_list": {
+        "ブラウザで開く": "スレッドをブラウザで開く"},
+    "context.thread_view": {
+        "ブラウザで開く": "スレッドをブラウザで開く"},
+}
+
 _MNEMONIC = re.compile(r"\(&[A-Za-z0-9]\)")
 _DYNAMIC = re.compile(r"「[^」]*」|（[^）]*）$")
 _NUMBER = re.compile(r"\d+")
 
 
-def normalize_label(text: str) -> str:
+def normalize_label(text: str, kind: str | None = None) -> str:
     """メニュー項目ラベルを照合用の形へ寄せる。
 
     ニーモニック・末尾の …／...・引用付きの動的部分
@@ -183,6 +198,8 @@ def normalize_label(text: str) -> str:
     # 表示文字のカスタマイズが外れない）
     if label == "タブサイズの設定":
         label = "タブ固定幅・サイズの設定"
+    if kind:
+        label = LEGACY_LABEL_ALIASES.get(kind, {}).get(label, label)
     return label
 
 
@@ -212,9 +229,10 @@ def _strip_trailing_paren(label: str) -> str:
     return label
 
 
-def label_candidates(text: str) -> list[str]:
+def label_candidates(text: str,
+                     kind: str | None = None) -> list[str]:
     """照合候補（正規化形＋動的部分を落とした形）。"""
-    base = normalize_label(text)
+    base = normalize_label(text, kind)
     out = [base]
     stripped = _DYNAMIC.sub("", base).strip()
     stripped = _strip_trailing_paren(stripped)
@@ -230,7 +248,8 @@ def label_candidates(text: str) -> list[str]:
     return out
 
 
-def wanted_variants(entry: str) -> list[str]:
+def wanted_variants(entry: str,
+                    kind: str | None = None) -> list[str]:
     """hidden/order の指定1件が当たりうる照合形。
 
     カタログ・手編集の指定は「新着を1つ開く」のように
@@ -240,7 +259,7 @@ def wanted_variants(entry: str) -> list[str]:
     並べ替えても効かない。アクション名はそのまま残す。
     """
     out = [entry]
-    for cand in label_candidates(entry):
+    for cand in label_candidates(entry, kind):
         if cand not in out:
             out.append(cand)
     return out
@@ -336,7 +355,7 @@ def find_custom_label(config: "MenuConfig", kind: str,
             return key, text
     id_set = set(ids)
     for key, text in labels.items():
-        if id_set.intersection(wanted_variants(key)):
+        if id_set.intersection(wanted_variants(key, kind)):
             return key, text
     return None
 
@@ -450,7 +469,7 @@ def arrange(items: list, kind: str, config: MenuConfig,
     """
     hidden = {variant
               for entry in (config.hidden.get(kind) or [])
-              for variant in wanted_variants(entry)}
+              for variant in wanted_variants(entry, kind)}
     order = list(config.order.get(kind) or [])
     if not hidden and not order:
         return list(items)
@@ -466,7 +485,7 @@ def arrange(items: list, kind: str, config: MenuConfig,
     if order:
         rank = {}
         for pos, wanted in enumerate(order):
-            for variant in wanted_variants(wanted):
+            for variant in wanted_variants(wanted, kind):
                 rank.setdefault(variant, pos)
 
         def key(pair):
@@ -532,15 +551,15 @@ def merge_catalog_result(original: MenuConfig | None,
             continue
         known = set(ids)
         for entry in entries:
-            known.update(label_candidates(entry[1]))
+            known.update(label_candidates(entry[1], kind))
         for entry in (original.hidden.get(kind) or []):
-            if known.isdisjoint(wanted_variants(entry)):
+            if known.isdisjoint(wanted_variants(entry, kind)):
                 hidden.setdefault(kind, [])
                 if entry not in hidden[kind]:
                     hidden[kind].append(entry)
         kept_order = [
             entry for entry in (original.order.get(kind) or [])
-            if known.isdisjoint(wanted_variants(entry))]
+            if known.isdisjoint(wanted_variants(entry, kind))]
         if kept_order:
             if kind in order:
                 order[kind] = order[kind] + [
@@ -551,7 +570,7 @@ def merge_catalog_result(original: MenuConfig | None,
                 order[kind] = kept_order
         for item, text in (original.labels.get(kind)
                            or {}).items():
-            if known.isdisjoint(wanted_variants(item)):
+            if known.isdisjoint(wanted_variants(item, kind)):
                 labels.setdefault(kind, {}).setdefault(
                     item, sanitize_custom_label(text))
     # 空文字になった手編集分は落とす

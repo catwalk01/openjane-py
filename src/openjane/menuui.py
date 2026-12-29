@@ -332,14 +332,15 @@ def _original_text(action) -> str:
     return original
 
 
-def _action_ids(action, names: dict) -> list:
+def _action_ids(action, names: dict,
+                kind: str | None = None) -> list:
     if action.isSeparator():
         return []
     ids = []
     name = names.get(id(action))
     if name:
         ids.append(name)
-    ids.extend(label_candidates(_original_text(action)))
+    ids.extend(label_candidates(_original_text(action), kind))
     return ids
 
 
@@ -364,7 +365,7 @@ def relabel_actions(actions, kind: str, config: MenuConfig,
             continue
         original = _original_text(action)
         found = find_custom_label(
-            config, kind, _action_ids(action, names))
+            config, kind, _action_ids(action, names, kind))
         prepared.append((action, original, found))
         if found is None:
             # 既定は「レス(&R)...」のように末尾でない形もある
@@ -442,7 +443,7 @@ def apply_to_menu(menu, kind: str, config: MenuConfig, *,
     def id_of(action):
         if action.isSeparator():
             return None
-        return _action_ids(action, names)
+        return _action_ids(action, names, kind)
 
     arranged = arrange(list(original), kind, config, id_of)
     for action in list(menu.actions()):

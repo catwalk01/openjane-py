@@ -1648,7 +1648,7 @@ class ImageViewerWidget(QWidget):
             elif target is not None and not target.needs_extract:
                 external = page.fetch_url
             menu.addAction(
-                "外部ブラウザで開く",
+                "画像をブラウザで開く",
                 lambda _checked=False, u=external:
                 self._external(u))
             menu.addAction(

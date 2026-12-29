@@ -847,7 +847,7 @@ class MenuMixin:
                         action, "_oj_original_text", None) \
                         or action.text()
                     item_id = names.get(id(action)) or \
-                        label_candidates(original_text)[0]
+                        label_candidates(original_text, kind)[0]
                     label = plain_label(original_text)
                     if item_id not in [i for i, _l in items]:
                         items.append((item_id, label))
@@ -862,10 +862,11 @@ class MenuMixin:
                 hidden = {variant
                           for entry in (config.hidden.get(kind)
                                         or [])
-                          for variant in wanted_variants(entry)}
+                          for variant in wanted_variants(
+                              entry, kind)}
                 hidden |= {item_id for item_id, label in items
                            if hidden.intersection(
-                               label_candidates(label))}
+                               label_candidates(label, kind))}
                 # order の手編集がラベル別名でも効くよう、
                 # 照合IDにラベル候補も含める（含めないと
                 # カタログが既定順のまま出て、設定保存で
@@ -873,15 +874,16 @@ class MenuMixin:
                 ordered = arrange(
                     items, kind,
                     type(config)(order=config.order),
-                    lambda item: [item[0]]
-                    + label_candidates(item[1]))
+                    lambda item, k=kind: [item[0]]
+                    + label_candidates(item[1], k))
                 items = ordered
                 catalog[kind] = [
                     (item_id, label, item_id in hidden,
                      default_index[item_id],
                      (find_custom_label(
                          config, kind,
-                         [item_id] + label_candidates(label))
+                         [item_id]
+                         + label_candidates(label, kind))
                       or (None, ""))[1])
                     for item_id, label in items]
             else:

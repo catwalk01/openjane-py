@@ -200,7 +200,7 @@ class _VideoPage(QWidget):
                 f"（{_MULTIMEDIA_ERROR}）。"
                 "外部ブラウザで開いてください。")
             row = QHBoxLayout()
-            ext_btn = QPushButton("外部ブラウザで開く", self)
+            ext_btn = QPushButton("動画をブラウザで開く", self)
             ext_btn.clicked.connect(self._external)
             row.addStretch(1)
             row.addWidget(ext_btn)
@@ -1596,7 +1596,7 @@ class VideoPlayerWidget(QWidget):
         page = self.current_page()
         menu = QMenu(self)
         if page is not None:
-            menu.addAction("外部ブラウザで開く", page._external)
+            menu.addAction("動画をブラウザで開く", page._external)
             menu.addAction(
                 "URLをコピー",
                 lambda: QGuiApplication.clipboard().setText(page.url))

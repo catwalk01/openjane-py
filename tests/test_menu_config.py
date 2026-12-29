@@ -271,7 +271,7 @@ def test_catalog_order_label_alias_survives_settings_save():
     # menus.menu_catalog の照合IDにラベル候補が要る
     menus = (ROOT / "src/openjane/menus.py").read_text(
         encoding="utf-8")
-    assert "label_candidates(item[1])" in menus
+    assert "label_candidates(item[1], k)" in menus
     original = MenuConfig(order={
         "main.thread": ["レス", "新着チェック"]})
     # カタログ順（レスが先）で画面に出た状態の保存

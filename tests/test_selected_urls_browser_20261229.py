@@ -197,9 +197,10 @@ def test_wiring_and_link_target():
     view_menu = context[context.index("def thread_view_menu"):]
     assert '"リンクをブラウザで開く"' in view_menu
     assert "self.open_external(u)" in view_menu
-    assert '"ブラウザで開く(&Z)"' in view_menu
+    assert '"スレッドをブラウザで開く(&Z)"' in view_menu
+    assert '"ブラウザで開く(&Z)"' not in view_menu
     assert view_menu.index("リンクをブラウザで開く") < \
-        view_menu.index("ブラウザで開く(&Z)")
+        view_menu.index("スレッドをブラウザで開く(&Z)")
     # 到達不能だった elif（非画像リンクのNG登録）は解消済み
     assert 'elif anchor.lower().startswith' not in view_menu
     assert '"リンクをブラウザで開く"' in popup

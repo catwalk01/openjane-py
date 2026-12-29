@@ -115,7 +115,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "check_all_tabs_new": ("", "全タブの新着チェック"),
     "copy_thread_title": ("", "スレタイをコピー"),
     "copy_thread_url": ("", "スレURLをコピー"),
-    "open_thread_browser": ("", "ブラウザでスレを開く"),
+    "open_thread_browser": ("", "スレッドをブラウザで開く"),
     "toggle_tab_lock": ("", "タブをロック／解除"),
     "scroll_top": ("", "スレの一番上へ"),
     "scroll_bottom": ("", "スレの一番下へ（最新レスへ）"),
