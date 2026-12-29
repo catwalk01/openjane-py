@@ -64,6 +64,8 @@ _ACTION_ICONS: dict[str, str] = {
     "show_image_viewer": "image",
     "show_video_viewer": "image",
     "show_cache_viewer": "image",
+    "show_video_favorites": "pin",
+    "toggle_video_favorite": "pin",
     "auto_reload_toggle": "refresh",
     "follow_latest_toggle": "down",
     "theme_light": "sun", "theme_dark": "moon",

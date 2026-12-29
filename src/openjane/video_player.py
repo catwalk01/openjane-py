@@ -1134,7 +1134,8 @@ class VideoPlayerWidget(QWidget):
                  on_gif_settings_changed=None, notify=None,
                  tab_wheel_provider=None, on_switch_viewer=None,
                  switch_target_available=None,
-                 on_pages_changed=None):
+                 on_pages_changed=None, favorite_provider=None,
+                 on_toggle_favorite=None):
         super().__init__(parent)
         self.proxy = proxy
         self.cache_dir = cache_dir
@@ -1154,6 +1155,8 @@ class VideoPlayerWidget(QWidget):
         self._on_switch_viewer = on_switch_viewer
         self._switch_target_available = switch_target_available
         self._on_pages_changed = on_pages_changed
+        self._favorite_provider = favorite_provider
+        self._on_toggle_favorite = on_toggle_favorite
         self._tab_wheel_remainder = 0.0
         self._tab_middle_candidate = None
         self.pages: list[_VideoPage] = []
@@ -1180,6 +1183,14 @@ class VideoPlayerWidget(QWidget):
         # 画像ビューアへの切り替えボタン（タブ行の右端側）。
         # フォーカスを持たせない（Space の再生/一時停止を
         # ボタンが奪わない。閉じるボタンと同じ作法）
+        self.favorite_btn = QPushButton("☆ お気に入り", self)
+        self.favorite_btn.setToolTip(
+            "この動画をお気に入りに入れる／外す")
+        self.favorite_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.favorite_btn.setAutoDefault(False)
+        self.favorite_btn.setDefault(False)
+        self.favorite_btn.clicked.connect(
+            lambda _checked=False: self.toggle_current_favorite())
         self.switch_btn = QPushButton(
             switch_button_label("image"), self)
         self.switch_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1208,6 +1219,7 @@ class VideoPlayerWidget(QWidget):
         tab_row = QHBoxLayout()
         tab_row.setContentsMargins(0, 0, 0, 0)
         tab_row.addWidget(self.tabs, 1)
+        tab_row.addWidget(self.favorite_btn)
         tab_row.addWidget(self.switch_btn)
         tab_row.addWidget(self.window_btn)
         tab_row.addWidget(self.close_btn)
@@ -1217,6 +1229,52 @@ class VideoPlayerWidget(QWidget):
         layout.addWidget(self.stack, 1)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.refresh_switch_button()
+        self.refresh_favorite_button()
+
+    # --- 動画お気に入り ------------------------------------------
+    def set_favorite_handlers(self, provider, on_toggle) -> None:
+        self._favorite_provider = provider
+        self._on_toggle_favorite = on_toggle
+        self.refresh_favorite_button()
+
+    def refresh_favorite_button(self) -> None:
+        page = self.current_page() if hasattr(self, "tabs") else None
+        if page is None:
+            self.favorite_btn.setText("☆ お気に入り")
+            self.favorite_btn.setEnabled(False)
+            self.favorite_btn.setToolTip(
+                "動画タブを開くとお気に入りに入れられます")
+            return
+        registered = False
+        if self._favorite_provider is not None:
+            try:
+                registered = bool(self._favorite_provider(page.url))
+            except Exception:  # noqa: BLE001
+                registered = False
+        self.favorite_btn.setEnabled(
+            self._on_toggle_favorite is not None)
+        self.favorite_btn.setText(
+            "★ お気に入り済み" if registered else "☆ お気に入り")
+        self.favorite_btn.setToolTip(
+            "この動画をお気に入りから外す" if registered
+            else "この動画をお気に入りに入れる")
+
+    def toggle_current_favorite(self) -> bool | None:
+        page = self.current_page()
+        if page is None:
+            if self._notify is not None:
+                self._notify(
+                    "動画タブを開いてからお気に入りに入れてください")
+            return None
+        if self._on_toggle_favorite is None:
+            if self._notify is not None:
+                self._notify("動画お気に入りは利用できません")
+            return None
+        result = self._on_toggle_favorite(
+            page.url, video_title(page.url, limit=300),
+            page.kind or "external")
+        self.refresh_favorite_button()
+        return result
 
     # --- 画像ビューアへの切り替えボタン --------------------------
     def set_switch_viewer_handler(self, handler, available=None,
@@ -1266,6 +1324,7 @@ class VideoPlayerWidget(QWidget):
             if page.url == url:
                 self.tabs.setCurrentIndex(i)
                 page.play()
+                self.refresh_favorite_button()
                 self._notify_pages_changed()
                 return i
         page = _VideoPage(
@@ -1283,6 +1342,7 @@ class VideoPlayerWidget(QWidget):
         self.tabs.setCurrentIndex(index)
         self.stack.setCurrentWidget(page)
         page.play()
+        self.refresh_favorite_button()
         self._notify_pages_changed()
         return index
 
@@ -1396,6 +1456,8 @@ class VideoPlayerWidget(QWidget):
             self.stack.setCurrentWidget(self.pages[index])
         else:
             self.stack.setCurrentWidget(self.empty_label)
+        if hasattr(self, "favorite_btn"):
+            self.refresh_favorite_button()
 
     def _on_tab_moved(self, from_index: int, to_index: int) -> None:
         self.pages = reorder(self.pages, from_index, to_index)
@@ -1537,6 +1599,7 @@ class VideoPlayerWidget(QWidget):
         # 隠れている間に画像タブが増減していたらボタンの
         # 有効状態を合わせ直す
         self.refresh_switch_button()
+        self.refresh_favorite_button()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         # 窓を閉じる・ドックを隠す・付け替えで音が残らないように
@@ -1600,6 +1663,20 @@ class VideoPlayerWidget(QWidget):
             menu.addAction(
                 "URLをコピー",
                 lambda: QGuiApplication.clipboard().setText(page.url))
+            fav_act = menu.addAction("この動画をお気に入りに入れる")
+            fav_act.setCheckable(True)
+            registered = False
+            if self._favorite_provider is not None:
+                try:
+                    registered = bool(
+                        self._favorite_provider(page.url))
+                except Exception:  # noqa: BLE001
+                    registered = False
+            fav_act.setChecked(registered)
+            fav_act.setEnabled(self._on_toggle_favorite is not None)
+            fav_act.triggered.connect(
+                lambda _checked=False:
+                self.toggle_current_favorite())
             if page.kind != "youtube":
                 menu.addAction("動画を保存…", page.save_video)
             repeat_act = menu.addAction("リピート再生")

@@ -68,7 +68,7 @@ DEFAULT_KEEP = {
 # たびにバックアップし続ける）。内容としては全部入る。
 TRIGGER_FILES = frozenset({
     "config.json", "MenuConfig.ini", "keyconf.ini", "mouse.dat",
-    "BEIDList.txt", "favorites.json",
+    "BEIDList.txt", "favorites.json", "video_favorites.json",
     "external_boards.json", "ng.json", "NGnames.txt",
     "NGaddrs.txt", "NGwords.txt", "NGid.txt", "NGEx.txt",
     "NGThread.txt", "NGurls.txt", "NGbe.txt", "ReplaceStr.txt", "AAList.txt",

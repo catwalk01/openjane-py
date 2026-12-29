@@ -79,7 +79,10 @@ class VideoOpsMixin:
                 on_settings_changed=self._save_video_settings,
                 on_gif_settings_changed=self._save_gif_settings,
                 notify=lambda msg: self.statusBar().showMessage(msg),
-                tab_wheel_provider=self.tab_wheel_provider)
+                tab_wheel_provider=self.tab_wheel_provider,
+                favorite_provider=lambda url:
+                    self._video_favorites_store().contains(url),
+                on_toggle_favorite=self._toggle_video_favorite)
         return player
 
     def _save_video_config(self, what: str) -> bool:
@@ -245,6 +248,66 @@ class VideoOpsMixin:
             dialog.layout().addWidget(player)
         return dialog
 
+
+    # --- 動画お気に入り --------------------------------------------
+    def _video_favorites_store(self):
+        store = getattr(self, "_video_favorites", None)
+        if store is None:
+            from .videofavorites import VideoFavoritesStore
+            store = self._video_favorites = VideoFavoritesStore(
+                getattr(self, "config_dir", None))
+        return store
+
+    def _toggle_video_favorite(self, url, title="", kind="external"):
+        store = self._video_favorites_store()
+        try:
+            registered = store.toggle(url, title=title, kind=kind)
+        except ValueError as e:
+            self.statusBar().showMessage(str(e))
+            return store.contains(url)
+        error = store.save()
+        if error:
+            self.statusBar().showMessage(
+                f"動画お気に入りを保存できませんでした: {error}")
+        else:
+            self.statusBar().showMessage(
+                "この動画をお気に入りに入れました" if registered
+                else "この動画をお気に入りから外しました")
+        dialog = getattr(self, "_video_favorites_dialog", None)
+        if dialog is not None and dialog.isVisible():
+            dialog.reload()
+        return registered
+
+    def toggle_current_video_favorite_action(self) -> None:
+        player = getattr(self, "_video_player", None)
+        if player is None or not getattr(player, "pages", None):
+            self.statusBar().showMessage(
+                "動画タブを開いてからお気に入りに入れてください")
+            return
+        self._wire_video_player(player)
+        player.toggle_current_favorite()
+
+    def show_video_favorites_action(self) -> None:
+        dialog = getattr(self, "_video_favorites_dialog", None)
+        if dialog is None:
+            from .videofavdialog import VideoFavoritesDialog
+            def _changed():
+                player = getattr(self, "_video_player", None)
+                if player is not None and hasattr(
+                        player, "refresh_favorite_button"):
+                    player.refresh_favorite_button()
+            dialog = self._video_favorites_dialog = \
+                VideoFavoritesDialog(
+                    self, store=self._video_favorites_store(),
+                    open_url=self.open_video_player,
+                    on_changed=_changed,
+                    status_message=lambda m:
+                    self.statusBar().showMessage(m))
+        dialog.reload()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
     def _wire_video_player(self, player) -> None:
         def close_player():
             # 実体のいる場所だけを閉じる。空の別窓が残って
@@ -261,6 +324,11 @@ class VideoOpsMixin:
                     player.parent() is not dialog:
                 dialog.hide()  # 空の窓枠だけ片付ける
 
+        if hasattr(player, "set_favorite_handlers"):
+            player.set_favorite_handlers(
+                lambda url:
+                    self._video_favorites_store().contains(url),
+                self._toggle_video_favorite)
         player.on_close_requested = close_player
         player.on_window_toggle_requested = \
             self.toggle_video_window
