@@ -106,7 +106,7 @@ GitHub Actions が push のたびにビルドし、`OpenJane-Py-win64.zip` を
 を参照してください。PySide6 / Qt は LGPLv3 で使用しています。
 本プロジェクト自体は MIT ライセンスです（`LICENSE`）。
 
-### コード署名ポリシー
+### コード署名ポリシー（Code signing policy）
 
 現時点では exe は未署名です。コード署名を導入する場合は、
 署名するのはこの公開リポジトリ

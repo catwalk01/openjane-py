@@ -40,9 +40,15 @@ PyInstaller 製 exe は構造がパッカーに似るため、未署名・
    - 検知されたファイル、検知名
      `Trojan:Win32/Wacatac.B!ml`、製品名・バージョン、
      入手元（GitHub Actions 成果物 / Release の URL）を添える。
-4. 提出後は申請履歴ページで状態（Submitted / In progress /
-   Closed）を追う。判定に不服がある場合は、開発者区分で
-   提出しておくと付いてくる連絡フォームから再調査を依頼する。
+   - 対象製品は Microsoft Defender Antivirus、定義
+     （セキュリティインテリジェンス）のバージョンも
+     保護の履歴／更新画面で確認して添える。
+4. 提出後は申請 ID を控え、申請履歴ページで状態
+   （Submitted / In progress / Closed）を追う。判定に
+   不服がある場合は、開発者区分で提出しておくと
+   付いてくる連絡フォームから再調査を依頼する。
+5. 誤検知と判定されたら、定義を更新してから同じ exe を
+   再スキャンし、検疫されなくなったことを確認する。
 
 注意: 申告が通っても効くのは**そのビルドのハッシュだけ**で
 ある。コードが変わって再ビルドすればハッシュが変わり、
@@ -71,9 +77,11 @@ positive from the machine-learning model: the program is a GUI
 application written in Python (PySide6/Qt), and the PyInstaller
 bootloader structure resembles a packer, but the program contains
 no malware functionality. It does not download or execute remote
-code; network access is limited to fetching bulletin-board data
-(subject.txt / dat files) and images that the user explicitly
-opens, and posting messages the user writes.
+code. Network access is for bulletin-board data (subject.txt /
+dat files), thumbnails and images in threads the user opens,
+account login to the board services, and posting messages the
+user writes. External commands run only when the user has
+configured them (command.dat) and invokes them.
 
 File: OpenJane-Py.exe
 Version: 0.1.0 alpha
@@ -103,9 +111,11 @@ Microsoft Defender がこの exe を
 示すとおり機械学習による判定であり、PyInstaller のブート
 ローダ構造がパッカーに似ているための誤検知だと考えます。
 本プログラムにマルウェアとしての機能はなく、リモートコードの
-ダウンロードや実行はしません。通信は、ユーザーが明示的に開く
-掲示板データ（subject.txt / dat）と画像の取得、および
-ユーザーが書いたメッセージの投稿に限られます。
+ダウンロードや実行はしません。通信は、掲示板データ
+（subject.txt / dat）、開いたスレ内のサムネイル・画像の取得、
+掲示板サービスへのログイン、ユーザーが書いたメッセージの
+投稿に限られます。外部コマンドは、ユーザーが設定
+（command.dat）して実行したときだけ動きます。
 
 ファイル: OpenJane-Py.exe
 バージョン: 0.1.0 alpha
@@ -136,10 +146,25 @@ SHA-256: <提出ファイルの SHA-256>
       GitHub Release に一度出してから申請する順番になる
 - [ ] 参加者全員の MFA（GitHub / SignPath）: 所有者が確認
 - [ ] コード署名ポリシーの公開: README に下準備済み
-      （下記「コード署名ポリシー」節。署名開始時に
-      帰属表示文を追記する）
+      （下記「コード署名ポリシー」節）。申請時点では
+      英語見出し「Code signing policy」をホーム
+      （README）とダウンロード／リリースページに置き、
+      帰属表示文・チーム役割（Authors / Reviewers /
+      Approvers と担当者）・プライバシー文
+      （「This program will not transfer any information
+      to other networked systems unless specifically
+      requested by the user or the person installing or
+      operating it」またはプライバシーポリシーへの
+      リンク）をそろえる必要がある
 - [ ] リリースごとの手動承認: Foundation 署名は毎回、
       指名された承認者の承認が要る運用になる
+- [ ] 評判（reputation）: 実行ファイルは「検証可能な
+      評判」が要ると明記されている。リリースして
+      使われている実績が申請の前提になる
+- [ ] メタデータ制限: 署名する全バイナリで product name
+      属性をプロジェクト名に、product version 属性を
+      ビルド内で同一値にそろえて強制する設定が要る
+      （現行 version_info.txt はその形になっている）
 
 ### 申請文面（英語、そのまま使える形）
 
@@ -158,11 +183,13 @@ GitHub Actions from this public repository)
 CI system: GitHub Actions
 ```
 
-申請先は SignPath のオープンソース向けページ
-（https://about.signpath.io/product/open-source ）から。
+申請先は SignPath Foundation の申請ページ
+（https://signpath.org/apply 。条件の正本は
+https://signpath.org/terms.html ）から。
 承認後は、SignPath の GitHub 連携で Actions 成果物を提出し、
-承認者が承認すると署名済み exe が返る形になる。署名を
-始めたら README に次の帰属表示を追記する。
+承認者が承認すると署名済み exe が返る形になる。申請時点で
+README のコード署名ポリシーに次の帰属表示を入れる
+（署名開始後ではない）。
 
 > Free code signing provided by SignPath.io, certificate by
 > SignPath Foundation

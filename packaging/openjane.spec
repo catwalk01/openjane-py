@@ -61,24 +61,29 @@ _UNUSED_QT = [
 # Pillow は動画GIF切り出し（RGB→アニメーションGIF書き出し）
 # だけに使う。preinitで読まれる BMP/GIF/JPEG/PPM/PNG 以外の
 # プラグインは除外する（PIL.Image.init は読めないプラグインを
-# 黙って飛ばすので、除外してもGIF書き出しは壊れない）。
+# 黙って飛ばす）。ただし残す側がトップレベルで import する
+# 補助モジュールは除外できない: PIL.Image 自体が TiffTags、
+# Gif/Png が ImageChops、ImagePalette が Gimp*File、
+# Jpeg が JpegPresets を読む。これらを除外すると
+# 「from PIL import Image」自体が失敗してGIF書き出しが
+# 丸ごと壊れる（2026-12-29隣接監査で実測）。
 _UNUSED_PIL = [
     "AvifImagePlugin", "BlpImagePlugin", "BufrStubImagePlugin",
     "CurImagePlugin", "DcxImagePlugin", "DdsImagePlugin",
     "EpsImagePlugin", "FitsImagePlugin", "FliImagePlugin",
     "FpxImagePlugin", "FtexImagePlugin", "GbrImagePlugin",
-    "GimpGradientFile", "GimpPaletteFile", "GribStubImagePlugin",
+    "GribStubImagePlugin",
     "Hdf5StubImagePlugin", "IcnsImagePlugin", "IcoImagePlugin",
-    "ImImagePlugin", "ImageChops", "ImageCms", "ImageFilter",
+    "ImImagePlugin", "ImageCms", "ImageFilter",
     "ImageOps", "ImageQt", "ImageShow", "ImageTk", "ImtImagePlugin",
-    "IptcImagePlugin", "Jpeg2KImagePlugin", "JpegPresets",
+    "IptcImagePlugin", "Jpeg2KImagePlugin",
     "McIdasImagePlugin", "MicImagePlugin", "MpegImagePlugin",
     "MpoImagePlugin", "MspImagePlugin", "PalmImagePlugin",
     "PcdImagePlugin", "PcxImagePlugin", "PdfImagePlugin",
     "PdfParser", "PixarImagePlugin", "PsdImagePlugin",
     "QoiImagePlugin", "SgiImagePlugin", "SpiderImagePlugin",
     "SunImagePlugin", "TgaImagePlugin", "TiffImagePlugin",
-    "TiffTags", "WebPImagePlugin", "WmfImagePlugin",
+    "WebPImagePlugin", "WmfImagePlugin",
     "XVThumbImagePlugin", "XbmImagePlugin", "XpmImagePlugin",
 ]
 EXCLUDES = (
@@ -111,28 +116,38 @@ a = Analysis(
 def _keep_bundle(dest: str) -> bool:
     path = dest.replace("\\", "/").lower()
     name = path.rsplit("/", 1)[-1]
-    # Qt翻訳は日本語だけ残す（標準ダイアログ用）。約7MB削減見込み
-    if "/translations/" in path and path.endswith(".qm"):
-        return path.endswith("_ja.qm")
-    # PDFを画像として開く機能はない。qpdfプラグインと
-    # QtPdfライブラリで約4.5MB削減見込み
-    if "plugins/imageformats/" in path and "qpdf" in name:
-        return False
-    if name.startswith(("libqt6pdf", "qt6pdf")):
-        return False
-    # Qt仮想キーボードは使わない（日本語入力はWindows IME）。
-    # プラグインとライブラリで約0.7MB削減見込み。
-    # QtQuick/Qmlライブラリ自体はFFmpegプラグインが依存する
-    # ため残す
-    if "virtualkeyboard" in name:
-        return False
-    # Pillowの未使用形式（AVIF/WebP/カラーマネジメント/Tk連携）。
-    # GIF書き出しに必要な _imaging 本体とその依存
-    # （libjpeg/libtiff等）は残す。約6MB削減見込み
-    if name.startswith(("_avif", "_webp", "_imagingcms",
-                        "_imagingtk", "libavif", "libwebp",
-                        "libsharpyuv", "liblcms2")):
-        return False
+    # 除外は PySide6 / Pillow 配下だけに当てる。自前データ
+    # （skins/ 等）に同名ファイルがあっても落とさない。
+    # また Qt 側が将来 libwebp 等を別DLLで同梱する形に
+    # なっても、Pillow 側の同名ライブラリと混同して
+    # Qt の WebP 画像プラグインの依存を落とさない
+    in_qt = path.startswith("pyside6/")
+    in_pil = path.startswith(("pil/", "pillow.libs/"))
+    if in_qt:
+        # Qt翻訳は日本語だけ残す（標準ダイアログ用。
+        # 読み込みは openjane.qttranslations）。約7MB削減見込み
+        if "/translations/" in path and path.endswith(".qm"):
+            return path.endswith("_ja.qm")
+        # PDFを画像として開く機能はない。qpdfプラグインと
+        # QtPdfライブラリで約4.5MB削減見込み
+        if "plugins/imageformats/" in path and "qpdf" in name:
+            return False
+        if name.startswith(("libqt6pdf", "qt6pdf")):
+            return False
+        # Qt仮想キーボードは使わない（日本語入力はWindows IME）。
+        # プラグインとライブラリで約0.7MB削減見込み。
+        # QtQuick/Qmlライブラリ自体はFFmpegプラグインが依存する
+        # ため残す
+        if "virtualkeyboard" in name:
+            return False
+    if in_pil:
+        # Pillowの未使用形式（AVIF/WebP/カラーマネジメント/
+        # Tk連携）。GIF書き出しに必要な _imaging 本体と
+        # その依存（libjpeg/libtiff等）は残す。約6MB削減見込み
+        if name.startswith(("_avif", "_webp", "_imagingcms",
+                            "_imagingtk", "libavif", "libwebp",
+                            "libsharpyuv", "liblcms2")):
+            return False
     return True
 
 

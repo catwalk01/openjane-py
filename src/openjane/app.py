@@ -1422,6 +1422,10 @@ def main(argv: list[str] | None = None) -> int:
     # 窓を作る前にアプリ全体のアイコンを設定する
     set_windows_app_user_model_id()
     app = QApplication(sys.argv)
+    # 標準ダイアログ等の日本語化（同梱は qt*_ja.qm のみ。
+    # 読めなくても英語表示で起動を続ける）
+    from .qttranslations import install_qt_translations
+    install_qt_translations(app)
     apply_app_icon(app)
     if profile_managed:
         if args.profile:
