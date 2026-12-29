@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox
 
 from .findquery import (FindOptions, compile_find,
                         sanitize_find_options, to_utf16_spans)
+from .scroll_anchor import centered_scroll_value
 
 _MODE_LABELS = (("normal", "通常"), ("regex", "正規表現"),
                 ("migemo", "migemo"))
@@ -803,6 +804,29 @@ class FindOpsMixin:
             self._rerender_for_extract()
         self.statusBar().showMessage(message)
 
+    @staticmethod
+    def _center_find_cursor(view) -> None:
+        """検索一致箇所をスレビューの真ん中に寄せる。
+
+        ensureCursorVisible だけだと一致箇所が画面の上端／
+        下端に張り付き、前後のレスが読めない（次へは下端、
+        前へは上端に来る）。まず表示範囲へ入れてレイアウトと
+        横位置を確定させてから、縦だけ中央へ寄せ直す。
+        文書の先頭・末尾付近では可能な範囲まで。
+        """
+        view.ensureCursorVisible()
+        try:
+            viewport = view.viewport()
+            bar = view.verticalScrollBar()
+            rect = view.cursorRect()
+        except Exception:  # noqa: BLE001 - 測れなければ端寄せのまま
+            return
+        if viewport is None or viewport.height() <= 0:
+            return
+        bar.setValue(centered_scroll_value(
+            bar.value(), rect.top(), rect.height(),
+            viewport.height(), bar.minimum(), bar.maximum()))
+
     def find_in_thread(self, forward: bool,
                        query: str | None = None) -> None:
         """F3/Shift+F3・Enter: 検索条件で次/前の一致へ移動する。"""
@@ -926,7 +950,7 @@ class FindOpsMixin:
         cancel = getattr(self, "_cancel_view_position_restore", None)
         if cancel is not None:
             cancel(view)
-        view.ensureCursorVisible()
+        self._center_find_cursor(view)
         if hasattr(view, "note_scroll_position"):
             view.note_scroll_position()
         note = "（先頭へ戻りました）" if wrapped and forward else \

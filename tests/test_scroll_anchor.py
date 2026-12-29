@@ -11,8 +11,9 @@ SRC = ROOT / "src" / "openjane"
 sys.path.insert(0, str(ROOT / "src"))
 
 from openjane.scroll_anchor import (  # noqa: E402
-    ScrollAnchor, is_at_bottom, pick_scroll_anchor,
-    resolve_scroll_anchor, scrollbar_range_broken)
+    ScrollAnchor, centered_scroll_value, is_at_bottom,
+    pick_scroll_anchor, resolve_scroll_anchor,
+    scrollbar_range_broken)
 
 
 def _src(name):
@@ -140,7 +141,7 @@ def test_intentional_jump_cancels_pending_restore():
     findops = _src("findops.py")
     find = findops[findops.index("def find_in_thread"):]
     assert find.index("cancel_pending_scroll_anchor") \
-        < find.index("ensureCursorVisible")
+        < find.index("_center_find_cursor")
     dialogs = _src("dialogs.py")
     view = dialogs[dialogs.index("class ThreadView"):]
     # Home/End・ホイール・スクロールバー操作でも取り消す
@@ -357,3 +358,39 @@ def test_follow_latest_setting_in_settings_dialog():
     # 投稿後の再取得も同じ設定に従う
     writeops = _src("writeops.py")
     assert writeops.count("follow_latest_on_update") >= 2
+
+
+def test_centered_scroll_value_centers_find_match():
+    # 次へ: ensureCursorVisible 後は一致が下端（top=580, 高さ20,
+    # 画面600）→ 中央（top=290）になるよう 290 進める
+    assert centered_scroll_value(1000, 580, 20, 600, 0, 5000) == 1290
+    # 前へ: 一致が上端（top=0）→ 中央になるよう 290 戻す
+    assert centered_scroll_value(1000, 0, 20, 600, 0, 5000) == 710
+    # 既に中央なら動かない
+    assert centered_scroll_value(1000, 290, 20, 600, 0, 5000) == 1000
+    # 文書の先頭・末尾付近では範囲内に収める（可能な範囲で中央）
+    assert centered_scroll_value(0, 0, 20, 600, 0, 5000) == 0
+    assert centered_scroll_value(5000, 580, 20, 600, 0, 5000) == 5000
+    # 一致自体が画面より高い場合は上端合わせ（先頭を見切れさせない）
+    assert centered_scroll_value(1000, 580, 800, 600, 0, 5000) == 1580
+    # 画面寸法が未確定（非表示等）では現在値を範囲内に収めるだけ
+    assert centered_scroll_value(1000, 0, 20, 0, 0, 5000) == 1000
+    assert centered_scroll_value(9999, 0, 20, 0, 0, 5000) == 5000
+
+
+def test_find_next_prev_centers_match_on_all_entries():
+    # Enter/Shift+Enter・次へ前へボタン・F3/Shift+F3・縦検索バーは
+    # すべて find_in_thread 経由で、中央寄せを通る
+    findops = _src("findops.py")
+    find = findops[findops.index("def find_in_thread"):]
+    find = find[:find.index("def _find_zero_hint")]
+    assert "_center_find_cursor(view)" in find
+    assert "view.ensureCursorVisible()" not in find
+    helper = findops[findops.index("def _center_find_cursor"):]
+    helper = helper[:helper.index("def find_in_thread")]
+    # 横位置・レイアウト確定のため先に表示範囲へ入れ、縦だけ寄せる
+    assert helper.index("ensureCursorVisible") \
+        < helper.index("centered_scroll_value")
+    for name in ("app.py", "inputops.py", "menus.py",
+                 "verticalbars.py"):
+        assert "find_in_thread" in _src(name), name

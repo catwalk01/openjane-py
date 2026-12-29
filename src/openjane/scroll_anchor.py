@@ -125,6 +125,33 @@ def resolve_scroll_anchor(
     return int(round(min(max(value, 0.0), limit)))
 
 
+def centered_scroll_value(scroll: float, cursor_top: float,
+                          cursor_height: float,
+                          viewport_height: float,
+                          minimum: float = 0.0,
+                          maximum: float = 0.0) -> int:
+    """カーソル（検索一致箇所）が画面中央に来るスクロール値。
+
+    cursor_top / cursor_height はビューポート座標（現在の
+    スクロール位置で見えている位置）。ensureCursorVisible は
+    一致箇所を画面の上端／下端へ寄せるため、次へ／前へで
+    飛ぶたびに該当レスが端に張り付いて前後が読めない。
+    中央へ寄せ、文書の先頭・末尾付近では範囲内に収める
+    （可能な範囲で中央）。一致箇所自体が画面より高い場合は
+    中央寄せで先頭が見切れるため上端合わせにする。
+    """
+    limit_low = float(minimum)
+    limit_high = max(limit_low, float(maximum))
+    if viewport_height <= 0:
+        return int(round(min(max(scroll, limit_low), limit_high)))
+    if cursor_height >= viewport_height:
+        value = scroll + cursor_top
+    else:
+        value = (scroll + cursor_top + cursor_height / 2.0
+                 - viewport_height / 2.0)
+    return int(round(min(max(value, limit_low), limit_high)))
+
+
 def scrollbar_range_broken(document_height: float,
                            viewport_height: float,
                            bar_maximum: float,
