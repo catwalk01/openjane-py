@@ -259,6 +259,22 @@ _RETIRED_GESTURE_ACTIONS: dict[str, str] = {
 }
 
 
+# 旧既定キャプション → 現行キャプション。keyconf.ini更新や
+# 設定保存で旧既定のまま書き出された [Caption] が、新しい
+# 既定名を上書きして素の「ブラウザで開く」に戻らないよう、
+# 旧既定と完全一致する分だけ読み替えする（自分で付けた
+# 別の名前はそのまま残す）
+LEGACY_CAPTIONS: dict[str, dict[str, str]] = {
+    "open_thread_browser": {
+        "ブラウザで開く": "スレッドをブラウザで開く"},
+}
+
+
+def migrate_caption(name: str, caption: str) -> str:
+    """旧既定キャプションなら現行名へ、それ以外はそのまま。"""
+    return LEGACY_CAPTIONS.get(name, {}).get(caption, caption)
+
+
 @dataclass
 class KeyConf:
     keys: dict[str, str]
@@ -292,7 +308,7 @@ class KeyConf:
             if parser.has_section("Caption"):
                 for name, cap in parser.items("Caption"):
                     if name in captions and cap:
-                        captions[name] = cap
+                        captions[name] = migrate_caption(name, cap)
         return cls(keys, captions)
 
     def save(self, path: str | Path) -> None:

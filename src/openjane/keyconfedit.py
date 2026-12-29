@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 
 from .textdoc import TextDocumentMixin
-from .keyconf import DEFAULT_ACTIONS
+from .keyconf import DEFAULT_ACTIONS, migrate_caption
 
 _MODIFIERS = {
     "ctrl": "Ctrl", "control": "Ctrl",
@@ -226,7 +226,10 @@ class KeyConfDocument(TextDocumentMixin):
             if line.removed or line.section != "Caption":
                 continue
             if line.name in captions and line.value:
-                captions[line.name] = line.value
+                # 旧既定キャプションのまま保存された分は
+                # 現行名で表示・適用する（keyconf.load と同じ）
+                captions[line.name] = migrate_caption(
+                    line.name, line.value)
         return captions
 
     def conflicts(self) -> dict[str, list[str]]:
@@ -326,15 +329,24 @@ class KeyConfDocument(TextDocumentMixin):
                 self.set_key(name, keys[name])
         if captions:
             for name in DEFAULT_ACTIONS:
-                caption = captions.get(name, "")
-                if not caption \
-                        or self.captions().get(name) == caption:
+                caption = migrate_caption(
+                    name, captions.get(name, ""))
+                if not caption:
                     continue
                 existing = [
                     line for line in self.lines
                     if not line.removed
                     and line.section == "Caption"
                     and line.name == name]
+                if existing:
+                    # 実効値（旧既定の読み替え後）が同じでも、
+                    # 行自体が旧名のままなら新名へ書き換えて
+                    # ファイル側も収束させる
+                    if all(line.value == caption
+                           for line in existing):
+                        continue
+                elif self.captions().get(name) == caption:
+                    continue
                 self._edited.add(name)
                 if existing:
                     for line in existing:

@@ -1137,19 +1137,29 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             link_url = entry.get("click_url") \
                 or entry.get("url") or ""
         if link_url and copy_text is not None:
+            # BEリンクは対象がプロフィールなので、本表示の
+            # 右クリックと同じ名前で出す（「リンクを…」だと
+            # 何が開くか分からず、設定画面のカタログでも
+            # BE用として隠す／並べ替えができない）
+            is_be = anchor.startswith("be:")
             menu.addAction(
-                "URLをコピー",
+                "BEプロフィールURLをコピー" if is_be
+                else "URLをコピー",
                 lambda _checked=False, u=link_url: copy_text(u))
             if anchor:
-                menu.addAction(
-                    "リンクを開く",
-                    lambda _checked=False, lv=level, u=anchor:
-                    self._popup_link_clicked(lv, u))
+                # BEはクリック相当（プロフィールを外部で開く）と
+                # ブラウザ行きが同じ先なので、重ねて出さない
+                if not is_be:
+                    menu.addAction(
+                        "リンクを開く",
+                        lambda _checked=False, lv=level, u=anchor:
+                        self._popup_link_clicked(lv, u))
                 # mailto: はブラウザ行きではないので出さない
                 if link_url.lower().startswith(
                         ("http://", "https://")):
                     menu.addAction(
-                        "リンクをブラウザで開く",
+                        "BEプロフィールをブラウザで開く" if is_be
+                        else "リンクをブラウザで開く",
                         lambda _checked=False, u=link_url:
                         self.open_external(u))
             elif entry.get("kind") == "image":
