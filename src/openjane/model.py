@@ -39,6 +39,12 @@ class Thread:
     dat_dropped: bool = False  # DAT落ち・過去ログ（書き込み不可。タブ色用）
     log_broken: bool = False  # 取得失敗・空dat（ログ破損。タブ色用）
     past_log: bool = False  # 一覧表示用の過去ログ行（dat落ち・ローカルdat）
+    # dat取得成功（304含む）の時刻。subject/巡回スナップ
+    # ショットがそれより古い場合は、取得結果の方が新しい
+    # 材料として一括クローズ判定で優先する（あぼーんで
+    # レス数が減った後、古い既知総数で残り続けないため）
+    fetched_at: float = field(default=0.0, repr=False,
+                              compare=False)
     # 連鎖NG集合のキャッシュ（threadops._is_ng_res が控える）。
     # slots なので宣言が無いと代入で AttributeError になり、
     # ホバー経路の例外が Qt に飲まれてポップアップが

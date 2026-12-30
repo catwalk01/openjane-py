@@ -1209,6 +1209,8 @@ class ThreadOpsMixin:
         def done(payload):
             _old, result = payload
             if result.status == 304 and old:
+                import time as _time
+                thread.fetched_at = _time.time()
                 consume = getattr(
                     self, "_consume_pending_res_jump", None)
                 if consume is not None:
@@ -1423,6 +1425,11 @@ class ThreadOpsMixin:
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
+        if not fail_note and result.status in (200, 206, 304):
+            # 取得失敗でローカル表示中・不完全末尾の場合は
+            # 「最新を確認した」材料にしない
+            import time as _time
+            thread.fetched_at = _time.time()
         # 投稿直後の再取得なら自分のレス番をここで特定して
         # 描画（MYPOST/REPLY）に間に合わせる
         self._resolve_pending_my_posts(
@@ -1544,6 +1551,8 @@ class ThreadOpsMixin:
         if thread.res_list and thread.res_list[0].title:
             thread.title = thread.res_list[0].title
         thread.res_count = len(thread.res_list)
+        import time as _time
+        thread.fetched_at = _time.time()
         self._resolve_pending_my_posts(thread)
         # on_dat と同じく、follow_latest なら件数が増えていなくても
         # 最新へ（過去ログ再取得で上端レス基準に戻らないように）

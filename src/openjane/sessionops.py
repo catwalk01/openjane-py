@@ -444,6 +444,9 @@ class SessionOpsMixin:
                 continue
             tab_thread.res_list = list(thread.res_list)
             tab_thread.res_count = thread.res_count
+            tab_thread.fetched_at = max(
+                getattr(tab_thread, "fetched_at", 0.0) or 0.0,
+                getattr(thread, "fetched_at", 0.0) or 0.0)
             tab_thread.notice = thread.notice
             tab_thread.dat_dropped = thread.dat_dropped
             tab_thread.log_broken = thread.log_broken

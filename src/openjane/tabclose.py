@@ -52,11 +52,15 @@ def thread_is_write_ng(thread, total: int | None = None) -> bool:
 def has_no_new(read: int, fetched: int, total: int) -> bool:
     """新着なし（既読が取得済み・既知レス数に追いついている）か。
 
-    未取得（fetched=0）は新着の有無が分からないので対象に
-    しない。subject等で既知数が取得済みより多い場合も、
-    未取得の新着があるので対象にしない。既読が取得済み以上
-    でも既知数がそれより多ければ同様。
+    起動時復元の遅延タブは本文未読込（fetched=0）でも、
+    subject・巡回・一覧・重複タブで既知総数が分かっていて
+    既読がそこへ追いついていれば新着なしと判定する
+    （タブ色では新着なしに見えるのに一括クローズだけ
+    残る、という食い違いを防ぐ）。既知総数自体が無い
+    （total=0）場合は有無不明なので対象にしない。
+    subject等で既知数が取得済みより多い場合も、未取得の
+    新着があるので対象にしない。
     """
-    if fetched <= 0 or read <= 0:
+    if read <= 0 or total <= 0:
         return False
     return read >= fetched and read >= total

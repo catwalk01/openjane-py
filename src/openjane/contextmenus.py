@@ -2264,7 +2264,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         # 取得中タブを閉じると取得完了の描画で復活するので残す
         for group, i, _view, thread in sorted(
                 targets, key=lambda e: (id(e[0]), -e[1])):
-            if (thread.board_url, thread.dat_name) in refreshing:
+            if thread_key_in(refreshing, thread.board_url,
+                             thread.dat_name):
                 busy += 1
                 continue
             try:
@@ -2325,54 +2326,137 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                   "no_new": "新着なしのタブ"}
         label = labels[kind]
 
-        def known_total(thread) -> int:
-            total = thread_total(thread)
-            key = (thread.board_url, thread.dat_name)
-            for other, _view in list(self.tabs.values()):
-                if (other.board_url, other.dat_name) == key:
-                    total = max(total, thread_total(other))
-            snapshots = getattr(
-                self, "_board_thread_counts", None) or {}
-            for dat_name, count in snapshots.get(
-                    thread.board_url, ()):
-                if dat_name == thread.dat_name:
-                    total = max(total, count or 0)
-            for entry_thread in getattr(
-                    self, "board_threads", None) or []:
-                if entry_thread.board_url == thread.board_url \
-                        and entry_thread.dat_name == thread.dat_name:
-                    total = max(total, entry_thread.res_count or 0)
+        from .logdeleteconfirm import thread_identity
+        from .postguard import normalize_board_url
+
+        def duplicates(thread):
+            ident = thread_identity(thread.board_url,
+                                    thread.dat_name)
+            return [other for other, _view
+                    in list(self.tabs.values())
+                    if thread_identity(other.board_url,
+                                       other.dat_name) == ident]
+
+        def fetched_count(thread) -> int:
+            # 遅延復元タブは本文未読込でも、重複タブ側で
+            # 取得済みならその分で判定する
+            return max([len(thread.res_list or [])]
+                       + [len(o.res_list or [])
+                          for o in duplicates(thread)])
+
+        def patrol_entry(thread):
             patrol = getattr(self, "_fav_patrol_state", None)
             if patrol is None:
                 store_fn = getattr(self, "_fav_patrol_store", None)
                 if callable(store_fn):
                     try:
                         patrol = store_fn()
-                    except Exception:  # noqa: BLE001 - 材料なしで続ける
+                    except Exception:  # noqa: BLE001
                         patrol = None
-            entry = patrol.entries.get(key) \
-                if patrol is not None else None
-            if entry is not None and entry.status != "gone":
-                total = max(total, entry.total or 0)
+            if patrol is None:
+                return None
+            ident = thread_identity(thread.board_url,
+                                    thread.dat_name)
+            for key, entry in (patrol.entries or {}).items():
+                if isinstance(key, tuple) and len(key) == 2 \
+                        and thread_identity(key[0], key[1]) == ident:
+                    return entry
+            return None
+
+        def known_total(thread) -> int:
+            # 材料の鮮度: dat取得成功より古いsubject/巡回
+            # スナップショットの既知総数は使わない（あぼーん
+            # 等でレス数が減った後、古い総数で残り続けない）。
+            # 取得時刻が無いタブ（ローカル表示等）は従来通り
+            # 全材料の最大値で見る
+            fetched_at = max(
+                [getattr(thread, "fetched_at", 0.0) or 0.0]
+                + [getattr(o, "fetched_at", 0.0) or 0.0
+                   for o in duplicates(thread)])
+            total = thread_total(thread)
+            for other in duplicates(thread):
+                total = max(total, thread_total(other))
+            snapshots = getattr(
+                self, "_board_thread_counts", None) or {}
+            counts_at = getattr(
+                self, "_board_thread_counts_at", None) or {}
+            board_ident = normalize_board_url(thread.board_url)
+            dat_ident = thread_identity(
+                thread.board_url, thread.dat_name)[1]
+            for board_url, counts in snapshots.items():
+                if normalize_board_url(board_url) != board_ident:
+                    continue
+                at = counts_at.get(board_url, 0) or 0
+                if fetched_at and at and at < fetched_at:
+                    continue
+                for dat_name, count in counts:
+                    if thread_identity(board_url, dat_name)[1] \
+                            == dat_ident:
+                        total = max(total, count or 0)
+            current = getattr(self, "current_board", None)
+            list_at = counts_at.get(
+                getattr(current, "url", ""), 0) or 0
+            if not (fetched_at and list_at
+                    and list_at < fetched_at):
+                ident = thread_identity(thread.board_url,
+                                        thread.dat_name)
+                for entry_thread in getattr(
+                        self, "board_threads", None) or []:
+                    if thread_identity(entry_thread.board_url,
+                                       entry_thread.dat_name) \
+                            == ident:
+                        total = max(
+                            total, entry_thread.res_count or 0)
+            entry = patrol_entry(thread)
+            if entry is not None and entry.status == "ok":
+                checked_at = getattr(entry, "checked_at", 0) or 0
+                if not (fetched_at and checked_at
+                        and checked_at < fetched_at):
+                    total = max(total, entry.total or 0)
+            elif entry is not None and entry.status == "error":
+                # error時の総数は前回値の保持で鮮度不明。
+                # dat取得成功済みなら取得結果を優先する
+                if not fetched_at:
+                    total = max(total, entry.total or 0)
             return total
 
-        def matches(thread) -> bool:
+        # 対象外理由の件数（「ありません」だけでは何故残るか
+        # 分からないため、判定材料なし／しおり未到達を出す）
+        skip_reasons: dict[str, int] = {}
+
+        def matches(thread, count_reason: bool = False) -> bool:
             if not thread.board_url \
                     or thread.board_url.startswith("local://"):
                 return False
             if kind == "write_ng":
-                return thread_is_write_ng(
-                    thread, total=known_total(thread))
-            fetched = len(thread.res_list or [])
+                if thread_is_write_ng(
+                        thread, total=known_total(thread)):
+                    return True
+                # 巡回でsubjectに無い＝DAT落ち相当。遅延タブ
+                # ではdat_droppedがまだ立っていない
+                entry = patrol_entry(thread)
+                return entry is not None \
+                    and entry.status == "gone"
+            fetched = fetched_count(thread)
             read = self.read_state.read_count(
                 thread.board_url, thread.dat_name)
-            if not has_no_new(read, fetched, known_total(thread)):
+            total = known_total(thread)
+            if not has_no_new(read, fetched, total):
+                if count_reason and read > 0 and total <= 0:
+                    skip_reasons["unknown"] = \
+                        skip_reasons.get("unknown", 0) + 1
                 return False
             # 手動しおりが取得済みの途中にあれば、既読数が
             # 進んでいても「ここまで読んだ」先が残っている
             bookmark = self.read_state.bookmark(
                 thread.board_url, thread.dat_name)
-            return bookmark is None or bookmark >= fetched
+            if bookmark is not None and bookmark < max(
+                    fetched, total):
+                if count_reason:
+                    skip_reasons["bookmark"] = \
+                        skip_reasons.get("bookmark", 0) + 1
+                return False
+            return True
 
         def would_match_local(thread) -> bool:
             # local:// でなければ対象だった件数（理由表示用）
@@ -2409,8 +2493,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 view = group.widget(i)
                 in_groups.add(id(view))
                 thread = by_view.get(id(view))
-                if thread is not None and matches(thread) \
-                        and not is_extract(id(view)):
+                if thread is not None and not is_extract(id(view)) \
+                        and matches(thread, count_reason=True):
                     targets.append((group, i, view, thread))
         detached = sum(
             1 for view_id, thread in by_view.items()
@@ -2433,6 +2517,15 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         if local_excluded:
             notes.append(
                 f"ログ検索結果の{local_excluded}件は対象外です")
+        if skip_reasons.get("unknown"):
+            notes.append(
+                f"未読込で新着の有無が分からない"
+                f"{skip_reasons['unknown']}件は残しています"
+                "（一度開くか全タブ新着チェック後にお試しください）")
+        if skip_reasons.get("bookmark"):
+            notes.append(
+                f"手動しおり未到達の{skip_reasons['bookmark']}件"
+                "は残しています")
         if not targets:
             note = f"（{'、'.join(notes)}）" if notes else ""
             self.statusBar().showMessage(f"{label}はありません{note}")
@@ -2469,10 +2562,12 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 locked += 1
                 continue
             key = (thread.board_url, thread.dat_name)
-            if key in refreshing or (
+            from .postguard import normalize_board_url as _norm
+            if thread_key_in(refreshing, *key) or (
                     kind == "no_new" and (
-                        thread.board_url in loading_boards
-                        or key in patrol_checking)):
+                        _norm(thread.board_url) in {
+                            _norm(u) for u in loading_boards}
+                        or thread_key_in(patrol_checking, *key))):
                 busy += 1
                 continue
             try:

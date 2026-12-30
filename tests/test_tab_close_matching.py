@@ -145,3 +145,35 @@ def test_duplicate_close_refreshing_and_failure_paths():
     threadops = _src("threadops.py")
     assert "prev_entries" in threadops
     assert "self.recent_closed.entries = prev_entries" in threadops
+
+
+def test_no_new_lazy_tab_with_known_total():
+    # 起動時復元の遅延タブ（本文未読込 fetched=0）でも、
+    # 既知総数に既読が追いついていれば新着なし
+    assert has_no_new(read=100, fetched=0, total=100)
+    assert has_no_new(read=100, fetched=0, total=90)
+    # 既知総数が無ければ有無不明で対象外
+    assert not has_no_new(read=100, fetched=0, total=0)
+    # 既知総数が既読より多ければ未取得の新着あり
+    assert not has_no_new(read=100, fetched=0, total=101)
+    assert not has_no_new(read=0, fetched=0, total=100)
+
+
+def test_close_matching_freshness_and_reasons():
+    ctx = _src("contextmenus.py")
+    body = ctx.split("def _close_tabs_matching")[1] \
+        .split("def check_all_tabs_new")[0]
+    # 重複タブの取得済み分・表記ゆれ吸収で判定する
+    assert "def fetched_count" in body
+    assert "thread_identity" in body
+    # dat取得成功より古いsubject/巡回材料は使わない
+    assert "fetched_at" in body
+    assert "_board_thread_counts_at" in body
+    # 巡回 gone は書き込み不可（遅延タブのDAT落ち）
+    assert 'entry.status == "gone"' in body
+    # 残る理由（判定材料なし／しおり）を件数で知らせる
+    assert "未読込で新着の有無が分からない" in body
+    assert "手動しおり未到達の" in body
+    # 取得成功時刻の記録経路
+    assert "thread.fetched_at = _time.time()" in _src("threadops.py")
+    assert "_board_thread_counts_at" in _src("boardops.py")

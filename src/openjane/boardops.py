@@ -1295,6 +1295,15 @@ class BoardOpsMixin:
             self._board_thread_counts = {}
         self._board_thread_counts[board.url] = [
             (t.dat_name, t.res_count) for t in threads]
+        if fresh:
+            # キャッシュ表示では時刻を進めない（古い既知総数が
+            # dat取得結果より新しい材料に化けないように）
+            counts_at = getattr(
+                self, "_board_thread_counts_at", None)
+            if not isinstance(counts_at, dict):
+                counts_at = self._board_thread_counts_at = {}
+            import time as _time
+            counts_at[board.url] = _time.time()
         self._board_counts_version = getattr(
             self, "_board_counts_version", 0) + 1
         # 板タブ色用: この板に取得済み新着ありスレがあるか
