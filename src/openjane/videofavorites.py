@@ -8,14 +8,18 @@ URLとして登録でき、開くときは通常の動画ビューア経路へ�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 FILENAME = "video_favorites.json"
+THUMB_DIRNAME = "video_favorite_thumbs"
+_THUMB_NAME_RE = re.compile(r"^[0-9a-f]{64}\.png$")
 MAX_ENTRIES = 5000
 _KINDS = {"file", "youtube", "external"}
 
@@ -37,6 +41,7 @@ class VideoFavorite:
     title: str = ""
     kind: str = "external"
     added_at: float = 0.0
+    thumb: str = ""
 
     @property
     def display_title(self) -> str:
@@ -67,6 +72,23 @@ class VideoFavoritesStore:
         self.loaded = False
         self.dirty = False
         self.load_error = ""
+        self._pending_thumb_deletes: set[str] = set()
+
+    @property
+    def thumb_dir(self):
+        return self.path.parent / THUMB_DIRNAME \
+            if self.path is not None else None
+
+    def thumb_path(self, entry_or_url):
+        thumb = getattr(entry_or_url, "thumb", "")
+        if not thumb and isinstance(entry_or_url, str):
+            self.load()
+            entry = self._entries.get(_clean_url(entry_or_url))
+            thumb = entry.thumb if entry else ""
+        if self.thumb_dir is None or \
+                not _THUMB_NAME_RE.match(thumb or ""):
+            return None
+        return self.thumb_dir / thumb
 
     def load(self) -> None:
         if self.loaded:
@@ -77,6 +99,7 @@ class VideoFavoritesStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
+            self._sweep_orphan_thumbs()
             return
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             self.load_error = str(e)
@@ -92,12 +115,68 @@ class VideoFavoritesStore:
                 continue
             title = item.get("title")
             kind = item.get("kind")
+            thumb = item.get("thumb")
             self._entries[url] = VideoFavorite(
                 url=url,
                 title=title.strip()[:300] if isinstance(title, str)
                 else "",
                 kind=kind if kind in _KINDS else "external",
-                added_at=_clean_epoch(item.get("added_at")))
+                added_at=_clean_epoch(item.get("added_at")),
+                thumb=thumb if isinstance(thumb, str)
+                and _THUMB_NAME_RE.match(thumb) else "")
+        self._sweep_orphan_thumbs()
+
+    def _sweep_orphan_thumbs(self) -> None:
+        # 保存失敗・強制終了で残った未参照サムネイルだけ掃除する
+        if self.thumb_dir is None:
+            return
+        used = {e.thumb for e in self._entries.values() if e.thumb}
+        try:
+            names = [p.name for p in self.thumb_dir.iterdir()]
+        except OSError:
+            return
+        for name in names:
+            if _THUMB_NAME_RE.match(name) and name not in used:
+                try:
+                    (self.thumb_dir / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def get(self, url: str):
+        self.load()
+        return self._entries.get(_clean_url(url))
+
+    def set_title(self, url: str, title: str) -> bool:
+        self.load()
+        entry = self._entries.get(_clean_url(url))
+        title = str(title or "").strip()[:300]
+        if entry is None or not title or entry.title == title:
+            return False
+        from dataclasses import replace
+        self._entries[entry.url] = replace(entry, title=title)
+        self.dirty = True
+        return True
+
+    def set_thumbnail(self, url: str, data: bytes) -> bool:
+        """サムネイルPNGを保存して紐付ける。未登録なら何もしない
+        （取得中に解除された分を復活させない）。"""
+        self.load()
+        entry = self._entries.get(_clean_url(url))
+        if entry is None or not data or self.thumb_dir is None:
+            return False
+        name = hashlib.sha256(
+            entry.url.encode("utf-8")).hexdigest() + ".png"
+        from .paths import atomic_write_bytes
+        try:
+            atomic_write_bytes(self.thumb_dir / name, bytes(data))
+        except OSError:
+            return False
+        if entry.thumb != name:
+            from dataclasses import replace
+            self._entries[entry.url] = replace(entry, thumb=name)
+            self.dirty = True
+        self._pending_thumb_deletes.discard(name)
+        return True
 
     def entries(self, query: str = "") -> list[VideoFavorite]:
         self.load()
@@ -122,7 +201,9 @@ class VideoFavoritesStore:
         if not url:
             return False
         if url in self._entries:
-            del self._entries[url]
+            entry = self._entries.pop(url)
+            if entry.thumb:
+                self._pending_thumb_deletes.add(entry.thumb)
             self.dirty = True
             return False
         if len(self._entries) >= MAX_ENTRIES:
@@ -140,8 +221,11 @@ class VideoFavoritesStore:
         self.load()
         removed = 0
         for url in urls or []:
-            if self._entries.pop(_clean_url(url), None) is not None:
+            entry = self._entries.pop(_clean_url(url), None)
+            if entry is not None:
                 removed += 1
+                if entry.thumb:
+                    self._pending_thumb_deletes.add(entry.thumb)
         if removed:
             self.dirty = True
         return removed
@@ -153,10 +237,10 @@ class VideoFavoritesStore:
             return ""
         from .paths import atomic_write_bytes
         payload = json.dumps({
-            "version": 1,
+            "version": 2,
             "entries": [
                 {"url": e.url, "title": e.title, "kind": e.kind,
-                 "added_at": e.added_at}
+                 "added_at": e.added_at, "thumb": e.thumb}
                 for e in self.entries()],
         }, ensure_ascii=False, separators=(",", ":"))
         try:
@@ -164,4 +248,14 @@ class VideoFavoritesStore:
         except OSError as e:
             return str(e)
         self.dirty = False
+        # 一覧の保存が成功してから実体を消す（保存失敗時に
+        # 登録だけ残ってサムネイルが消える形にしない）
+        used = {e.thumb for e in self._entries.values() if e.thumb}
+        for name in list(self._pending_thumb_deletes):
+            if name not in used and self.thumb_dir is not None:
+                try:
+                    (self.thumb_dir / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self._pending_thumb_deletes.discard(name)
         return ""

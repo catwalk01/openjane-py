@@ -319,7 +319,235 @@ class VideoOpsMixin:
         dialog = getattr(self, "_video_favorites_dialog", None)
         if dialog is not None and dialog.isVisible():
             dialog.reload()
+        if registered and not error:
+            # タイトル・サムネイルを補完する（取得できなくても
+            # 登録自体は成立し、一覧ではプレースホルダ表示）
+            self._backfill_video_favorite_metadata([url])
         return registered
+
+    # --- 動画お気に入りのタイトル・サムネイル補完 ----------------
+    def _favorite_pixmap_png(self, pixmap) -> bytes:
+        if pixmap is None or pixmap.isNull():
+            return b""
+        # お気に入り保存用は表示サイズ設定と独立した固定上限
+        max_w, max_h = 320, 180
+        if pixmap.width() > max_w or pixmap.height() > max_h:
+            pixmap = pixmap.scaled(
+                max_w, max_h, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+        from PySide6.QtCore import QBuffer, QIODevice
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not pixmap.save(buffer, "PNG"):
+            return b""
+        return bytes(buffer.data())
+
+    def _save_favorite_metadata(self, url, title="", pixmap=None,
+                                body=b"") -> None:
+        store = self._video_favorites_store()
+        if store.get(url) is None:
+            return  # 取得中に解除された分を復活させない
+        changed = False
+        if title:
+            changed = store.set_title(url, title) or changed
+        data = body or self._favorite_pixmap_png(pixmap)
+        if data:
+            # 画像として読めるものだけ保存する
+            probe = QPixmap()
+            if probe.loadFromData(data):
+                changed = store.set_thumbnail(
+                    url, self._favorite_pixmap_png(probe)) or changed
+        if changed:
+            error = store.save()
+            if error:
+                self.statusBar().showMessage(
+                    f"動画お気に入りを保存できませんでした: {error}")
+                return
+            dialog = getattr(
+                self, "_video_favorites_dialog", None)
+            if dialog is not None and dialog.isVisible():
+                dialog.reload()
+
+    def _favorite_needs_metadata(self, entry) -> bool:
+        if entry is None:
+            return False
+        if not entry.thumb:
+            return True
+        from .video import classify_video_url
+        kind, video_id = classify_video_url(entry.url)
+        return kind == "youtube" and entry.title in (
+            "", f"YouTube {video_id}")
+
+    def _backfill_video_favorite_metadata(self, urls=None) -> None:
+        store = self._video_favorites_store()
+        attempted = getattr(self, "_fav_meta_attempted", None)
+        if attempted is None:
+            attempted = self._fav_meta_attempted = set()
+        if urls is None:
+            # 失敗した補完を一覧を開くたび再試行しない
+            # （次回起動・再登録で再試行する）
+            targets = [e.url for e in store.entries()
+                       if self._favorite_needs_metadata(e)
+                       and e.url not in attempted]
+        else:
+            targets = [u for u in urls
+                       if self._favorite_needs_metadata(
+                           store.get(u))]
+        queue = getattr(self, "_fav_meta_queue", None)
+        if queue is None:
+            queue = self._fav_meta_queue = []
+            self._fav_meta_active = set()
+        if urls is not None:
+            attempted.difference_update(targets)
+        for url in targets:
+            if url not in queue and \
+                    url not in self._fav_meta_active:
+                queue.append(url)
+        self._pump_favorite_metadata()
+
+    def _pump_favorite_metadata(self) -> None:
+        queue = getattr(self, "_fav_meta_queue", None) or []
+        active = getattr(self, "_fav_meta_active", None)
+        if active is None:
+            active = self._fav_meta_active = set()
+        while queue and len(active) < 2:
+            url = queue.pop(0)
+            entry = self._video_favorites_store().get(url)
+            if not self._favorite_needs_metadata(entry):
+                continue
+            active.add(url)
+            self._fetch_favorite_metadata(url, entry.kind)
+
+    def _finish_favorite_metadata(self, url) -> None:
+        attempted = getattr(self, "_fav_meta_attempted", None)
+        if attempted is None:
+            attempted = self._fav_meta_attempted = set()
+        attempted.add(url)
+        active = getattr(self, "_fav_meta_active", None)
+        if active is not None:
+            active.discard(url)
+        self._pump_favorite_metadata()
+
+    def _fetch_favorite_metadata(self, url, kind) -> None:
+        from .video import classify_video_url, youtube_thumbnail_url
+        real_kind, video_id = classify_video_url(url)
+        kind = real_kind or kind
+        cache_dir = self._image_cache_dir() \
+            if hasattr(self, "_image_cache_dir") else None
+        # 既存キャッシュがあれば通信・再生なしで取り込む
+        if cache_dir is not None:
+            cache_key = youtube_thumbnail_url(video_id) \
+                if kind == "youtube" else url + "#video-thumb"
+            try:
+                body = image_cache_path(
+                    cache_dir, cache_key).read_bytes()
+            except OSError:
+                body = b""
+            if body:
+                self._save_favorite_metadata(url, body=body)
+                entry = self._video_favorites_store().get(url)
+                if not self._favorite_needs_metadata(entry):
+                    self._finish_favorite_metadata(url)
+                    return
+                if kind != "youtube":
+                    self._finish_favorite_metadata(url)
+                    return
+                # YouTubeはタイトルだけ続けて取る
+        if kind == "youtube" and video_id:
+            from urllib.parse import quote
+            from .asyncutil import run_async
+            from .net import fetch
+            proxy = getattr(self.settings, "proxy_url", "")
+            thumb_url = youtube_thumbnail_url(video_id)
+            oembed = ("https://www.youtube.com/oembed?url="
+                      + quote(url, safe="") + "&format=json")
+
+            def work():
+                title = ""
+                result = fetch(oembed, proxy=proxy, timeout=15)
+                if result.status == 200:
+                    try:
+                        import json
+                        title = str(json.loads(
+                            result.body.decode("utf-8"))
+                            .get("title") or "")
+                    except (ValueError, UnicodeDecodeError,
+                            AttributeError):
+                        title = ""
+                thumb = fetch(thumb_url, proxy=proxy, timeout=15)
+                return title, thumb.body \
+                    if thumb.status == 200 else b""
+
+            def done(result):
+                title, body = result
+                self._save_favorite_metadata(
+                    url, title=title, body=body)
+                self._finish_favorite_metadata(url)
+
+            run_async(self, work, done,
+                      on_error=lambda _e:
+                      self._finish_favorite_metadata(url))
+            return
+        if kind == "file":
+            self._capture_favorite_frame(url)
+            return
+        self._finish_favorite_metadata(url)
+
+    def _capture_favorite_frame(self, url) -> None:
+        """ミュートで1フレームだけ取り、お気に入りへ保存する。"""
+        try:
+            from PySide6.QtMultimedia import (
+                QAudioOutput, QMediaPlayer, QVideoSink)
+        except Exception:  # noqa: BLE001
+            self._finish_favorite_metadata(url)
+            return
+        apply_media_proxy(self.settings.proxy_url)
+        player = QMediaPlayer(self)
+        audio = QAudioOutput(player)
+        audio.setMuted(True)
+        audio.setVolume(0.0)
+        player.setAudioOutput(audio)
+        sink = QVideoSink(player)
+        player.setVideoSink(sink)
+        state = {"done": False}
+
+        def finish(pixmap=None):
+            if state["done"]:
+                return
+            state["done"] = True
+            try:
+                player.stop()
+                player.setSource(QUrl())
+            except RuntimeError:
+                pass
+            player.deleteLater()
+            if pixmap is not None:
+                self._save_favorite_metadata(url, pixmap=pixmap)
+            self._finish_favorite_metadata(url)
+
+        def on_frame(frame):
+            try:
+                image = frame.toImage()
+            except Exception:  # noqa: BLE001
+                return
+            if not image.isNull():
+                finish(QPixmap.fromImage(image))
+
+        def on_status(status):
+            if status == QMediaPlayer.MediaStatus.LoadedMedia:
+                duration = player.duration()
+                if duration > 2000:
+                    player.setPosition(min(1000, duration // 10))
+                player.play()
+            elif status == QMediaPlayer.MediaStatus.InvalidMedia:
+                finish()
+
+        sink.videoFrameChanged.connect(on_frame)
+        player.errorOccurred.connect(
+            lambda _e, _m: finish())
+        player.mediaStatusChanged.connect(on_status)
+        QTimer.singleShot(CAPTURE_TIMEOUT_MS, lambda: finish())
+        player.setSource(QUrl(url))
 
     def toggle_current_video_favorite_action(self) -> None:
         player = getattr(self, "_video_player", None)
@@ -345,7 +573,17 @@ class VideoOpsMixin:
                     open_url=self.open_video_player,
                     on_changed=_changed,
                     status_message=lambda m:
-                    self.statusBar().showMessage(m))
+                    self.statusBar().showMessage(m),
+                    mosaic_needed=lambda url:
+                    self._image_mosaic_needed(url)
+                    if hasattr(self, "_image_mosaic_needed")
+                    else False,
+                    reveal_mosaic=lambda url:
+                    self._reveal_image_mosaic(url)
+                    if hasattr(self, "_reveal_image_mosaic")
+                    else False)
+        # 既存登録分もタイトル・サムネイルを可能な範囲で補完
+        self._backfill_video_favorite_metadata()
         dialog.reload()
         dialog.show()
         dialog.raise_()

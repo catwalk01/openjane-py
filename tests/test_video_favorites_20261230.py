@@ -80,3 +80,62 @@ def test_viewer_and_menu_wiring():
     assert 'view_menu.addAction(a["toggle_video_favorite"])' in menus
     # 画像キャッシュ履歴の索引とは別ファイル
     assert "image_cache_index" not in _src("videofavorites.py")
+
+
+def test_thumbnail_and_title_persist_and_cleanup(tmp_path):
+    store = VideoFavoritesStore(tmp_path)
+    url = "https://example.com/cat.mp4"
+    assert store.toggle(url, title="cat.mp4", kind="file")
+    assert store.set_thumbnail(url, b"\x89PNG-fake")
+    assert store.set_title(url, "猫の動画")
+    assert store.save() == ""
+    entry = VideoFavoritesStore(tmp_path).get(url)
+    assert entry.title == "猫の動画"
+    assert entry.thumb.endswith(".png")
+    thumb_path = VideoFavoritesStore(tmp_path).thumb_path(entry)
+    assert thumb_path.read_bytes() == b"\x89PNG-fake"
+    assert thumb_path.parent.name == "video_favorite_thumbs"
+    assert thumb_path.parent.parent == tmp_path
+
+    reopened = VideoFavoritesStore(tmp_path)
+    assert reopened.remove([url]) == 1
+    # 保存成功までは実体を消さない
+    assert thumb_path.exists()
+    assert reopened.save() == ""
+    assert not thumb_path.exists()
+
+
+def test_thumbnail_not_resurrected_after_unregister(tmp_path):
+    store = VideoFavoritesStore(tmp_path)
+    url = "https://example.com/a.mp4"
+    store.toggle(url, kind="file")
+    store.toggle(url)  # 解除
+    assert store.set_thumbnail(url, b"png") is False
+    assert store.set_title(url, "復活しない") is False
+    assert store.entries() == []
+
+
+def test_orphan_thumbnail_swept_on_load(tmp_path):
+    thumb_dir = tmp_path / "video_favorite_thumbs"
+    thumb_dir.mkdir()
+    orphan = thumb_dir / ("a" * 64 + ".png")
+    orphan.write_bytes(b"x")
+    keep = thumb_dir / "memo.txt"
+    keep.write_text("keep", encoding="utf-8")
+    store = VideoFavoritesStore(tmp_path)
+    assert store.entries() == []
+    assert not orphan.exists()
+    assert keep.exists()
+
+
+def test_dialog_shows_thumbnail_and_mosaic_wiring():
+    dialog = _src("videofavdialog.py")
+    assert "setIconSize(QSize(160, 90))" in dialog
+    assert "サムネイルなし" in dialog
+    assert "mosaic_pixmap" in dialog
+    assert "モザイクを解除" in dialog
+    ops = _src("videoops.py")
+    assert "_backfill_video_favorite_metadata" in ops
+    assert "oembed" in ops
+    assert "_capture_favorite_frame" in ops
+    assert "mosaic_needed=" in ops
