@@ -81,20 +81,39 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             self._popup_context_menu(lv, w, pos)
         widget.on_select_end = self._schedule_popup_close
 
+    @staticmethod
+    def _hide_popup_widget(widget) -> None:
+        widget.hide()
+        # 選択ドラッグ中に閉じると release が届かず
+        # _popup_selecting が残り、次回表示で猶予クローズも
+        # 子ポップアップも効かなくなる。閉じるときに落とす
+        widget._popup_selecting = False
+        widget._popup_drag_selected = False
+
     def _popup_widget(self, level: int, kind: str):
         """level 段目のポップアップウィジェット（段ごとに再利用）。"""
         if level == 0:
             widget = self.image_popup if kind == "image" else self.popup
             # 1段目のもう一方（文字/画像）が残っていたら消す
             other = self.popup if kind == "image" else self.image_popup
-            other.hide()
+            self._hide_popup_widget(other)
         else:
             # 文字段（ブラウザ）と画像段（ラベル）は別々に
             # 再利用する（同じ段で文字→画像へ切り替わっても
-            # 前の表示・選択・ホバー状態を引きずらない）
+            # 前の表示・選択・ホバー状態を引きずらない）。
+            # ただし同じ段に1つしか出せないので、もう一方は
+            # ここで必ず消す。消さないと段管理（stack）から
+            # 外れた旧ウィジェットが画面に残り、親を閉じても
+            # 消えなくなる（ポップアップ内でBEアイコン→IDと
+            # ホバー先を移したとき画像だけ残る、2026-12-31
+            # 実機報告）
             pool = getattr(self, "_popup_pool", None)
             if pool is None:
                 pool = self._popup_pool = {}
+            other_kind = "text" if kind == "image" else "image"
+            other = pool.get((level, other_kind))
+            if other is not None:
+                self._hide_popup_widget(other)
             widget = pool.get((level, kind))
             if widget is None:
                 widget = pool[(level, kind)] = (
@@ -119,6 +138,13 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                  "kind": kind, "url": url,
                  "generation": generation}
         if level < len(stack):
+            # 同じ段の差し替えで別ウィジェット（文字⇔画像）に
+            # なったら旧段を必ず消す。stack から外れた旧
+            # ウィジェットは閉じる経路の対象にならず、画像等が
+            # 画面に残り続ける
+            old_widget = stack[level].get("widget")
+            if old_widget is not None and old_widget is not widget:
+                self._hide_popup_widget(old_widget)
             stack[level] = entry
         else:
             stack.append(entry)
@@ -130,16 +156,23 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
     def _close_popups_from(self, level: int) -> None:
         stack = self._popup_stack_list()
         for entry in stack[level:]:
-            entry["widget"].hide()
-            # 選択ドラッグ中に閉じると release が届かず
-            # _popup_selecting が残り、次回表示で猶予クローズも
-            # 子ポップアップも効かなくなる。閉じるときに落とす
-            entry["widget"]._popup_selecting = False
-            entry["widget"]._popup_drag_selected = False
+            self._hide_popup_widget(entry["widget"])
         del stack[level:]
+        # stack の外にある段ウィジェット（同じ段で文字⇔画像へ
+        # 差し替えた旧種別等）も対象段ぶん消す。stack だけ
+        # 見ていると、差し替えで外れた画像段が親を閉じても
+        # 画面に残る経路を塞げない
+        pool = getattr(self, "_popup_pool", None) or {}
+        for (pool_level, _kind), widget in list(pool.items()):
+            if pool_level >= level:
+                self._hide_popup_widget(widget)
         if level == 0:
             self._popup_hover_key = None
             self._popup_image_url = ""
+            for name in ("popup", "image_popup"):
+                widget = getattr(self, name, None)
+                if widget is not None:
+                    self._hide_popup_widget(widget)
 
     def close_popups(self) -> None:
         """全段のポップアップを閉じる（NG登録時・クリック後等）。

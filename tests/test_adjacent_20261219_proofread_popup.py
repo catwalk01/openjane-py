@@ -109,10 +109,14 @@ def test_popup_expire_respects_menu_and_selection():
     assert "_popup_menu_open" in expire
     assert "_popup_selecting" in expire
     # 選択ドラッグ中に閉じても次回表示へフラグを残さない
+    # （_close_popups_from は共通ヘルパー経由で落とす）
     close = popup.split("def _close_popups_from")[1]
     close = close.split("def close_popups")[0]
-    assert "_popup_selecting = False" in close
-    assert "_popup_drag_selected = False" in close
+    assert "_hide_popup_widget" in close
+    helper = popup.split("def _hide_popup_widget")[1]
+    helper = helper.split("def _popup_widget")[0]
+    assert "_popup_selecting = False" in helper
+    assert "_popup_drag_selected = False" in helper
     # 右クリックメニューではドラッグ誤爆防止を効かせない
     # （「リンクを開く」が無言で死なない）＋コピー改行変換
     menu = popup.split("def _popup_context_menu")[1]
