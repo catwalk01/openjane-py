@@ -1,4 +1,4 @@
-"""IDポップアップの表示件数・自動縮小（表示なしロジック）。
+"""レス系ポップアップの表示件数・自動縮小（表示なしロジック）。
 
 JaneXeno式に、サイズは設定させず、設定した最大レス数
 （既定7レス）が最初から収まるようフォントと行間を自動で
@@ -20,6 +20,9 @@ ID_POPUP_MAX_MAX_RES = 20
 # 内部の上限（設定項目ではない）。画面が小さいときは画面寸法が優先
 ID_POPUP_WIDTH = 560
 ID_POPUP_MAX_HEIGHT = 520
+# アンカー／レス番号／レス番URL範囲もIDと同じ内部上限・件数設定を使う
+RES_POPUP_WIDTH = ID_POPUP_WIDTH
+RES_POPUP_MAX_HEIGHT = ID_POPUP_MAX_HEIGHT
 # 自動縮小の下限。これ未満は読みにくいので縮めず、
 # それでも収まらない分だけポップアップ内スクロールに落とす
 ID_POPUP_MIN_FONT_SIZE = 11
@@ -305,7 +308,7 @@ def _height_value(height):
 
 
 def compact_popup_font_size(size) -> int:
-    """IDポップアップ本文フォントの開始サイズ（px）。
+    """レス系ポップアップ本文フォントの開始サイズ（px）。
 
     スレ欄フォントが大きい環境でも最大7レスを収めるため
     上限15px。ヒント／スレ欄で小さく設定している場合は

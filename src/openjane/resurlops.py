@@ -24,8 +24,8 @@ from .net import fetch
 from .skin import aboon_label, count_ids, id_ordinals
 from .urlinput import parse_url_input, resolve_res_range
 
-# 範囲ポップアップで一度に出す上限（超えた分は件数だけ示す）
-RES_URL_POPUP_LIMIT = 20
+# 範囲ポップアップの件数はID・アンカー・レス番号と共通設定
+# （既定7。超えた分は件数だけ示す）
 # 先読み結果を再利用する秒数（新着で古くなり続けないよう短め）
 _PREFETCH_TTL = 120.0
 # 取得失敗を覚えておく秒数（ホバーのたびに取り直さない）
@@ -206,17 +206,30 @@ class ResUrlOpsMixin:
             self._show_res_popup_at(thread, lo, level, key)
             return
         skin = self._skin_for_thread(thread)
-        avail = self._popup_avail()
         numbers = list(range(lo, hi + 1))
-        for limit in (RES_URL_POPUP_LIMIT, 10, 5, 2, 1):
-            shown = numbers[:limit]
+        from .popupsize import id_popup_max_res
+        limit = id_popup_max_res(getattr(self, "settings", None))
+        shown = numbers[:limit]
+        my_posts, replies, marked = self._res_mark_numbers(thread)
+        kwargs = self._res_color_kwargs(thread)
+        counts = count_ids(thread.res_list)
+        ordinals = id_ordinals(thread.res_list)
+        by_number = {r.number: r for r in thread.res_list}
+        body_cache: dict[str, str] = {}
+
+        def body_html(body: str) -> str:
+            if body not in body_cache:
+                body_cache[body] = self._popup_body_html(body)
+            return body_cache[body]
+
+        def make_text(font_size: int):
             title = f"（{thread.title}）" if thread.title else ""
-            parts = [f"<b>&gt;&gt;{lo}-{hi}{html.escape(title)}</b>"]
+            parts = [self._compact_popup_note(
+                f"<b>&gt;&gt;{lo}-{hi}{html.escape(title)}</b>",
+                font_size)]
             if note:
-                parts.append(html.escape(note))
-            my_posts, replies, marked = \
-                self._res_mark_numbers(thread)
-            by_number = {r.number: r for r in thread.res_list}
+                parts.append(self._compact_popup_note(
+                    html.escape(note), font_size))
             for number in shown:
                 res = by_number.get(number)
                 if res is None:
@@ -228,27 +241,23 @@ class ResUrlOpsMixin:
                         marked=number in marked))
                     continue
                 parts.append(skin.render_popup_res(
-                    res, self._popup_body_html(res.body),
+                    res, body_html(res.body),
                     id_color_rules=self._id_color_rules(),
-                    id_counts=count_ids(thread.res_list),
-                    id_ordinals=id_ordinals(thread.res_list),
+                    id_counts=counts, id_ordinals=ordinals,
                     my_post=number in my_posts,
                     reply=number in replies,
                     marked=number in marked,
-                    **self._res_color_kwargs(thread)))
+                    **self._compact_res_kwargs(kwargs, font_size)))
             if len(numbers) > len(shown):
-                parts.append(
+                parts.append(self._compact_popup_note(
                     f"…他 {len(numbers) - len(shown)} 件"
-                    "（クリックでスレを開けます）")
-            widget = self._show_popup(
-                skin.popup_wrap("<br>".join(parts)),
-                720, skin=skin, level=level, thread=thread,
-                key=key)
-            if avail is None or getattr(
-                    widget, "_popup_desired_height",
-                    widget.height()) <= avail.height() \
-                    or limit == 1:
-                break
+                    "（クリックでスレを開けます）", font_size))
+            return skin.popup_wrap(
+                "".join(parts), compact=True,
+                compact_font_size=font_size)
+
+        self._show_compact_res_popup(
+            thread, level, key, skin, make_text)
 
     # --- 先読み取得 ---------------------------------------------
 

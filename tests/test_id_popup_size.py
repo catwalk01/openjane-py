@@ -122,12 +122,16 @@ def test_id_popup_wiring_uses_settings_and_compact():
     # フォントを自動縮小する。途中経過の表示もしない（1回だけ）
     assert "limit=max_res" in show_id
     assert "id_popup_limit_candidates" not in show_id
-    assert "compact_font_candidates" in show_id
-    assert "choose_compact_font_size" in show_id
-    assert "measure_popup_text_height" in show_id
-    assert "compact_font_size=chosen_size" in show_id
-    assert show_id.count("self._show_popup(") == 1
+    # 自動縮小・測定・表示1回は共通経路が担当する
+    assert "_show_compact_res_popup" in show_id
     assert "compact=True" in show_id
+    helper = popupops[popupops.index("def _show_compact_res_popup"):]
+    helper = helper[:helper.index("def _show_res_popup_at")]
+    assert "compact_font_candidates" in helper
+    assert "choose_compact_font_size" in helper
+    assert "measure_popup_text_height" in helper
+    assert "compact_font_size=chosen_size" in helper
+    assert helper.count("self._show_popup(") == 1
     assert "720" not in show_id
     # 他ポップアップへ最大高・コンパクト余白が残らないよう
     # _show_popup は表示のたびに両方を設定し直す
@@ -194,8 +198,9 @@ def test_fit_measurement_and_compact_font_wiring():
     viewops = (ROOT / "src/openjane/viewops.py").read_text(
         encoding="utf-8")
     assert "_popup_compact_font_size" in viewops
-    # 被アンカー元も少しはみ出しただけで半分に減らさない
-    assert "(20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1)" in popupops
+    # 被アンカー元もIDと同じ設定件数を入れ、件数は減らさず
+    # 自動縮小＋スクロールで収める
+    assert "(20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1)" not in popupops
 
 
 def test_compact_popup_font_size_caps_at_15():

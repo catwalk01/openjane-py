@@ -1751,8 +1751,8 @@ class Skin:
                 self.css, self.theme, background, base)
             style = "<style>" + css + "</style>"
         if compact:
-            # IDポップアップ専用に余白と行間を詰める。本表示・
-            # アンカーポップアップの .res は変えない。既定
+            # レス系ポップアップ専用に余白と行間を詰める。
+            # 本表示の .res は変えない。既定
             # スキンだけでなく Jane 系スキン（dt/dd 等）にも
             # 当てる。当てないと dt/dd の既定余白で1レスが
             # 高くなり、最大7レスが高さ上限に収まらず件数が
@@ -2075,7 +2075,9 @@ class Skin:
                      background_override: str = "",
                      foreground_override: str = "",
                      date_font_family: str = "",
-                     date_font_size: int = 0) -> str:
+                     date_font_size: int = 0,
+                     compact: bool = False,
+                     compact_font_size: int = ID_POPUP_MAX_FONT_SIZE) -> str:
         """アンカー/数字キー用ポップアップHTML。
 
         PopupRes.html で描き、スキンの背景色・基本文字色を付ける。
@@ -2091,7 +2093,8 @@ class Skin:
             background_override=background_override,
             foreground_override=foreground_override,
             date_font_family=date_font_family,
-            date_font_size=date_font_size))
+            date_font_size=date_font_size),
+            compact=compact, compact_font_size=compact_font_size)
 
     def _render_res(self, tmpl: str, res: Res, body_html: str, *,
                     id_color_rules: list | None = None,

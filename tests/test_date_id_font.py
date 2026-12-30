@@ -139,10 +139,11 @@ def test_wiring():
     assert '"date_font_family": date_family' in threadops
     assert "date_font_family=_date_family" in threadops
     popupops = ((SRC / "popupops.py").read_text(encoding="utf-8") + (SRC / "thumbnailops.py").read_text(encoding="utf-8"))
-    # IDポップアップは自動縮小で日時サイズに上限を付けるため
-    # kwargs を変数で受けてから渡す
-    assert popupops.count("**self._res_color_kwargs(thread))") >= 2
-    assert "kwargs = self._res_color_kwargs(thread)" in popupops
+    # レス系ポップアップは自動縮小で日時サイズに上限を付けるため
+    # kwargs を変数で受け、共通経路で上限を付けてから渡す
+    assert popupops.count("kwargs = self._res_color_kwargs(thread)") >= 3
+    assert "_compact_res_kwargs(kwargs, font_size)" in popupops
+    assert 'result["date_font_size"] = font_size' in popupops
 
 
 def test_broken_font_sizes_do_not_crash_or_shrink():

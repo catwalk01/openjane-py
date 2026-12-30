@@ -39,7 +39,7 @@ def dat_bytes(count=900):
 
 
 class FakeSkin:
-    def popup_wrap(self, fragment):
+    def popup_wrap(self, fragment, **_kw):
         return f"<wrap>{fragment}</wrap>"
 
     def render_popup_res(self, res, body_html, **_kw):
@@ -97,6 +97,19 @@ class FakeWindow(ResUrlOpsMixin, PastLogOpsMixin):
 
     def _show_res_popup_at(self, thread, number, level, key):
         self.single.append((thread, number))
+        return True
+
+    @staticmethod
+    def _compact_res_kwargs(kwargs, font_size):
+        return dict(kwargs)
+
+    @staticmethod
+    def _compact_popup_note(text, font_size):
+        return text
+
+    def _show_compact_res_popup(self, thread, level, key, skin,
+                                make_text):
+        self.popups.append(make_text(15))
         return True
 
     def _res_mark_numbers(self, thread):

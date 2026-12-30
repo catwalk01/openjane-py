@@ -1540,8 +1540,8 @@ class ViewOpsMixin:
         # 収め直す（setFont だけだと大きくした分が切れる）
         refit = getattr(self, "_refit_popup_widget", None)
         for entry in getattr(self, "_popup_stack", None) or []:
-            # IDポップアップは自動縮小で決めたサイズを保つ
-            # （通常サイズへ戻すと7レスが収まらなくなる）
+            # レス系ポップアップは自動縮小で決めたサイズを保つ
+            # （通常サイズへ戻すと表示件数が収まらなくなる）
             compact_size = getattr(
                 entry["widget"], "_popup_compact_font_size", None)
             set_widget_font(entry["widget"], popup_family,

@@ -151,7 +151,7 @@ class Settings:
     # 既定10000は約1万スレ続く板向け）
     past_thread_fetch_max: int = 10000
     past_thread_search_res: int = 5
-    # IDポップアップ（コンパクト表示。既定は最大7レス。
+    # ID・アンカー・レス番号ポップアップ共通（コンパクト表示。既定は最大7レス。
     # サイズは設定せず自動縮小で収める。旧設定の
     # id_popup_width / id_popup_max_height は読み込み時に
     # 無害に無視される）
