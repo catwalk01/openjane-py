@@ -243,6 +243,10 @@ class Settings:
     vertical_bars_enabled: bool | None = None
     vertical_bars_side: str = "left"  # left/right
     vertical_hide_horizontal: bool = True  # 縦使用中に横バーを隠す
+    # 横バー（メニュー／ツール／アドレス／スレ一覧検索）の
+    # 個別表示希望。None は旧configで、起動時に window_state
+    # の復元結果から取り込む。縦バーの一括非表示とは分ける
+    horizontal_bars_visible: dict | None = None
     # アドレス／検索欄は開閉式。閉じている間は縦バーが細くなる
     vertical_address_open: bool = False
     vertical_search_open: bool = False
@@ -673,8 +677,10 @@ class Settings:
         from .menuui import sanitize_toolbar_icon_size
         obj.toolbar_icon_size = sanitize_toolbar_icon_size(
             obj.toolbar_icon_size)
-        from .windowlayout import (migrate_vertical_bars,
-                                   sanitize_toolbar_area)
+        from .windowlayout import (
+            migrate_vertical_bars,
+            sanitize_horizontal_bars_visible,
+            sanitize_toolbar_area)
         (obj.vertical_bars_enabled, obj.vertical_bars_side,
          obj.vertical_hide_horizontal) = migrate_vertical_bars(
             obj.vertical_bars_enabled, obj.vertical_bars_side,
@@ -682,6 +688,9 @@ class Settings:
             obj.menubar_area, obj.toolbar_area)
         obj.menubar_area = sanitize_toolbar_area(obj.menubar_area)
         obj.toolbar_area = sanitize_toolbar_area(obj.toolbar_area)
+        obj.horizontal_bars_visible = \
+            sanitize_horizontal_bars_visible(
+                obj.horizontal_bars_visible)
         # 開閉式の欄は明示的に True のときだけ開く
         obj.vertical_address_open = \
             obj.vertical_address_open is True

@@ -230,6 +230,46 @@ def vertical_visibility_plan(enabled, hide_horizontal):
     return (False, True)
 
 
+# 横バー個別の表示希望。縦バーで一括非表示にしている間も
+# この希望は変えず、併用／縦オフへ戻したときに個別状態を
+# 復元する（設定保存のたびに全部表示へ戻さないため）
+HORIZONTAL_BARS = ("menubar", "toolbar", "address", "list_search")
+
+
+def sanitize_horizontal_bars_visible(value):
+    """横バー個別表示を {名前: bool} へ寄せる。
+
+    None（旧configに無い）は未指定として残し、起動時に
+    window_state.txt の復元結果から取り込む。辞書なら
+    既知の名前だけを残し、欠けた／壊れた項目は表示扱い。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return None
+    return {
+        name: value.get(name) is not False
+        for name in HORIZONTAL_BARS
+    }
+
+
+def horizontal_bars_visible_state(value):
+    """未指定を全表示として、完全な個別表示状態を返す。"""
+    state = sanitize_horizontal_bars_visible(value)
+    if state is None:
+        return {name: True for name in HORIZONTAL_BARS}
+    return state
+
+
+def horizontal_bars_effective_state(value, enabled,
+                                    hide_horizontal):
+    """縦バーの一括非表示を重ねた実際の表示状態を返す。"""
+    if vertical_visibility_plan(enabled, hide_horizontal) == \
+            (True, False):
+        return {name: False for name in HORIZONTAL_BARS}
+    return horizontal_bars_visible_state(value)
+
+
 def vertical_panel_state(address_open, search_open,
                          panel=None, open_=None):
     """アドレス／検索欄の開閉状態を (address, search) で返す。
@@ -280,6 +320,8 @@ def reset_layout_settings(settings) -> None:
     settings.vertical_bars_enabled = False
     settings.vertical_bars_side = "left"
     settings.vertical_hide_horizontal = True
+    settings.horizontal_bars_visible = {
+        name: True for name in HORIZONTAL_BARS}
     settings.vertical_address_open = False
     settings.vertical_search_open = False
     settings.board_list_edge_hover = True

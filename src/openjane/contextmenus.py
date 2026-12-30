@@ -804,7 +804,12 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 "スレ一覧検索バーがありません")
             return
         if bar.isVisible():
-            bar.hide()
+            set_visible = getattr(
+                self, "_set_horizontal_bar_visible", None)
+            if set_visible is not None:
+                set_visible("list_search", False)
+            else:
+                bar.hide()
             self.thread_table.setFocus()
         elif getattr(self, "vertical_bars_dock", None) is not None \
                 and getattr(
@@ -823,7 +828,12 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             vertical.lineEdit().selectAll()
         else:
             self.show_pane_right_side("list")
-            bar.show()
+            set_visible = getattr(
+                self, "_set_horizontal_bar_visible", None)
+            if set_visible is not None:
+                set_visible("list_search", True)
+            else:
+                bar.show()
             self.list_search.setFocus()
             self.list_search.lineEdit().selectAll()
 

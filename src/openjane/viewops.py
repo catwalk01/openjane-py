@@ -876,11 +876,19 @@ class ViewOpsMixin:
             # 検索欄が見えるよう一覧を出す
             list_dock.show()
             list_dock.raise_()
+        set_visible = getattr(
+            self, "_set_horizontal_bar_visible", None)
         if self.list_search_bar.isVisible():
-            self.list_search_bar.hide()
+            if set_visible is not None:
+                set_visible("list_search", False)
+            else:
+                self.list_search_bar.hide()
             self.thread_table.setFocus()
         else:
-            self.list_search_bar.show()
+            if set_visible is not None:
+                set_visible("list_search", True)
+            else:
+                self.list_search_bar.show()
             self.list_search.setFocus()
             self.list_search.lineEdit().selectAll()
 

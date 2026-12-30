@@ -327,6 +327,7 @@ class VerticalBarsMixin:
         dock.hide()
         self._sync_vertical_fields_from_horizontal()
         self._connect_vertical_field_sync()
+        self._connect_horizontal_bar_visibility()
         self.apply_vertical_icon_size()
 
     def detach_vertical_bars_for_restore(self) -> None:
@@ -826,7 +827,7 @@ class VerticalBarsMixin:
         出せてしまうと設定と食い違い、無関係な設定保存で
         また隠れる。横を出す経路は Alt+M 等（設定も追随
         する経路）だけに絞る。併用・縦オフのときは個別の
-        表示切替として残す（window_state で保たれる）。
+        表示切替として残し、個別希望として config へ保つ。
         """
         menu = super().createPopupMenu()
         if menu is None:
@@ -842,13 +843,115 @@ class VerticalBarsMixin:
                 menu.removeAction(bar.toggleViewAction())
         return menu
 
-    def _horizontal_bars(self) -> list:
-        return [bar for bar in (
-            getattr(self, "menubar_toolbar", None),
-            getattr(self, "main_toolbar", None),
-            getattr(self, "address_toolbar", None),
-            getattr(self, "list_search_bar", None))
+    def _horizontal_bar_items(self) -> list:
+        return [(name, bar) for name, bar in (
+            ("menubar", getattr(self, "menubar_toolbar", None)),
+            ("toolbar", getattr(self, "main_toolbar", None)),
+            ("address", getattr(self, "address_toolbar", None)),
+            ("list_search",
+             getattr(self, "list_search_bar", None)))
             if bar is not None]
+
+    def _horizontal_bars(self) -> list:
+        return [bar for _name, bar in self._horizontal_bar_items()]
+
+    def _horizontal_bars_desired(self) -> dict:
+        from .windowlayout import horizontal_bars_visible_state
+        return horizontal_bars_visible_state(getattr(
+            self.settings, "horizontal_bars_visible", None))
+
+    def _horizontal_bars_suppressed(self) -> bool:
+        from .windowlayout import vertical_visibility_plan
+        return vertical_visibility_plan(
+            self._vertical_bars_enabled(),
+            self._hide_horizontal_bars()) == (True, False)
+
+    def _apply_horizontal_bars_visibility(self) -> None:
+        """個別希望へ縦バーの一括非表示を重ねて当てる。
+
+        設定保存・再適用・縦バーのオン／オフで、個別に隠した
+        ツールバー／アドレスバーまで全部表示へ戻さない。
+        """
+        from .windowlayout import \
+            horizontal_bars_effective_state
+        effective = horizontal_bars_effective_state(
+            getattr(self.settings, "horizontal_bars_visible", None),
+            self._vertical_bars_enabled(),
+            self._hide_horizontal_bars())
+        self._applying_horizontal_bars = True
+        try:
+            for name, bar in self._horizontal_bar_items():
+                bar.setVisible(effective[name])
+        finally:
+            self._applying_horizontal_bars = False
+
+    def _capture_legacy_horizontal_bars(self) -> None:
+        """旧configでは復元済み window_state から個別希望を取る。
+
+        縦バーで一括非表示中は全バーが隠れて見えるため、
+        その状態を個別希望として取り込まない。未指定のまま
+        残し、併用／縦オフへ戻したときに全表示から始める。
+        """
+        if getattr(self.settings,
+                   "horizontal_bars_visible", None) is not None:
+            return
+        if self._horizontal_bars_suppressed():
+            return
+        desired = self._horizontal_bars_desired()
+        for name, bar in self._horizontal_bar_items():
+            # 親ペインが隠れていても、バー自体の明示状態を見る
+            desired[name] = not bar.isHidden()
+        self.settings.horizontal_bars_visible = desired
+
+    def _set_horizontal_bar_visible(self, name: str,
+                                    visible: bool,
+                                    save: bool = True) -> bool:
+        """横バー1件の個別希望を更新して表示へ当てる。"""
+        from .windowlayout import HORIZONTAL_BARS
+        if name not in HORIZONTAL_BARS:
+            return False
+        desired = self._horizontal_bars_desired()
+        desired[name] = visible is True
+        self.settings.horizontal_bars_visible = desired
+        self._apply_horizontal_bars_visibility()
+        if save:
+            return self._save_vertical_bars_settings()
+        return True
+
+    def _connect_horizontal_bar_visibility(self) -> None:
+        """右クリック表示トグル・分離バーの×等を取り込む。
+
+        QToolBar.visibilityChanged は実在シグナル。起動復元や
+        縦バーの一括非表示など、こちらで当てている間の変化は
+        個別希望へ書き戻さない。
+        """
+        if getattr(self, "_horizontal_visibility_connected",
+                   False):
+            return
+        self._horizontal_visibility_connected = True
+        for name, bar in self._horizontal_bar_items():
+            bar.visibilityChanged.connect(
+                lambda _visible, n=name, b=bar:
+                self._on_horizontal_bar_visibility(n, b))
+
+    def _on_horizontal_bar_visibility(self, name: str,
+                                      bar) -> None:
+        if getattr(self, "_applying_horizontal_bars", False) \
+                or getattr(self, "_applying_vertical_bars", False) \
+                or not getattr(self, "_vertical_bars_applied",
+                               False) \
+                or getattr(self, "_app_closing", False) \
+                or self._horizontal_bars_suppressed():
+            return
+        desired = self._horizontal_bars_desired()
+        visible = not bar.isHidden()
+        if desired.get(name) is visible and getattr(
+                self.settings, "horizontal_bars_visible",
+                None) is not None:
+            return
+        desired[name] = visible
+        self.settings.horizontal_bars_visible = desired
+        self._save_vertical_bars_settings()
 
     def apply_vertical_bars(self, startup: bool = False,
                             previous: dict | None = None,
@@ -866,6 +969,8 @@ class VerticalBarsMixin:
         if dock is None:
             return
         enabled = self._vertical_bars_enabled()
+        if startup:
+            self._capture_legacy_horizontal_bars()
         self._applying_vertical_bars = True
         try:
             if enabled:
@@ -899,18 +1004,16 @@ class VerticalBarsMixin:
                     self._vertical_width_applied = False
                 dock.show()
                 dock.raise_()
+                # 併用でも個別に隠したバーは出さない。起動時も
+                # config の個別希望を window_state より優先する
+                self._apply_horizontal_bars_visibility()
                 if self._hide_horizontal_bars():
-                    for bar in self._horizontal_bars():
-                        bar.hide()
                     # スレ内検索バーも縦側へ移るので隠す。
                     # ハイライト・抽出は消さない（縦欄と同期
                     # しているのでそのまま続けられる）
                     find_bar = getattr(self, "find_bar", None)
                     if find_bar is not None:
                         find_bar.hide()
-                elif not startup:
-                    for bar in self._horizontal_bars():
-                        bar.show()
                 self._sync_vertical_fields_from_horizontal()
                 # 開閉状態を設定へ寄せる。起動時（旧い太い幅の
                 # 復元を含む）と、まだ標準幅を当てていないとき
@@ -925,10 +1028,8 @@ class VerticalBarsMixin:
                     self._vertical_width_applied = False
                 dock.hide()
                 self._sync_vertical_main_minimum_width()
-                if not startup:
-                    # 起動時は前回隠していた横バーを勝手に出さない
-                    for bar in self._horizontal_bars():
-                        bar.show()
+                # 縦オフでも個別に隠した横バーは勝手に出さない
+                self._apply_horizontal_bars_visibility()
         finally:
             self._applying_vertical_bars = False
         self._vertical_bars_applied = True
@@ -996,14 +1097,15 @@ class VerticalBarsMixin:
             + ("隠しています" if self._hide_horizontal_bars()
                else "そのままです") + "）"
             if self._vertical_bars_enabled()
-            else "縦バーを隠し、横バーを戻しました")
+            else "縦バーを隠しました"
+                 "（横バーは個別の表示状態に戻しました）")
 
     def _save_vertical_bars_settings(self) -> bool:
         try:
             self.settings.save(self.config_dir / "config.json")
         except OSError as e:
             self.statusBar().showMessage(
-                f"縦バーの設定を保存できませんでした: {e}"
+                f"バーの表示設定を保存できませんでした: {e}"
                 "（再起動で戻ります）")
             return False
         return True
@@ -1046,19 +1148,27 @@ class VerticalBarsMixin:
                 "縦アドレスバーを"
                 + ("開きました" if opened else "閉じました"))
             return
-        if self._vertical_bars_enabled() \
-                and self._hide_horizontal_bars() \
-                and not bar.isVisible():
+        if self._horizontal_bars_suppressed():
+            # 対象バーは必ず出し、他のバーは個別希望のまま
+            # （Alt+Mで隠していたツールバーまで戻さない）
             self.settings.vertical_hide_horizontal = False
-            for horizontal in self._horizontal_bars():
-                horizontal.show()
+            if not self._set_horizontal_bar_visible(
+                    name, True, save=False):
+                return
             if not self._save_vertical_bars_settings():
                 return
+            labels = {
+                "menubar": "メニューバー",
+                "toolbar": "ツールバー",
+                "address": "アドレスバー",
+            }
             self.statusBar().showMessage(
-                "横バーを表示しました"
+                f"{labels.get(name, '横バー')}を表示しました"
                 "（縦バーと併用。設定で戻せます）")
             return
-        bar.setVisible(not bar.isVisible())
+        visible = not self._horizontal_bars_desired().get(
+            name, True)
+        self._set_horizontal_bar_visible(name, visible)
 
     def capture_vertical_bars(self) -> bool:
         """ドラッグで移した左右を設定へ取り込む（分離中は据置）。
@@ -1128,8 +1238,8 @@ class VerticalBarsMixin:
             # し直すと、次回起動で縦バーが消えてしまう
             return
         self.settings.vertical_bars_enabled = False
-        for bar in self._horizontal_bars():
-            bar.show()
+        # 横バーは全部ではなく個別希望の状態へ戻す
+        self._apply_horizontal_bars_visibility()
         # メニュー／設定でオフにしたときと同じく、メイン窓の
         # 最小幅要求も外す（×経路だけ広いまま残さない）
         self._sync_vertical_main_minimum_width()
@@ -1137,4 +1247,5 @@ class VerticalBarsMixin:
         if not self._save_vertical_bars_settings():
             return
         self.statusBar().showMessage(
-            "縦バーを閉じ、横バーを戻しました")
+            "縦バーを閉じました"
+            "（横バーは個別の表示状態に戻しました）")

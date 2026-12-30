@@ -1705,30 +1705,38 @@ class WindowOpsMixin:
         # タイトルバー非表示・板タブ自動非表示も既定へ戻す
         self.apply_thread_list_dock_title_visibility()
         self.apply_board_tabs_auto_hide()
-        # ツールバー類を上へ（メニュー→ツール→アドレスの順）
-        for toolbar in (self.menubar_toolbar, self.main_toolbar,
-                        self.address_toolbar):
-            toolbar.setFloating(False)
-            self.removeToolBar(toolbar)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
-                        self.menubar_toolbar)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
-                        self.main_toolbar)
-        self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
-                        self.address_toolbar)
-        for toolbar in (self.menubar_toolbar, self.main_toolbar,
-                        self.address_toolbar):
-            toolbar.show()
-        # スレ一覧検索バーも一覧ペインの上へ戻す
-        list_pane = getattr(self, "list_pane", None)
-        list_bar = getattr(self, "list_search_bar", None)
-        if list_pane is not None and list_bar is not None:
-            list_bar.setFloating(False)
-            list_pane.removeToolBar(list_bar)
-            list_pane.addToolBar(
-                Qt.ToolBarArea.TopToolBarArea, list_bar)
-            list_bar.show()
+        # ツールバー類を上へ（メニュー→ツール→アドレスの順）。
+        # 付け直し途中の非表示通知を個別希望へ書き戻さない
+        # （初期化では全バー表示が正）
+        self._applying_horizontal_bars = True
+        try:
+            for toolbar in (self.menubar_toolbar,
+                            self.main_toolbar,
+                            self.address_toolbar):
+                toolbar.setFloating(False)
+                self.removeToolBar(toolbar)
+            self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                            self.menubar_toolbar)
+            self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                            self.main_toolbar)
+            self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+            self.addToolBar(Qt.ToolBarArea.TopToolBarArea,
+                            self.address_toolbar)
+            for toolbar in (self.menubar_toolbar,
+                            self.main_toolbar,
+                            self.address_toolbar):
+                toolbar.show()
+            # スレ一覧検索バーも一覧ペインの上へ戻す
+            list_pane = getattr(self, "list_pane", None)
+            list_bar = getattr(self, "list_search_bar", None)
+            if list_pane is not None and list_bar is not None:
+                list_bar.setFloating(False)
+                list_pane.removeToolBar(list_bar)
+                list_pane.addToolBar(
+                    Qt.ToolBarArea.TopToolBarArea, list_bar)
+                list_bar.show()
+        finally:
+            self._applying_horizontal_bars = False
         # 縦バー自体も隠し、アドレス／検索欄の開閉と幅を
         # 既定へ戻す（設定だけ戻して表示が残らないように）
         reset_vertical = getattr(
