@@ -94,10 +94,37 @@ EXCLUDES = (
        "ensurepip", "venv"]
 )
 
+# QtWebView のプラグインは PyInstaller に専用フックが無く、
+# hiddenimports だけでは plugins/webview 配下が同梱されない。
+# 未同梱のまま QWebView を作るとネイティブ側でプロセスごと
+# 落ちることがある（推定）ため、WebView2プラグインと
+# WebView2Loader を明示的に集める。WebEngine側プラグインは
+# QtWebEngine未同梱なので集めない（実行時も
+# QT_WEBVIEW_PLUGIN=webview2 でWebView2を明示する）。
+def _webview_binaries():
+    import importlib.util
+    spec = importlib.util.find_spec("PySide6")
+    if spec is None or not spec.submodule_search_locations:
+        return []
+    qt = Path(list(spec.submodule_search_locations)[0]) / "Qt"
+    found = []
+    plugin_dir = qt / "plugins" / "webview"
+    if plugin_dir.is_dir():
+        for item in sorted(plugin_dir.iterdir()):
+            if item.is_file() and "webengine" not in \
+                    item.name.lower():
+                found.append((str(item),
+                              "PySide6/Qt/plugins/webview"))
+    for item in qt.rglob("*[Ww]eb[Vv]iew2[Ll]oader*"):
+        if item.is_file():
+            found.append((str(item), "PySide6/Qt/bin"))
+    return found
+
+
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT / "src")],
-    binaries=[],
+    binaries=_webview_binaries(),
     datas=[(str(ROOT / "skins"), "skins"),
            (str(ROOT / "THIRD_PARTY_NOTICES.md"), ".")],
     # 動画プレイヤーは遅延import（無い環境でも起動させるため）

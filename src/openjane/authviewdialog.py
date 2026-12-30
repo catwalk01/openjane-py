@@ -120,22 +120,69 @@ class AuthViewerDialog(QDialog):
             self.open_url(initial)
 
     # --- ビュー構築 -------------------------------------------------
+    def _fallback(self, reason: str) -> None:
+        label = QLabel(
+            f"この環境ではWebビューを使えません（{reason}）。"
+            "「外部ブラウザで開く」から認証してください。",
+            self.view_host)
+        label.setWordWrap(True)
+        box = QVBoxLayout(self.view_host)
+        box.addWidget(label)
+        box.addStretch(1)
+        self._set_nav_enabled(False)
+
+    def _plugin_available(self) -> bool:
+        """WebViewプラグイン実体があるか事前に確かめる。
+
+        プラグイン未同梱のまま QWebView を作ると、Python例外
+        ではなくネイティブ側でプロセスごと落ちることがある
+        （推定）ため、作る前に実体を確認する。Windowsでは
+        WebView2プラグインだけを認める（WebEngine側は
+        同梱していない）。
+        """
+        import sys
+        from pathlib import Path
+        from PySide6.QtCore import QCoreApplication
+        roots = [Path(p) for p in
+                 QCoreApplication.libraryPaths()]
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            roots += [Path(meipass) / "PySide6" / "Qt",
+                      Path(meipass)]
+        try:
+            import PySide6
+            roots.append(Path(PySide6.__file__).parent / "Qt")
+        except Exception:  # noqa: BLE001
+            pass
+        windows = sys.platform.startswith("win")
+        for root in roots:
+            plugin_dir = root / "plugins" / "webview"
+            try:
+                names = [p.name.lower()
+                         for p in plugin_dir.iterdir()]
+            except OSError:
+                continue
+            if windows:
+                if any("webview2" in n for n in names):
+                    return True
+            elif names:
+                return True
+        return False
+
     def _build_view(self) -> None:
         try:
             from PySide6.QtWebView import QWebView, QWebViewSettings
         except Exception as e:  # noqa: BLE001
-            # 使えない環境でも窓は開き、理由と代替導線を出す
-            label = QLabel(
-                "この環境ではWebビューを使えません"
-                f"（{type(e).__name__}）。「外部ブラウザで開く」"
-                "から認証してください。", self.view_host)
-            label.setWordWrap(True)
-            box = QVBoxLayout(self.view_host)
-            box.addWidget(label)
-            box.addStretch(1)
-            self._set_nav_enabled(False)
+            self._fallback(type(e).__name__)
             return
-        view = QWebView()
+        if not self._plugin_available():
+            self._fallback("WebViewプラグインが同梱されていません")
+            return
+        try:
+            view = QWebView()
+        except Exception as e:  # noqa: BLE001
+            self._fallback(type(e).__name__)
+            return
         settings = view.settings()
         settings.setAttribute(
             QWebViewSettings.WebAttribute.JavaScriptEnabled, True)

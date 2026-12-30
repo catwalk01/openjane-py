@@ -4,7 +4,8 @@ from pathlib import Path
 
 from openjane.authview import (
     auth_url_for_board, extract_auth_token, import_cookies,
-    is_importable_cookie, parse_document_cookie, seed_cookies,
+    is_importable_cookie, needs_auth_viewer, parse_document_cookie,
+    seed_cookies,
     validate_external_url,
 )
 from openjane.keyconf import DEFAULT_ACTIONS
@@ -117,3 +118,34 @@ def test_action_menu_and_packaging_wiring():
     # Cookie値を表示・ログへ出さない
     assert "document.cookie" in dialog
     assert "print(" not in dialog
+
+
+def test_needs_auth_viewer_only_external_auth_errors():
+    assert needs_auth_viewer(EDGE, "認証が必要です")
+    assert needs_auth_viewer(EDGE, "Cloudflareの確認をしてください")
+    assert needs_auth_viewer(
+        "https://example.com/board/", "トークンを入力してください")
+    assert not needs_auth_viewer(
+        "https://greta.5ch.io/poverty/", "認証が必要です")
+    assert not needs_auth_viewer(EDGE, "Samba規制中です")
+    assert not needs_auth_viewer(EDGE, "")
+
+
+def test_crash_guard_and_auto_open_wiring():
+    spec = (ROOT / "packaging/openjane.spec").read_text(
+        encoding="utf-8")
+    assert "_webview_binaries" in spec
+    assert "plugins/webview" in spec
+    assert '"webengine" not in' in spec
+    ops = (ROOT / "src/openjane/authviewops.py").read_text(
+        encoding="utf-8")
+    assert "QT_WEBVIEW_PLUGIN" in ops
+    assert '"webview2"' in ops
+    assert "maybe_show_auth_viewer_for_error" in ops
+    dialog = (ROOT / "src/openjane/authviewdialog.py").read_text(
+        encoding="utf-8")
+    assert dialog.index("_plugin_available()") < \
+        dialog.index("view = QWebView()")
+    write = (ROOT / "src/openjane/write_dialog.py").read_text(
+        encoding="utf-8")
+    assert "maybe_show_auth_viewer_for_error" in write

@@ -111,6 +111,24 @@ def parse_document_cookie(text: str) -> list[tuple[str, str]]:
     return result
 
 
+_AUTH_MARKERS = ("認証", "auth-code", "cloudflare", "captcha",
+                 "recaptcha", "トークン", "人間である",
+                 "コードを入力", "auth required",
+                 "authentication required")
+
+
+def needs_auth_viewer(board_url: str, message: str) -> bool:
+    """書き込みエラーが外部板認証を要求しているか。
+
+    対象は外部板だけ。5ch/bbspink のエラーや通常の規制・
+    Samba・二重投稿では立ち上げない。
+    """
+    if not validate_external_url(board_url or ""):
+        return False
+    text = str(message or "").lower()
+    return any(marker in text for marker in _AUTH_MARKERS)
+
+
 def extract_auth_token(text: str) -> str:
     """認証ページ本文から #＋32文字のトークンを拾う（無ければ空）。
 

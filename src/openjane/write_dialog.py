@@ -978,6 +978,16 @@ class WriteDialog(QDialog):
                     self.window.write_wait.note_posted(self.board.url)
             self.status_label.setText(f"エラー: {result.message}")
             self._tick_countdown()
+            # 外部板で認証を要求されたら、ちょっと見
+            # ビューワーを自動で立ち上げる（書き込み画面は
+            # モーダルなのでその子として開く）
+            if self.window is not None:
+                maybe = getattr(
+                    self.window,
+                    "maybe_show_auth_viewer_for_error", None)
+                if maybe is not None:
+                    maybe(self.board, result.message,
+                          parent=self)
             if self._direct_callback is not None \
                     and not self.isVisible():
                 self._notify_direct(
