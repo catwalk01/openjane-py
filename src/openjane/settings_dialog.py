@@ -723,6 +723,16 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         column_rows.append(("", self.show_past_logs_check))
         column_rows.append(("", QLabel(
             "過去ログも通常のスレと同じ見た目で表示します。", self)))
+        # 更新時の並び: 既定はJane式に番号順へ戻す。オフで
+        # タイトル・since・勢い等のカラムソートを維持する
+        self.list_sort_reset_check = QCheckBox(
+            "スレ一覧の更新時に番号順へ並べ直す", self)
+        self.list_sort_reset_check.setChecked(
+            getattr(settings, "list_sort_reset_on_reload", True)
+            is not False)
+        column_rows.append(("", self.list_sort_reset_check))
+        column_rows.append(("", QLabel(
+            "オフにすると、タイトル・since・勢いなどで並べ替えた順序を更新後も維持します。", self)))
         # 勢い着色（閾値以上の勢いセルを着色＋太字）
         self.momentum_highlight_check = QCheckBox(
             "勢いの大きいスレを着色する", self)
@@ -2103,6 +2113,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             and self.show_past_logs_check.isChecked())
         settings.show_past_logs_in_list = \
             self.show_past_logs_check.isChecked()
+        settings.list_sort_reset_on_reload = \
+            self.list_sort_reset_check.isChecked()
         settings.momentum_highlight_enabled = \
             self.momentum_highlight_check.isChecked()
         settings.momentum_highlight_threshold = \

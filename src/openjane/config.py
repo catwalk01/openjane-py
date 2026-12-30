@@ -305,6 +305,10 @@ class Settings:
     main_window_geometry: list = field(default_factory=list)
     main_window_maximized: bool = False
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
+    # スレ一覧の更新（板を開く／再読み込み）時に番号順へ
+    # 並べ直す（Janeの既定）。オフにするとタイトル・since・
+    # 勢い等のカラムソートを更新後も維持する
+    list_sort_reset_on_reload: bool = True
     show_past_logs_in_list: bool = False  # dat落ち過去ログもスレ一覧へ
     # スレタブ分割・ドラッグ移動
     split_tab_drag: bool = True       # タブをドラッグして反対側へ移動
@@ -477,6 +481,10 @@ class Settings:
             obj.main_window_maximized is True
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
+        # 既定オン。明示的に False のときだけソート維持
+        # （手編集の文字列等で勝手に維持へ倒れない）
+        obj.list_sort_reset_on_reload = \
+            obj.list_sort_reset_on_reload is not False
         obj.show_past_logs_in_list = \
             obj.show_past_logs_in_list is True
         # 既定はオフ。保存済みの明示的な True だけ尊重し、

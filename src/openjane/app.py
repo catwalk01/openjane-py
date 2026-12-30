@@ -1134,17 +1134,18 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             # 校正のオン／オフ・ルール変更を開いている
             # メモ欄等へ即反映し、メニューのチェックも同期
             self._sync_proofread_action()
-            past_action = getattr(self, "past_logs_action", None)
-            if past_action is not None:
-                past_action.setChecked(
-                    self.settings.show_past_logs_in_list is True)
-            # 設定画面で変えた新着追従を更新メニューへ同期
-            follow_action = getattr(
-                self, "follow_latest_action", None)
-            if follow_action is not None:
-                follow_action.setChecked(
-                    self.settings.follow_latest_on_update
-                    is True)
+            # 設定画面で変えた分をメニューのチェックへ同期
+            for attr, checked in (
+                    ("past_logs_action",
+                     self.settings.show_past_logs_in_list is True),
+                    ("list_sort_reset_action",
+                     self.settings.list_sort_reset_on_reload
+                     is not False),
+                    ("follow_latest_action",
+                     self.settings.follow_latest_on_update is True)):
+                action = getattr(self, attr, None)
+                if action is not None:
+                    action.setChecked(checked)
             self.refresh_proofread_panels()
             # メニュー表示／順序（MenuConfig.ini）とアイコンを
             # 即反映。保存失敗でも他の設定は保存済みなので、

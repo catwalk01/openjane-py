@@ -351,7 +351,8 @@ def test_follow_latest_setting_in_settings_dialog():
     assert '"閲覧", "スレ表示"' in dialog
     app = _src("app.py")
     assert "follow_latest_action" in app
-    assert "follow_action.setChecked" in app
+    assert '"follow_latest_action"' in app
+    assert "action.setChecked(checked)" in app
     # オフでも新着件数はステータスバーに出る
     threadops = _src("threadops.py")
     assert 'f"新着 {new_count} 件"' in threadops
@@ -418,6 +419,6 @@ def test_follow_latest_default_off_and_saved_value_respected(tmp_path):
     dialog = _src("settings_dialog.py")
     assert 'getattr(settings, "follow_latest_on_update", False)' \
         in dialog
-    assert "follow_latest_on_update\n                    is True" \
+    assert "self.settings.follow_latest_on_update is True" \
         in _src("app.py")
     assert "follow_latest_on_update is True" in _src("menus.py")

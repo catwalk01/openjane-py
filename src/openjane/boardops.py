@@ -968,6 +968,55 @@ class BoardOpsMixin:
                 # 発火せず「読み込まない」ままになる
                 self.load_board(board)
 
+    def set_list_sort_reset_on_reload(self, on: bool) -> None:
+        """スレ覧→更新時に番号順へ並べ直す（即反映・保存）。
+
+        オン（既定）はJane式に、板を開く／スレ一覧を更新する
+        たび番号昇順へ戻す。オフはタイトル・since・勢い等の
+        カラムソートを更新後も維持する。切替自体では現在の
+        並びを変えない（次の更新から効く）。
+        """
+        self.settings.list_sort_reset_on_reload = bool(on)
+        action = getattr(self, "list_sort_reset_action", None)
+        if action is not None:
+            action.setChecked(
+                self.settings.list_sort_reset_on_reload)
+        self.settings.save(self.config_dir / "config.json")
+        self.statusBar().showMessage(
+            "スレ一覧の更新時に番号順へ並べ直します"
+            if self.settings.list_sort_reset_on_reload else
+            "スレ一覧のソートを更新後も維持します")
+
+    def _reset_thread_list_sort_on_update(self) -> None:
+        """更新時に番号昇順へ戻す（設定オン時だけ）。
+
+        subject が前回と同じで詰め直しが省略される更新や
+        304・取得失敗でも効くよう、取得開始側（load_board）
+        で現在の並び自体を戻す。過去ログは現行の下・日付順
+        のまま（モデル側 sort が固定する）。新着上位表示は
+        番号順の中で安定分割として効き続ける。選択・絞り
+        込み・スクロール位置はソート後始末で保つ。
+        """
+        if getattr(self.settings, "list_sort_reset_on_reload",
+                   True) is False:
+            return
+        table = getattr(self, "thread_table", None)
+        if table is None:
+            return
+        header = table.horizontalHeader()
+        if header.sortIndicatorSection() == 0 and \
+                header.sortIndicatorOrder() == \
+                Qt.SortOrder.AscendingOrder:
+            return
+        self._remember_thread_selection()
+        with QSignalBlocker(header):
+            header.setSortIndicator(
+                0, Qt.SortOrder.AscendingOrder)
+        table.sortItems(0, Qt.SortOrder.AscendingOrder)
+        # 新着上位・絞り込み・選択・スクロールの後始末は
+        # 見出しクリックのソートと同じ経路で当てる
+        self._after_thread_sort()
+
     def reload_thread_list(self) -> None:
         if self.current_board is not None:
             # 手動更新では30秒キャッシュで済ませず、過去ログ
@@ -996,6 +1045,12 @@ class BoardOpsMixin:
             if loader is not None:
                 loader(board)
                 return
+        # 板を開く／更新する入口はここに集まる（再読み込み・
+        # 板タブ切替・ダブルクリック更新・右クリック再読み
+        # 込み）。既定では番号順へ戻し、設定オフではカラム
+        # ソートを維持する。過去ログタブ・$LIST仮想板は
+        # 上で早期returnするので対象外（日付順・抽出順を保つ）
+        self._reset_thread_list_sort_on_update()
         # 開いている板・選択中板の変化をセッションへ
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
