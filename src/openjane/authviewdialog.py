@@ -25,6 +25,13 @@ from .authview import (
 )
 
 
+# 表示中の認証窓。WebView側Cookie保存場所は窓ごとに
+# 分かれず共有され得るため、閉じた窓の遅延消去が、すぐ
+# 開き直した窓（親・板の切替で作り直した窓含む）の
+# 認証Cookieまで消さないよう、表示中は消去を見送る
+_open_dialogs: set = set()
+
+
 class AuthViewerDialog(QDialog):
     """外部板の認証ページを表示し、Cookieを取り込む窓。"""
 
@@ -341,15 +348,30 @@ class AuthViewerDialog(QDialog):
                 self._show_status(
                     f"取り込みに失敗しました: {type(e).__name__}")
 
-    def closeEvent(self, event) -> None:
+    def showEvent(self, event) -> None:  # noqa: N802
+        _open_dialogs.add(self)
+        super().showEvent(event)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
         # 閉じる前に最後の取り込みを試みる（結果待ちはしない）。
         # WebView側のCookie保存場所は指定できない（ポータブル
         # 範囲外・プロファイル共有になり得る）ため、取り込み
         # 後に消して認証Cookieを残さない。再度開くときは
-        # Poster側の保存分から種をまき直す
+        # Poster側の保存分から種をまき直す。ただし遅延消去の
+        # 間に窓が開き直された／作り直された場合は、共有
+        # 保存場所の新しい認証Cookieを消さないよう見送る
+        # （その窓を閉じるときに改めて消す）
         self.harvest()
+        _open_dialogs.discard(self)
         view = self._view
         if view is not None:
-            QTimer.singleShot(
-                1500, lambda: view.deleteAllCookies())
+            def delete_cookies(view=view):
+                if _open_dialogs:
+                    return
+                try:
+                    view.deleteAllCookies()
+                except RuntimeError:
+                    # 親（書き込み画面）と一緒に破棄済み
+                    pass
+            QTimer.singleShot(1500, delete_cookies)
         super().closeEvent(event)

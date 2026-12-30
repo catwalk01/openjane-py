@@ -80,11 +80,30 @@ def auth_url_for_board(board_url: str) -> str:
     return url
 
 
+# 親ドメインとして認めない公的サフィックス（co.jp等）。
+# ここを認めると認証Cookieが同サフィックス配下の無関係な
+# 板へも送られてしまう。ブラウザはPSLで弾くが、標準
+# cookiejarは弾かないため明示する
+_PUBLIC_SUFFIXES = frozenset({
+    "ac.jp", "ad.jp", "co.jp", "ed.jp", "go.jp", "gr.jp",
+    "lg.jp", "ne.jp", "or.jp",
+    "com.au", "net.au", "org.au", "co.nz", "org.nz",
+    "co.uk", "me.uk", "org.uk", "com.br", "com.cn",
+    "net.cn", "org.cn", "com.tw", "org.tw", "co.kr",
+    "or.kr", "com.mx", "co.in", "com.in", "com.sg",
+    "com.hk", "co.za", "com.ar", "com.co", "com.pl",
+    "com.tr", "com.vn", "com.ph", "com.my", "co.id",
+    "co.th",
+})
+
+
 def is_importable_cookie(board_url: str, domain: str) -> bool:
     """対象板へ取り込んでよいCookieドメインか。
 
-    板ホスト自身かその親ドメインで、外部板ドメインのとき
-    だけ True。子ドメイン・第三者・5ch系は False。
+    板ホスト自身か、その1段上の親ドメインで、外部板
+    ドメインのときだけ True。子ドメイン・第三者・5ch系・
+    TLDや公的サフィックス（cc・co.jp等、認めると無関係な
+    板へ認証Cookieが漏れる）・2段以上上のドメインは False。
     """
     host = _host(board_url)
     dom = str(domain or "").strip().lower().lstrip(".")
@@ -92,7 +111,14 @@ def is_importable_cookie(board_url: str, domain: str) -> bool:
         return False
     if not is_external_cookie_domain(dom):
         return False
-    return host == dom or host.endswith("." + dom)
+    if host == dom:
+        return True
+    if dom in _PUBLIC_SUFFIXES or "." not in dom:
+        return False
+    # 親は1段上だけ（bbs.example.co.jp に対して co.jp や
+    # example.co.jp の2段上を認めない）
+    return host.endswith("." + dom) and \
+        host[:-(len(dom) + 1)].count(".") == 0
 
 
 def parse_document_cookie(text: str) -> list[tuple[str, str]]:
@@ -117,15 +143,31 @@ _AUTH_MARKERS = ("認証", "auth-code", "cloudflare", "captcha",
                  "authentication required")
 
 
+# 認証要求と断定できる言い回し。通常エラー（Samba等）の
+# ページ抜粋に「認証」リンク等の弱い語が混ざっても、これが
+# 無ければ自動起動しない
+_STRONG_AUTH_MARKERS = ("認証が必要", "認証してください",
+                        "認証してから", "auth required",
+                        "authentication required")
+_NON_AUTH_MARKERS = ("samba", "二重投稿", "連続投稿",
+                     "投稿間隔")
+
+
 def needs_auth_viewer(board_url: str, message: str) -> bool:
     """書き込みエラーが外部板認証を要求しているか。
 
     対象は外部板だけ。5ch/bbspink のエラーや通常の規制・
-    Samba・二重投稿では立ち上げない。
+    Samba・二重投稿では立ち上げない（エラー文抜粋に認証
+    ページへのリンク文言等が混ざる場合も含む。ただし
+    「認証が必要です」等の強い言い回しがあれば開く）。
     """
     if not validate_external_url(board_url or ""):
         return False
     text = str(message or "").lower()
+    if any(marker in text for marker in _NON_AUTH_MARKERS) \
+            and not any(marker in text
+                        for marker in _STRONG_AUTH_MARKERS):
+        return False
     return any(marker in text for marker in _AUTH_MARKERS)
 
 

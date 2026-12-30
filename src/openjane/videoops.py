@@ -406,17 +406,31 @@ class VideoOpsMixin:
         self._pump_favorite_metadata()
 
     def _pump_favorite_metadata(self) -> None:
-        queue = getattr(self, "_fav_meta_queue", None) or []
-        active = getattr(self, "_fav_meta_active", None)
-        if active is None:
-            active = self._fav_meta_active = set()
-        while queue and len(active) < 2:
-            url = queue.pop(0)
-            entry = self._video_favorites_store().get(url)
-            if not self._favorite_needs_metadata(entry):
-                continue
-            active.add(url)
-            self._fetch_favorite_metadata(url, entry.kind)
+        # 同期完了（キャッシュ命中・外部動画・同期例外）の
+        # _finish から再入する。件数分だけ再帰が深くならない
+        # よう、実行中なら外側のループに任せる
+        if getattr(self, "_fav_meta_pumping", False):
+            return
+        self._fav_meta_pumping = True
+        try:
+            queue = getattr(self, "_fav_meta_queue", None) or []
+            active = getattr(self, "_fav_meta_active", None)
+            if active is None:
+                active = self._fav_meta_active = set()
+            while queue and len(active) < 2:
+                url = queue.pop(0)
+                entry = self._video_favorites_store().get(url)
+                if not self._favorite_needs_metadata(entry):
+                    continue
+                active.add(url)
+                try:
+                    self._fetch_favorite_metadata(url, entry.kind)
+                except Exception:  # noqa: BLE001
+                    # 同期例外で同時実行枠を漏らすと以後の補完が
+                    # 全部止まる。失敗として枠を返して次へ進む
+                    self._finish_favorite_metadata(url)
+        finally:
+            self._fav_meta_pumping = False
 
     def _finish_favorite_metadata(self, url) -> None:
         attempted = getattr(self, "_fav_meta_attempted", None)

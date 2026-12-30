@@ -129,6 +129,28 @@ def test_needs_auth_viewer_only_external_auth_errors():
         "https://greta.5ch.io/poverty/", "認証が必要です")
     assert not needs_auth_viewer(EDGE, "Samba規制中です")
     assert not needs_auth_viewer(EDGE, "")
+    # 通常エラーの抜粋に認証リンク等の弱い語が混ざっても開かない
+    assert not needs_auth_viewer(
+        EDGE, "Samba規制中です。認証ページはこちら")
+    assert not needs_auth_viewer(
+        EDGE, "二重投稿です。トークンは無効です")
+    # 強い言い回しがあれば通常エラー語と混ざっても開く
+    assert needs_auth_viewer(
+        EDGE, "Samba規制中です。書き込みには認証が必要です")
+
+
+def test_importable_cookie_rejects_public_suffix_parents():
+    # TLD・公的サフィックス・2段以上上は親として認めない
+    # （認めると無関係な板へ認証Cookieが送られてしまう）
+    assert not is_importable_cookie(EDGE, "cc")
+    assert not is_importable_cookie(
+        "https://example.co.jp/board/", "co.jp")
+    assert not is_importable_cookie(
+        "https://bbs.example.co.jp/board/", "co.jp")
+    assert is_importable_cookie(
+        "https://bbs.example.co.jp/board/", "example.co.jp")
+    assert not is_importable_cookie(
+        "https://a.b.eddibb.cc/board/", "eddibb.cc")
 
 
 def test_crash_guard_and_auto_open_wiring():
@@ -149,3 +171,6 @@ def test_crash_guard_and_auto_open_wiring():
     write = (ROOT / "src/openjane/write_dialog.py").read_text(
         encoding="utf-8")
     assert "maybe_show_auth_viewer_for_error" in write
+    # 閉じた窓の遅延Cookie消去が、開き直した窓の分を消さない
+    assert "_open_dialogs" in dialog
+    assert "if _open_dialogs:" in dialog

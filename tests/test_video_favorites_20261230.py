@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from openjane.keyconf import DEFAULT_ACTIONS
 from openjane.paths import CONFIG_FILES
 from openjane.videofavorites import VideoFavoritesStore
@@ -126,6 +128,37 @@ def test_orphan_thumbnail_swept_on_load(tmp_path):
     assert store.entries() == []
     assert not orphan.exists()
     assert keep.exists()
+
+
+def test_backfill_pump_sync_finish_no_recursion_or_slot_leak(
+        tmp_path):
+    # 同期完了が続いても件数分の再帰にならず、同期例外でも
+    # 同時実行枠が漏れて以後の補完が止まらない
+    # libEGLの無いVMではQtGuiが読めないのでskip（実機/CIで実行）
+    try:
+        from openjane.videoops import VideoOpsMixin
+    except ImportError as e:
+        pytest.skip(f"QtGuiを読めない環境: {e}")
+    ops = object.__new__(VideoOpsMixin)
+    store = VideoFavoritesStore(tmp_path)
+    urls = [f"https://example.com/{i}.mp4" for i in range(300)]
+    for url in urls:
+        store.toggle(url, kind="file")
+    ops._video_favorites = store
+    ops.config_dir = tmp_path
+    done = []
+
+    def fake_fetch(url, kind):
+        if url.endswith("/7.mp4"):
+            raise RuntimeError("boom")
+        done.append(url)
+        ops._finish_favorite_metadata(url)
+
+    ops._fetch_favorite_metadata = fake_fetch
+    ops._backfill_video_favorite_metadata()
+    assert len(done) == 299
+    assert ops._fav_meta_active == set()
+    assert ops._fav_meta_queue == []
 
 
 def test_dialog_shows_thumbnail_and_mosaic_wiring():
