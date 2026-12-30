@@ -146,8 +146,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.follow_latest_check = QCheckBox(
             "リロード・新着チェックで最新レスへ移動する", self)
         self.follow_latest_check.setChecked(
-            getattr(settings, "follow_latest_on_update", True)
-            is not False)
+            getattr(settings, "follow_latest_on_update", False)
+            is True)
         self.res_url_prefetch_check = QCheckBox(
             "レス番付きURLのホバーで未取得のスレを先読みする", self)
         self.res_url_prefetch_check.setChecked(
@@ -196,7 +196,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", section("リロード時の位置")),
             ("", self.follow_latest_check),
             ("", QLabel(
-                "オフにすると、リロード・新着チェック・オートリロード・投稿後の再取得でも見ていた位置に留まり、その次のレスから読めます。新着の件数はステータスバーに出ます。更新メニュー「新着があったら最新レスへ移動」と同じ設定です。",
+                "既定はオフです。オフでは、リロード・新着チェック・オートリロード・投稿後の再取得でも見ていた位置に留まり、その次のレスから読めます。新着の件数はステータスバーに出ます。更新メニュー「新着があったら最新レスへ移動」と同じ設定です。",
                 self)),
             ("", section("埋め込みと先読み")),
             ("", self.embed_check),

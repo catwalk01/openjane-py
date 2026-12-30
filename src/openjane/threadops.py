@@ -1129,7 +1129,7 @@ class ThreadOpsMixin:
                        follow_latest: bool | None = None) -> None:
         """更新だけチェック: 差分取得し、新着がなければ再描画しない
         （位置も動かさない）。新着があれば設定
-        follow_latest_on_update（既定オン）に従い最新レスへ
+        follow_latest_on_update（既定オフ）に従い最新レスへ
         移動して保持する。オフなら見ていた位置を保持する。
 
         thread 指定時はそのスレ（タブのダブルクリック更新）、

@@ -451,7 +451,7 @@ class MenuMixin:
             self.toggle_follow_latest)
         self.follow_latest_action.setCheckable(True)
         self.follow_latest_action.setChecked(
-            self.settings.follow_latest_on_update)
+            self.settings.follow_latest_on_update is True)
         self.auto_reload_action = update_menu.addAction(
             "オートリロード", self.toggle_auto_reload)
         self.auto_reload_action.setCheckable(True)

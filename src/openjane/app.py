@@ -1142,7 +1142,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             if follow_action is not None:
                 follow_action.setChecked(
                     self.settings.follow_latest_on_update
-                    is not False)
+                    is True)
             self.refresh_proofread_panels()
             # メニュー表示／順序（MenuConfig.ini）とアイコンを
             # 即反映。保存失敗でも他の設定は保存済みなので、

@@ -212,9 +212,9 @@ def test_new_posts_scroll_to_latest_only_when_new():
     assert on_dat.count("follow_latest=follow_latest") >= 3
     render = threadops[threadops.index("def render_thread_tab"):]
     assert "view.scroll_to_latest(" in render
-    # 既定はオン、更新メニューで切り替えられる
+    # 既定はオフ、更新メニューで切り替えられる
     config = _src("config.py")
-    assert "follow_latest_on_update: bool = True" in config
+    assert "follow_latest_on_update: bool = False" in config
     menus = _src("menus.py")
     assert "新着があったら最新レスへ移動" in menus
     assert "toggle_follow_latest" in _src("viewops.py")
@@ -342,7 +342,7 @@ def test_scrollbar_self_heal_wiring():
 
 def test_follow_latest_setting_in_settings_dialog():
     # 設定→閲覧→スレ表示でも切り替えられる（更新メニューと
-    # 同じ follow_latest_on_update、既定オン）。設定画面で
+    # 同じ follow_latest_on_update、既定オフ）。設定画面で
     # 変えたら更新メニューのチェックも同期する
     dialog = _src("settings_dialog.py")
     assert "リロード・新着チェックで最新レスへ移動する" in dialog
@@ -394,3 +394,30 @@ def test_find_next_prev_centers_match_on_all_entries():
     for name in ("app.py", "inputops.py", "menus.py",
                  "verticalbars.py"):
         assert "find_in_thread" in _src(name), name
+
+
+def test_follow_latest_default_off_and_saved_value_respected(tmp_path):
+    # 新規・未設定・壊れた値はオフ。保存済みの明示的な
+    # True/False は既定変更後もそのまま尊重する。
+    import json
+
+    from openjane.config import Settings
+
+    assert Settings().follow_latest_on_update is False
+    assert Settings.load(
+        tmp_path / "missing.json").follow_latest_on_update is False
+    for value, expected in ((None, False), (True, True),
+                            (False, False), ("true", False),
+                            (1, False)):
+        path = tmp_path / "config.json"
+        data = {} if value is None else {
+            "follow_latest_on_update": value}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert Settings.load(path).follow_latest_on_update is expected
+    # 設定画面・メニュー同期も未設定/壊れた値をオン扱いしない
+    dialog = _src("settings_dialog.py")
+    assert 'getattr(settings, "follow_latest_on_update", False)' \
+        in dialog
+    assert "follow_latest_on_update\n                    is True" \
+        in _src("app.py")
+    assert "follow_latest_on_update is True" in _src("menus.py")

@@ -189,9 +189,9 @@ class Settings:
     thread_tab_height: int = 0
     auto_reload: bool = False           # オートリロード
     # 新着チェックで新着があったら最新レスへ移動して保持する
-    # （オフなら見ていた位置を保持。途中を読んでいる最中に
-    # オートリロードで末尾へ飛ぶのが困る場合はオフにする）
-    follow_latest_on_update: bool = True
+    # （既定オフ＝見ていた位置を保持し、その次のレスから読める。
+    # オンにすると途中を読んでいる最中でも末尾へ移動する）
+    follow_latest_on_update: bool = False
     # 未読（新着あり）のスレタブを選択したら新着取得する
     # （既定オフ＝従来通り選択だけでは取得しない。オンでも
     # 未読なし・取得中・終端スレでは取得しない）
@@ -479,9 +479,10 @@ class Settings:
         obj.unread_first = obj.unread_first is True
         obj.show_past_logs_in_list = \
             obj.show_past_logs_in_list is True
-        # 既定はオン。明示的に False のときだけオフにする
+        # 既定はオフ。保存済みの明示的な True だけ尊重し、
+        # 未設定・手編集の文字列等では勝手にオンにならない
         obj.follow_latest_on_update = \
-            obj.follow_latest_on_update is not False
+            obj.follow_latest_on_update is True
         # 既定オフ。明示的に True のときだけタブ選択で取得する
         # （手編集の文字列等で勝手にオンにならない）
         obj.fetch_unread_on_tab_select = \

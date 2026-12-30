@@ -1620,12 +1620,11 @@ class ViewOpsMixin:
     def toggle_follow_latest(self) -> None:
         """新着チェックで新着があったら最新レスへ移動するか。
 
-        既定オン（最新レスで保持）。途中を読んでいる最中に
-        オートリロードで末尾へ飛ぶのが困る場合はオフにすると
-        見ていた位置を保持する。
+        既定オフ（見ていた位置を保持）。オンにすると途中を
+        読んでいる最中でも最新レスへ移動して保持する。
         """
         self.settings.follow_latest_on_update = \
-            not self.settings.follow_latest_on_update
+            self.settings.follow_latest_on_update is not True
         if hasattr(self, "follow_latest_action"):
             self.follow_latest_action.setChecked(
                 self.settings.follow_latest_on_update)
