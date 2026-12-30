@@ -189,10 +189,7 @@ class MenuMixin:
             "past_logs_toggle": lambda:
                 self.toggle_past_logs_action(),
             "list_sort_reset_toggle": lambda:
-                self.set_list_sort_reset_on_reload(
-                    getattr(self.settings,
-                            "list_sort_reset_on_reload",
-                            True) is False),
+                self.cycle_list_sort_on_reload(),
             "past_log_list_new_tab": lambda:
                 self.open_past_log_list_new_tab(),
             "board_rebuild": lambda: self.rebuild_board_action(),
@@ -375,12 +372,7 @@ class MenuMixin:
             getattr(self.settings, "show_past_logs_in_list", False)
             is True)
         list_menu.addAction(self.past_logs_action)
-        self.list_sort_reset_action = a["list_sort_reset_toggle"]
-        self.list_sort_reset_action.setCheckable(True)
-        self.list_sort_reset_action.setChecked(
-            getattr(self.settings, "list_sort_reset_on_reload",
-                    True) is not False)
-        list_menu.addAction(self.list_sort_reset_action)
+        list_menu.addAction(a["list_sort_reset_toggle"])
         list_menu.addAction(a["open_one_new"])
         list_menu.addSeparator()
         list_menu.addAction(a["restore_closed_board_tab"])

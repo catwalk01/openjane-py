@@ -109,3 +109,33 @@ def list_row_order(past_flags, unread_flags, date_keys,
     if any(a < b for a, b in zip(keys, keys[1:])):
         past.sort(key=lambda i: date_keys[i], reverse=True)
     return current + past
+
+
+# 板のソート（Janeの設定画面の「板のソート」に相当）。
+# 板を開く／スレ一覧を更新したときの並びを決める。既定は
+# 番号順。keep はタイトル・since・勢い等のカラムソートを
+# 更新後も維持する。値は (列番号, 降順か)。keep は並べ直さない
+BOARD_SORT_CHOICES = (
+    ("number", "番号順へ並べ直す（既定）", 0, False),
+    ("momentum", "勢い順へ並べ直す", 6, True),
+    ("since", "since順（新しい順）へ並べ直す", 5, True),
+    ("title", "タイトル順へ並べ直す", 1, False),
+    ("keep", "カラムソートを維持する", None, False),
+)
+
+
+def sanitize_board_sort(value) -> str:
+    """板のソート設定を寄せる。壊れた値は既定の番号順。"""
+    for key, _label, _col, _desc in BOARD_SORT_CHOICES:
+        if value == key:
+            return key
+    return "number"
+
+
+def board_sort_target(value):
+    """(列番号, 降順か)。維持（keep）なら None。"""
+    key = sanitize_board_sort(value)
+    for choice, _label, column, descending in BOARD_SORT_CHOICES:
+        if choice == key:
+            return None if column is None else (column, descending)
+    return (0, False)

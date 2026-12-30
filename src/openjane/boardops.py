@@ -968,51 +968,64 @@ class BoardOpsMixin:
                 # 発火せず「読み込まない」ままになる
                 self.load_board(board)
 
-    def set_list_sort_reset_on_reload(self, on: bool) -> None:
-        """スレ覧→更新時に番号順へ並べ直す（即反映・保存）。
+    def set_list_sort_on_reload(self, value: str) -> None:
+        """板のソート（更新時の並び）を変える（即反映・保存）。
 
-        オン（既定）はJane式に、板を開く／スレ一覧を更新する
-        たび番号昇順へ戻す。オフはタイトル・since・勢い等の
-        カラムソートを更新後も維持する。切替自体では現在の
-        並びを変えない（次の更新から効く）。
+        Janeの設定画面の「板のソート」に相当。既定は番号順で、
+        勢い・since・タイトル順や、カラムソート維持も選べる。
+        切替自体では現在の並びを変えない（次の更新から効く）。
         """
-        self.settings.list_sort_reset_on_reload = bool(on)
-        action = getattr(self, "list_sort_reset_action", None)
-        if action is not None:
-            action.setChecked(
-                self.settings.list_sort_reset_on_reload)
+        from .list_order import BOARD_SORT_CHOICES, \
+            sanitize_board_sort
+        self.settings.list_sort_on_reload = sanitize_board_sort(
+            value)
         self.settings.save(self.config_dir / "config.json")
+        label = next(
+            text for key, text, _c, _d in BOARD_SORT_CHOICES
+            if key == self.settings.list_sort_on_reload)
         self.statusBar().showMessage(
-            "スレ一覧の更新時に番号順へ並べ直します"
-            if self.settings.list_sort_reset_on_reload else
-            "スレ一覧のソートを更新後も維持します")
+            f"板のソート（更新時の並び）: {label}")
+
+    def cycle_list_sort_on_reload(self) -> None:
+        """スレ覧メニュー／キー・ジェスチャで板のソートを送る。"""
+        from .list_order import BOARD_SORT_CHOICES, \
+            sanitize_board_sort
+        keys = [key for key, _t, _c, _d in BOARD_SORT_CHOICES]
+        current = sanitize_board_sort(
+            getattr(self.settings, "list_sort_on_reload", "number"))
+        self.set_list_sort_on_reload(
+            keys[(keys.index(current) + 1) % len(keys)])
 
     def _reset_thread_list_sort_on_update(self) -> None:
-        """更新時に番号昇順へ戻す（設定オン時だけ）。
+        """更新時に板のソート（既定は番号昇順）へ戻す。
 
         subject が前回と同じで詰め直しが省略される更新や
         304・取得失敗でも効くよう、取得開始側（load_board）
-        で現在の並び自体を戻す。過去ログは現行の下・日付順
-        のまま（モデル側 sort が固定する）。新着上位表示は
-        番号順の中で安定分割として効き続ける。選択・絞り
-        込み・スクロール位置はソート後始末で保つ。
+        で現在の並び自体を戻す。維持（keep）では何もしない。
+        過去ログは現行の下・日付順のまま（モデル側 sort が
+        固定する）。新着上位表示はその並びの中で安定分割
+        として効き続ける。選択・絞り込み・スクロール位置は
+        ソート後始末で保つ。
         """
-        if getattr(self.settings, "list_sort_reset_on_reload",
-                   True) is False:
+        from .list_order import board_sort_target
+        target = board_sort_target(
+            getattr(self.settings, "list_sort_on_reload", "number"))
+        if target is None:
             return
+        column, descending = target
+        order = (Qt.SortOrder.DescendingOrder if descending
+                 else Qt.SortOrder.AscendingOrder)
         table = getattr(self, "thread_table", None)
         if table is None:
             return
         header = table.horizontalHeader()
-        if header.sortIndicatorSection() == 0 and \
-                header.sortIndicatorOrder() == \
-                Qt.SortOrder.AscendingOrder:
+        if header.sortIndicatorSection() == column and \
+                header.sortIndicatorOrder() == order:
             return
         self._remember_thread_selection()
         with QSignalBlocker(header):
-            header.setSortIndicator(
-                0, Qt.SortOrder.AscendingOrder)
-        table.sortItems(0, Qt.SortOrder.AscendingOrder)
+            header.setSortIndicator(column, order)
+        table.sortItems(column, order)
         # 新着上位・絞り込み・選択・スクロールの後始末は
         # 見出しクリックのソートと同じ経路で当てる
         self._after_thread_sort()
@@ -1047,8 +1060,8 @@ class BoardOpsMixin:
                 return
         # 板を開く／更新する入口はここに集まる（再読み込み・
         # 板タブ切替・ダブルクリック更新・右クリック再読み
-        # 込み）。既定では番号順へ戻し、設定オフではカラム
-        # ソートを維持する。過去ログタブ・$LIST仮想板は
+        # 込み）。板のソート（既定は番号順）へ戻し、維持設定
+        # ではカラムソートを保つ。過去ログタブ・$LIST仮想板は
         # 上で早期returnするので対象外（日付順・抽出順を保つ）
         self._reset_thread_list_sort_on_update()
         # 開いている板・選択中板の変化をセッションへ

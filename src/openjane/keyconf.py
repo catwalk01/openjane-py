@@ -150,7 +150,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "tab_size_thread": ("", "タブ固定幅・サイズの設定（スレ欄）"),
     "unread_first_toggle": ("", "取得済み新着スレを上位に並べる切替"),
     "past_logs_toggle": ("", "スレ一覧に過去ログも表示する切替"),
-    "list_sort_reset_toggle": ("", "スレ一覧の更新時に番号順へ並べ直す切替"),
+    "list_sort_reset_toggle": ("", "板のソート（更新時の並び）を送る"),
     "past_log_list_new_tab": ("", "過去ログ一覧を新しいタブで開く"),
     "board_rebuild": ("", "ボードを再構成"),
     "theme_light": ("", "ライトテーマ"),

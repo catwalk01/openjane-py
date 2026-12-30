@@ -723,16 +723,21 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         column_rows.append(("", self.show_past_logs_check))
         column_rows.append(("", QLabel(
             "過去ログも通常のスレと同じ見た目で表示します。", self)))
-        # 更新時の並び: 既定はJane式に番号順へ戻す。オフで
-        # タイトル・since・勢い等のカラムソートを維持する
-        self.list_sort_reset_check = QCheckBox(
-            "スレ一覧の更新時に番号順へ並べ直す", self)
-        self.list_sort_reset_check.setChecked(
-            getattr(settings, "list_sort_reset_on_reload", True)
-            is not False)
-        column_rows.append(("", self.list_sort_reset_check))
+        # 板のソート（Janeの設定画面相当）: 更新時の並び。
+        # 既定は番号順。維持を選ぶとカラムソートを保つ
+        from .list_order import BOARD_SORT_CHOICES, \
+            sanitize_board_sort
+        self.list_sort_combo = QComboBox(self)
+        for _key, label, _col, _desc in BOARD_SORT_CHOICES:
+            self.list_sort_combo.addItem(label, _key)
+        self.list_sort_combo.setCurrentIndex(
+            [key for key, _t, _c, _d in BOARD_SORT_CHOICES].index(
+                sanitize_board_sort(getattr(
+                    settings, "list_sort_on_reload", "number"))))
+        column_rows.append(("板のソート（更新時の並び）",
+                            self.list_sort_combo))
         column_rows.append(("", QLabel(
-            "オフにすると、タイトル・since・勢いなどで並べ替えた順序を更新後も維持します。", self)))
+            "板を開く／スレ一覧を更新したときの並びです。「カラムソートを維持する」では、タイトル・since・勢いなどで並べ替えた順序を更新後も保ちます。", self)))
         # 勢い着色（閾値以上の勢いセルを着色＋太字）
         self.momentum_highlight_check = QCheckBox(
             "勢いの大きいスレを着色する", self)
@@ -2113,8 +2118,9 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             and self.show_past_logs_check.isChecked())
         settings.show_past_logs_in_list = \
             self.show_past_logs_check.isChecked()
-        settings.list_sort_reset_on_reload = \
-            self.list_sort_reset_check.isChecked()
+        from .list_order import sanitize_board_sort
+        settings.list_sort_on_reload = sanitize_board_sort(
+            self.list_sort_combo.currentData())
         settings.momentum_highlight_enabled = \
             self.momentum_highlight_check.isChecked()
         settings.momentum_highlight_threshold = \

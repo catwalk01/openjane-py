@@ -305,10 +305,11 @@ class Settings:
     main_window_geometry: list = field(default_factory=list)
     main_window_maximized: bool = False
     unread_first: bool = False  # 取得済み新着ありスレをスレ一覧の上位へ
-    # スレ一覧の更新（板を開く／再読み込み）時に番号順へ
-    # 並べ直す（Janeの既定）。オフにするとタイトル・since・
-    # 勢い等のカラムソートを更新後も維持する
-    list_sort_reset_on_reload: bool = True
+    # 板のソート: スレ一覧の更新（板を開く／再読み込み）時の
+    # 並び。Janeの設定画面の「板のソート」に相当し、既定は
+    # 番号順。momentum/since/title も選べ、keep はタイトル・
+    # since・勢い等のカラムソートを更新後も維持する
+    list_sort_on_reload: str = "number"
     show_past_logs_in_list: bool = False  # dat落ち過去ログもスレ一覧へ
     # スレタブ分割・ドラッグ移動
     split_tab_drag: bool = True       # タブをドラッグして反対側へ移動
@@ -460,6 +461,10 @@ class Settings:
             return cls()
         known = {f for f in cls.__dataclass_fields__}
         obj = cls(**{k: v for k, v in data.items() if k in known})
+        if "list_sort_on_reload" not in data and \
+                data.get("list_sort_reset_on_reload") is False:
+            # 旧・真偽値設定（オフ＝ソート維持）からの移行
+            obj.list_sort_on_reload = "keep"
         obj._sanitize_id_colors()
         obj._sanitize_res_colors(
             anchor_present="anchor_color_thresholds" in data)
@@ -481,10 +486,9 @@ class Settings:
             obj.main_window_maximized is True
         # 手編集等で文字列等になっていたら既定（オフ）へ寄せる
         obj.unread_first = obj.unread_first is True
-        # 既定オン。明示的に False のときだけソート維持
-        # （手編集の文字列等で勝手に維持へ倒れない）
-        obj.list_sort_reset_on_reload = \
-            obj.list_sort_reset_on_reload is not False
+        from .list_order import sanitize_board_sort
+        obj.list_sort_on_reload = sanitize_board_sort(
+            obj.list_sort_on_reload)
         obj.show_past_logs_in_list = \
             obj.show_past_logs_in_list is True
         # 既定はオフ。保存済みの明示的な True だけ尊重し、

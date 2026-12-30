@@ -1138,9 +1138,6 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             for attr, checked in (
                     ("past_logs_action",
                      self.settings.show_past_logs_in_list is True),
-                    ("list_sort_reset_action",
-                     self.settings.list_sort_reset_on_reload
-                     is not False),
                     ("follow_latest_action",
                      self.settings.follow_latest_on_update is True)):
                 action = getattr(self, attr, None)
