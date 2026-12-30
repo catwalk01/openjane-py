@@ -143,15 +143,20 @@ def thumbnail_flush_delay_ms(first_queued_at, now,
 
 def thumbnail_needs_scroll_restore(min_image_top, scroll,
                                    pinned_latest: bool = False,
-                                   pending_anchor: bool = False) -> bool:
+                                   pending_anchor: bool = False,
+                                   at_bottom: bool = False) -> bool:
     """サムネイル挿入後にスクロール位置を当て直す必要があるか。
 
     画面上端より下の画像が伸びても上端の内容は動かない
     ので、当て直し（文書全体のレイアウト確定＋アンカー
     走査）は省ける。末尾固定中・当て直し保留中・画像位置
-    が分からない場合は従来通り当てる。
+    が分からない場合は従来通り当てる。末尾にいるが固定
+    されていない場合も当てる（画面内の画像が伸びると
+    最新レスが画面外へ押し出され、末尾から離れてしまう
+    ため。capture 側が末尾アンカーとして覚える）。
     """
-    if pinned_latest or pending_anchor or min_image_top is None:
+    if pinned_latest or pending_anchor or at_bottom \
+            or min_image_top is None:
         return True
     return min_image_top < scroll
 

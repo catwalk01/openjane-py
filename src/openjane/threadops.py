@@ -210,6 +210,27 @@ class ThreadOpsMixin:
                 self, "_restoring_session", False)),
             fetchable=fetchable)
 
+    def _view_for_unread_thread(self, thread):
+        """未読取得対象スレのビュー（表示中を優先）。"""
+        active = getattr(self, "active_group", None)
+        view = active.currentWidget() if active is not None else None
+        finder = getattr(self, "_thread_for_view", None)
+        if view is not None and finder is not None:
+            found = finder(view)
+            if found is thread or (found is not None
+                                   and found.board_url
+                                   == thread.board_url
+                                   and found.dat_name
+                                   == thread.dat_name):
+                return view
+        for tab_thread, tab_view in getattr(
+                self, "tabs", {}).values():
+            if tab_thread is thread or (
+                    tab_thread.board_url == thread.board_url
+                    and tab_thread.dat_name == thread.dat_name):
+                return tab_view
+        return view
+
     def _maybe_fetch_unread_on_tab_select(self, thread) -> bool:
         """未読タブを選択したら新着取得する（設定オン時のみ）。
 
@@ -230,26 +251,93 @@ class ThreadOpsMixin:
             return False
         token = getattr(self, "_unread_tab_fetch_token", 0) + 1
         self._unread_tab_fetch_token = token
+        view = self._view_for_unread_thread(thread)
+        # 予約後に手動取得が始まって速く304で終わっても
+        # 二重取得しないよう、取得開始の通し番号を控える。
+        # 予約後の明示ジャンプ・検索・手動スクロールも
+        # 世代で検出し、取得完了で最新へ引き離さない
+        key = (thread.board_url, thread.dat_name)
+        serial = getattr(
+            self, "_thread_fetch_serials", {}).get(key, 0)
+        move_generation = getattr(
+            view, "_deliberate_move_generation", 0)
         from PySide6.QtCore import QTimer
         QTimer.singleShot(
             250,
-            lambda t=thread, n=token:
-            self._fetch_unread_on_tab_select(t, n))
+            lambda t=thread, n=token, v=view, s=serial,
+            g=move_generation:
+            self._fetch_unread_on_tab_select(t, n, v, s, g))
         return True
 
-    def _fetch_unread_on_tab_select(self, thread,
-                                    token: int) -> None:
+    def _fetch_unread_on_tab_select(self, thread, token,
+                                    view=None, serial=None,
+                                    move_generation=None) -> None:
         if token != getattr(self, "_unread_tab_fetch_token", 0):
             return  # 後から別タブが選択された
         current = getattr(self, "current_thread", None)
-        if current is None or not (
-                current is thread or (
-                    current.board_url == thread.board_url
-                    and current.dat_name == thread.dat_name)):
+        is_current = current is not None and (
+            current is thread or (
+                current.board_url == thread.board_url
+                and current.dat_name == thread.dat_name))
+        detached_visible = view is not None and any(
+            getattr(window, "view", None) is view
+            and window.isVisible()
+            for window in getattr(self, "detached_windows", []))
+        if not is_current and not detached_visible:
             return  # 既に別タブへ移った／閉じられた
+        if view is not None and not detached_visible \
+                and not view.isVisible():
+            return  # 一覧側へ移ってスレビューが見えていない
+        key = (thread.board_url, thread.dat_name)
+        if serial is not None and getattr(
+                self, "_thread_fetch_serials", {}).get(key, 0) \
+                != serial:
+            return  # 予約後に手動取得等が既に走った（304含む）
         if not self._unread_tab_fetch_eligible(thread):
             return  # 設定オフ・既読化・取得開始等で不要になった
-        self.check_new_only(thread, notify_busy=False)
+        # 予約後に明示ジャンプ・検索移動・手動スクロール・
+        # 抽出切替があったら、取得自体はしても最新追従で
+        # その位置から引き離さない
+        moved = move_generation is not None and getattr(
+            view, "_deliberate_move_generation", 0) \
+            != move_generation
+        extract_state = getattr(self, "_view_extract_state", None)
+        extracting = bool(
+            getattr(self, "find_extract_mode", "none") != "none"
+            or getattr(self, "popular_only", False)
+            or (extract_state is not None and view is not None
+                and extract_state(view) is not None))
+        self.check_new_only(
+            thread, notify_busy=False,
+            follow_latest=False if moved or extracting else None)
+
+    def on_thread_tab_clicked(self, group, index: int,
+                              already_current: bool = False) -> None:
+        """選択中のスレタブを押し直したときの未読取得。
+
+        既に現在タブだと currentChanged が出ないため、分割の
+        反対側で現在タブのまま押し直しても操作対象が寄らず
+        未読取得も始まらなかった。通常タブバー・多段タブ
+        共通でここへ寄せる。別タブへの切替は
+        currentChanged 側に任せる。
+        """
+        if group is None or not 0 <= index < group.count():
+            return
+        if not already_current and index != group.currentIndex():
+            return
+        if getattr(self, "active_group", None) is not group:
+            self._activate_group(group)
+            return
+        thread = self.current_thread
+        if thread is None:
+            return
+        pending = getattr(self, "_pending_res_jump_spec", None)
+        if pending is not None and pending(thread)[1]:
+            return
+        maybe_fetch = getattr(
+            self, "_maybe_fetch_unread_on_tab_select", None)
+        if maybe_fetch is not None:
+            maybe_fetch(thread)
 
     # --- スレッドタブ ---
     @property
@@ -276,11 +364,18 @@ class ThreadOpsMixin:
             if existing is thread:
                 group = self._group_of(view)
                 if group is not None and activate:
+                    already = group.currentWidget() is view
                     group.setCurrentWidget(view)
                     self.active_group = group
                     # 既に選択中だとタブ切替が起きないので、
                     # 遅延タブはここで読み込む
                     self._ensure_lazy_tab_loaded(view)
+                    if already:
+                        # 開き直しでも未読取得の入口にする
+                        # （currentChanged が出ないため）
+                        self.on_thread_tab_clicked(
+                            group, group.indexOf(view),
+                            already_current=True)
                 return view
         key = (thread.board_url, thread.dat_name)
         if key in self.tabs:
@@ -310,9 +405,14 @@ class ThreadOpsMixin:
                 thread.last_modified = existing.last_modified
             group = self._group_of(view)
             if group is not None and activate:
+                already = group.currentWidget() is view
                 group.setCurrentWidget(view)
                 self.active_group = group
                 self._ensure_lazy_tab_loaded(view)
+                if already:
+                    self.on_thread_tab_clicked(
+                        group, group.indexOf(view),
+                        already_current=True)
             return view
         view = ThreadView(self)
         view.setAcceptDrops(True)
@@ -909,6 +1009,12 @@ class ThreadOpsMixin:
                 f"{thread.title} は更新中です")
             return
         self._refreshing_threads.add(key)
+        # 未読タブ選択取得の予約後に始まった取得を、速く
+        # 304で終わっても実行側が検出できるよう記録する
+        serials = getattr(self, "_thread_fetch_serials", None)
+        if serials is None:
+            serials = self._thread_fetch_serials = {}
+        serials[key] = serials.get(key, 0) + 1
         self.refresh_tab_colors()
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
@@ -1016,7 +1122,8 @@ class ThreadOpsMixin:
                 "開いているスレッドはありません")
 
     def check_new_only(self, thread: Thread | None = None,
-                       notify_busy: bool = True) -> None:
+                       notify_busy: bool = True,
+                       follow_latest: bool | None = None) -> None:
         """更新だけチェック: 差分取得し、新着がなければ再描画しない
         （位置も動かさない）。新着があれば設定
         follow_latest_on_update（既定オン）に従い最新レスへ
@@ -1076,6 +1183,10 @@ class ThreadOpsMixin:
                     f"{thread.title} は更新中です")
             return
         self._refreshing_threads.add(key)
+        serials = getattr(self, "_thread_fetch_serials", None)
+        if serials is None:
+            serials = self._thread_fetch_serials = {}
+        serials[key] = serials.get(key, 0) + 1
         self.refresh_tab_colors()
         path = self.log_path(thread)
         old = path.read_bytes() if path.exists() else b""
@@ -1108,7 +1219,8 @@ class ThreadOpsMixin:
             # 終了判定（ガード解除）は on_dat 側に任せる
             stopped = self.on_dat(
                 thread, payload,
-                follow_latest=self.settings.follow_latest_on_update,
+                follow_latest=self.settings.follow_latest_on_update
+                if follow_latest is None else follow_latest,
                 prev_count=prev_count)
             new_count = len(thread.res_list) - prev_count
             if new_count > 0 and not stopped:
@@ -1868,6 +1980,13 @@ class ThreadOpsMixin:
             _gif_player = self._gif_thumbnail_player()
             if _gif_player is not None:
                 _gif_player.discard_view(view)
+            # 理由表示へ差し替えたら旧文書のサムネイル溜め込み
+            # と可視範囲取得も捨てる。残すと旧世代の未モザイク
+            # 画像が文書リソースとして残り、NG追加・モザイク
+            # 設定変更後の再取得でもしばらく見えてしまう
+            view._thumbnail_context = None
+            view.on_viewport_changed = lambda: None
+            self._next_thumbnail_generation(view)
             view.setHtml(inject_style_block(
                 "<html><body><div style='padding:16px'>"
                 f"<h3>{_html.escape(thread.notice)}</h3>"

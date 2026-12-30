@@ -239,5 +239,5 @@ def test_adjacent_wiring():
     # 手動スクロール・Endで保留中の位置復元を取り消す
     cancel = dialogs[dialogs.index(
         "def cancel_pending_scroll_anchor"):]
-    assert "_restore_position_pending = None" in cancel[:1200]
-    assert "_res_anchor_positions()" in cancel[:1200]
+    assert "_restore_position_pending = None" in cancel[:1700]
+    assert "_res_anchor_positions()" in cancel[:1700]

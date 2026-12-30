@@ -628,6 +628,9 @@ class ViewOpsMixin:
         self.thread_multi_bar.on_double_click = lambda index: \
             self._on_thread_tab_double_clicked(
                 self.thread_tabs, index, from_multi=True)
+        self.thread_multi_bar.on_current_tab_clicked = \
+            lambda index: self.on_thread_tab_clicked(
+                self.thread_tabs, index, already_current=True)
         self.thread_multi_bar.tab_appearance = lambda index: \
             self._thread_tab_appearance(self.thread_tabs, index)
         self.thread_multi_bar.on_tab_drag = lambda index: \
@@ -678,6 +681,9 @@ class ViewOpsMixin:
             bar_b.on_double_click = lambda index: \
                 self._on_thread_tab_double_clicked(
                     group_b, index, from_multi=True)
+            bar_b.on_current_tab_clicked = lambda index: \
+                self.on_thread_tab_clicked(
+                    group_b, index, already_current=True)
             bar_b.tab_appearance = lambda index: \
                 self._thread_tab_appearance(group_b, index)
             bar_b.on_tab_drag = lambda index: \

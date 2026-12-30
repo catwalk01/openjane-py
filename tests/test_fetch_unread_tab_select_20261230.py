@@ -86,4 +86,5 @@ def test_tab_change_wiring_and_guards():
     assert "local://" in helper
     assert "_log_deleted_keys" in helper
     # 人気レス抽出を解除しない経路で取得する
-    assert "self.check_new_only(thread, notify_busy=False)" in helper
+    assert "self.check_new_only(" in helper
+    assert "notify_busy=False" in helper

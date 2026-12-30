@@ -444,6 +444,9 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
             lambda i: self.close_tab(i, self.thread_tabs))
         self.thread_tabs.currentChanged.connect(
             lambda _i: self._activate_group(self.thread_tabs))
+        self.thread_tabs.tabBarClicked.connect(
+            lambda i: self.on_thread_tab_clicked(
+                self.thread_tabs, i))
         # スレタブのダブルクリックでそのスレの新着チェック
         self.thread_tabs.tabBarDoubleClicked.connect(
             lambda i: self._on_thread_tab_double_clicked(

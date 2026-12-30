@@ -1149,6 +1149,8 @@ class ImageThumbnailOpsMixin:
                 cache.clear()
         pending = getattr(self, "_pending_thumbnails", None)
         if pending is not None:
+            for entry in list(pending.values()):
+                self._stop_pending_thumbnail_timer(entry)
             pending.clear()
         gif_player = getattr(self, "_gif_thumb_player", None)
         if gif_player is not None:
@@ -1360,6 +1362,15 @@ class ImageThumbnailOpsMixin:
                 self._thumbnail_fetch_queue().finish(
                     self._thumbnail_fetch_current))
 
+    @staticmethod
+    def _stop_pending_thumbnail_timer(entry) -> None:
+        if entry is not None and len(entry) > 2 \
+                and entry[2] is not None:
+            try:
+                entry[2].stop()
+            except (AttributeError, RuntimeError):
+                pass
+
     def _next_thumbnail_generation(self, view) -> int:
         generations = getattr(self, "_thumb_generations", None)
         if generations is None:
@@ -1371,7 +1382,10 @@ class ImageThumbnailOpsMixin:
         # 旧世代の溜め込みが新しい文書へ当たらないよう捨てる
         pending = getattr(self, "_pending_thumbnails", None)
         if pending is not None:
-            pending.pop(id(view), None)
+            # タイマーを止めないと旧タイマーが再描画後の
+            # 新バッチを早期フラッシュして溜め込みを崩す
+            self._stop_pending_thumbnail_timer(
+                pending.pop(id(view), None))
         return generation
 
     def _thumbnail_generation_current(self, view,
@@ -1508,15 +1522,25 @@ class ImageThumbnailOpsMixin:
                                 layout.blockBoundingRect(block).top())
                 min_top = min(tops) if tops else None
             from .perfcache import thumbnail_needs_scroll_restore
+            from .scroll_anchor import is_at_bottom
             bar = view.verticalScrollBar()
+            # 検索一致を中央へ寄せた直後は、上端基準の当て直し
+            # では一致が中央からずれる（画面上端〜一致の間の
+            # 画像が伸びる分）。適用後に一致を寄せ直す
+            find_centered = bool(
+                getattr(view, "find_centered_active", None)
+                and view.find_centered_active())
+            had_pending_anchor = getattr(
+                view, "_pending_scroll_anchor", None) is not None
             needs_restore = thumbnail_needs_scroll_restore(
                 min_top, bar.value() if bar is not None else 0,
                 pinned_latest=bool(
                     getattr(view, "_pinned_latest", False)),
-                pending_anchor=getattr(
-                    view, "_pending_scroll_anchor", None) is not None)
+                pending_anchor=had_pending_anchor,
+                at_bottom=bool(bar is not None and is_at_bottom(
+                    bar.value(), bar.maximum())))
             anchor = view.capture_scroll_anchor() \
-                if needs_restore and hasattr(
+                if needs_restore and not find_centered and hasattr(
                     view, "capture_scroll_anchor") else None
             for url, pixmap in pixmaps.items():
                 document.addResource(
@@ -1533,15 +1557,26 @@ class ImageThumbnailOpsMixin:
                     for pos in url_positions:
                         document.markContentsDirty(pos, 1)
                 view.viewport().update()
-            if anchor is not None:
+            # 総高さが同じまま分布だけ変わる差し替えでも
+            # アンカー位置キャッシュが古いYを返さないよう捨てる
+            view._anchor_positions_cache = None
+            if find_centered:
+                recenter = getattr(
+                    view, "recenter_find_centered", None)
+                if recenter is not None:
+                    recenter()
+            elif anchor is not None:
                 # 理由表示・抽出0件の文書に古いサムネイルが
                 # 届いても、保留中の位置を消さない。文書は
                 # 既にレイアウト済みなので当て直しは即時＋
                 # 次のイベントループの2回で足りる（setHtml直後の
-                # ような未確定さは無い）
+                # ような未確定さは無い）。ただし再描画の当て直し
+                # 保留中だった場合は、元のセトル（50/150/400ms）
+                # を打ち切らないよう同じ間隔で当て直す
                 view.restore_scroll_anchor(
                     anchor, defer_if_no_anchor=True,
-                    settle_delays=(0,))
+                    settle_delays=(0, 50, 150, 400)
+                    if had_pending_anchor else (0,))
         except RuntimeError:
             pass  # ビューが既に閉じられている
 

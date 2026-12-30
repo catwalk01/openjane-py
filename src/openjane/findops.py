@@ -819,13 +819,32 @@ class FindOpsMixin:
             viewport = view.viewport()
             bar = view.verticalScrollBar()
             rect = view.cursorRect()
+            # 長い一致（正規表現等）ではカーソル端の末尾行で
+            # なく一致全体を中央へ寄せる
+            cursor = view.textCursor()
+            if cursor.hasSelection():
+                from PySide6.QtGui import QTextCursor
+                start_cursor = QTextCursor(view.document())
+                start_cursor.setPosition(cursor.selectionStart())
+                start_rect = view.cursorRect(start_cursor)
+                top = min(start_rect.top(), rect.top())
+                height = max(rect.bottom(),
+                             start_rect.bottom()) - top
+            else:
+                top, height = rect.top(), rect.height()
         except Exception:  # noqa: BLE001 - 測れなければ端寄せのまま
             return
         if viewport is None or viewport.height() <= 0:
             return
         bar.setValue(centered_scroll_value(
-            bar.value(), rect.top(), rect.height(),
+            bar.value(), top, height,
             viewport.height(), bar.minimum(), bar.maximum()))
+        # サムネイル遅延適用で一致が中央からずれたら寄せ
+        # 直せるよう記録する（note_scroll_position が保留
+        # 取り消しで消すため、呼び出し側でもう一度記録する）
+        note = getattr(view, "note_find_centered", None)
+        if note is not None:
+            note()
 
     def find_in_thread(self, forward: bool,
                        query: str | None = None) -> None:
@@ -953,6 +972,11 @@ class FindOpsMixin:
         self._center_find_cursor(view)
         if hasattr(view, "note_scroll_position"):
             view.note_scroll_position()
+        # note_scroll_position の保留取り消しで消えた記録を
+        # 戻す（末尾付近でも末尾固定に化けさせない）
+        note_centered = getattr(view, "note_find_centered", None)
+        if note_centered is not None:
+            note_centered()
         note = "（先頭へ戻りました）" if wrapped and forward else \
             "（末尾へ戻りました）" if wrapped else ""
         total = f"{len(spans)}件以上" if capped else f"{len(spans)}"

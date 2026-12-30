@@ -32,8 +32,8 @@ from .dialogutil import (guard_wheel_focus,
                          make_dialog_resizable,
                          resize_dialog_clamped)
 from .ng import NGFilter
-from .scroll_anchor import (ScrollAnchor, is_at_bottom,
-                            pick_scroll_anchor,
+from .scroll_anchor import (ScrollAnchor, centered_scroll_value,
+                            is_at_bottom, pick_scroll_anchor,
                             resolve_scroll_anchor,
                             scrollbar_range_broken)
 from .scrollspeed import (apply_wheel_scroll,
@@ -134,6 +134,11 @@ class ThreadView(QTextBrowser):
         self._image_fragment_positions = None
         self._pending_defer_if_no_anchor = False
         self._scroll_snapshot = None
+        # スレ内検索で中央へ寄せた一致箇所（開始・終了・文字列）。
+        # サムネイル遅延適用で画面内の画像が伸びると一致が
+        # 中央からずれるため、適用後に寄せ直す材料にする。
+        # 自分でスクロール・ジャンプしたら消す
+        self._find_centered_selection = None
         # 最新レス固定中か。新着チェックで新着があったら末尾へ
         # 移動し、画像読み込みやレイアウト確定で文書が伸びても
         # 末尾に張り付く。ユーザーが自分でスクロールしたら解除
@@ -258,6 +263,10 @@ class ThreadView(QTextBrowser):
             self.document().setDefaultFont(font)
         except Exception:  # noqa: BLE001 - 描画は続ける
             pass
+        # フォント変更は文書総高さが同じでも行位置の分布が
+        # 変わり得る。指紋（総高さ等）だけでは検出できない
+        # ため、アンカー位置キャッシュを捨てる
+        self._anchor_positions_cache = None
 
     def setHtml(self, html: str) -> None:  # noqa: N802 - Qt名
         self._anchor_positions_cache = None
@@ -378,8 +387,11 @@ class ThreadView(QTextBrowser):
             pass
         bar = self.verticalScrollBar()
         scroll = bar.value()
-        if is_at_bottom(scroll, bar.maximum()):
-            # 末尾（最新レス）にいたら上端レスでなく末尾として
+        if is_at_bottom(scroll, bar.maximum()) and not \
+                self.find_centered_active():
+            # 末尾（最新レス）にいたら上端レスでなく末尾として。
+            # 検索中央寄せで末尾付近に張り付いただけの場合は
+            # 上端レス基準で覚える（最新追従に化けさせない）
             # 覚える。上端レス（212番表示中の194番等）を覚えて
             # 戻すと新着分だけ最新が画面外へ押し出され、数十レス
             # 戻ったように見える（実機報告の主因）
@@ -444,6 +456,15 @@ class ThreadView(QTextBrowser):
         self._pending_defer_if_no_anchor = False
         if not keep_pinned:
             self._pinned_latest = False
+            # 意図的に動いたら検索中央寄せの寄せ直し対象から外す
+            # （横スクロールだけの keep_pinned では縦位置は
+            # 変わっていないので残す）
+            self._find_centered_selection = None
+            # 未読タブ選択取得の予約後に明示ジャンプ・検索・
+            # 手動スクロールがあったことを実行側が検出できる
+            # よう世代を進める（取得完了で最新へ引き離さない）
+            self._deliberate_move_generation = getattr(
+                self, "_deliberate_move_generation", 0) + 1
         self._scroll_restore_generation = getattr(
             self, "_scroll_restore_generation", 0) + 1
         # レスが表示されている文書で自分で動いたら、保留中の
@@ -455,6 +476,74 @@ class ThreadView(QTextBrowser):
                 is not None and self._res_anchor_positions():
             self._restore_position_pending = None
 
+    def note_find_centered(self) -> None:
+        """検索一致箇所を中央へ寄せたことを覚える。
+
+        サムネイルの遅延適用（最大600ms）で画面内の画像が
+        伸びると、画面上端基準の位置保持では一致箇所だけが
+        中央からずれる。適用後に寄せ直せるよう、選択範囲と
+        文字列を控える。末尾付近で中央寄せが範囲内に切り
+        詰められて末尾に張り付いた場合も、末尾固定には
+        しない（検索で来た位置であって最新追従ではない）。
+        """
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            self._find_centered_selection = None
+            return
+        self._find_centered_selection = (
+            cursor.selectionStart(), cursor.selectionEnd(),
+            cursor.selectedText())
+        self._pinned_latest = False
+
+    def find_centered_active(self) -> bool:
+        """覚えた検索一致が今もそのまま選択されているか。
+
+        再描画で選択が復元されなかった・NGで伏せられた・
+        抽出で位置が変わった場合は文字列が合わないので
+        対象から外す（伏せた内容へ寄せ直さない）。
+        """
+        record = getattr(self, "_find_centered_selection", None)
+        if record is None:
+            return False
+        cursor = self.textCursor()
+        if (cursor.selectionStart(), cursor.selectionEnd(),
+                cursor.selectedText()) != record:
+            self._find_centered_selection = None
+            return False
+        return True
+
+    def recenter_find_centered(self) -> bool:
+        """覚えた検索一致をもう一度中央へ寄せる。
+
+        寄せたら True。保留中の当て直し（上端基準）は
+        検索位置を上書きするので取り消すが、記録自体は
+        次のサムネイル適用でも使えるよう残す。
+        """
+        if not self.find_centered_active() or not self.isVisible():
+            return False
+        record = self._find_centered_selection
+        self.cancel_pending_scroll_anchor()
+        self._find_centered_selection = record
+        self.ensureCursorVisible()
+        viewport = self.viewport()
+        if viewport is None or viewport.height() <= 0:
+            return False
+        bar = self.verticalScrollBar()
+        # 長い一致ではカーソル端（末尾行）でなく一致全体を
+        # 中央へ寄せる（先頭が見切れないように）
+        from PySide6.QtGui import QTextCursor
+        start_cursor = QTextCursor(self.document())
+        start_cursor.setPosition(record[0])
+        start_rect = self.cursorRect(start_cursor)
+        end_rect = self.cursorRect()
+        top = min(start_rect.top(), end_rect.top())
+        height = max(end_rect.bottom(), start_rect.bottom()) - top
+        bar.setValue(centered_scroll_value(
+            bar.value(), top, height,
+            viewport.height(), bar.minimum(), bar.maximum()))
+        self._pinned_latest = False
+        return True
+
     def scroll_to_latest(self,
                          defer_if_no_anchor: bool = False) -> None:
         """最新レス（末尾）へ移動してそのまま保持する。
@@ -463,6 +552,8 @@ class ThreadView(QTextBrowser):
         画像読み込み完了やレイアウト確定で文書が伸びても
         末尾からずれていかない。
         """
+        # 最新追従で移動したら検索中央寄せの対象ではない
+        self._find_centered_selection = None
         self.restore_scroll_anchor(
             ScrollAnchor(None, 0.0, 0,
                          self.horizontalScrollBar().value(),
@@ -643,8 +734,11 @@ class ThreadView(QTextBrowser):
             self.on_scroll_position(anchor)
             # ホイール・スクロールバーで自分で末尾まで行ったら
             # 末尾固定に戻す（画像読み込みで文書が伸びても
-            # 最新レスからずれない）。末尾でなければ固定しない
-            self._pinned_latest = bool(anchor.bottom)
+            # 最新レスからずれない）。末尾でなければ固定しない。
+            # 検索中央寄せで末尾付近に張り付いただけの場合は
+            # 最新追従ではないので固定しない
+            self._pinned_latest = bool(anchor.bottom) and not \
+                self.find_centered_active()
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -702,6 +796,11 @@ class ThreadView(QTextBrowser):
                 0, self,
                 lambda: self._apply_pending_scroll_anchor(
                     generation))
+        elif getattr(self, "_find_centered_selection", None) \
+                is not None:
+            # 非表示中にサムネイルが当たって検索一致が中央から
+            # ずれていたら、表示時に寄せ直す
+            QTimer.singleShot(0, self, self.recenter_find_centered)
 
     def set_wheel_scroll_multiplier(self, value) -> None:
         self.wheel_scroll_multiplier = \

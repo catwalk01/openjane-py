@@ -45,7 +45,7 @@ def test_flush_marks_only_image_positions():
     flush = flush[:flush.index("def _blank_thumbnail_pixmap")]
     assert "markContentsDirty(pos, 1)" in flush
     assert "thumbnail_needs_scroll_restore" in flush
-    assert "settle_delays=(0,)" in flush
+    assert "settle_delays=(0, 50, 150, 400)" in flush
     # 位置が分からない分だけ文書全体へ戻す
     assert "if positions is None:" in flush
 

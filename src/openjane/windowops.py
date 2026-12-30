@@ -1063,6 +1063,8 @@ class WindowOpsMixin:
             lambda i: self.close_tab(i, group_b))
         group_b.currentChanged.connect(
             lambda _i: self._activate_group(group_b))
+        group_b.tabBarClicked.connect(
+            lambda i: self.on_thread_tab_clicked(group_b, i))
         group_b.tabBarDoubleClicked.connect(
             lambda i: self._on_thread_tab_double_clicked(group_b, i))
         group_b.tabBar().installEventFilter(self)
@@ -1169,6 +1171,23 @@ class WindowOpsMixin:
             and self.thread_tabs.currentWidget() is current \
             and getattr(self, "active_group", None) \
             is not self.thread_tabs
+        # 解除途中の removeTab/addTab/setCurrentWidget で
+        # currentChanged が出ても未読取得を始めない（解除は
+        # タブ選択ではない。解除前に予約済みの分はトークンが
+        # 進まないのでそのまま生きる）
+        self._suppress_unread_tab_fetch = True
+        try:
+            self._unsplit_move_tabs(group_b, current, focus_in_split,
+                                    sync_current)
+        finally:
+            self._suppress_unread_tab_fetch = False
+        if not _collapse:
+            self.statusBar().showMessage(
+                "分割を解除してタブを重ねて表示しました")
+        self._schedule_session_save()
+
+    def _unsplit_move_tabs(self, group_b, current, focus_in_split,
+                           sync_current) -> None:
         while group_b.count():
             view = group_b.widget(0)
             title = group_b.tabText(0)
@@ -1191,18 +1210,8 @@ class WindowOpsMixin:
         # 即当て直す（定期タイマー任せだと最大1秒無色になる）
         self.refresh_tab_colors()
         if sync_current and current is not None:
-            # 分割解除の同期はタブ選択ではないので、未読タブ
-            # 選択取得は始めない
-            self._suppress_unread_tab_fetch = True
-            try:
-                self.on_thread_tab_changed(
-                    self.thread_tabs.indexOf(current))
-            finally:
-                self._suppress_unread_tab_fetch = False
-        if not _collapse:
-            self.statusBar().showMessage(
-                "分割を解除してタブを重ねて表示しました")
-        self._schedule_session_save()
+            self.on_thread_tab_changed(
+                self.thread_tabs.indexOf(current))
 
     def move_tab_other(self, view=None) -> bool:
         # QAction.triggered(bool) から直接接続されると bool が
@@ -1488,6 +1497,13 @@ class WindowOpsMixin:
         # 分割の片側が空になったら畳んで全幅に戻す
         self._schedule_split_collapse()
         self._schedule_session_save()
+        # 分離先で表示し続けるタブも未読取得の対象にする
+        # （元グループの隣タブ選択で予約が消えるため）
+        if thread is not None:
+            maybe_fetch = getattr(
+                self, "_maybe_fetch_unread_on_tab_select", None)
+            if maybe_fetch is not None:
+                maybe_fetch(thread)
 
     def reattach_view(self, view, title: str) -> None:
         self._close_popups_for_layout()

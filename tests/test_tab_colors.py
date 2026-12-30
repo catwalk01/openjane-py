@@ -344,7 +344,7 @@ def test_moved_and_reattached_tabs_recolored():
     # 分割解除・反対側へ移動・分離から戻すは addTab し直しで
     # 文字色・●マークが落ちるので、その場で当て直す
     windowops = _src("windowops.py")
-    for name in ("def unsplit_view", "def move_tab_other",
+    for name in ("def _unsplit_move_tabs", "def move_tab_other",
                  "def reattach_view"):
         body = windowops[windowops.index(name):]
         body = body[:body.index("\n    def ", 10)]
