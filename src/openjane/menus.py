@@ -232,6 +232,9 @@ class MenuMixin:
             # triggered(bool) の bool を受け取らない
             "toggle_video_repeat":
                 lambda: self.toggle_video_repeat_action(),
+            # triggered(bool) の bool を受け取らない
+            "toggle_video_volume_normalize":
+                lambda: self.toggle_video_volume_normalize_action(),
             "video_ab_set_a": self.video_ab_set_a_action,
             "video_ab_set_b": self.video_ab_set_b_action,
             "video_ab_repeat_toggle":
@@ -475,6 +478,13 @@ class MenuMixin:
         self.video_repeat_action.setChecked(
             self.settings.video_repeat is True)
         view_menu.addAction(self.video_repeat_action)
+        self.video_volume_normalize_action = \
+            a["toggle_video_volume_normalize"]
+        self.video_volume_normalize_action.setCheckable(True)
+        self.video_volume_normalize_action.setChecked(
+            getattr(self.settings, "video_volume_normalize", False)
+            is True)
+        view_menu.addAction(self.video_volume_normalize_action)
         self.memo_panel_action = a["memo_panel_toggle"]
         self.memo_panel_action.setCheckable(True)
         self.memo_panel_action.setChecked(False)

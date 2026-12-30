@@ -53,6 +53,9 @@ from .video import (GIF_FPS_CHOICES, GIF_WIDTH_CHOICES,
                     save_filename, scaled_gif_size,
                     should_repeat_on_end, video_title,
                     youtube_thumbnail_url)
+from .videonorm import (VolumeNormalizeController,
+                        level_from_pcm,
+                        sanitize_volume_normalize)
 
 def apply_media_proxy(proxy: str) -> None:
     """QtMultimedia の取得にも設定プロキシを効かせる。
@@ -83,6 +86,13 @@ try:
 except Exception as e:  # noqa: BLE001 - 無くてもアプリは起動させる
     QAudioOutput = QMediaPlayer = QVideoWidget = None  # type: ignore
     _MULTIMEDIA_ERROR = str(e)
+
+try:
+    # Qt 6.8+ / FFmpegバックエンドのみ。無い環境では
+    # ノーマライズだけ無効にし、再生自体は従来通り
+    from PySide6.QtMultimedia import QAudioBufferOutput
+except Exception:  # noqa: BLE001
+    QAudioBufferOutput = None  # type: ignore
 
 
 class _SeekSlider(QSlider):
@@ -130,12 +140,20 @@ class _VideoPage(QWidget):
                  cache_dir: Path | None = None, open_external=None,
                  volume: float = 0.8, rate: float = 1.0,
                  repeat: bool = False,
+                 volume_normalize: bool = False,
                  gif_fps: int = 10, gif_width: int = 480,
                  on_settings_changed=None,
                  on_gif_settings_changed=None, notify=None):
         super().__init__(parent)
         self.url = url
         self.repeat = sanitize_repeat(repeat)
+        self.volume_normalize = sanitize_volume_normalize(
+            volume_normalize)
+        # 手動音量（スライダー／保存値）。ノーマライズ時の
+        # 実効音量とは分けて保持し、自動調整分を保存しない
+        self.manual_volume = sanitize_volume(volume)
+        self._normalize = VolumeNormalizeController()
+        self._audio_buffer_output = None
         self.gif_fps = sanitize_gif_fps(gif_fps)
         self.gif_width = sanitize_gif_width(gif_width)
         self._on_gif_settings_changed = on_gif_settings_changed
@@ -217,7 +235,7 @@ class _VideoPage(QWidget):
         apply_media_proxy(proxy)
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
-        self.audio.setVolume(sanitize_volume(volume))
+        self.audio.setVolume(self.manual_volume)
         self.player.setAudioOutput(self.audio)
         self.player.setVideoOutput(self.video_widget)
         self.player.setPlaybackRate(sanitize_rate(rate))
@@ -226,6 +244,7 @@ class _VideoPage(QWidget):
         self.player.playbackStateChanged.connect(self._on_state)
         self.player.errorOccurred.connect(self._on_error)
         self.player.mediaStatusChanged.connect(self._on_media_status)
+        self._sync_volume_normalize_output()
 
         controls = QHBoxLayout()
         self.play_btn = QPushButton("一時停止", self)
@@ -281,8 +300,32 @@ class _VideoPage(QWidget):
         self.volume_slider.setValue(
             round(sanitize_volume(volume) * 100))
         self.volume_slider.setFixedWidth(90)
+        self.volume_slider.setToolTip(
+            "手動音量。音量均一化がオンのときは目標の大きさに"
+            "なり、実効音量は自動で緩やかに調整されます")
         self.volume_slider.valueChanged.connect(self._volume_changed)
         controls.addWidget(self.volume_slider)
+        self.normalize_btn = QPushButton(
+            "均一化中" if self.volume_normalize else "音量均一化",
+            self)
+        self.normalize_btn.setCheckable(True)
+        self.normalize_btn.setChecked(self.volume_normalize)
+        self.normalize_btn.setToolTip(
+            "動画ごとの音量差を均す（ボリュームノーマライズ）。"
+            "再生中のレベルを監視して緩やかに調整します。"
+            "冒頭数秒や瞬間的な大音量は完全には均せず、"
+            "極端に小さい動画も等倍までしか上げられません")
+        self.normalize_btn.setAutoDefault(False)
+        self.normalize_btn.setDefault(False)
+        self.normalize_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if QAudioBufferOutput is None:
+            self.normalize_btn.setEnabled(False)
+            self.normalize_btn.setToolTip(
+                "この環境では音声レベル監視が使えないため"
+                "音量均一化は効きません（手動音量のままです）")
+        self.normalize_btn.toggled.connect(
+            self._volume_normalize_toggled)
+        controls.addWidget(self.normalize_btn)
         self.save_btn = QPushButton("保存", self)
         self.save_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.save_btn.clicked.connect(self.save_video)
@@ -348,9 +391,11 @@ class _VideoPage(QWidget):
 
     def _settings_changed(self) -> None:
         if self._on_settings_changed is not None and self.audio:
+            # 保存するのは手動音量。ノーマライズの実効音量を
+            # 保存すると、次回その動画基準の音量になってしまう
             self._on_settings_changed(
-                self.audio.volume(), self.player.playbackRate(),
-                self.repeat)
+                self.manual_volume, self.player.playbackRate(),
+                self.repeat, self.volume_normalize)
 
     def set_repeat(self, repeat: bool, *,
                    restart_if_ended: bool = False) -> None:
@@ -377,6 +422,87 @@ class _VideoPage(QWidget):
         if self.repeat:
             # 終端で止まっているところでオンにしたら頭から
             self._restart_if_ended()
+
+    # --- ボリュームノーマライズ ------------------------------------
+
+    def set_volume_normalize(self, enabled: bool) -> None:
+        """他タブ／メニュー／設定からの同期（再通知しない）。"""
+        self.volume_normalize = sanitize_volume_normalize(enabled)
+        btn = getattr(self, "normalize_btn", None)
+        if btn is not None:
+            btn.setText(
+                "均一化中" if self.volume_normalize else "音量均一化")
+            if btn.isChecked() != self.volume_normalize:
+                btn.blockSignals(True)
+                btn.setChecked(self.volume_normalize)
+                btn.blockSignals(False)
+        self._sync_volume_normalize_output()
+
+    def _volume_normalize_toggled(self, checked: bool) -> None:
+        self.volume_normalize = bool(checked)
+        self.normalize_btn.setText(
+            "均一化中" if self.volume_normalize else "音量均一化")
+        self._sync_volume_normalize_output()
+        self._settings_changed()
+        if self.volume_normalize and QAudioBufferOutput is None:
+            self._notify(
+                "この環境では音声レベル監視が使えないため"
+                "音量均一化は効きません（手動音量のままです）")
+        else:
+            self._notify(
+                "動画の音量均一化をオンにしました"
+                "（再生しながら緩やかに調整します）"
+                if self.volume_normalize else
+                "動画の音量均一化をオフにしました"
+                "（手動音量に戻ります）")
+
+    def _sync_volume_normalize_output(self) -> None:
+        """レベル監視の付け外しと実効音量の反映。"""
+        if self.player is None or self.audio is None:
+            return
+        if self.volume_normalize and QAudioBufferOutput is not None:
+            if self._audio_buffer_output is None:
+                output = QAudioBufferOutput(self)
+                output.audioBufferReceived.connect(
+                    self._on_audio_buffer)
+                self._audio_buffer_output = output
+            try:
+                self.player.setAudioBufferOutput(
+                    self._audio_buffer_output)
+            except Exception:  # noqa: BLE001 - 旧Qt等
+                self._audio_buffer_output = None
+            self.audio.setVolume(
+                self._normalize.effective_volume(
+                    self.manual_volume))
+        else:
+            if self._audio_buffer_output is not None:
+                try:
+                    self.player.setAudioBufferOutput(None)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._normalize = VolumeNormalizeController()
+            self.audio.setVolume(self.manual_volume)
+
+    def _on_audio_buffer(self, buffer) -> None:
+        if not self.volume_normalize or self.audio is None:
+            return
+        try:
+            if buffer is None or not buffer.isValid() \
+                    or buffer.frameCount() <= 0:
+                return
+            fmt = buffer.format()
+            sample_format = fmt.sampleFormat()
+            name = getattr(sample_format, "name", str(sample_format))
+            level = level_from_pcm(buffer.constData(), name)
+            duration_ms = buffer.duration() / 1000.0
+        except Exception:  # noqa: BLE001 - 監視失敗で再生を止めない
+            return
+        rate = self.player.playbackRate() if self.player else 1.0
+        if rate and rate > 0:
+            duration_ms /= rate
+        self.audio.setVolume(self._normalize.update(
+            level, manual_volume=self.manual_volume,
+            duration_ms=duration_ms))
 
     # --- A-B区間 ------------------------------------------------------
 
@@ -580,6 +706,7 @@ class _VideoPage(QWidget):
             self._gif_export["was_playing"] = False
         self.player.pause()
         self.player.setPosition(0)
+        self._normalize.reset()
         self._ended = False
         # positionChanged が来ないバックエンドでも表示を
         # 先頭へそろえる
@@ -748,6 +875,9 @@ class _VideoPage(QWidget):
         self._seeking = False
         if self.player is not None:
             self.player.setPosition(self.seek.value())
+            # 飛んだ先の音量は別物なので推定を捨てる
+            # （実効音量は保持し、そこから寄せ直す）
+            self._normalize.reset()
 
     def _seek_value_changed(self, value: int) -> None:
         if not self._seeking and self.player is not None:
@@ -760,8 +890,14 @@ class _VideoPage(QWidget):
         self._settings_changed()
 
     def _volume_changed(self, value: int) -> None:
+        self.manual_volume = max(0.0, min(1.0, value / 100))
         if self.audio is not None:
-            self.audio.setVolume(max(0.0, min(1.0, value / 100)))
+            if self.volume_normalize:
+                self.audio.setVolume(
+                    self._normalize.manual_changed(
+                        self.manual_volume))
+            else:
+                self.audio.setVolume(self.manual_volume)
         self._settings_changed()
 
     def _on_media_status(self, status) -> None:
@@ -1129,6 +1265,7 @@ class VideoPlayerWidget(QWidget):
                  cache_dir: Path | None = None, open_external=None,
                  volume: float = 0.8, rate: float = 1.0,
                  repeat: bool = False,
+                 volume_normalize: bool = False,
                  gif_fps: int = 10, gif_width: int = 480,
                  on_settings_changed=None,
                  on_gif_settings_changed=None, notify=None,
@@ -1143,6 +1280,8 @@ class VideoPlayerWidget(QWidget):
         self.volume = sanitize_volume(volume)
         self.rate = sanitize_rate(rate)
         self.repeat = sanitize_repeat(repeat)
+        self.volume_normalize = sanitize_volume_normalize(
+            volume_normalize)
         self.gif_fps = sanitize_gif_fps(gif_fps)
         self.gif_width = sanitize_gif_width(gif_width)
         self._on_settings_changed = on_settings_changed
@@ -1331,6 +1470,7 @@ class VideoPlayerWidget(QWidget):
             self, url, proxy=self.proxy, cache_dir=self.cache_dir,
             open_external=self._open_external, volume=self.volume,
             rate=self.rate, repeat=self.repeat,
+            volume_normalize=self.volume_normalize,
             gif_fps=self.gif_fps, gif_width=self.gif_width,
             on_settings_changed=self._page_settings_changed,
             on_gif_settings_changed=self._gif_settings_changed,
@@ -1348,19 +1488,27 @@ class VideoPlayerWidget(QWidget):
 
     def _page_settings_changed(self, volume: float,
                                rate: float,
-                               repeat: bool = False) -> None:
+                               repeat: bool = False,
+                               volume_normalize: bool = False) -> None:
         self.volume = sanitize_volume(volume)
         self.rate = sanitize_rate(rate)
         repeat = sanitize_repeat(repeat)
+        volume_normalize = sanitize_volume_normalize(
+            volume_normalize)
         if repeat != self.repeat:
             self.repeat = repeat
             # 全タブのボタン表示をそろえる（ドック／別窓／
             # タブ切替でも同じ設定）。再通知はしない
             for page in self.pages:
                 page.set_repeat(repeat)
+        if volume_normalize != self.volume_normalize:
+            self.volume_normalize = volume_normalize
+            for page in self.pages:
+                page.set_volume_normalize(volume_normalize)
         if self._on_settings_changed is not None:
             self._on_settings_changed(
-                self.volume, self.rate, self.repeat)
+                self.volume, self.rate, self.repeat,
+                self.volume_normalize)
 
     def set_repeat(self, repeat: bool, *,
                    restart_if_ended: bool = True,
@@ -1378,11 +1526,31 @@ class VideoPlayerWidget(QWidget):
         if changed and report and \
                 self._on_settings_changed is not None:
             self._on_settings_changed(
-                self.volume, self.rate, self.repeat)
+                self.volume, self.rate, self.repeat,
+                self.volume_normalize)
         return self.repeat
 
     def toggle_repeat(self) -> bool:
         return self.set_repeat(not self.repeat)
+
+    def set_volume_normalize(self, enabled: bool, *,
+                             report: bool = True) -> bool:
+        """メニュー／keyconf／設定からの切替。全タブへ同期。"""
+        enabled = sanitize_volume_normalize(enabled)
+        changed = enabled != self.volume_normalize
+        self.volume_normalize = enabled
+        for page in self.pages:
+            page.set_volume_normalize(enabled)
+        if changed and report and \
+                self._on_settings_changed is not None:
+            self._on_settings_changed(
+                self.volume, self.rate, self.repeat,
+                self.volume_normalize)
+        return self.volume_normalize
+
+    def toggle_volume_normalize(self) -> bool:
+        return self.set_volume_normalize(
+            not self.volume_normalize)
 
     def _gif_settings_changed(self, fps: int, width: int) -> None:
         self.gif_fps = sanitize_gif_fps(fps)
@@ -1684,6 +1852,20 @@ class VideoPlayerWidget(QWidget):
             repeat_act.setChecked(self.repeat)
             repeat_act.triggered.connect(
                 lambda checked=False: self.set_repeat(checked))
+            if page.kind != "youtube":
+                normalize_act = menu.addAction(
+                    "音量差を均す（ボリュームノーマライズ）")
+                normalize_act.setCheckable(True)
+                normalize_act.setChecked(self.volume_normalize)
+                normalize_act.setEnabled(
+                    QAudioBufferOutput is not None)
+                if QAudioBufferOutput is None:
+                    normalize_act.setToolTip(
+                        "この環境では音声レベル監視が使えないため"
+                        "効きません（手動音量のままです）")
+                normalize_act.triggered.connect(
+                    lambda checked=False:
+                    self.set_volume_normalize(checked))
             if page.kind != "youtube":
                 menu.addAction(
                     "停止（先頭に戻す） (S)",

@@ -74,6 +74,8 @@ class VideoOpsMixin:
                 volume=self.settings.video_volume,
                 rate=self.settings.video_rate,
                 repeat=self.settings.video_repeat,
+                volume_normalize=getattr(
+                    self.settings, "video_volume_normalize", False),
                 gif_fps=self.settings.video_gif_fps,
                 gif_width=self.settings.video_gif_width,
                 on_settings_changed=self._save_video_settings,
@@ -105,13 +107,25 @@ class VideoOpsMixin:
         if action is not None:
             action.setChecked(self.settings.video_repeat is True)
 
+    def _sync_video_volume_normalize_action(self) -> None:
+        action = getattr(
+            self, "video_volume_normalize_action", None)
+        if action is not None:
+            action.setChecked(
+                getattr(self.settings,
+                        "video_volume_normalize", False) is True)
+
     def _save_video_settings(self, volume: float,
                              rate: float,
-                             repeat: bool = False) -> None:
+                             repeat: bool = False,
+                             volume_normalize: bool = False) -> None:
         self.settings.video_volume = volume
         self.settings.video_rate = rate
         self.settings.video_repeat = repeat is True
+        self.settings.video_volume_normalize = \
+            volume_normalize is True
         self._sync_video_repeat_action()
+        self._sync_video_volume_normalize_action()
         # 音量スライダーのドラッグで config を書き続けない
         timer = getattr(self, "_video_settings_timer", None)
         if timer is None:
@@ -120,7 +134,7 @@ class VideoOpsMixin:
             timer.setInterval(500)
             timer.timeout.connect(
                 lambda: self._save_video_config(
-                    "動画プレイヤー設定（音量・速度・リピート）"))
+                    "動画プレイヤー設定（音量・速度・リピート・音量均一化）"))
         timer.start()
 
     def toggle_video_repeat_action(self) -> None:
@@ -147,6 +161,30 @@ class VideoOpsMixin:
                 "動画リピート再生をオンにしました"
                 "（終了したら頭から自動再生）" if on else
                 "動画リピート再生をオフにしました")
+
+    def toggle_video_volume_normalize_action(self) -> None:
+        """表示メニュー／keyconf／ジェスチャ用切替。
+
+        プレイヤーが無くても設定として切り替えて保存する
+        （次に動画を開いたときから効く）。
+        """
+        player = getattr(self, "_video_player", None)
+        if player is not None:
+            on = player.toggle_volume_normalize()
+            saved = self._save_video_config("動画音量均一化設定")
+        else:
+            on = not (getattr(
+                self.settings, "video_volume_normalize", False)
+                is True)
+            self.settings.video_volume_normalize = on
+            self._sync_video_volume_normalize_action()
+            saved = self._save_video_config("動画音量均一化設定")
+        if saved:
+            self.statusBar().showMessage(
+                "動画の音量均一化をオンにしました"
+                "（再生しながら緩やかに調整します）" if on else
+                "動画の音量均一化をオフにしました"
+                "（手動音量に戻ります）")
 
     def _save_gif_settings(self, fps: int, width: int) -> None:
         self.settings.video_gif_fps = fps
@@ -202,11 +240,16 @@ class VideoOpsMixin:
         （次に終わったときからリピートする）。
         """
         self._sync_video_repeat_action()
+        self._sync_video_volume_normalize_action()
         player = getattr(self, "_video_player", None)
         if player is not None:
             player.set_repeat(
                 self.settings.video_repeat is True,
                 restart_if_ended=False, report=False)
+            player.set_volume_normalize(
+                getattr(self.settings,
+                        "video_volume_normalize", False) is True,
+                report=False)
             player.set_gif_settings(
                 self.settings.video_gif_fps,
                 self.settings.video_gif_width)

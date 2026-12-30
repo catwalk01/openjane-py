@@ -1102,6 +1102,17 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             "動画を繰り返し再生する", self)
         self.video_repeat_check.setChecked(
             settings.video_repeat is True)
+        self.video_volume_normalize_check = QCheckBox(
+            "動画の音量差を均す（ボリュームノーマライズ）", self)
+        self.video_volume_normalize_check.setChecked(
+            getattr(settings, "video_volume_normalize", False)
+            is True)
+        self.video_volume_normalize_check.setToolTip(
+            "再生中の音声レベルを監視して、動画ごとの音量差を"
+            "緩やかに均します。音量スライダーが目標の大きさに"
+            "なります。冒頭数秒や瞬間的な大音量は完全には"
+            "均せず、極端に小さい動画も等倍までしか上げられ"
+            "ません。YouTube等の外部再生には効きません")
         from .video import (GIF_FPS_CHOICES, GIF_WIDTH_CHOICES,
                             sanitize_gif_fps, sanitize_gif_width)
         self.video_gif_fps_combo = QComboBox(self)
@@ -1262,6 +1273,7 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", section("動画ビューア")),
             ("", self.video_in_window_check),
             ("", self.video_repeat_check),
+            ("", self.video_volume_normalize_check),
             ("GIF切り出しのフレームレート", self.video_gif_fps_combo),
             ("GIF切り出しの幅", self.video_gif_width_combo),
             ("", section("キャッシュとURL補正")),
@@ -2153,6 +2165,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.video_in_window_check.isChecked()
         settings.video_repeat = \
             self.video_repeat_check.isChecked()
+        settings.video_volume_normalize = \
+            self.video_volume_normalize_check.isChecked()
         from .viewerswitch import sanitize_viewer_default_kind
         settings.viewer_default_kind = \
             sanitize_viewer_default_kind(

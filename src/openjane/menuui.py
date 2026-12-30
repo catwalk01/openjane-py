@@ -87,6 +87,7 @@ _ACTION_ICONS: dict[str, str] = {
     "close_image_viewer": "close", "close_video_player": "close",
     "toggle_video_window": "window",
     "toggle_video_repeat": "refresh",
+    "toggle_video_volume_normalize": "check",
     "video_ab_set_a": "pin", "video_ab_set_b": "pin",
     "video_ab_repeat_toggle": "refresh",
     "video_ab_clear": "close", "video_gif_export": "image",

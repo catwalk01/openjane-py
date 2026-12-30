@@ -198,6 +198,8 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "close_video_player": ("", "動画プレイヤーを閉じる"),
     "toggle_video_window": ("", "動画プレイヤーを別ウィンドウ／ドック切替"),
     "toggle_video_repeat": ("", "動画リピート再生の切替"),
+    "toggle_video_volume_normalize": (
+        "", "動画の音量差を均す切替（ボリュームノーマライズ）"),
     "video_ab_set_a": ("", "動画A-B区間: A点を設定"),
     "video_ab_set_b": ("", "動画A-B区間: B点を設定"),
     "video_ab_repeat_toggle": ("", "動画A-B区間リピートの切替"),
