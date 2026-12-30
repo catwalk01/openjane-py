@@ -1,0 +1,308 @@
+"""ちょっと見ビューワー（外部板認証用Webビュー、Qt側）。
+
+QtWebView（WindowsではWebView2＝Edgeのエンジン）で認証
+ページを表示する。Chromium同梱のQtWebEngineは配布サイズが
+跳ね上がる（コアだけで約190MB）ため使わない。読み込みは
+この窓を開くときだけの遅延importで、使えない環境では理由を
+表示して外部ブラウザで開く導線だけ残す。
+
+Cookieの取り込み判定は authview.py（対象板ドメインだけ）。
+値はステータス・ログへ出さない。
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QVBoxLayout, QWidget,
+)
+
+from .authview import (
+    auth_url_for_board, extract_auth_token, import_cookies,
+    is_importable_cookie, parse_document_cookie, seed_cookies,
+    validate_external_url,
+)
+
+
+class AuthViewerDialog(QDialog):
+    """外部板の認証ページを表示し、Cookieを取り込む窓。"""
+
+    def __init__(self, parent, *, board_url: str, poster,
+                 open_external=None, status_message=None):
+        super().__init__(parent)
+        from .dialogutil import make_dialog_resizable, \
+            resize_dialog_clamped
+        make_dialog_resizable(self, minimum=(480, 360),
+                              size_grip=True)
+        resize_dialog_clamped(self, [900, 700],
+                              minimum=(480, 360))
+        self.setWindowTitle("外部板認証（ちょっと見ビューワー）")
+        self.board_url = board_url
+        self.poster = poster
+        self._open_external = open_external
+        self._status = status_message or (lambda _m: None)
+        self._token = ""
+        self._view = None
+        self._harvest_timer = QTimer(self)
+        self._harvest_timer.setSingleShot(True)
+        self._harvest_timer.timeout.connect(self.harvest)
+
+        layout = QVBoxLayout(self)
+        nav = QHBoxLayout()
+        self.back_btn = QPushButton("戻る", self)
+        self.forward_btn = QPushButton("進む", self)
+        self.reload_btn = QPushButton("再読み込み", self)
+        self.url_edit = QLineEdit(self)
+        self.url_edit.setPlaceholderText("認証ページのURL")
+        self.go_btn = QPushButton("開く", self)
+        for widget in (self.back_btn, self.forward_btn,
+                       self.reload_btn):
+            nav.addWidget(widget)
+        nav.addWidget(self.url_edit, 1)
+        nav.addWidget(self.go_btn)
+        layout.addLayout(nav)
+
+        self.note = QLabel(
+            "認証ページでCloudflare／reCAPTCHA等の確認と"
+            "認証コード入力を済ませてください。終わったら"
+            "「Cookieを取り込む」を押すと、対象板のCookieだけ"
+            "保存します（HttpOnly Cookieは取り込めない場合が"
+            "あります。そのときはページに表示される"
+            "トークンをコピーしてメール欄へ貼ってください）。",
+            self)
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+
+        self.view_host = QWidget(self)
+        layout.addWidget(self.view_host, 1)
+        self._build_view()
+
+        self.status_label = QLabel("", self)
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        row = QHBoxLayout()
+        self.import_btn = QPushButton("Cookieを取り込む", self)
+        self.import_btn.clicked.connect(
+            lambda _c=False: self.harvest(manual=True))
+        self.token_btn = QPushButton("トークンをコピー", self)
+        self.token_btn.setEnabled(False)
+        self.token_btn.clicked.connect(
+            lambda _c=False: self._copy_token())
+        self.external_btn = QPushButton(
+            "外部ブラウザで開く", self)
+        self.external_btn.clicked.connect(
+            lambda _c=False: self._open_in_external())
+        close_btn = QPushButton("閉じる", self)
+        close_btn.clicked.connect(self.close)
+        row.addWidget(self.import_btn)
+        row.addWidget(self.token_btn)
+        row.addWidget(self.external_btn)
+        row.addStretch(1)
+        row.addWidget(close_btn)
+        layout.addLayout(row)
+
+        self.back_btn.clicked.connect(
+            lambda _c=False: self._view and self._view.goBack())
+        self.forward_btn.clicked.connect(
+            lambda _c=False: self._view and self._view.goForward())
+        self.reload_btn.clicked.connect(
+            lambda _c=False: self._view and self._view.reload())
+        self.go_btn.clicked.connect(
+            lambda _c=False: self.open_url(self.url_edit.text()))
+        self.url_edit.returnPressed.connect(
+            lambda: self.open_url(self.url_edit.text()))
+
+        initial = auth_url_for_board(board_url) or board_url
+        self.url_edit.setText(initial)
+        if self._view is not None:
+            self.open_url(initial)
+
+    # --- ビュー構築 -------------------------------------------------
+    def _build_view(self) -> None:
+        try:
+            from PySide6.QtWebView import QWebView, QWebViewSettings
+        except Exception as e:  # noqa: BLE001
+            # 使えない環境でも窓は開き、理由と代替導線を出す
+            label = QLabel(
+                "この環境ではWebビューを使えません"
+                f"（{type(e).__name__}）。「外部ブラウザで開く」"
+                "から認証してください。", self.view_host)
+            label.setWordWrap(True)
+            box = QVBoxLayout(self.view_host)
+            box.addWidget(label)
+            box.addStretch(1)
+            self._set_nav_enabled(False)
+            return
+        view = QWebView()
+        settings = view.settings()
+        settings.setAttribute(
+            QWebViewSettings.WebAttribute.JavaScriptEnabled, True)
+        settings.setAttribute(
+            QWebViewSettings.WebAttribute.LocalStorageEnabled, True)
+        settings.setAttribute(
+            QWebViewSettings.WebAttribute.AllowFileAccess, False)
+        # 既存の認証Cookie（対象板分だけ）を渡してから開く
+        for name, value, domain in seed_cookies(
+                self.poster, self.board_url):
+            try:
+                view.setCookie(domain, name, value)
+            except Exception:  # noqa: BLE001
+                pass
+        container = QWidget.createWindowContainer(
+            view, self.view_host)
+        box = QVBoxLayout(self.view_host)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(container)
+        self._view = view
+        view.urlChanged.connect(self._on_url_changed)
+        view.titleChanged.connect(self._on_title_changed)
+        view.loadingChanged.connect(self._on_loading_changed)
+        # cookieAdded は (domain, name) だけ。値は harvest で取る
+        view.cookieAdded.connect(self._on_cookie_added)
+
+    def _set_nav_enabled(self, enabled: bool) -> None:
+        for widget in (self.back_btn, self.forward_btn,
+                       self.reload_btn, self.go_btn,
+                       self.import_btn):
+            widget.setEnabled(enabled)
+
+    # --- 操作 -------------------------------------------------------
+    def open_url(self, url: str) -> None:
+        target = validate_external_url(url)
+        if not target:
+            self._show_status(
+                "外部板（5ch・bbspink以外）のhttp/https URLを"
+                "入れてください")
+            return
+        self.url_edit.setText(target)
+        if self._view is None:
+            self._show_status(
+                "Webビューが使えないため開けません。"
+                "「外部ブラウザで開く」を使ってください")
+            return
+        self._view.setUrl(QUrl(target))
+
+    def _open_in_external(self) -> None:
+        url = validate_external_url(self.url_edit.text()) \
+            or auth_url_for_board(self.board_url)
+        if not url:
+            self._show_status("開くURLがありません")
+            return
+        if self._open_external is not None:
+            self._open_external(url)
+
+    def _copy_token(self) -> None:
+        if not self._token:
+            self._show_status("トークンはまだ見つかっていません")
+            return
+        QApplication.clipboard().setText(self._token)
+        self._show_status(
+            "トークンをコピーしました。書き込みのメール欄へ"
+            "貼ってください")
+
+    def _show_status(self, message: str) -> None:
+        self.status_label.setText(message)
+        self._status(message)
+
+    # --- ビューからの通知 -------------------------------------------
+    def _on_url_changed(self, url) -> None:
+        text = url.toString() if hasattr(url, "toString") \
+            else str(url)
+        if text:
+            self.url_edit.setText(text)
+
+    def _on_title_changed(self, title: str) -> None:
+        if title:
+            self.setWindowTitle(
+                f"外部板認証（ちょっと見ビューワー） - {title}")
+
+    def _on_loading_changed(self, info) -> None:
+        try:
+            status = info.status()
+            error = info.errorString()
+        except Exception:  # noqa: BLE001
+            return
+        name = getattr(status, "name", str(status))
+        if name == "Failed":
+            self._show_status(
+                f"ページを読み込めませんでした: {error}")
+        elif name == "Succeeded":
+            self._schedule_harvest()
+
+    def _on_cookie_added(self, domain: str, _name: str) -> None:
+        # 対象板のCookieが増えたら取り込みを予約する。
+        # 名前・値は表示しない
+        if is_importable_cookie(self.board_url, domain):
+            self._schedule_harvest()
+
+    def _schedule_harvest(self) -> None:
+        self._harvest_timer.start(800)
+
+    # --- Cookie・トークン取り込み ------------------------------------
+    def harvest(self, manual: bool = False) -> None:
+        view = self._view
+        if view is None:
+            if manual:
+                self._show_status(
+                    "Webビューが使えないため取り込めません")
+            return
+        current = view.url().toString()
+        host = QUrl(current).host().lower()
+        if not is_importable_cookie(self.board_url, host):
+            if manual:
+                self._show_status(
+                    "今のページは対象板のドメインではないため"
+                    "取り込みません。認証ページへ戻ってください")
+            return
+
+        def on_cookie(text) -> None:
+            pairs = parse_document_cookie(
+                text if isinstance(text, str) else "")
+            count = import_cookies(
+                self.poster, self.board_url,
+                [(name, value, host) for name, value in pairs])
+            if count:
+                self._show_status(
+                    f"対象板のCookieを{count}件取り込んで"
+                    "保存しました。書き込みを試してください")
+            elif manual:
+                self._show_status(
+                    "取り込めるCookieが見つかりませんでした"
+                    "（HttpOnly Cookieは取り込めません。"
+                    "トークンが表示されていればコピーして"
+                    "メール欄へ貼ってください）")
+
+        def on_text(text) -> None:
+            token = extract_auth_token(
+                text if isinstance(text, str) else "")
+            if token and token != self._token:
+                self._token = token
+                self.token_btn.setEnabled(True)
+                self._show_status(
+                    "認証トークンを見つけました。"
+                    "「トークンをコピー」でメール欄へ貼れます")
+
+        try:
+            view.runJavaScript("document.cookie", on_cookie)
+            view.runJavaScript(
+                "document.body ? document.body.innerText : ''",
+                on_text)
+        except Exception as e:  # noqa: BLE001
+            if manual:
+                self._show_status(
+                    f"取り込みに失敗しました: {type(e).__name__}")
+
+    def closeEvent(self, event) -> None:
+        # 閉じる前に最後の取り込みを試みる（結果待ちはしない）。
+        # WebView側のCookie保存場所は指定できない（ポータブル
+        # 範囲外・プロファイル共有になり得る）ため、取り込み
+        # 後に消して認証Cookieを残さない。再度開くときは
+        # Poster側の保存分から種をまき直す
+        self.harvest()
+        view = self._view
+        if view is not None:
+            QTimer.singleShot(
+                1500, lambda: view.deleteAllCookies())
+        super().closeEvent(event)

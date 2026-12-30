@@ -453,10 +453,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             getattr(settings, "external_cookie_persist", True)
             is not False)
         self.external_cookie_check.setToolTip(
-            "エッヂなど外部板（5ch・bbspink以外）の認証Cookie"
-            "だけを config/external_cookies.txt へ保存します。"
-            "BE・UPLIFTのCookieやsidは上の「認証情報の保存」"
-            "に従い、既定では保存されません")
+            "外部板（5ch・bbspink以外）の認証Cookieだけを"
+            "config/external_cookies.txt へ保存します。"
+            "BE・UPLIFT分は保存しません。認証はツール→"
+            "「外部板認証」からできます")
         self.be_import_button = QPushButton(
             "BEIDList.txt をインポート…", self)
         self.be_import_button.clicked.connect(

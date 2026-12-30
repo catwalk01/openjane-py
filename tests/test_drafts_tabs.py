@@ -195,6 +195,10 @@ def test_no_connect_to_nonexistent_qt_signals():
         # QAudioBufferOutput.audioBufferReceived(QAudioBuffer)
         # （Qt 6.8+、PySide6公式ドキュメントで確認）
         "audioBufferReceived",
+        # QWebView（QtWebViewスタブで確認。cookieAddedは
+        # (domain, name) のみで値を渡さない）
+        "cookieAdded", "loadingChanged", "titleChanged",
+        "urlChanged",
         # QMovie.error(QImageReader::ImageReaderError)／finished()／
         # frameChanged(int)（QtGuiスタブで確認）
         "error", "finished", "frameChanged",

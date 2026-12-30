@@ -69,6 +69,8 @@ class MenuMixin:
                 self.show_cache_viewer_action(),
             "show_video_favorites": lambda:
                 self.show_video_favorites_action(),
+            "show_auth_viewer": lambda:
+                self.show_auth_viewer_action(),
             "toggle_video_favorite": lambda:
                 self.toggle_current_video_favorite_action(),
             "search_focus": self.toggle_search_bar,
@@ -655,6 +657,7 @@ class MenuMixin:
         view_menu.addAction(blackboard_act)
 
         tool_menu = menu_bar.addMenu("ツール(&O)")
+        tool_menu.addAction(a["show_auth_viewer"])
         tool_menu.addAction("マウスジェスチャ編集", self.edit_gestures)
         tool_menu.addAction(a["clean_all_logs"])
         backup_menu = tool_menu.addMenu("設定バックアップ")

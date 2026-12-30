@@ -54,6 +54,7 @@ DEFAULT_ACTIONS: dict[str, tuple[str, str]] = {
     "show_video_viewer": ("", "動画ビューアを表示"),
     "show_cache_viewer": ("", "画像キャッシュ履歴を表示"),
     "show_video_favorites": ("", "動画お気に入りを表示"),
+    "show_auth_viewer": ("", "外部板認証（ちょっと見ビューワー）"),
     "toggle_video_favorite": ("", "この動画をお気に入りに入れる／外す"),
     "search_focus": ("Ctrl+F", "検索バーにフォーカス"),
     "next_tab": ("Ctrl+PgDown", "次のタブ"),

@@ -37,7 +37,8 @@ if not ICON.exists():
     raise SystemExit("packaging/icon.ico を生成できませんでした")
 
 # 使う Qt モジュールは QtCore / QtGui / QtWidgets / QtNetwork
-# （QNetworkProxyのみ）/ QtMultimedia / QtMultimediaWidgets だけ。
+# （QNetworkProxyのみ）/ QtMultimedia / QtMultimediaWidgets /
+# QtWebView（ちょっと見ビューワー。WindowsではWebView2）だけ。
 # それ以外は将来の誤importでも同梱されないよう全部除外する。
 # なお QtQuick / QtQml の「ライブラリ」は FFmpegメディア
 # プラグインが依存するため同梱される（動画再生に必要）。
@@ -56,7 +57,7 @@ _UNUSED_QT = [
     "QtStateMachine", "QtSvg", "QtSvgWidgets", "QtTest",
     "QtTextToSpeech", "QtUiTools", "QtWebChannel", "QtWebEngineCore",
     "QtWebEngineQuick", "QtWebEngineWidgets", "QtWebSockets",
-    "QtWebView", "QtXml",
+    "QtXml",
 ]
 # Pillow は動画GIF切り出し（RGB→アニメーションGIF書き出し）
 # だけに使う。preinitで読まれる BMP/GIF/JPEG/PPM/PNG 以外の
@@ -102,8 +103,12 @@ a = Analysis(
     # 動画プレイヤーは遅延import（無い環境でも起動させるため）
     # なので、フックが確実に走るよう明示する
     # PIL はGIF切り出しで遅延importするため明示する
+    # QtWebView はちょっと見ビューワー（外部板認証）用。
+    # WindowsではWebView2（Edgeのエンジン）を使うので
+    # Chromium同梱のQtWebEngineと違い配布サイズはほぼ増えない
     hiddenimports=["PySide6.QtMultimedia",
                    "PySide6.QtMultimediaWidgets",
+                   "PySide6.QtWebView",
                    "PIL.Image"],
     hookspath=[],
     runtime_hooks=[],

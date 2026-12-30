@@ -198,6 +198,11 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         menu.addSeparator()
         menu.addAction("板をブラウザで開く(&Z)",
                        lambda: self.open_external(real_url))
+        from .authview import validate_external_url
+        if validate_external_url(real_url):
+            menu.addAction(
+                "外部板認証（ちょっと見ビューワー）",
+                lambda: self.show_auth_viewer_action(board=board))
         info_act = menu.addAction(
             "看板を表示(&V)",
             lambda: (self.load_board(board),

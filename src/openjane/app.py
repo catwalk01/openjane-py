@@ -71,6 +71,7 @@ from .leftpane import LeftPaneMixin
 from .listcolumns import THREAD_COLUMNS
 from .tabcolorops import TabColorOpsMixin
 from .videoops import VideoOpsMixin
+from .authviewops import AuthViewerOpsMixin
 from .commands import CommandSet
 from .commandops import CommandOpsMixin
 from .janeimportops import JaneImportOpsMixin
@@ -186,7 +187,8 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
                  SessionOpsMixin, ImageReplaceOpsMixin,
                  CommandOpsMixin, BackupOpsMixin, ProfileOpsMixin,
                  JaneImportOpsMixin, VideoOpsMixin,
-                 CacheViewerOpsMixin, QMainWindow):
+                 CacheViewerOpsMixin, AuthViewerOpsMixin,
+                 QMainWindow):
     def __init__(self, log_dir: Path, skin_dir: Path,
                  config_dir: Path | None = None,
                  profile_id: str = "default",
@@ -1436,6 +1438,8 @@ def main(argv: list[str] | None = None) -> int:
     # タスクバーボタンが作られる前に識別子を固定し、
     # 窓を作る前にアプリ全体のアイコンを設定する
     set_windows_app_user_model_id()
+    from .authviewops import initialize_webview
+    initialize_webview()
     app = QApplication(sys.argv)
     # 標準ダイアログ等の日本語化（同梱は qt*_ja.qm のみ。
     # 読めなくても英語表示で起動を続ける）
