@@ -621,10 +621,15 @@ class ResUrlOpsMixin:
                         self, toggle):
                     getattr(self, toggle)(False)
                     cleared = True
-            ref_tree = getattr(self, "_ref_tree", None)
-            if ref_tree is not None and ref_tree[:2] == (
-                    thread.board_url, thread.dat_name):
-                self._ref_tree = None
+            ref_tree = self._ref_tree_for_view(thread, view) \
+                if callable(getattr(
+                    self, "_ref_tree_for_view", None)) else None
+            if ref_tree is not None:
+                if self._view_ref_tree_state(view) == ref_tree:
+                    view._ref_tree_state = None
+                    self._sync_ref_tree_title(thread, view)
+                elif getattr(self, "_ref_tree", None) == ref_tree:
+                    self._ref_tree = None
                 cleared = True
             if cleared:
                 self.render_thread_tab(thread)

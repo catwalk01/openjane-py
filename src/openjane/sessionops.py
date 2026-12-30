@@ -546,6 +546,12 @@ class SessionOpsMixin:
         state_for = getattr(self, "_view_extract_state", None)
         state = state_for(view) if state_for is not None else None
         display = extract_tab_title(thread.title, state)
+        ref_state_for = getattr(
+            self, "_view_ref_tree_state", None)
+        ref_state = ref_state_for(view) \
+            if ref_state_for is not None else None
+        if ref_state is not None:
+            display = f"[返信ツリー: >>{ref_state[2]}] {display}"
         group_of = getattr(self, "_group_of", None)
         group = group_of(view) if group_of is not None else None
         if group is not None:

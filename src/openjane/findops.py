@@ -482,7 +482,10 @@ class FindOpsMixin:
                 getattr(self, "media_only", False)
                 or getattr(self, "link_only", False)
                 or getattr(self, "popular_only", False)
-                or getattr(self, "_ref_tree", None))
+                or (self._any_ref_tree()
+                    if callable(getattr(
+                        self, "_any_ref_tree", None))
+                    else getattr(self, "_ref_tree", None)))
             self.statusBar().showMessage(
                 "検索抽出を解除しました" if other_filter
                 else "抽出を解除しました（全レス表示）")
@@ -623,7 +626,10 @@ class FindOpsMixin:
                 getattr(self, "media_only", False)
                 or getattr(self, "link_only", False)
                 or getattr(self, "popular_only", False)
-                or getattr(self, "_ref_tree", None))
+                or (self._any_ref_tree()
+                    if callable(getattr(
+                        self, "_any_ref_tree", None))
+                    else getattr(self, "_ref_tree", None)))
             self.statusBar().showMessage(
                 "検索抽出を解除しました" if other_filter
                 else "抽出を解除しました（全レス表示）")

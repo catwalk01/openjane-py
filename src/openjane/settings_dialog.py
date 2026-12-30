@@ -976,6 +976,15 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.find_extract_new_tab_check.setChecked(
             getattr(settings, "find_extract_in_new_tab", False)
             is True)
+        self.ref_tree_new_tab_check = QCheckBox(
+            "返信ツリーを新しいタブで開く", self)
+        self.ref_tree_new_tab_check.setChecked(
+            getattr(settings, "ref_tree_in_new_tab", False)
+            is True)
+        self.ref_tree_new_tab_check.setToolTip(
+            "レス番号右クリックの返信ツリー表示を、元のタブを"
+            "変えずに新しいタブで開きます。そのタブで起点を"
+            "変えたり解除したりできます")
         self.skin_name = QLineEdit(settings.skin_name, self)
         self.skin_name.setPlaceholderText(
             "default で既定のスキン（保存で即反映）")
@@ -1040,7 +1049,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         add_page("見つける・隠す", "検索・抽出", form_page([
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
-                "オンにすると抽出結果を別タブで開き、元のタブはそのまま残ります。", self))],
+                "オンにすると抽出結果を別タブで開き、元のタブはそのまま残ります。", self)),
+            ("", self.ref_tree_new_tab_check),
+            ("", QLabel(
+                "オンにすると返信ツリーを新しいタブで開き、元のタブはそのまま残ります。既定はオフで、同じタブで表示します。どちらでも明示的なリロードで返信ツリーは解除されます。", self))],
             "検索結果の出し方を決めます。"))
 
         # [操作] メニュー（表示／順序は MenuConfig.ini、アイコンは設定）
@@ -2145,6 +2157,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.board_tabs_auto_hide_check.isChecked()
         settings.find_extract_in_new_tab = \
             self.find_extract_new_tab_check.isChecked()
+        settings.ref_tree_in_new_tab = \
+            self.ref_tree_new_tab_check.isChecked()
         settings.split_tab_drag = \
             self.split_tab_drag_check.isChecked()
         settings.split_drop_to_split = \

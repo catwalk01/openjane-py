@@ -624,6 +624,9 @@ class MenuMixin:
         self.link_action.setCheckable(True)
         self.link_action.triggered.connect(self.toggle_link)
         view_menu.addAction(self.link_action)
+        # 返信ツリーの解除は右クリックの起点レスが隠れていても
+        # ここからできるようにする（リロードでも解除される）
+        view_menu.addAction(a["ref_tree_off"])
         view_menu.addAction("ID色分けの設定…", self.set_id_colors)
         # 生の toggleViewAction だと、縦バー使用中（横非表示）
         # でも横のスレ一覧検索バーだけ出せて設定と食い違う。

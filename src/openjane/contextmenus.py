@@ -823,33 +823,51 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             self.list_search.lineEdit().selectAll()
 
     def ref_tree_off_action(self) -> None:
+        # ジェスチャ元／表示中タブの返信ツリーを対象にする
+        # （別タブ返信ツリーと全タブ共通の両方）。ジェスチャ元が
+        # 別スレなら、そのスレのツリー表示を勝手に解除しない
+        context = self._action_context()
+        context_thread = context.get("thread")
+        context_view = context.get("view")
+        thread = context_thread or getattr(
+            self, "current_thread", None)
+        if thread is not None:
+            ref_tree = self._ref_tree_for_view(
+                thread, context_view)
+            if ref_tree is not None:
+                self.toggle_ref_tree(
+                    ref_tree[2], thread=thread, view=context_view)
+                return
+            if context_thread is not None:
+                self.statusBar().showMessage(
+                    "このスレは返信ツリー表示中ではありません")
+                return
+        # 表示中スレに無ければ、残っている返信ツリーを1つ解除する
+        # （キー割り当て・表示メニューからの全体解除）
         ref_tree = getattr(self, "_ref_tree", None)
-        if ref_tree is None:
-            self.statusBar().showMessage(
-                "返信ツリー表示中ではありません")
+        if ref_tree is not None:
+            target = next(
+                (t for t, _v in self.tabs.values()
+                 if (t.board_url, t.dat_name) == ref_tree[:2]),
+                None)
+            if target is None:
+                # 表示中のタブが既に閉じられている。
+                # toggle_ref_tree(thread=None) は現在のスレで
+                # ツリー表示を有効化してしまうので直接消す
+                self._ref_tree = None
+                self.statusBar().showMessage(
+                    "返信ツリー表示を解除しました")
+                return
+            self.toggle_ref_tree(ref_tree[2], thread=target)
             return
-        # ジェスチャ元が別スレなら、そのスレのツリー表示を
-        # 勝手に解除しない（右クリックでは同じスレのときだけ
-        # 解除項目が出るのと揃える。キー割り当ては全体解除）
-        context_thread = self._action_context().get("thread")
-        if context_thread is not None and \
-                (context_thread.board_url,
-                 context_thread.dat_name) != ref_tree[:2]:
-            self.statusBar().showMessage(
-                "このスレは返信ツリー表示中ではありません")
-            return
-        thread = next((t for t, _v in self.tabs.values()
-                       if (t.board_url, t.dat_name) == ref_tree[:2]),
-                      None)
-        if thread is None:
-            # 返信ツリー表示中のタブが既に閉じられている。
-            # toggle_ref_tree(thread=None) は現在のスレで
-            # ツリー表示を有効化してしまうので直接消す
-            self._ref_tree = None
-            self.statusBar().showMessage(
-                "返信ツリー表示を解除しました")
-            return
-        self.toggle_ref_tree(ref_tree[2], thread=thread)
+        for tab_thread, view in list(self.tabs.values()):
+            state = self._view_ref_tree_state(view)
+            if state is not None:
+                self.toggle_ref_tree(
+                    state[2], thread=tab_thread, view=view)
+                return
+        self.statusBar().showMessage(
+            "返信ツリー表示中ではありません")
 
     def _select_res_in_view(self, view, number: int) -> None:
         """その番号のレス内容だけを全部選択する。
@@ -1650,16 +1668,18 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                         f">>{number} へレス（{blocked}）")
                     act.setEnabled(False)
                 key = (thread.board_url, thread.dat_name, number)
-                if getattr(self, "_ref_tree", None) == key:
+                if self._ref_tree_for_view(thread, view) == key:
                     menu.addAction(
                         "返信ツリー表示を解除",
-                        lambda _checked=False, n=number, t=thread:
-                        self.toggle_ref_tree(n, thread=t))
+                        lambda _checked=False, n=number, t=thread,
+                        v=view:
+                        self.toggle_ref_tree(n, thread=t, view=v))
                 else:
                     menu.addAction(
                         f">>{number} の返信ツリー表示",
-                        lambda _checked=False, n=number, t=thread:
-                        self.toggle_ref_tree(n, thread=t))
+                        lambda _checked=False, n=number, t=thread,
+                        v=view:
+                        self.toggle_ref_tree(n, thread=t, view=v))
                 # 手動しおり（ここまで読んだ）。レス番号上でも
                 # 本文中の >>N アンカー上でも、ポップアップ内でも
                 # 同じ項目を出す（_ng_menu_items 共通経路）。
@@ -1825,14 +1845,14 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             added = True
         # 返信ツリー表示中は、レス番号が無い場所（透明あぼーんで
         # 起点が消えた等）からでも解除できる逃げ道を出す
-        ref_tree = getattr(self, "_ref_tree", None)
-        if ref_tree is not None and ref_tree[:2] == \
-                (thread.board_url, thread.dat_name) \
+        ref_tree = self._ref_tree_for_view(thread, view)
+        if ref_tree is not None \
                 and anchor_number != ref_tree[2]:
             menu.addAction(
                 "返信ツリー表示を解除",
-                lambda _checked=False, n=ref_tree[2], t=thread:
-                self.toggle_ref_tree(n, thread=t))
+                lambda _checked=False, n=ref_tree[2], t=thread,
+                v=view:
+                self.toggle_ref_tree(n, thread=t, view=v))
             added = True
         if selected:
             pattern, error = normalize_ng_word(selected)
@@ -2168,10 +2188,13 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         件数を分けて知らせる。分離ウィンドウの重複は
         対象外（閉じるとタブに戻る仕様のため）。別タブ抽出
         タブは元タブと意図して分けた別ビューなので、抽出
-        状態（モード・語）まで同じ場合だけ重複とみなす。
+        状態（モード・語）・返信ツリー起点まで同じ場合だけ
+        重複とみなす。
         """
         entries: dict[tuple, list] = {}
         state_for = getattr(self, "_view_extract_state", None)
+        ref_state_for = getattr(
+            self, "_view_ref_tree_state", None)
         for group in (self.thread_tabs, self.thread_tabs_b):
             if group is None:
                 continue
@@ -2183,7 +2206,10 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                     continue
                 state = state_for(view) \
                     if state_for is not None else None
-                key = (thread.board_url, thread.dat_name, state)
+                ref_state = ref_state_for(view) \
+                    if ref_state_for is not None else None
+                key = (thread.board_url, thread.dat_name,
+                       state, ref_state)
                 entries.setdefault(key, []).append(
                     (group, i, view, thread))
         targets = []
@@ -2210,7 +2236,10 @@ class ContextMenuMixin(LogDeleteOpsMixin):
                 continue
             state = state_for(view) \
                 if state_for is not None else None
-            if (thread.board_url, thread.dat_name, state) in entries:
+            ref_state = ref_state_for(view) \
+                if ref_state_for is not None else None
+            if (thread.board_url, thread.dat_name,
+                    state, ref_state) in entries:
                 detached_dup += 1
         notes = []
         if detached_dup:
@@ -2352,11 +2381,18 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         view_by_id = {id(v): v for _t, v in self.tabs.values()}
         state_for = getattr(self, "_view_extract_state", None)
 
+        ref_state_for = getattr(
+            self, "_view_ref_tree_state", None)
+
         def is_extract(view_id: int) -> bool:
-            # 別タブ抽出タブは意図して分けた別ビューなので
-            # 一括クローズでは閉じない（件数は知らせる）
-            return state_for is not None and state_for(
-                view_by_id.get(view_id)) is not None
+            # 別タブ抽出・別タブ返信ツリータブは意図して分けた
+            # 別ビューなので一括クローズでは閉じない
+            # （件数は知らせる）
+            view = view_by_id.get(view_id)
+            return (state_for is not None
+                    and state_for(view) is not None) or (
+                        ref_state_for is not None
+                        and ref_state_for(view) is not None)
 
         targets = []
         in_groups: set[int] = set()
@@ -2388,7 +2424,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             notes.append(f"分離ウィンドウの{detached}件は対象外です")
         if extract_excluded:
             notes.append(
-                f"別タブ抽出の{extract_excluded}件は対象外です")
+                f"別タブ抽出・返信ツリーの{extract_excluded}件は対象外です")
         if local_excluded:
             notes.append(
                 f"ログ検索結果の{local_excluded}件は対象外です")

@@ -991,6 +991,10 @@ class ThreadOpsMixin:
             # 再描画も全表示になる）。スレを開く通常経路では
             # clear_popular を渡さないので抽出は維持される
             self.clear_popular_on_reload()
+            # 返信ツリーも明示リロードで解除する（既定動作。
+            # 起点レスが隠れて右クリックで解除できない状態を
+            # リロードで必ず抜けられるようにする）
+            self.clear_ref_tree_on_reload(thread)
         self._step_log(f"load_thread {thread.board_url} {thread.dat_name}")
         try:
             self.open_tab(thread, activate=activate)
@@ -1166,6 +1170,7 @@ class ThreadOpsMixin:
             return
         if notify_busy:
             self.clear_popular_on_reload()
+            self.clear_ref_tree_on_reload(thread)
         key = (thread.board_url, thread.dat_name)
         deleted = getattr(self, "_log_deleted_keys", set())
         if thread_key_in(deleted, thread.board_url,
@@ -1639,22 +1644,173 @@ class ThreadOpsMixin:
         if errors:
             raise errors[0]
 
-    def toggle_ref_tree(self, number: int, thread=None) -> None:
+    # --- 返信ツリー（全タブ共通／別タブ） ---
+    # 既定は全タブ共通状態 self._ref_tree。設定
+    # ref_tree_in_new_tab オン時はビューごとの状態
+    # view._ref_tree_state = (board_url, dat_name, number) を
+    # 重複タブ側だけに持ち、元タブは書き換えない。
+    def _ref_tree_in_new_tab(self) -> bool:
+        return getattr(getattr(self, "settings", None),
+                       "ref_tree_in_new_tab", False) is True
+
+    @staticmethod
+    def _view_ref_tree_state(view):
+        state = getattr(view, "_ref_tree_state", None)
+        if isinstance(state, tuple) and len(state) == 3 \
+                and isinstance(state[0], str) \
+                and isinstance(state[1], str) \
+                and isinstance(state[2], int) \
+                and not isinstance(state[2], bool) \
+                and state[2] >= 1:
+            return state
+        return None
+
+    def _ref_tree_source_view(self, thread, view=None):
+        """操作元タブのビュー（ポップアップ等はスレの同一性で引く）。"""
+        tabs = list(getattr(self, "tabs", {}).values())
+        if view is not None and any(v is view for _t, v in tabs):
+            return view
+        context = getattr(self, "_gesture_context", None) or {}
+        gesture_view = context.get("view")
+        if gesture_view is not None and any(
+                v is gesture_view for _t, v in tabs):
+            return gesture_view
+        if thread is not None:
+            for tab_thread, tab_view in tabs:
+                if tab_thread is thread:
+                    return tab_view
+        group = getattr(self, "active_group", None)
+        current = group.currentWidget() if group is not None \
+            else None
+        if current is not None and thread is not None and any(
+                v is current and (t.board_url, t.dat_name) ==
+                (thread.board_url, thread.dat_name)
+                for t, v in tabs):
+            return current
+        return None
+
+    def _ref_tree_for_view(self, thread, view=None):
+        """このビューで効いている返信ツリー (board, dat, number)。"""
+        if thread is None:
+            return None
+        source = self._ref_tree_source_view(thread, view) \
+            if view is not None else view
+        state = self._view_ref_tree_state(source)
+        if state is not None and state[:2] == \
+                (thread.board_url, thread.dat_name):
+            return state
+        ref_tree = getattr(self, "_ref_tree", None)
+        if ref_tree is not None and ref_tree[:2] == \
+                (thread.board_url, thread.dat_name):
+            return ref_tree
+        return None
+
+    def _ref_tree_tab_thread(self, view, fallback=None):
+        for tab_thread, tab_view in list(
+                getattr(self, "tabs", {}).values()):
+            if tab_view is view:
+                return tab_thread
+        return fallback
+
+    def _sync_ref_tree_title(self, thread, view) -> None:
+        sync_title = getattr(self, "_sync_thread_tab_title", None)
+        if sync_title is not None and thread is not None \
+                and view is not None:
+            sync_title(thread, view)
+
+    def _any_ref_tree(self) -> bool:
+        if getattr(self, "_ref_tree", None) is not None:
+            return True
+        return any(self._view_ref_tree_state(view) is not None
+                   for _t, view in list(
+                       getattr(self, "tabs", {}).values()))
+
+    def clear_ref_tree_on_reload(self, thread=None) -> bool:
+        """明示的なリロードで返信ツリーを解除する（既定動作）。
+
+        全タブ共通分と別タブ分の両方を、そのスレ分だけ消す。
+        オートリロードとスレを開く通常経路では呼ばない。
+        解除したら True。
+        """
+        cleared = False
+        ref_tree = getattr(self, "_ref_tree", None)
+        if ref_tree is not None and (thread is None or
+                ref_tree[:2] == (thread.board_url,
+                                 thread.dat_name)):
+            self._ref_tree = None
+            cleared = True
+        for tab_thread, view in list(
+                getattr(self, "tabs", {}).values()):
+            state = self._view_ref_tree_state(view)
+            if state is None:
+                continue
+            if thread is not None and state[:2] != \
+                    (thread.board_url, thread.dat_name):
+                continue
+            view._ref_tree_state = None
+            self._sync_ref_tree_title(tab_thread, view)
+            cleared = True
+        if cleared and thread is not None and thread.res_list:
+            self._rerender_same_thread_tabs(thread)
+        return cleared
+
+    def toggle_ref_tree(self, number: int, thread=None,
+                        view=None) -> None:
         """レス番号右クリック: そのレス起点の返信ツリー表示を切替。
 
         同じレスをもう一度右クリックすると全表示に戻る。
         thread は右クリック元ビューのスレ（分離・分割・重複タブ
-        対策。無指定なら表示中スレ）。
+        対策。無指定なら表示中スレ）。設定
+        ref_tree_in_new_tab オン時は元タブを変えず新しいタブで
+        開き、そのタブでの再操作は同じタブ内で切り替える。
         """
         if thread is None:
             thread = self.current_thread
         if thread is None:
+            self.statusBar().showMessage(
+                "返信ツリーを表示するスレッドがありません")
             return
         key = (thread.board_url, thread.dat_name, number)
+        source_view = self._ref_tree_source_view(thread, view)
+        view_state = self._view_ref_tree_state(source_view)
+        if view_state is not None and view_state[:2] == key[:2]:
+            # 別タブ返信ツリータブでの再操作（設定をオフに戻した
+            # 後に残った分も含む）はそのタブだけで切り替える
+            tab_thread = self._ref_tree_tab_thread(
+                source_view, fallback=thread)
+            if view_state == key:
+                source_view._ref_tree_state = None
+                self._sync_ref_tree_title(tab_thread, source_view)
+                self.render_thread_tab(tab_thread)
+                self.statusBar().showMessage(
+                    "返信ツリー表示を解除しました")
+            else:
+                source_view._ref_tree_state = key
+                self._sync_ref_tree_title(tab_thread, source_view)
+                self.render_thread_tab(tab_thread)
+            return
         if getattr(self, "_ref_tree", None) == key:
             self._ref_tree = None
             self._rerender_same_thread_tabs(thread)
             self.statusBar().showMessage("返信ツリー表示を解除しました")
+            return
+        if self._ref_tree_in_new_tab():
+            # 全タブ共通の返信ツリーが残っていたら先に解除する
+            # （設定を途中でオンにした場合。元タブ含め全表示へ
+            # 戻してから別タブで開く）
+            ref_tree = getattr(self, "_ref_tree", None)
+            if ref_tree is not None and ref_tree[:2] == key[:2]:
+                self._ref_tree = None
+                self._rerender_same_thread_tabs(thread)
+            target_view = self.open_thread_new_tab(thread)
+            target_thread = self._ref_tree_tab_thread(
+                target_view, fallback=thread)
+            target_view._ref_tree_state = key
+            self._sync_ref_tree_title(target_thread, target_view)
+            self.render_thread_tab(target_thread)
+            self.statusBar().showMessage(
+                f">>{number} の返信ツリーを新しいタブで開きました"
+                "（リロードで解除）")
             return
         self._ref_tree = key
         self._rerender_same_thread_tabs(thread)
@@ -1679,9 +1835,8 @@ class ThreadOpsMixin:
         else:
             extract_mode = getattr(self, "find_extract_mode", "none")
             _extract_q = ""
-        ref_tree = getattr(self, "_ref_tree", None)
-        if ref_tree is not None and ref_tree[:2] == \
-                (thread.board_url, thread.dat_name):
+        ref_tree = self._ref_tree_for_view(thread, view)
+        if ref_tree is not None:
             # 返信ツリーと検索抽出はANDで併用されるので、抽出の
             # 語・モード・オプションも文脈に入れる。入れないと
             # 語を変えたとき前の一致集合で畳んだ枝が新しい
@@ -1768,8 +1923,10 @@ class ThreadOpsMixin:
                 continue
             state_for = getattr(
                 self, "_view_extract_state", None)
-            if state_for is not None \
-                    and state_for(tab_view) is not None:
+            if (state_for is not None
+                    and state_for(tab_view) is not None) \
+                    or self._view_ref_tree_state(
+                        tab_view) is not None:
                 keep.append(self._tree_collapse_context(
                     tab_thread, view=tab_view)[0])
         prune_collapsed(store, thread.board_url, thread.dat_name,
@@ -2004,15 +2161,19 @@ class ThreadOpsMixin:
         counts = anchor_counts(thread.res_list)
         # レス番号右クリックの返信ツリー（人気レス・検索抽出より優先。
         # NGで隠れたレスはツリーでも復活しない）
-        ref_tree = getattr(self, "_ref_tree", None)
+        ref_tree = self._ref_tree_for_view(thread, view)
         ref_root = None
-        if ref_tree is not None and ref_tree[:2] == \
-                (thread.board_url, thread.dat_name):
+        if ref_tree is not None:
             if ref_tree[2] not in {r.number for r in visible}:
                 # 起点が透明あぼーん等で消えたら返信ツリーを
                 # 解除する。残すと真っ白のまま右クリックで
-                # 解除もできなくなる
-                self._ref_tree = None
+                # 解除もできなくなる。別タブ分はそのタブだけ、
+                # 全タブ共通分は共通分だけを消す
+                if self._view_ref_tree_state(view) == ref_tree:
+                    view._ref_tree_state = None
+                    self._sync_ref_tree_title(thread, view)
+                elif getattr(self, "_ref_tree", None) == ref_tree:
+                    self._ref_tree = None
             else:
                 ref_root = ref_tree[2]
                 from .findquery import extract_numbers
@@ -2087,7 +2248,7 @@ class ThreadOpsMixin:
             extract_note = (
                 f">>{ref_root} の返信ツリー: "
                 f"表示{displayed_count()}レス"
-                "（レス番号を右クリックでもう一度押すと全表示）")
+                "（リロードまたはレス番号右クリックで解除）")
         elif extract_mode in ("extract", "extract_tree"):
             from .findquery import extract_numbers
             # 検索バーの現在値ではなく実行済みの語で抽出する。

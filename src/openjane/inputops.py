@@ -930,7 +930,8 @@ class InputOpsMixin:
                 self.show_refs_popup(thread,
                                      int(payload[5:]), announce=True)
         elif payload.startswith("reftree:"):
-            self.toggle_ref_tree(int(payload[8:]), thread=thread)
+            self.toggle_ref_tree(int(payload[8:]), thread=thread,
+                                     view=view)
         elif payload.startswith("treetoggle:"):
             self.toggle_tree_collapse(int(payload[11:]),
                                       thread=thread, view=view)

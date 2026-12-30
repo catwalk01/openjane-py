@@ -211,7 +211,7 @@ def test_toggle_click_routed_to_source_thread():
     # 折りたたみ文脈はビューごと（別タブ抽出）なので view も渡す
     assert "toggle_tree_collapse(int(payload[11:])," in inputops
     assert "thread=thread, view=view" in inputops
-    assert "toggle_ref_tree(int(payload[8:]), thread=thread)" in inputops
+    assert "toggle_ref_tree(int(payload[8:]), thread=thread," in inputops
     # 表示モード切替は全タブへ（他タブが旧モードで残らない）
     viewops = (root / "viewops.py").read_text(encoding="utf-8")
     assert "_rerender_all_tabs()" in \

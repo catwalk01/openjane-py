@@ -114,11 +114,13 @@ def test_extract_tab_not_closed_by_bulk_or_duplicate():
     dup = ctx.split("def close_duplicate_tabs")[1] \
         .split("def close_write_ng_tabs")[0]
     assert "_view_extract_state" in dup
-    assert "thread.dat_name, state" in dup
+    assert "_view_ref_tree_state" in dup
+    assert "thread.dat_name," in dup
+    assert "state, ref_state" in dup
     # 一括クローズは抽出タブを対象外にして件数を知らせる
     body = ctx.split("def _close_tabs_matching")[1] \
         .split("def check_all_tabs_new")[0]
-    assert "別タブ抽出の{extract_excluded}件は対象外です" in body
+    assert "別タブ抽出・返信ツリーの{extract_excluded}件は対象外です" in body
     assert "not is_extract(id(view))" in body
 
 

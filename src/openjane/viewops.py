@@ -35,7 +35,8 @@ class ViewOpsMixin:
         人気抽出は全タブ共通状態なので、分割・重複・分離タブも
         一緒に全表示へ戻る（非表示タブは表示時に描き直される）。
         段階設定（popular_stage）は保持し、検索・画像動画・
-        リンク・返信ツリー抽出には触らない。解除したら True。
+        リンク抽出には触らない（返信ツリーは呼び出し側で
+        同じく解除する）。解除したら True。
         """
         if not getattr(self, "popular_only", False):
             return False
