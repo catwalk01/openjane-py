@@ -439,9 +439,12 @@ class ThreadView(QTextBrowser):
         # ことがある。イベントループを跨いで複数回当てる
         # （世代が変わっていたら＝ユーザーが動いたら何もしない）
         for delay in settle_delays:
+            final = delay == settle_delays[-1]
             QTimer.singleShot(
                 delay, self,
-                lambda: self._apply_pending_scroll_anchor(generation))
+                lambda final=final:
+                self._apply_pending_scroll_anchor(
+                    generation, final=final))
 
     def cancel_pending_scroll_anchor(
             self, keep_pinned: bool = False) -> None:
@@ -637,7 +640,8 @@ class ThreadView(QTextBrowser):
             bar = self.verticalScrollBar()
             bar.setValue(bar.maximum())
 
-    def _apply_pending_scroll_anchor(self, generation) -> None:
+    def _apply_pending_scroll_anchor(self, generation,
+                                     final: bool = False) -> None:
         if generation != getattr(
                 self, "_scroll_restore_generation", None):
             return  # 新しい再描画・画像挿入に取って代わられた
@@ -645,8 +649,12 @@ class ThreadView(QTextBrowser):
         if anchor is None or not self.isVisible():
             return  # 非表示なら showEvent で当てる
         defer = getattr(self, "_pending_defer_if_no_anchor", False)
+        # 最初の適用で保留を消すと、レイアウト／スクロール範囲が
+        # 未確定で切り詰められた位置のまま確定してしまう。
+        # セトル最終タイマーまでは保留を残して当て直す
+        # （ユーザーが動けば世代が変わって止まる）
         if self._apply_scroll_anchor(anchor, defer) \
-                and not anchor.bottom:
+                and not anchor.bottom and final:
             self._pending_scroll_anchor = None
             self._pending_defer_if_no_anchor = False
         # 末尾固定は保留を残し、複数回のタイマー・範囲確定の
@@ -792,10 +800,15 @@ class ThreadView(QTextBrowser):
         generation = getattr(self, "_scroll_restore_generation", None)
         if generation is not None and getattr(
                 self, "_pending_scroll_anchor", None) is not None:
-            QTimer.singleShot(
-                0, self,
-                lambda: self._apply_pending_scroll_anchor(
-                    generation))
+            # 表示直後はレイアウト未確定のことがあるので、
+            # 描画時と同じく複数回当て直して最後に保留を消す
+            for delay in (0, 50, 150, 400):
+                final = delay == 400
+                QTimer.singleShot(
+                    delay, self,
+                    lambda final=final:
+                    self._apply_pending_scroll_anchor(
+                        generation, final=final))
         elif getattr(self, "_find_centered_selection", None) \
                 is not None:
             # 非表示中にサムネイルが当たって検索一致が中央から
@@ -1191,14 +1204,23 @@ class ThreadView(QTextBrowser):
         保留中の当て直しを取り消し、リサイズ時の復元先も
         移動後の位置にする（移動前の位置へ引き戻さない）。
         """
+        # 検索中央寄せ直後の記録では、保留取り消しで消える
+        # 中央寄せ記録を残す（末尾付近の一致を bottom として
+        # 記録して最新追従に化けさせない）
+        centered = getattr(self, "_find_centered_selection", None) \
+            if self.find_centered_active() else None
         self.cancel_pending_scroll_anchor()
+        if centered is not None:
+            self._find_centered_selection = centered
         anchor = self.capture_scroll_anchor()
         if anchor is not None and (anchor.number is not None
                                    or anchor.bottom):
             self._scroll_snapshot = anchor
             self.on_scroll_position(anchor)
             # ジャンプ・キー移動で末尾に着いたら末尾固定にする
-            self._pinned_latest = bool(anchor.bottom)
+            # （検索中央寄せで末尾付近にいるだけなら固定しない）
+            self._pinned_latest = bool(anchor.bottom) and \
+                centered is None
 
     def keyPressEvent(self, event) -> None:
         key = event.key()

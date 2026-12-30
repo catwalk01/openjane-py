@@ -226,6 +226,30 @@ class SessionOpsMixin:
             split_ratio=split_ratio)
 
     # --- 閲覧位置の記録・復元 ---
+    def _view_position_filtered(self, view) -> bool:
+        """抽出表示中のビューの位置を元スレ位置にしない判定。
+
+        別タブ抽出だけでなく、全タブ共通の検索抽出・人気・
+        画像動画・リンク・返信ツリーも対象（描画時に
+        _render_filtered へ控える）。抽出文書の上端／末尾を
+        記録すると、再起動後に抽出時の最寄りレスや末尾へ
+        飛んでしまう。
+        """
+        if view is None:
+            return False
+        if getattr(view, "_render_filtered", False):
+            return True
+        state_for = getattr(self, "_view_extract_state", None)
+        return state_for is not None and state_for(view) is not None
+
+    def _note_view_position_from_view(self, thread, view, anchor):
+        """ユーザー操作で見た位置を記録し、重複代表の材料にする。"""
+        if self._view_position_filtered(view):
+            return
+        import time as _time
+        view._position_user_at = _time.monotonic()
+        self._note_view_position(thread, anchor)
+
     def _note_view_position(self, thread: Thread, anchor) -> None:
         """見ていた位置を記録する（保存はデバウンス）。
 
@@ -287,18 +311,21 @@ class SessionOpsMixin:
 
         def rank(pair):
             _thread, view = pair
-            # 表示中が非表示より優先（分離ウィンドウで読んで
-            # いる重複タブが、隠れたペインの操作対象タブの
-            # 古い位置に負けない）。表示中同士は操作対象が勝つ
-            return (bool(view.isVisible()), view is current)
+            # 表示中が非表示より優先。表示中同士は「最後に
+            # ユーザーがスクロールした側」が勝つ（分割の
+            # 非アクティブ側・分離窓で読んでいても、定期保存が
+            # 操作対象側の古い位置で上書きし直さない）。
+            # 同点なら操作対象側
+            return (bool(view.isVisible()),
+                    float(getattr(view, "_position_user_at", 0.0)
+                          or 0.0),
+                    view is current)
 
         best: dict[tuple[str, str], tuple] = {}
         for pair in list(getattr(self, "tabs", {}).values()):
-            # 別タブ抽出タブの位置で元タブの閲覧位置を
-            # 上書きしない（保存先が板+キーで共通のため）
-            state_for = getattr(self, "_view_extract_state", None)
-            if state_for is not None \
-                    and state_for(pair[1]) is not None:
+            # 抽出表示中（別タブ／全タブ共通）の位置で元タブの
+            # 閲覧位置を上書きしない（保存先が板+キーで共通）
+            if self._view_position_filtered(pair[1]):
                 continue
             thread = pair[0]
             key = (thread.board_url, thread.dat_name)

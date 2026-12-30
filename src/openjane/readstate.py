@@ -124,7 +124,13 @@ class ReadState:
 
     @staticmethod
     def _key(board_url: str, dat_name: str) -> str:
-        return f"{board_url}|{dat_name}"
+        # 板URL表記ゆれ（http/https・www・末尾スラッシュ・
+        # ホスト大小）と .dat 有無で保存キーが割れると、同じ
+        # スレを開き直したときに既読・閲覧位置が引けず先頭へ
+        # 戻る。正規化キーで統一する（旧キーは load で寄せる）
+        from .logdeleteconfirm import thread_identity
+        url, dat = thread_identity(board_url, dat_name)
+        return f"{url}|{dat}"
 
     def read_count(self, board_url: str, dat_name: str) -> int:
         entry = self.entries.get(self._key(board_url, dat_name))
@@ -424,5 +430,36 @@ class ReadState:
                 numbers = sanitize_numbers(value.get(field_name))
                 if numbers:
                     entry[field_name] = numbers
-            entries[key] = entry
+            # 旧形式キー（生の板URL|.dat付き等）を正規化キーへ
+            # 寄せる。表記ゆれで割れていた同じスレは統合する
+            # （既読は大きい方、位置は新しく開いた方、しおりは
+            # 既存優先、自分・重要は和集合）
+            url, sep, dat = key.rpartition("|")
+            norm_key = cls._key(url, dat) if sep else key
+            prev = entries.get(norm_key)
+            if prev is None:
+                entries[norm_key] = entry
+            else:
+                newer = entry if entry["opened"] >= prev["opened"] \
+                    else prev
+                merged = {
+                    "read": max(prev["read"], entry["read"]),
+                    "opened": max(prev["opened"], entry["opened"])}
+                pos = newer.get("pos") or prev.get("pos") \
+                    or entry.get("pos")
+                if pos is not None:
+                    merged["pos"] = pos
+                bookmark = prev.get("bookmark")
+                if bookmark is None:
+                    bookmark = entry.get("bookmark")
+                if bookmark is not None:
+                    merged["bookmark"] = bookmark
+                from .resmarks import sanitize_numbers
+                for field_name in ("my_posts", "marked"):
+                    numbers = sanitize_numbers(
+                        list(prev.get(field_name) or [])
+                        + list(entry.get(field_name) or []))
+                    if numbers:
+                        merged[field_name] = numbers
+                entries[norm_key] = merged
         return cls(entries=entries)

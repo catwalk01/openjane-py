@@ -177,11 +177,13 @@ def test_wiring_settings_render_and_position():
     assert "state_for(view)" in threadops
     assert "_collapsed_numbers(\n            thread, view=view)" \
         in threadops
-    # 抽出タブの位置で元タブの閲覧位置を上書きしない
-    assert "_view_extract_state(view) is None" in threadops
+    # 抽出表示中（別タブ・全タブ共通）の位置で元タブの
+    # 閲覧位置を上書きしない
+    assert "_note_view_position_from_view(t, v, anchor)" in threadops
+    assert "not self._view_position_filtered(view)" in threadops
     sessionops = _src("sessionops.py")
     assert "extract_tab_title" in sessionops
-    assert "state_for(pair[1]) is not None" in sessionops
+    assert "_view_position_filtered(pair[1])" in sessionops
     findops = _src("findops.py")
     assert "_set_find_extract_in_tab" in findops
     assert "open_thread_new_tab(thread)" in findops

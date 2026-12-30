@@ -2125,8 +2125,7 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         view.on_external = self.open_external
         view.on_thread_link = self.open_thread_link
         view.on_scroll_position = lambda anchor, t=dup, v=view: \
-            None if self._view_extract_state(v) is not None \
-            else self._note_view_position(t, anchor)
+            self._note_view_position_from_view(t, v, anchor)
         # 重複タブは元タブで見ていた位置から開く
         self._inherit_view_position(thread, view)
         key = (dup.board_url, dup.dat_name, id(view))

@@ -112,12 +112,15 @@ def test_readstate_save_compact_and_loadable(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "\n" not in text  # コンパクト（インデントなし）
     loaded = ReadState.load(path)
-    assert loaded.entries == rs.entries
+    # キーは正規化形（板URL表記ゆれ吸収）で読み戻る
+    assert loaded.entries == {
+        ReadState._key(BOARD, str(1700000000 + i)):
+        {"read": i, "opened": 1} for i in range(100)}
     # 従来のインデント付き形式も読める
     import json
     path.write_text(json.dumps(rs.entries, indent=2),
                     encoding="utf-8")
-    assert ReadState.load(path).entries == rs.entries
+    assert ReadState.load(path).entries == loaded.entries
 
 
 def test_bulk_delete_defers_per_item_work():

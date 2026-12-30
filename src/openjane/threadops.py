@@ -448,8 +448,7 @@ class ThreadOpsMixin:
         view.on_external = self.open_external
         view.on_thread_link = self.open_thread_link
         view.on_scroll_position = lambda anchor, t=thread, v=view: \
-            None if self._view_extract_state(v) is not None \
-            else self._note_view_position(t, anchor)
+            self._note_view_position_from_view(t, v, anchor)
         # 新規タブの初回描画で前回見ていた位置へジャンプする
         # （既に開いているタブへの移動では仕込まない）
         self._arm_view_position_restore(thread, view)
@@ -489,7 +488,7 @@ class ThreadOpsMixin:
                         view, "_pending_scroll_anchor", None) \
                         or getattr(view, "_scroll_snapshot", None)
                 if anchor is not None and record_position \
-                        and self._view_extract_state(view) is None:
+                        and not self._view_position_filtered(view):
                     # 抽出タブを閉じても元タブの閲覧位置は
                     # そのまま（抽出側の位置で上書きしない）
                     self._note_view_position(thread, anchor)
@@ -2312,6 +2311,15 @@ class ThreadOpsMixin:
             "extract", "extract_tree") or bool(
                 getattr(self, "popular_only", False)) or media_only \
             or link_only
+        # 抽出表示中のスクロール位置を元スレの閲覧位置として
+        # 記録しないための印（記録側が見る）
+        view._render_filtered = filtered
+        if scroll_to_latest and not view.isVisible():
+            # 非表示タブへの最新追従（全タブ新着チェック・
+            # 右クリック更新）で、まだ見ていないタブの復元位置／
+            # 見ていた位置を末尾で潰さない。表示中タブの追従は
+            # 従来通り。非表示側は位置保持として描く
+            scroll_to_latest = False
         if scroll_to_latest:
             self._cancel_view_position_restore(view)
             # 最新レスへ移動して固定する（画像読み込み完了や
