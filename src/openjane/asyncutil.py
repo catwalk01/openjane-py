@@ -88,6 +88,15 @@ def run_async(parent: QObject, fn, callback, on_error=None) -> None:
             if callable(status_bar):
                 status_bar().showMessage(
                     f"エラー: {type(e).__name__}: {e}")
+            elif hasattr(parent, "status_label"):
+                # 書き込み画面等、ステータスバーが無い親でも
+                # 理由を出し、送信中表示を残さない
+                parent.status_label.setText(
+                    f"エラー: {type(e).__name__}: {e}")
+                if hasattr(parent, "post_button"):
+                    parent.post_button.setEnabled(True)
+                if hasattr(parent, "_posting"):
+                    parent._posting = False
 
     if on_error is None:
         def on_error(message: str) -> None:

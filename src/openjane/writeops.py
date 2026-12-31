@@ -724,7 +724,12 @@ class WriteOpsMixin:
         epoch = getattr(self, "_log_clean_epoch", 0)
         dialog_holder = {}
 
+        done_once = []
+
         def done(ok: bool, message: str) -> None:
+            if done_once:
+                return
+            done_once.append(True)
             self._direct_posting_draft = None
             try:
                 if ok:

@@ -87,6 +87,11 @@ class AuthViewerDialog(QDialog):
 
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
+        # 理由・案内をコピーできるように選択可能にする
+        from PySide6.QtCore import Qt
+        self.status_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         layout.addWidget(self.status_label)
 
         row = QHBoxLayout()
@@ -121,10 +126,14 @@ class AuthViewerDialog(QDialog):
         self.url_edit.returnPressed.connect(
             lambda: self.open_url(self.url_edit.text()))
 
-        initial = auth_url_for_board(board_url) or board_url
-        self.url_edit.setText(initial)
-        if self._view is not None:
-            self.open_url(initial)
+        self._initial_url = auth_url_for_board(board_url) \
+            or board_url
+        self._initial_loaded = False
+        self.url_edit.setText(self._initial_url)
+        # 初回読み込みは showEvent まで遅らせる。表示前に
+        # setUrl すると、WebView2のネイティブ窓がまだ無く
+        # 読み込みが捨てられて白紙のままになることがある
+        # （推定。Windows実機で認証ページが出なかった）
 
     # --- ビュー構築 -------------------------------------------------
     def _fallback(self, reason: str) -> None:
@@ -257,7 +266,11 @@ class AuthViewerDialog(QDialog):
             "貼ってください")
 
     def _show_status(self, message: str) -> None:
-        self.status_label.setText(message)
+        try:
+            self.status_label.setText(message)
+        except RuntimeError:
+            # 親と一緒に破棄済み（非同期取り込みの遅着）
+            return
         self._status(message)
 
     # --- ビューからの通知 -------------------------------------------
@@ -351,6 +364,19 @@ class AuthViewerDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802
         _open_dialogs.add(self)
         super().showEvent(event)
+        if self._view is not None:
+            current = ""
+            try:
+                current = self._view.url().toString()
+            except Exception:  # noqa: BLE001
+                pass
+            if not self._initial_loaded or not current \
+                    or current == "about:blank":
+                # 初回、または白紙のまま開き直した場合は
+                # ネイティブ窓の生成後に読み込む
+                self._initial_loaded = True
+                QTimer.singleShot(
+                    0, lambda: self.open_url(self._initial_url))
 
     def closeEvent(self, event) -> None:  # noqa: N802
         # 閉じる前に最後の取り込みを試みる（結果待ちはしない）。

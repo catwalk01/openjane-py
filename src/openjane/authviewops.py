@@ -34,11 +34,11 @@ class AuthViewerOpsMixin:
         from .pastlog import real_board_url
         if not needs_auth_viewer(real_board_url(url), message):
             return False
-        self.show_auth_viewer_action(board=board, parent=parent)
-        return True
+        return self.show_auth_viewer_action(
+            board=board, parent=parent)
 
     def show_auth_viewer_action(self, board=None,
-                                parent=None) -> None:
+                                parent=None) -> bool:
         """外部板認証用のちょっと見ビューワーを開く。
 
         対象は引数の板、無ければ現在の板、それも外部板で
@@ -68,13 +68,22 @@ class AuthViewerOpsMixin:
                 self, "外部板認証（ちょっと見ビューワー）",
                 "認証したい外部板のURL（5ch・bbspink以外）:")
             if not ok:
-                return
+                return False
             target_url = validate_external_url(text)
             if not target_url:
                 self.statusBar().showMessage(
                     "外部板（5ch・bbspink以外）のhttp/https URLを"
                     "入れてください")
-                return
+                return False
+        # 非表示の親（直接投稿用の書き込み画面）の子にすると
+        # Windowsで前面に出ないことがあるため（推定）、
+        # その場合はメインウィンドウの子にする
+        if parent is not None:
+            try:
+                if not parent.isVisible():
+                    parent = self
+            except RuntimeError:
+                parent = self
         dialog = getattr(self, "_auth_viewer_dialog", None)
         try:
             if dialog is not None:
@@ -92,14 +101,30 @@ class AuthViewerOpsMixin:
                 getattr(dialog, "board_url", "") != target_url:
             dialog.close()
             dialog = None
-        if dialog is None:
-            from .authviewdialog import AuthViewerDialog
-            dialog = self._auth_viewer_dialog = AuthViewerDialog(
-                parent if parent is not None else self,
-                board_url=target_url, poster=self.poster,
-                open_external=self.open_external,
-                status_message=lambda m:
-                self.statusBar().showMessage(m))
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
+        try:
+            if dialog is None:
+                from .authviewdialog import AuthViewerDialog
+                dialog = self._auth_viewer_dialog = \
+                    AuthViewerDialog(
+                        parent if parent is not None else self,
+                        board_url=target_url, poster=self.poster,
+                        open_external=self.open_external,
+                        status_message=lambda m:
+                        self.statusBar().showMessage(m))
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+        except Exception as exc:  # noqa: BLE001
+            # 起動失敗を呼び出し側（書き込み完了処理）へ
+            # 投げ返すと、下書き側への完了通知まで落ちて
+            # 「送信中…」のまま固まる。理由を出して False
+            self._auth_viewer_dialog = None
+            from .crashlog import append_current_exception
+            append_current_exception(
+                getattr(self, "log_dir", None))
+            self.statusBar().showMessage(
+                f"認証ビューワーを開けませんでした"
+                f"（{type(exc).__name__}: {exc}）。"
+                f"外部ブラウザで認証してください: {target_url}")
+            return False
+        return True

@@ -114,9 +114,10 @@ def test_write_dialog_be_wheel_wiring():
     # 投稿時は従来どおり Cookie を消してからログインし直す
     assert "clear_be_cookies(self.poster.jar)" in dialog
     # 送信中はBE欄を触れない（実際に書いたアカウントと
-    # 記憶が食い違わない）。結果・エラーで元へ戻る
+    # 記憶が食い違わない）。結果・エラー・直接投稿の同期
+    # 例外で元へ戻る
     assert dialog.count("_set_be_controls_posting(True)") == 1
-    assert dialog.count("_set_be_controls_posting(False)") == 2
+    assert dialog.count("_set_be_controls_posting(False)") == 3
     # アカウント無しは空欄にせず理由を表示する
     assert 'setPlaceholderText("BEアカウントなし")' in dialog
 

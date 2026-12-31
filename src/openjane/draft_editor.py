@@ -146,13 +146,26 @@ class DraftEditorWidget(QWidget):
         self.post_button.clicked.connect(self._post)
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
+        # 書き込み結果・エラーはステータスバー表示だけだと
+        # コピーできない。選択可能にし、コピーボタンも置く
+        self.status_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        self.copy_status_button = QPushButton(
+            "結果をコピー", self)
+        self.copy_status_button.setToolTip(
+            "書き込み結果・エラーの文面をコピーします")
+        self.copy_status_button.setEnabled(False)
+        self.copy_status_button.clicked.connect(
+            lambda _c=False: self._copy_status())
         self.close_button = QPushButton("閉じる", self)
         self.close_button.clicked.connect(self._close)
         # 名前・メール・タイトル欄でEnterを押しても、先頭の
         # 「新規下書き」等が既定ボタンとして押されないように
         for button in (self.new_button, self.del_button,
                        self.direct_post_button, self.post_button,
-                       self.close_button):
+                       self.close_button,
+                       self.copy_status_button):
             button.setAutoDefault(False)
             button.setDefault(False)
         # 一覧と編集欄はスプリッタで幅を調整できる
@@ -187,7 +200,10 @@ class DraftEditorWidget(QWidget):
                 False)) if hasattr(
                     self.window, "set_proofread_enabled") else None)
         right.addWidget(self.proofread_panel)
-        right.addWidget(self.status_label)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status_label, 1)
+        status_row.addWidget(self.copy_status_button)
+        right.addLayout(status_row)
         # 投稿・閉じるボタンは右下に固定（本文だけ伸縮する）。
         # メモ欄は高さが限られるので横並びにして本文を稼ぐ
         button_row = QHBoxLayout()
@@ -258,7 +274,7 @@ class DraftEditorWidget(QWidget):
 
     def _detach_memo(self) -> None:
         if getattr(self, "_direct_posting", False):
-            self.status_label.setText(
+            self._set_status(
                 "送信中です（終わるまで切り離せません）")
             return
         # 入力は自動保存済みだが、切り離し先で古い本文を
@@ -373,7 +389,7 @@ class DraftEditorWidget(QWidget):
     def set_kind(self, kind: str, *, focus: bool = False) -> None:
         """表示する下書きの種類を切り替える（メモ欄用）。"""
         if getattr(self, "_direct_posting", False):
-            self.status_label.setText(
+            self._set_status(
                 "送信中です（終わるまで切り替えられません）")
             return
         kind = sanitize_memo_kind(kind)
@@ -439,11 +455,11 @@ class DraftEditorWidget(QWidget):
             # 失敗表示は古いものなので引き継がない
             existing = ""
         if existing.startswith("下書きを保存できませんでした"):
-            self.status_label.setText(
+            self._set_status(
                 f"{base}。ただし{existing}"
                 "（次の入力で再保存を試みます）")
         else:
-            self.status_label.setText(base)
+            self._set_status(base)
 
     def open_reply_anchor(self, thread, number: int) -> bool:
         """>>N へのレス下書きを開き、アンカーを入れる。
@@ -773,7 +789,7 @@ class DraftEditorWidget(QWidget):
         from .befield import remember_be_selection
         remember_be_selection(
             self.window, self.be_accounts, index,
-            on_error=self.status_label.setText)
+            on_error=self._set_status)
         self._be_intent_pending = True
         try:
             self._autosave()
@@ -989,7 +1005,7 @@ class DraftEditorWidget(QWidget):
         # 自動保存は入力のたびに走る。保存失敗で例外を
         # 投げ続けず、理由を出してメモリ上の下書きは保持する
         # （次の入力で再保存を試みる）
-        self.status_label.setText(
+        self._set_status(
             f"下書きを保存できませんでした: {exc}")
 
     def _autosave(self, identity: str | None = None) -> bool:
@@ -1074,6 +1090,17 @@ class DraftEditorWidget(QWidget):
             self._current = None
             self._refresh(select=0)
 
+    def _copy_status(self) -> None:
+        text = self.status_label.text()
+        if not text:
+            return
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(text)
+
+    def _set_status(self, message: str) -> None:
+        self.status_label.setText(message)
+        self.copy_status_button.setEnabled(bool(message))
+
     def set_direct_posting(self, posting: bool,
                            message: str = "") -> None:
         """直接投稿中は二重投稿・削除・切替を止める。"""
@@ -1097,11 +1124,11 @@ class DraftEditorWidget(QWidget):
             # （一律に有効化すると無言BEなし投稿の入口になる）
             self._sync_be_controls()
         if message:
-            self.status_label.setText(message)
+            self._set_status(message)
 
     def _direct_post(self) -> None:
         if self.kind == "memo":
-            self.status_label.setText(
+            self._set_status(
                 "メモ欄は投稿しません"
                 "（レス／スレ立て下書きへ切り替えてください）")
             return
@@ -1112,31 +1139,36 @@ class DraftEditorWidget(QWidget):
             # Shift+Enter は PostShortcut 側で弾くが、ボタンや
             # ジェスチャ（post_submit）経由だと未確定文字列が
             # 本文に入らないまま投稿されかねない
-            self.status_label.setText(
+            self._set_status(
                 "IME変換中です（確定してから書き込んでください）")
             return
         if self._current is None:
-            self.status_label.setText(
+            self._set_status(
                 "下書きがありません"
                 "（本文を入力すると自動保存されます）")
             self.message_edit.setFocus()
             return
         if not self.message_edit.toPlainText().strip():
-            self.status_label.setText("本文が空です")
+            self._set_status("本文が空です")
             self.message_edit.setFocus()
             return
         self._autosave()
         draft = self._current
         self.set_direct_posting(True, "送信中…")
 
+        done_once = []
+
         def on_done(ok: bool, message: str) -> None:
+            if done_once:
+                return
+            done_once.append(True)
             self.set_direct_posting(False, message)
             # 成功時は下書き削除・一覧更新を投稿側（window）が
             # 済ませる。失敗時も、確認画面で変えたBE指定等が
             # 下書きへ書き戻されていたら欄へ合わせ直す
             # （古い欄のまま次の自動保存で上書きしない）
             self.refresh_from_store()
-            self.status_label.setText(message)
+            self._set_status(message)
 
         try:
             if self._on_direct_post is not None:
@@ -1151,7 +1183,7 @@ class DraftEditorWidget(QWidget):
 
     def _post(self) -> None:
         if self.kind == "memo":
-            self.status_label.setText(
+            self._set_status(
                 "メモ欄は投稿しません"
                 "（レス／スレ立て下書きへ切り替えてください）")
             return
