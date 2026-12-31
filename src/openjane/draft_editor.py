@@ -1119,12 +1119,14 @@ class DraftEditorWidget(QWidget):
                        # 通るので、パネルごと止める
                        self.proofread_panel):
             widget.setEnabled(not posting)
+        if message:
+            # 結果文面を先に出す（後段の同期で落ちても
+            # コピー可能な結果が残る）
+            self._set_status(message)
         if not posting:
             # BE欄はアカウント無し／外部板では無効のままへ戻す
             # （一律に有効化すると無言BEなし投稿の入口になる）
             self._sync_be_controls()
-        if message:
-            self._set_status(message)
 
     def _direct_post(self) -> None:
         if self.kind == "memo":
@@ -1162,13 +1164,20 @@ class DraftEditorWidget(QWidget):
             if done_once:
                 return
             done_once.append(True)
-            self.set_direct_posting(False, message)
-            # 成功時は下書き削除・一覧更新を投稿側（window）が
-            # 済ませる。失敗時も、確認画面で変えたBE指定等が
-            # 下書きへ書き戻されていたら欄へ合わせ直す
-            # （古い欄のまま次の自動保存で上書きしない）
-            self.refresh_from_store()
-            self._set_status(message)
+            try:
+                self.set_direct_posting(False, message)
+                # 成功時は下書き削除・一覧更新を投稿側
+                # （window）が済ませる。失敗時も、確認画面で
+                # 変えたBE指定等が下書きへ書き戻されていたら
+                # 欄へ合わせ直す（古い欄のまま次の自動保存で
+                # 上書きしない）
+                self.refresh_from_store()
+            except Exception:  # noqa: BLE001
+                # 一覧更新で落ちても送信中は解けていて、
+                # 結果文面は下で必ず出し直す
+                self._direct_posting = False
+            finally:
+                self._set_status(message)
 
         try:
             if self._on_direct_post is not None:

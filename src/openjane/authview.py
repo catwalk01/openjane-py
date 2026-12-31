@@ -180,6 +180,17 @@ def extract_auth_token(text: str) -> str:
     return "#" + match.group(1) if match else ""
 
 
+def _jar_snapshot(poster) -> list:
+    """Cookie jarの写し。投稿ワーカーが同時にCookieを
+    足していると走査が RuntimeError になるため数回試す。"""
+    for _ in range(5):
+        try:
+            return list(poster.jar)
+        except RuntimeError:
+            continue
+    return []
+
+
 def import_cookies(poster, board_url: str,
                    cookies: list[tuple[str, str, str]]) -> int:
     """(名前, 値, ドメイン) 列を Poster の jar へ取り込む。
@@ -187,8 +198,24 @@ def import_cookies(poster, board_url: str,
     取り込めた件数を返す。1件でも入ったら既存の保存経路
     （外部板Cookieだけ external_cookies.txt へ）で保存する。
     値が空のCookieは「削除」の意味になり得るので、既存の
-    同名Cookieを消すだけにして件数には数えない。
+    同名Cookieを消すだけにして件数には数えない。書き込み
+    ワーカーが投稿中（post_lock保持中）は jar を触らず
+    -1 を返す（呼び出し側が終わってから取り込み直す。
+    GUIを止めて待つと認証窓が固まるため待たない）。
     """
+    lock = getattr(poster, "post_lock", None)
+    if lock is not None and not lock.acquire(blocking=False):
+        return -1
+    try:
+        return _import_cookies_locked(poster, board_url, cookies)
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+def _import_cookies_locked(poster, board_url: str,
+                           cookies: list[tuple[str, str, str]]
+                           ) -> int:
     imported = 0
     changed = False
     for name, value, domain in cookies:
@@ -198,7 +225,7 @@ def import_cookies(poster, board_url: str,
             continue
         if not value:
             # 空値は削除として扱い、古い認証Cookieを残さない
-            for cookie in list(poster.jar):
+            for cookie in _jar_snapshot(poster):
                 if cookie.name == name and \
                         cookie.domain.lstrip(".") == domain:
                     poster.jar.clear(cookie.domain, cookie.path,
@@ -229,7 +256,7 @@ def seed_cookies(poster, board_url: str) -> list[tuple[str, str, str]]:
     ドメイン・期限切れは渡さない。
     """
     result = []
-    for cookie in poster.jar:
+    for cookie in _jar_snapshot(poster):
         if cookie.is_expired():
             continue
         if is_importable_cookie(board_url, cookie.domain):

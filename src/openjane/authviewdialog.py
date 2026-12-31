@@ -129,6 +129,7 @@ class AuthViewerDialog(QDialog):
         self._initial_url = auth_url_for_board(board_url) \
             or board_url
         self._initial_loaded = False
+        self._load_failed = False
         self.url_edit.setText(self._initial_url)
         # 初回読み込みは showEvent まで遅らせる。表示前に
         # setUrl すると、WebView2のネイティブ窓がまだ無く
@@ -245,7 +246,13 @@ class AuthViewerDialog(QDialog):
                 "Webビューが使えないため開けません。"
                 "「外部ブラウザで開く」を使ってください")
             return
-        self._view.setUrl(QUrl(target))
+        self._load_failed = False
+        try:
+            self._view.setUrl(QUrl(target))
+        except Exception as e:  # noqa: BLE001
+            self._load_failed = True
+            self._show_status(
+                f"ページを開けませんでした: {type(e).__name__}")
 
     def _open_in_external(self) -> None:
         url = validate_external_url(self.url_edit.text()) \
@@ -271,7 +278,11 @@ class AuthViewerDialog(QDialog):
         except RuntimeError:
             # 親と一緒に破棄済み（非同期取り込みの遅着）
             return
-        self._status(message)
+        try:
+            self._status(message)
+        except Exception:  # noqa: BLE001
+            # メイン側の表示で落ちても窓側の理由表示は残す
+            pass
 
     # --- ビューからの通知 -------------------------------------------
     def _on_url_changed(self, url) -> None:
@@ -293,9 +304,13 @@ class AuthViewerDialog(QDialog):
             return
         name = getattr(status, "name", str(status))
         if name == "Failed":
+            # 閉じて開き直したときに再読み込みできるよう覚える
+            # （URLは認証ページのままなので白紙判定に掛からない）
+            self._load_failed = True
             self._show_status(
                 f"ページを読み込めませんでした: {error}")
         elif name == "Succeeded":
+            self._load_failed = False
             self._schedule_harvest()
 
     def _on_cookie_added(self, domain: str, _name: str) -> None:
@@ -315,7 +330,12 @@ class AuthViewerDialog(QDialog):
                 self._show_status(
                     "Webビューが使えないため取り込めません")
             return
-        current = view.url().toString()
+        try:
+            current = view.url().toString()
+        except Exception:  # noqa: BLE001
+            if manual:
+                self._show_status("取り込みに失敗しました")
+            return
         host = QUrl(current).host().lower()
         if not is_importable_cookie(self.board_url, host):
             if manual:
@@ -327,10 +347,27 @@ class AuthViewerDialog(QDialog):
         def on_cookie(text) -> None:
             pairs = parse_document_cookie(
                 text if isinstance(text, str) else "")
-            count = import_cookies(
-                self.poster, self.board_url,
-                [(name, value, host) for name, value in pairs])
-            if count:
+            try:
+                count = import_cookies(
+                    self.poster, self.board_url,
+                    [(name, value, host)
+                     for name, value in pairs])
+            except Exception as e:  # noqa: BLE001
+                # 非同期コールバックで落とすと理由が出ない
+                if manual:
+                    self._show_status(
+                        f"取り込みに失敗しました: "
+                        f"{type(e).__name__}: {e}")
+                return
+            if count < 0:
+                # 書き込み中はCookie jarを触らない。終わって
+                # から自動で取り込み直す
+                self._schedule_harvest()
+                if manual:
+                    self._show_status(
+                        "書き込み中なので、終わってから"
+                        "自動で取り込みます")
+            elif count:
                 self._show_status(
                     f"対象板のCookieを{count}件取り込んで"
                     "保存しました。書き込みを試してください")
@@ -346,7 +383,10 @@ class AuthViewerDialog(QDialog):
                 text if isinstance(text, str) else "")
             if token and token != self._token:
                 self._token = token
-                self.token_btn.setEnabled(True)
+                try:
+                    self.token_btn.setEnabled(True)
+                except RuntimeError:
+                    return
                 self._show_status(
                     "認証トークンを見つけました。"
                     "「トークンをコピー」でメール欄へ貼れます")
@@ -370,13 +410,23 @@ class AuthViewerDialog(QDialog):
                 current = self._view.url().toString()
             except Exception:  # noqa: BLE001
                 pass
-            if not self._initial_loaded or not current \
-                    or current == "about:blank":
-                # 初回、または白紙のまま開き直した場合は
-                # ネイティブ窓の生成後に読み込む
+            if not self._initial_loaded or self._load_failed \
+                    or not current or current == "about:blank":
+                # 初回、白紙、読み込み失敗のまま開き直した
+                # 場合はネイティブ窓の生成後に読み込む
                 self._initial_loaded = True
-                QTimer.singleShot(
-                    0, lambda: self.open_url(self._initial_url))
+                QTimer.singleShot(0, self._load_initial)
+
+    def _load_initial(self) -> None:
+        # 表示直後に閉じられた／破棄された場合は読み込まず、
+        # 次に開いたときに改めて読み込む
+        try:
+            if not self.isVisible():
+                self._initial_loaded = False
+                return
+            self.open_url(self._initial_url)
+        except RuntimeError:
+            pass
 
     def closeEvent(self, event) -> None:  # noqa: N802
         # 閉じる前に最後の取り込みを試みる（結果待ちはしない）。
@@ -387,17 +437,30 @@ class AuthViewerDialog(QDialog):
         # 間に窓が開き直された／作り直された場合は、共有
         # 保存場所の新しい認証Cookieを消さないよう見送る
         # （その窓を閉じるときに改めて消す）
-        self.harvest()
-        _open_dialogs.discard(self)
-        view = self._view
-        if view is not None:
-            def delete_cookies(view=view):
-                if _open_dialogs:
-                    return
-                try:
-                    view.deleteAllCookies()
-                except RuntimeError:
-                    # 親（書き込み画面）と一緒に破棄済み
-                    pass
-            QTimer.singleShot(1500, delete_cookies)
-        super().closeEvent(event)
+        try:
+            self.harvest()
+        except Exception:  # noqa: BLE001
+            # 取り込みで落ちても閉じる後始末は必ず行う
+            pass
+        finally:
+            _open_dialogs.discard(self)
+            view = self._view
+            if view is not None:
+                poster = self.poster
+                def delete_cookies(view=view, poster=poster):
+                    if _open_dialogs:
+                        return
+                    lock = getattr(poster, "post_lock", None)
+                    if lock is not None and lock.locked():
+                        # 書き込み中の取り込み待ち（harvestの
+                        # 再試行）より先に消すと認証Cookieを
+                        # 失う。終わるまで消去を遅らせる
+                        QTimer.singleShot(1500, delete_cookies)
+                        return
+                    try:
+                        view.deleteAllCookies()
+                    except Exception:  # noqa: BLE001
+                        # 親（書き込み画面）と一緒に破棄済み等
+                        pass
+                QTimer.singleShot(1500, delete_cookies)
+            super().closeEvent(event)

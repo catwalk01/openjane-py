@@ -643,11 +643,16 @@ class WriteDialog(QDialog):
             # 落ちた場合も同じ（開始済みを理由に通知を落とすと
             # 下書き側が送信中のまま残る）
             self._posting = False
-            self.post_button.setEnabled(True)
-            self._set_be_controls_posting(False)
-            self._notify_direct(
-                False, f"エラー: {exc}"
-                "（下書きは保持しています）")
+            try:
+                self.post_button.setEnabled(True)
+                self._set_be_controls_posting(False)
+            except Exception:  # noqa: BLE001
+                # 部品側の後始末で落ちても完了通知は落とさない
+                pass
+            finally:
+                self._notify_direct(
+                    False, f"エラー: {exc}"
+                    "（下書きは保持しています）")
             return
         if not self._posting and not self._direct_notified:
             # 空本文・Samba待ち・BEチェックアウト／確認キャンセル等で
@@ -894,12 +899,18 @@ class WriteDialog(QDialog):
             self.post_button.setEnabled(True)
             self._set_be_controls_posting(False)
             self.status_label.setText(f"エラー: {message}")
-            self._tick_countdown()
-            if self._direct_callback is not None \
-                    and not self.isVisible():
-                self._notify_direct(
-                    False, f"エラー: {message}"
-                    "（下書きは保持しています）")
+            # カウントダウン表示で落ちても完了通知を落とさない
+            # （落とすと下書き欄が「送信中…」のまま固まる）
+            try:
+                self._tick_countdown()
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                if self._direct_callback is not None \
+                        and not self.isVisible():
+                    self._notify_direct(
+                        False, f"エラー: {message}"
+                        "（下書きは保持しています）")
 
         _final_job = job
         def job(_final_job=_final_job):
@@ -947,8 +958,12 @@ class WriteDialog(QDialog):
                     else (self.window or self), "書き込み",
                     "書き込みは成功しましたが、固定ハンドル・"
                     f"履歴などの保存に失敗しました: {exc}")
-            self.accept()
-            self._notify_direct(True, "書き込みました")
+            try:
+                self.accept()
+            finally:
+                # 閉じる処理で落ちても成功通知は落とさない
+                # （下書きが送信中のまま残り再投稿しかねない）
+                self._notify_direct(True, "書き込みました")
         elif result.status is PostStatus.CONFIRM:
             self.confirm_fields = result.confirm_fields
             self.confirm_url = result.confirm_url
@@ -964,62 +979,90 @@ class WriteDialog(QDialog):
             if self._direct_callback is not None \
                     and not self.isVisible():
                 # 直接投稿でも同意文は必ず見せる。ここで承諾して
-                # 書き込むか、閉じて下書き保持のまま中止できる
-                self.exec()
-                if not self._direct_notified:
-                    self._notify_direct(
-                        False,
-                        "確認画面でキャンセルしました"
-                        "（下書きは保持しています）")
+                # 書き込むか、閉じて下書き保持のまま中止できる。
+                # exec 自体が落ちても完了通知は落とさない
+                try:
+                    self.exec()
+                finally:
+                    if not self._direct_notified:
+                        self._notify_direct(
+                            False,
+                            "確認画面でキャンセルしました"
+                            "（下書きは保持しています）")
         else:
-            # Samba規制なら待ち時間を学習して WriteWait.ini に追記
-            if self.window is not None:
-                learned = self.window.write_wait.learn_from_error(
-                    self.board.url, result.message)
-                if learned is not None:
-                    self.window.write_wait.save(
-                        self.window.config_dir / "WriteWait.ini")
-                    self.window.write_wait.note_posted(self.board.url)
-            self.status_label.setText(f"エラー: {result.message}")
-            self._tick_countdown()
-            # 外部板で認証を要求されたら、ちょっと見
-            # ビューワーを自動で立ち上げる。書き込み画面が
-            # 表示中（モーダル）ならその子、直接投稿で非表示
-            # ならメインウィンドウの子にする（非表示の親の子
-            # だとWindowsで前面に出ないことがある。推定）。
-            # ビューワー起動で例外が出ても下書き側への完了
-            # 通知を落とさない（落とすと下書き欄が「送信中…」
-            # のまま固まり、理由もステータスバーに出ない）
             auth_note = ""
-            if self.window is not None:
-                maybe = getattr(
-                    self.window,
-                    "maybe_show_auth_viewer_for_error", None)
-                if maybe is not None:
+            try:
+                # Samba規制なら待ち時間を学習して
+                # WriteWait.ini に追記。保存失敗（読取専用等）で
+                # 落ちても、認証ビューワー起動と下書き側への
+                # 完了通知を巻き込まない
+                if self.window is not None:
                     try:
-                        opened = maybe(
-                            self.board, result.message,
-                            parent=self if self.isVisible()
-                            else self.window)
-                    except Exception as exc:  # noqa: BLE001
-                        opened = False
-                        auth_note = (
-                            f"認証ビューワーを開けませんでした"
-                            f"（{type(exc).__name__}: {exc}）。"
-                            "ツール→「外部板認証（ちょっと見"
-                            "ビューワー）」か外部ブラウザで"
-                            "認証してください。")
-                    if opened:
-                        auth_note = (
-                            "認証ビューワーを開きました。"
-                            "認証を済ませてからもう一度"
-                            "書き込んでください。")
-            if auth_note:
+                        learned = self.window.write_wait \
+                            .learn_from_error(
+                                self.board.url, result.message)
+                        if learned is not None:
+                            self.window.write_wait.save(
+                                self.window.config_dir
+                                / "WriteWait.ini")
+                            self.window.write_wait.note_posted(
+                                self.board.url)
+                    except Exception:  # noqa: BLE001
+                        pass
                 self.status_label.setText(
-                    f"エラー: {result.message} {auth_note}")
-            if self._direct_callback is not None \
-                    and not self.isVisible():
-                self._notify_direct(
+                    f"エラー: {result.message}")
+                try:
+                    self._tick_countdown()
+                except Exception:  # noqa: BLE001
+                    pass
+                # 外部板で認証を要求されたら、ちょっと見
+                # ビューワーを自動で立ち上げる。書き込み画面が
+                # 表示中（モーダル）ならその子、直接投稿で
+                # 非表示ならメインウィンドウの子にする
+                # （非表示の親の子だとWindowsで前面に出ない
+                # ことがある。推定）。起動で例外が出ても
+                # 完了通知を落とさない（落とすと下書き欄が
+                # 「送信中…」のまま固まる）
+                if self.window is not None:
+                    maybe = getattr(
+                        self.window,
+                        "maybe_show_auth_viewer_for_error", None)
+                    if maybe is not None:
+                        try:
+                            opened = maybe(
+                                self.board, result.message,
+                                parent=self if self.isVisible()
+                                else self.window)
+                        except Exception as exc:  # noqa: BLE001
+                            opened = False
+                            auth_note = (
+                                f"認証ビューワーを開けませんでした"
+                                f"（{type(exc).__name__}: {exc}）。")
+                        if opened:
+                            auth_note = (
+                                "認証ビューワーを開きました。"
+                                "認証を済ませてからもう一度"
+                                "書き込んでください。")
+                        elif not auth_note:
+                            # 起動失敗の理由はステータスバーだけ
+                            # だとコピーできない。下書き側の
+                            # 結果文面にも載せる
+                            auth_note = getattr(
+                                self.window,
+                                "_auth_viewer_last_error", "") or ""
+                        if auth_note and "開けませんでした" \
+                                in auth_note:
+                            auth_note += (
+                                "ツール→「外部板認証（ちょっと見"
+                                "ビューワー）」か外部ブラウザで"
+                                "認証してください。")
+                if auth_note:
+                    self.status_label.setText(
+                        f"エラー: {result.message} {auth_note}")
+            finally:
+                if self._direct_callback is not None \
+                        and not self.isVisible():
+                    self._notify_direct(
                     False, f"エラー: {result.message}"
-                    + (f" {auth_note}" if auth_note else "")
-                    + "（下書きは保持しています）")
+                        + (f" {auth_note}" if auth_note else "")
+                        + "（下書きは保持しています）")

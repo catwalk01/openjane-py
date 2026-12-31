@@ -67,6 +67,41 @@ class _CallbackReceiver(QObject):
         self._on_finished()
 
 
+def _report_callback_error(parent, exc) -> None:
+    """コールバック例外の理由表示。表示自体で落ちない。"""
+    try:
+        from .crashlog import append_current_exception
+        append_current_exception(
+            getattr(parent, "log_dir", None))
+    except Exception:  # noqa: BLE001
+        pass
+    # 送信中フラグは表示より先に解く（表示で落ちても
+    # 「送信中…」を残さない）
+    if hasattr(parent, "_posting"):
+        parent._posting = False
+    if hasattr(parent, "post_button"):
+        try:
+            parent.post_button.setEnabled(True)
+        except Exception:  # noqa: BLE001
+            pass
+    status_bar = getattr(parent, "statusBar", None)
+    if callable(status_bar):
+        try:
+            status_bar().showMessage(
+                f"エラー: {type(exc).__name__}: {exc}")
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    if hasattr(parent, "status_label"):
+        # 書き込み画面等、ステータスバーが無い親でも
+        # 理由を出し、送信中表示を残さない
+        try:
+            parent.status_label.setText(
+                f"エラー: {type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def run_async(parent: QObject, fn, callback, on_error=None) -> None:
     thread = QThread(parent)
     worker = Worker(fn)
@@ -81,22 +116,7 @@ def run_async(parent: QObject, fn, callback, on_error=None) -> None:
         try:
             callback(result)
         except Exception as e:  # noqa: BLE001 — GUIスレッドで落とさない
-            from .crashlog import append_current_exception
-            append_current_exception(
-                getattr(parent, "log_dir", None))
-            status_bar = getattr(parent, "statusBar", None)
-            if callable(status_bar):
-                status_bar().showMessage(
-                    f"エラー: {type(e).__name__}: {e}")
-            elif hasattr(parent, "status_label"):
-                # 書き込み画面等、ステータスバーが無い親でも
-                # 理由を出し、送信中表示を残さない
-                parent.status_label.setText(
-                    f"エラー: {type(e).__name__}: {e}")
-                if hasattr(parent, "post_button"):
-                    parent.post_button.setEnabled(True)
-                if hasattr(parent, "_posting"):
-                    parent._posting = False
+            _report_callback_error(parent, e)
 
     if on_error is None:
         def on_error(message: str) -> None:
@@ -108,12 +128,22 @@ def run_async(parent: QObject, fn, callback, on_error=None) -> None:
                 if hasattr(parent, "post_button"):
                     parent.post_button.setEnabled(True)
 
+    _on_error = on_error
+
+    def safe_on_error(message: str) -> None:
+        # エラー処理自体が落ちても送信中表示を残さない
+        try:
+            _on_error(message)
+        except Exception as e:  # noqa: BLE001
+            _report_callback_error(parent, e)
+
     def cleanup() -> None:
         if job in jobs:
             jobs.remove(job)
         receiver.deleteLater()
 
-    receiver = _CallbackReceiver(parent, safe_callback, on_error, cleanup)
+    receiver = _CallbackReceiver(parent, safe_callback,
+                                 safe_on_error, cleanup)
     job = (thread, worker, receiver)
     jobs.append(job)
     thread.finished.connect(receiver.finished)
@@ -173,13 +203,7 @@ def run_async_cancellable(parent: QObject, fn, callback,
         try:
             callback(result)
         except Exception as e:  # noqa: BLE001
-            from .crashlog import append_current_exception
-            append_current_exception(
-                getattr(parent, "log_dir", None))
-            status_bar = getattr(parent, "statusBar", None)
-            if callable(status_bar):
-                status_bar().showMessage(
-                    f"エラー: {type(e).__name__}: {e}")
+            _report_callback_error(parent, e)
 
     if on_error is None:
         def on_error(message: str) -> None:
@@ -187,12 +211,21 @@ def run_async_cancellable(parent: QObject, fn, callback,
             if callable(status_bar):
                 status_bar().showMessage(f"エラー: {message}")
 
+    _on_error = on_error
+
+    def safe_on_error(message: str) -> None:
+        try:
+            _on_error(message)
+        except Exception as e:  # noqa: BLE001
+            _report_callback_error(parent, e)
+
     def cleanup() -> None:
         if job in jobs:
             jobs.remove(job)
         receiver.deleteLater()
 
-    receiver = _CallbackReceiver(parent, safe_callback, on_error,
+    receiver = _CallbackReceiver(parent, safe_callback,
+                                 safe_on_error,
                                  cleanup, on_progress)
     job = (thread, worker, receiver)
     jobs.append(job)

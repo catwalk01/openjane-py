@@ -770,12 +770,14 @@ class WriteOpsMixin:
                     dialog = dialog_holder.get("dialog")
                     if dialog is not None and getattr(
                             dialog, "_be_touched", False):
-                        from .befield import \
-                            copy_be_selection_to_draft
-                        copy_be_selection_to_draft(draft, dialog)
                         try:
+                            from .befield import \
+                                copy_be_selection_to_draft
+                            copy_be_selection_to_draft(draft, dialog)
                             self.draft_store.update(draft)
-                        except OSError:
+                        except Exception:  # noqa: BLE001
+                            # BE指定の書き戻し失敗で完了通知を
+                            # 落とさない（送信中固まり防止）
                             pass
                 # 後始末（下書き削除・再取得）で例外が出ても
                 # 編集側が「送信中」のまま固まらないようにする

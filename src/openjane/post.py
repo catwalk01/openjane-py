@@ -339,6 +339,10 @@ class Poster:
         # ログイン〜投稿を直列化する（直接投稿と書き込み画面の
         # 同時投稿でBE/UPLIFT Cookieが互いに消し合わないように）
         self.post_lock = threading.Lock()
+        # Cookieファイル書き込みの直列化（投稿ワーカーと
+        # 認証ビューワーの取り込みが同時に保存しても
+        # ファイルを壊し合わない）
+        self._cookie_save_lock = threading.Lock()
         self._session_id = ""
         # UPLIFT（旧●）の sid。Cookieとして板ホストへ送る
         self.session_id = session_id
@@ -425,28 +429,53 @@ class Poster:
                         pass
 
     def save_cookies(self) -> None:
-        # 保存失敗（フォルダ消失等）で書き込み自体を落とさない
-        if self.cookie_file:
+        # 保存失敗（フォルダ消失等）で書き込み自体を落とさない。
+        # 投稿ワーカーと認証ビューワーの取り込み（GUI）が
+        # 同時に触っても、jar走査の RuntimeError や同じ
+        # ファイルへの同時書き込みで壊れないよう、写しを
+        # 取ってから保存だけ直列化する
+        if not self.cookie_file and not (
+                self.persist_external_cookies
+                and self.external_cookie_file):
+            return
+        cookies = None
+        for _ in range(5):
             try:
-                self.jar.save(self.cookie_file, ignore_discard=True)
-            except OSError:
-                pass
-        if self.persist_external_cookies \
-                and self.external_cookie_file:
-            # 外部板分だけを別ファイルへ。5ch/bbspinkの
-            # Cookie（BE・UPLIFT含む）はここへ書かない
-            import copy
-            filtered = http.cookiejar.MozillaCookieJar(
-                self.external_cookie_file)
-            for cookie in self.jar:
-                if cookie.is_expired():
-                    continue
-                if is_external_cookie_domain(cookie.domain):
-                    filtered.set_cookie(copy.copy(cookie))
-            try:
-                filtered.save(ignore_discard=True)
-            except OSError:
-                pass
+                cookies = list(self.jar)
+                break
+            except RuntimeError:
+                continue
+        if cookies is None:
+            return
+        import copy
+        lock = getattr(self, "_cookie_save_lock", None)
+        if lock is None:
+            lock = self._cookie_save_lock = threading.Lock()
+        with lock:
+            if self.cookie_file:
+                snapshot = http.cookiejar.MozillaCookieJar(
+                    self.cookie_file)
+                for cookie in cookies:
+                    snapshot.set_cookie(copy.copy(cookie))
+                try:
+                    snapshot.save(ignore_discard=True)
+                except (OSError, RuntimeError):
+                    pass
+            if self.persist_external_cookies \
+                    and self.external_cookie_file:
+                # 外部板分だけを別ファイルへ。5ch/bbspinkの
+                # Cookie（BE・UPLIFT含む）はここへ書かない
+                filtered = http.cookiejar.MozillaCookieJar(
+                    self.external_cookie_file)
+                for cookie in cookies:
+                    if cookie.is_expired():
+                        continue
+                    if is_external_cookie_domain(cookie.domain):
+                        filtered.set_cookie(copy.copy(cookie))
+                try:
+                    filtered.save(ignore_discard=True)
+                except (OSError, RuntimeError):
+                    pass
 
     def _post(self, url: str, body: str, referer: str) -> PostResult:
         # UPLIFTのsidはCookieで送るのが現行推奨。確認画面の
