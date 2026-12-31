@@ -41,6 +41,8 @@ from .searchboards import (EMPTY_REASONS, MODE_ALL, MODE_CUSTOM,
                            SIMPLE_MODES, BoardChoice, choice_for_board,
                            dedupe_choices, log_board_choices,
                            simple_selection, target_keys)
+from .searchperiod import PERIOD_FORMATS, PERIOD_MODES, period_label
+from .searchperiod import period_range as _period_range_of
 
 __all__ = ["SearchDialog"]
 
@@ -98,20 +100,26 @@ class SearchDialog(QDialog):
         from PySide6.QtCore import QDate
         from PySide6.QtWidgets import QDateEdit
         self.period_combo = QComboBox(self)
-        self.period_combo.addItems(
-            ["全期間", "年単位", "月単位", "日単位", "期間指定"])
+        self.period_combo.addItems(PERIOD_MODES)
         today = QDate.currentDate()
-        self.date_from = QDateEdit(today.addMonths(-1), self)
+        # 既定は今日。年単位なら今年、月単位なら今月から始まる
+        # （1か月前だと年明けに前年を指してしまう）
+        self.date_from = QDateEdit(today, self)
         self.date_to = QDateEdit(today, self)
         for edit in (self.date_from, self.date_to):
             edit.setCalendarPopup(True)
             edit.setDisplayFormat("yyyy/MM/dd")
+        # 実際に絞る範囲（2025年なら2025/01/01〜2025/12/31）を
+        # 入力欄の横に出し、単位と範囲が食い違って見えないように
+        self.period_range_label = QLabel("", self)
+        self.period_tilde = QLabel("〜", self)
         period_row = QHBoxLayout()
         period_row.addWidget(QLabel("時期:", self))
         period_row.addWidget(self.period_combo)
         period_row.addWidget(self.date_from)
-        period_row.addWidget(QLabel("〜", self))
+        period_row.addWidget(self.period_tilde)
         period_row.addWidget(self.date_to)
+        period_row.addWidget(self.period_range_label)
         period_row.addStretch(1)
         layout = QVBoxLayout(self)
         layout.addLayout(top)
@@ -159,8 +167,12 @@ class SearchDialog(QDialog):
             lambda _i: (self._sync_period_edits(),
                         self._timer.start()))
         self._sync_period_edits()
-        self.date_from.dateChanged.connect(lambda _d: self._timer.start())
-        self.date_to.dateChanged.connect(lambda _d: self._timer.start())
+        self.date_from.dateChanged.connect(
+            lambda _d: (self._sync_period_label(),
+                        self._timer.start()))
+        self.date_to.dateChanged.connect(
+            lambda _d: (self._sync_period_label(),
+                        self._timer.start()))
         # 前回開いたときの板選択を引き継ぐ（無ければ全取得ログ）
         saved = getattr(window, "_search_board_selection", None)
         if isinstance(saved, tuple) and len(saved) == 2:
@@ -682,31 +694,44 @@ class SearchDialog(QDialog):
         super().keyPressEvent(event)
 
     def _sync_period_edits(self) -> None:
-        # 使わない日付欄は無効化する（年単位等で終了日を
-        # 変えても効かず、効いていない理由が見えないため）
+        # 入力欄は単位に合わせる。年単位は年だけ、月単位は
+        # 年月だけを選ばせ（日まで選ばされると月単位に
+        # 見えない）、使わない欄は隠す。実際に絞る範囲は
+        # 横のラベルに出す（2025年→2025/01/01〜2025/12/31）
+        from PySide6.QtWidgets import QDateTimeEdit
         mode = self.period_combo.currentText()
-        self.date_from.setEnabled(mode != "全期間")
-        self.date_to.setEnabled(mode == "期間指定")
+        if mode == "期間指定" \
+                and self.date_from.date() == self.date_to.date():
+            # 同じ日同士の期間から始めない（直近1か月に広げる）
+            self.date_from.setDate(self.date_to.date().addMonths(-1))
+        self.date_from.setVisible(mode != "全期間")
+        self.date_from.setDisplayFormat(
+            PERIOD_FORMATS.get(mode, "yyyy/MM/dd"))
+        # 年・月単位でカレンダー（日選択）を出すと単位がぼやける
+        self.date_from.setCalendarPopup(mode in ("日単位", "期間指定"))
+        if mode == "年単位":
+            self.date_from.setSelectedSection(
+                QDateTimeEdit.Section.YearSection)
+        elif mode == "月単位":
+            self.date_from.setSelectedSection(
+                QDateTimeEdit.Section.MonthSection)
+        self.period_tilde.setVisible(mode == "期間指定")
+        self.date_to.setVisible(mode == "期間指定")
+        self._sync_period_label()
+
+    def _sync_period_label(self) -> None:
+        mode = self.period_combo.currentText()
+        self.period_range_label.setText(period_label(
+            mode,
+            self.date_from.date().toPython(),
+            self.date_to.date().toPython()))
 
     def _period_range(self):
         """時期指定 → (date_from, date_to)。全期間は (None, None)。"""
-        import calendar
-        import datetime
-        mode = self.period_combo.currentText()
-        start = self.date_from.date().toPython()
-        end = self.date_to.date().toPython()
-        if mode == "全期間":
-            return None, None
-        if mode == "年単位":
-            return (datetime.date(start.year, 1, 1),
-                    datetime.date(start.year, 12, 31))
-        if mode == "月単位":
-            last = calendar.monthrange(start.year, start.month)[1]
-            return (datetime.date(start.year, start.month, 1),
-                    datetime.date(start.year, start.month, last))
-        if mode == "日単位":
-            return start, start
-        return start, end
+        return _period_range_of(
+            self.period_combo.currentText(),
+            self.date_from.date().toPython(),
+            self.date_to.date().toPython())
 
     def _index_note(self) -> str:
         """索引の状態（0件が索引未完成なのか分かるように）。"""
