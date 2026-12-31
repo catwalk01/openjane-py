@@ -442,9 +442,12 @@ def test_item_view_qss_keeps_selection_visible():
     viewops = _source("viewops.py")
     assert "theme=self.settings.theme" in viewops
     # 下書き一覧（共通編集）と検索結果の両方にテーマを渡す
+    # （検索ダイアログは開き直し時に当て直すため保持した
+    # 現在テーマを渡す）
     dialogs = (_source("dialogs.py") + _source("draft_editor.py")
                + _source("search_dialog.py"))
-    assert dialogs.count('theme=getattr(settings, "theme", "light")') >= 2
+    assert dialogs.count('theme=getattr(settings, "theme", "light")') >= 1
+    assert "theme=self._extract_theme" in _source("search_dialog.py")
 
 
 def test_settings_preview_follows_selected_theme():
@@ -518,7 +521,7 @@ def test_preview_labels_selection_and_dialog_initial():
     assert "_refresh_area_previews" in dialog
     assert "preview_table.setFont(self.font())" in dialog
     assert "apply_header_style" in dialog
-    # ログ検索の項目ラベルへ抽出領域の文字色を当てる
+    # ログ検索結果（スレビュー形式）へ抽出領域の文字色を当てる
     dialogs = _source("search_dialog.py")
     assert "_extract_font_color" in dialogs
-    assert "color:#1c1e21" in dialogs
+    assert "color:#1c1e21" in _source("searchhits.py")
