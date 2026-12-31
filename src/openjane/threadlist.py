@@ -383,11 +383,14 @@ class ThreadListModel(QAbstractTableModel):
                 return -1 if value is None else value
             if column == 1:
                 return record.title
-            if record._cache is None \
-                    and self._sort_provider is not None:
+            if self._sort_provider is not None and (
+                    record._cache is None or column == 6):
                 # 材料未生成の行はソート値だけ引く（全件の
                 # 表示材料生成とキャッシュ保持を避ける）。
-                # 生成済みの行は当て直し済みキャッシュを正とする
+                # 生成済みの行は当て直し済みキャッシュを正と
+                # するが、勢い（6）は時間で減るため表示済み行
+                # の古い値と未表示行の最新値を混ぜないよう
+                # 常に現在値で引く
                 value = self._sort_provider(record, column)
                 if value is not None:
                     return value

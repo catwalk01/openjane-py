@@ -57,8 +57,9 @@ def test_reset_runs_at_board_update_entry():
     # 過去ログタブ・$LIST仮想板の早期returnより後、取得開始前。
     # subject同一で詰め直し省略／304でも戻る入口に置く
     assert load.index("_show_past_log_list") < \
-        load.index("_reset_thread_list_sort_on_update()")
-    assert load.index("_reset_thread_list_sort_on_update()") < \
+        load.index("_reset_thread_list_sort_on_update(board.url)")
+    assert load.index(
+        "_reset_thread_list_sort_on_update(board.url)") < \
         load.index("load_subject()")
     helper = boardops[
         boardops.index("def _reset_thread_list_sort_on_update"):]

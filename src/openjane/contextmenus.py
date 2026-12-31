@@ -828,6 +828,14 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             vertical.lineEdit().selectAll()
         else:
             self.show_pane_right_side("list")
+            # 一覧ドック自体を手動で隠していると bar.isVisible()
+            # は希望が表示でも False になり、ここへ来る。
+            # Ctrl+F 経路と同じく一覧を出してから開かないと、
+            # 希望だけ保存されて画面に出ず無反応に見える
+            list_dock = getattr(self, "list_dock", None)
+            if list_dock is not None and not list_dock.isVisible():
+                list_dock.show()
+                list_dock.raise_()
             set_visible = getattr(
                 self, "_set_horizontal_bar_visible", None)
             if set_visible is not None:
@@ -1449,6 +1457,12 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         viewer = getattr(self, "_image_viewer", None)
         if viewer is not None:
             viewer._refresh()
+        # 文脈スレの無い画像ポップアップは再描画で閉じない
+        # ので、表示中の段へその場で当て直す（伏せ漏れ防止）
+        refresh_popup = getattr(
+            self, "_refresh_popup_mosaic", None)
+        if refresh_popup is not None:
+            refresh_popup()
         self.statusBar().showMessage("モザイクを掛けました")
 
     def _add_ng_name(self, name: str,

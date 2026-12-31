@@ -389,16 +389,32 @@ class CommandOpsMixin(TitleSearchOpsMixin):
             return
         self.statusBar().showMessage(f"ちょっと見取得中… {url}")
         proxy = self.settings.proxy_url
+        # 取得中に別のポップアップを開いたら、完了結果で
+        # それを奪わないよう世代を控える（明示操作なので、
+        # 何も出ていないときは従来どおり表示する）
+        generation = getattr(self, "_popup_generation", 0)
         run_async(
             self,
             lambda: fetch(url, proxy=proxy,
                           max_bytes=8 * 1024 * 1024),
-            lambda r: self._show_chotto_result(url, r, thread),
+            lambda r: self._show_chotto_result(
+                url, r, thread, generation=generation),
             on_error=lambda m: self.statusBar().showMessage(
                 f"ちょっと見の取得に失敗しました: {m}"))
 
     def _show_chotto_result(self, url: str, result,
-                            thread: Thread | None) -> None:
+                            thread: Thread | None,
+                            generation=None) -> None:
+        if generation is not None and getattr(
+                self, "_popup_generation", 0) != generation:
+            stack = getattr(self, "_popup_stack", None) or []
+            if any(entry.get("widget") is not None
+                   and entry["widget"].isVisible()
+                   for entry in stack):
+                self.statusBar().showMessage(
+                    "ちょっと見の取得が終わりましたが、別の"
+                    f"ポップアップ表示中のため出しません: {url}")
+                return
         if result.status != 200:
             self.statusBar().showMessage(
                 f"ちょっと見の取得に失敗しました"

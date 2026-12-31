@@ -746,6 +746,12 @@ class ImageThumbnailOpsMixin:
         viewer = getattr(self, "_image_viewer", None)
         if viewer is not None:
             viewer._refresh()
+        # 表示中の画像ポップアップもその場で素通しへ
+        # （文脈スレが無いと再描画の閉じる経路に当たらない）
+        refresh_popup = getattr(
+            self, "_refresh_popup_mosaic", None)
+        if refresh_popup is not None:
+            refresh_popup()
         self.statusBar().showMessage(
             "モザイクを解除しました（もう一度クリックで開きます）")
         return True

@@ -202,6 +202,29 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                for entry in self._popup_stack_list()):
             self.close_popups()
 
+    def _refresh_popup_mosaic(self) -> None:
+        """表示中の画像ポップアップへモザイク状態を当て直す。
+
+        モザイクの解除／掛け直しはタブ再描画で反映されるが、
+        文脈スレの無い画像ポップアップ（$CHOTTO 等）は
+        再描画の閉じる経路に当たらず、素通し／モザイクの
+        まま残っていた。表示中の段だけ現在の判定で描き替える。
+        """
+        for entry in self._popup_stack_list():
+            if entry.get("kind") != "image":
+                continue
+            widget = entry.get("widget")
+            base = getattr(widget, "_popup_pixmap_base", None)
+            if widget is None or base is None \
+                    or not widget.isVisible():
+                continue
+            display = self._mosaic_pixmap_for(
+                entry.get("url") or "", base,
+                entry.get("click_url") or "")
+            widget.setPixmap(display)
+            widget.adjustSize()
+            self._refit_popup_widget(widget)
+
     @staticmethod
     def _fit_popup_widget(widget, cap_width, height_limit,
                           text=None,
@@ -1343,7 +1366,12 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
             return
         chain_keys = [entry["key"] for entry in stack]
         if not popup_ancestor_allows(chain_keys, key, level):
-            return  # 循環（同じ対象が祖先に既にある）
+            # 循環（同じ対象が祖先に既にある）では新規表示は
+            # しないが、既存の子段は閉じる。閉じないと親の
+            # 中で祖先リンクへ移っても旧子段が居座り続ける
+            # （対象外リンクのホバーと同じ扱い）
+            self._close_popups_from(level)
+            return
         if is_be_icon_https_url(url_text):
             # BEアイコンは補正対象外（sssp:// と同じ扱い）
             self.show_image_popup(
@@ -1613,7 +1641,11 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         stack = self._popup_stack_list()
         if level < len(stack) and stack[level]["kind"] == "image" \
                 and stack[level]["url"] == url \
+                and not stack[level].get("failed") \
                 and stack[level]["widget"].isVisible():
+            # 取得失敗表示のままでは再利用しない（キーの違う
+            # 別リンクから同じ画像へ移っても再取得されず、
+            # 失敗文が残り続けていた）
             # 同じ画像でも参照スレ・クリック先は最新へ更新する
             # （YouTubeサムネイル直貼りと動画リンクで同じURLに
             # なる場合に古いクリック先が残らないように）
@@ -1729,6 +1761,8 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
         if cached_only:
             self._close_popups_from(level)
             return
+        # 同じ画像への再ホバーで再取得できるよう印を付ける
+        stack[level]["failed"] = True
         widget._popup_pixmap_base = None
         widget.setText(f"取得に失敗（{message}）")
         self._refit_popup_widget(widget)
@@ -1813,6 +1847,8 @@ class PopupOpsMixin(ImageThumbnailOpsMixin):
                 return
             reason = _fail_reason(result) \
                 if result.status != 200 else "画像として読めません"
+            # 同じ画像への再ホバーで再取得できるよう印を付ける
+            stack[level]["failed"] = True
             widget._popup_pixmap_base = None
             widget.setText(f"取得に失敗（{reason}）")
         else:

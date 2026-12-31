@@ -996,7 +996,8 @@ class BoardOpsMixin:
         self.set_list_sort_on_reload(
             keys[(keys.index(current) + 1) % len(keys)])
 
-    def _reset_thread_list_sort_on_update(self) -> None:
+    def _reset_thread_list_sort_on_update(
+            self, board_url: str | None = None) -> None:
         """更新時に板のソート（既定は番号昇順）へ戻す。
 
         subject が前回と同じで詰め直しが省略される更新や
@@ -1006,6 +1007,13 @@ class BoardOpsMixin:
         固定する）。新着上位表示はその並びの中で安定分割
         として効き続ける。選択・絞り込み・スクロール位置は
         ソート後始末で保つ。
+
+        表示中が対象板でないとき（お気に入り／ログ一覧等を
+        見ながら板を開く、別板へ切り替える）は、表示中の
+        別リスト自体を並べ替えずインジケータだけ寄せる。
+        詰め直し（キャッシュ表示・取得完了・失敗時の出し
+        直し）がその指標で並べる。別リストを捨てる直前に
+        ソート＋絞り込み再適用を走らせる無駄も避ける。
         """
         from .list_order import board_sort_target
         target = board_sort_target(
@@ -1019,8 +1027,16 @@ class BoardOpsMixin:
         if table is None:
             return
         header = table.horizontalHeader()
+        if board_url is not None and getattr(
+                self, "_thread_list_source", None) != board_url:
+            with QSignalBlocker(header):
+                header.setSortIndicator(column, order)
+            return
         if header.sortIndicatorSection() == column and \
-                header.sortIndicatorOrder() == order:
+                header.sortIndicatorOrder() == order and \
+                column != 6:
+            # 勢い（6）は時間で減るので、指標が同じでも
+            # 更新のたびに並べ直して順序の入れ替わりへ追随する
             return
         self._remember_thread_selection()
         with QSignalBlocker(header):
@@ -1058,12 +1074,6 @@ class BoardOpsMixin:
             if loader is not None:
                 loader(board)
                 return
-        # 板を開く／更新する入口はここに集まる（再読み込み・
-        # 板タブ切替・ダブルクリック更新・右クリック再読み
-        # 込み）。板のソート（既定は番号順）へ戻し、維持設定
-        # ではカラムソートを保つ。過去ログタブ・$LIST仮想板は
-        # 上で早期returnするので対象外（日付順・抽出順を保つ）
-        self._reset_thread_list_sort_on_update()
         # 開いている板・選択中板の変化をセッションへ
         schedule = getattr(self, "_schedule_session_save", None)
         if schedule is not None:
@@ -1071,6 +1081,12 @@ class BoardOpsMixin:
         # アドレスバー・お気に入り・スタートアップ等の仮Boardで
         # カテゴリ・正式名を落とさない（全入口でここを通る）
         board = self._resolve_board(board)
+        # 板を開く／更新する入口はここに集まる（再読み込み・
+        # 板タブ切替・ダブルクリック更新・右クリック再読み
+        # 込み）。板のソート（既定は番号順）へ戻し、維持設定
+        # ではカラムソートを保つ。過去ログタブ・$LIST仮想板は
+        # 上で早期returnするので対象外（日付順・抽出順を保つ）
+        self._reset_thread_list_sort_on_update(board.url)
         self.current_board = board
         # 明示的に開いた板は、キャッシュが無く取得完了まで
         # 一覧が別リストのままでも完了時に表示する
