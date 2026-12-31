@@ -159,7 +159,7 @@ def test_popup_and_search_dialog_font_wiring():
     # ログ検索ダイアログにも抽出領域を当てる
     search = (ROOT / "search_dialog.py").read_text(encoding="utf-8")
     assert '"extract"' in search
-    assert "label.setFont(self.results.font())" in search
+    assert '"QTextBrowser"' in search
     viewops = (ROOT / "viewops.py").read_text(encoding="utf-8")
     # 画像プレビュー文字と過去ログ検索欄も管理対象
     assert '"image_popup"' in viewops
@@ -262,12 +262,16 @@ def test_font_qss_order_adjacent_surfaces():
     # 測定は最大幅基準の _fit_popup_widget）
     assert popup.index("widget.setFont(font)") < \
         popup.index("self._fit_popup_widget(")
-    # ログ検索の結果項目ラベル（検索のたびに生成される）
+    # ログ検索結果はスレビュー形式（文字色だけ受ける）。
+    # 描画は _render_results に寄せ、開き直し時の色当て直し
+    # でも同じ経路で描き直す
     search = _method_source("search_dialog.py", "SearchDialog",
                             "_show_hits")
-    assert search.index("label.setStyleSheet(") < \
-        search.index("label.setFont(self.results.font())") < \
-        search.index("label.sizeHint()")
+    assert "_render_results" in search
+    render = _method_source("search_dialog.py", "SearchDialog",
+                            "_render_results")
+    assert "render_hits_html" in render
+    assert "foreground=foreground" in render
     # 設定画面のスレ一覧行プレビュー（縦線・見出し色 QSS の後段）
     settings = ((ROOT / "settings_dialog.py").read_text(encoding="utf-8") + (ROOT / "settings_pages.py").read_text(encoding="utf-8"))
     preview = settings[settings.index("def refresh_row_preview"):]
