@@ -10,6 +10,7 @@ Jane系「ログから検索」の板ツリー／検索対象リスト／簡易�
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -145,17 +146,26 @@ def _board_url_from_log(folder: Path) -> str:
                      url.rstrip("/") + "/"))
     except OSError:
         pass
+    # idx が数万ある板で全件ソート＋二重statをしない。
+    # scandir で新しい順の候補だけ保持し、読めるまで試す
+    idx_candidates: list[tuple[float, Path]] = []
     try:
-        idx_files = sorted(folder.glob("*.idx"),
-                           key=lambda p: p.stat().st_mtime,
-                           reverse=True)
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.name.lower().endswith(".idx"):
+                    continue
+                try:
+                    mtime = entry.stat().st_mtime
+                except OSError:
+                    continue
+                idx_candidates.append((mtime, Path(entry.path)))
     except OSError:
-        idx_files = []
-    for idx in idx_files[:50]:
+        idx_candidates = []
+    idx_candidates.sort(key=lambda item: item[0], reverse=True)
+    for mtime, idx in idx_candidates[:50]:
         try:
             lines = idx.read_bytes().decode(
                 "cp932", errors="replace").splitlines()
-            mtime = idx.stat().st_mtime
         except OSError:
             continue
         if len(lines) > 5 and lines[5].startswith(
