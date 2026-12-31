@@ -354,9 +354,25 @@ class LogCleanOpsMixin:
             search_results.setVisible(False)
         search_dialog = getattr(self, "_search_dialog", None)
         if search_dialog is not None:
+            # 実行中の検索を止める。止めないと、消す前の
+            # スナップショットを読んだ検索の完了が、クリア
+            # したはずの結果へ消した本文を戻してしまう
+            if hasattr(search_dialog, "_search_generation"):
+                search_dialog._search_generation += 1
+            cancel = getattr(search_dialog, "_search_cancel", None)
+            if cancel is not None:
+                cancel.set()
+                search_dialog._search_cancel = None
+            timer = getattr(search_dialog, "_timer", None)
+            if timer is not None:
+                timer.stop()
+            if hasattr(search_dialog, "_executed_query"):
+                search_dialog._executed_query = ""
             results = getattr(search_dialog, "results", None)
             if results is not None:
                 results.clear()
+            if hasattr(search_dialog, "_hits"):
+                search_dialog._hits = []
             count_label = getattr(search_dialog, "count_label",
                                   None)
             if count_label is not None:
