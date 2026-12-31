@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +51,8 @@ class LogSearch:
         # られないので共有接続＋ロックで直列化する
         self._index_lock = threading.Lock()
         self._search_lock = threading.RLock()
+        # 直近の索引更新で飛ばした dat の理由（表示用）
+        self.last_index_errors: list[str] = []
         self.db = sqlite3.connect(self.db_path,
                                   check_same_thread=False)
         if self.db_path != ":memory:":
@@ -201,15 +204,32 @@ class LogSearch:
         ただし同名板の新行まで消さないよう、旧行は
         board_path='' のものだけに限る。
         """
-        old = db.execute(
-            "SELECT f.rowid FROM res_fts AS f "
-            "JOIN res_meta AS m ON m.rowid = f.rowid "
-            "WHERE f.dat_name = ? AND (m.board_path = ? OR "
-            "(m.board_path = '' AND f.board = ?))",
-            (dat_name, board_path, board)).fetchall()
-        for (rowid,) in old:
-            db.execute("DELETE FROM res_fts WHERE rowid = ?", (rowid,))
-            db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
+        # dat_name の等値検索は FTS5 の列フィルタで候補を絞る。
+        # 素の WHERE f.dat_name = ? は索引が無く全レス走査に
+        # なり、dat ごとに呼ぶ再索引が二乗オーダーになって
+        # 数千datでも終わらなかった（19万件規模では索引が
+        # 一生完成せず検索が当たらない）。trigram のフレーズ
+        # 一致は部分文字列なので、候補を完全一致で確かめる
+        if len(dat_name) >= 3 and '"' not in dat_name:
+            rows = db.execute(
+                "SELECT f.rowid, f.dat_name, f.board, m.board_path "
+                "FROM res_fts AS f "
+                "JOIN res_meta AS m ON m.rowid = f.rowid "
+                "WHERE res_fts MATCH ?",
+                (f'dat_name:"{dat_name}"',)).fetchall()
+            old = [(rowid,) for rowid, name, fboard, mpath in rows
+                   if name == dat_name
+                   and (mpath == board_path
+                        or (mpath == "" and fboard == board))]
+        else:
+            old = db.execute(
+                "SELECT f.rowid FROM res_fts AS f "
+                "JOIN res_meta AS m ON m.rowid = f.rowid "
+                "WHERE f.dat_name = ? AND (m.board_path = ? OR "
+                "(m.board_path = '' AND f.board = ?))",
+                (dat_name, board_path, board)).fetchall()
+        db.executemany("DELETE FROM res_fts WHERE rowid = ?", old)
+        db.executemany("DELETE FROM res_meta WHERE rowid = ?", old)
         db.execute(
             "DELETE FROM threads WHERE dat_name = ? AND "
             "(board_path = ? OR (board_path = '' AND board = ?))",
@@ -257,23 +277,29 @@ class LogSearch:
                                  check_same_thread=False)
             try:
                 db.execute("PRAGMA busy_timeout = 5000")
+                # 初回索引の挿入を速くする（接続限りの設定）
+                db.execute("PRAGMA cache_size = -65536")
+                db.execute("PRAGMA temp_store = MEMORY")
                 return self._index_all(db)
             finally:
                 db.close()
 
     def _index_all(self, db) -> int:
+        # 板絞り込み（board_path IN ...）が全レス走査にならない
+        # よう索引を張る。作成はワーカースレッドのここで行い、
+        # 起動時（GUIスレッド）には作らない
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS res_meta_board_path "
+            "ON res_meta (board_path)")
+        db.commit()
+        self.last_index_errors = []
+        # files を先に読み切る。dat ごとに SELECT すると
+        # 19万件で19万回の問い合わせになる
+        known = {path: (mtime, size) for path, mtime, size in
+                 db.execute("SELECT path, mtime, size FROM files")}
         changed = 0
-        for (path_text,) in db.execute(
-                "SELECT path FROM files").fetchall():
-            if Path(path_text).exists():
-                continue
-            dat_path = Path(path_text)
-            self._delete_index(db, dat_path.parent.name,
-                               self._board_path(dat_path), dat_path.stem)
-            db.execute("DELETE FROM files WHERE path = ?",
-                       (path_text,))
-            changed += 1
         seen_keys: set[tuple[str, str]] = set()
+        seen_paths: set[str] = set()
         # rglob の sorted は全datパスをリスト化する。10GB級では
         # メモリと時間がかかるため os.walk で1件ずつ辿る
         dat_paths = (
@@ -285,20 +311,55 @@ class LogSearch:
                                self.config_dir):
                 continue  # 旧設定・config配下のdatはスレログではない
             seen_keys.add((self._board_path(dat_path), dat_path.stem))
+            seen_paths.add(str(dat_path))
             try:
                 stat = dat_path.stat()
-                row = db.execute(
-                    "SELECT mtime, size FROM files WHERE path = ?",
-                    (str(dat_path),)).fetchone()
-                if row and row[0] == stat.st_mtime \
-                        and row[1] == stat.st_size:
-                    continue
-                self._index_file(db, dat_path)
             except OSError:
-                continue  # 索引中に消えた／読めない分は次回に回す
-            db.execute(
-                "INSERT OR REPLACE INTO files VALUES (?, ?, ?)",
-                (str(dat_path), stat.st_mtime, stat.st_size))
+                continue  # 索引中に消えた分は次回に回す
+            row = known.get(str(dat_path))
+            if row and row[0] == stat.st_mtime \
+                    and row[1] == stat.st_size:
+                continue
+            # 1件の壊れた dat で全体が巻き戻って索引が一生
+            # 完成しない状態にしない。そのファイルだけ戻して
+            # 記録し、残りは進める。DB自体の障害（ロック・
+            # 容量不足）は全件失敗するので全体を止めて知らせる
+            db.execute("SAVEPOINT index_file")
+            try:
+                self._index_file(db, dat_path)
+                db.execute(
+                    "INSERT OR REPLACE INTO files VALUES (?, ?, ?)",
+                    (str(dat_path), stat.st_mtime, stat.st_size))
+            except sqlite3.OperationalError:
+                db.execute("ROLLBACK TO index_file")
+                db.execute("RELEASE index_file")
+                db.commit()
+                raise
+            except Exception as exc:  # noqa: BLE001 - 1件だけ飛ばす
+                db.execute("ROLLBACK TO index_file")
+                db.execute("RELEASE index_file")
+                if len(self.last_index_errors) < 20:
+                    self.last_index_errors.append(
+                        f"{dat_path.name}: "
+                        f"{type(exc).__name__}: {exc}")
+                continue
+            db.execute("RELEASE index_file")
+            changed += 1
+            if changed % 1000 == 0:
+                # 最後まで未コミットだと、長時間の初回索引中
+                # ずっと検索が空／古いままになる。段階的に
+                # 確定して検索へ反映していく
+                db.commit()
+        # 消えた dat の索引掃除。実在確認の stat を files 全件に
+        # 掛けず、走査で見えたパスとの差分で決める
+        for path_text in known:
+            if path_text in seen_paths:
+                continue
+            dat_path = Path(path_text)
+            self._delete_index(db, dat_path.parent.name,
+                               self._board_path(dat_path), dat_path.stem)
+            db.execute("DELETE FROM files WHERE path = ?",
+                       (path_text,))
             changed += 1
         # files と実datがずれた孤児行（移行・ログフォルダ移動等）
         # も掃除する。実在する dat のキーに無い行は幽霊ヒットになる
@@ -333,14 +394,29 @@ class LogSearch:
         db.execute(
             "INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?)",
             (board, dat_name, title, len(res_list), board_path))
-        for res in res_list:
-            cur = db.execute(
-                "INSERT INTO res_fts (board, dat_name, title, name, body) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (board, dat_name, title, res.name, body_to_text(res.body)))
+        if not res_list:
+            return
+        # rowid を明示して一括挿入する。レスごとに2回 execute
+        # すると数百万レスの初回索引が終わらない。索引同士は
+        # ロックで直列化されているので採番は競合しない
+        base = max(
             db.execute(
-                "INSERT INTO res_meta VALUES (?, ?, ?, ?)",
-                (cur.lastrowid, res.number, res.date_id, board_path))
+                "SELECT COALESCE(MAX(rowid), 0) FROM res_meta"
+            ).fetchone()[0],
+            db.execute(
+                "SELECT COALESCE(MAX(rowid), 0) FROM res_fts"
+            ).fetchone()[0])
+        db.executemany(
+            "INSERT INTO res_fts "
+            "(rowid, board, dat_name, title, name, body) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(base + i + 1, board, dat_name, title, res.name,
+              body_to_text(res.body))
+             for i, res in enumerate(res_list)])
+        db.executemany(
+            "INSERT INTO res_meta VALUES (?, ?, ?, ?)",
+            [(base + i + 1, res.number, res.date_id, board_path)
+             for i, res in enumerate(res_list)])
 
     @staticmethod
     def _board_filter(boards, board_expr: str, path_expr: str):
@@ -362,17 +438,61 @@ class LogSearch:
         marks = ", ".join("?" for _ in keys)
         return f" AND {path_expr} IN ({marks})", keys
 
+    @contextmanager
+    def _search_connection(self):
+        """検索用接続。ファイルDBは検索ごとに専用接続を開く。
+
+        共有接続＋ロックだと、入力のたびに走る検索が前回の
+        長い走査の後ろに並んで固まって見える。WAL なので
+        専用接続なら索引更新中でもスナップショットを読める。
+        :memory: は接続を分けられないので共有＋ロック。
+        """
+        if self.db_path == ":memory:":
+            with self._search_lock:
+                yield self.db
+            return
+        db = sqlite3.connect(self.db_path, check_same_thread=False)
+        try:
+            db.execute("PRAGMA busy_timeout = 5000")
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _like_pattern(text: str) -> str:
+        escaped = (text.replace("\\", "\\\\")
+                   .replace("%", "\\%").replace("_", "\\_"))
+        return f"%{escaped}%"
+
+    @classmethod
+    def _like_clause(cls, columns, text: str):
+        """LIKE 事前絞り込みの断片とパラメータ（無ければ None）。
+
+        SQLite の LIKE は ASCII しか大文字小文字を畳まない。
+        非ASCIIの大文字小文字を持つ語（全角英字等）は
+        Python 側の lower() 一致を取りこぼすので絞り込みに
+        使わない（候補は上位集合でなければならない）。
+        """
+        if any(ord(ch) > 127 and ch.lower() != ch.upper()
+               for ch in text):
+            return None
+        pattern = cls._like_pattern(text)
+        clause = "(" + " OR ".join(
+            f"{col} LIKE ? ESCAPE '\\'" for col in columns) + ")"
+        return clause, [pattern] * len(columns)
+
     def search(self, query: str, limit: int = 200,
                boards=None) -> list[Hit]:
         """部分文字列検索。空白区切りは AND。boards で対象板を絞る。"""
         terms = [t for t in query.split() if t]
         if not terms:
             return []
-        match = " AND ".join(f'"{t}"' for t in terms)
+        match = " AND ".join(
+            '"' + t.replace('"', '""') + '"' for t in terms)
         board_sql, board_params = self._board_filter(
             boards, "f.board", "m.board_path")
-        with self._search_lock:
-            rows = self.db.execute(
+        with self._search_connection() as db:
+            rows = db.execute(
                 f"""
                 SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
                        snippet(res_fts, 4, '[', ']', '…', 24), m.board_path
@@ -401,23 +521,71 @@ class LogSearch:
         except (ValueError, OverflowError, OSError):
             return None
 
+    def _candidate_filter(self, query, scope: str):
+        """候補を絞るSQL断片とパラメータ（上位集合であること）。
+
+        以前は絞り込み無しで全レスを fetchall して Python で
+        走査していた。3文字未満の語（入力途中の1〜2文字は
+        必ずここを通る）・範囲／日付指定・演算子のたびに
+        数百万レスを読み込むため、検索バーへ入れるだけで
+        固まった。肯定語は LIKE（C側走査）で候補だけに
+        絞り、最終判定は従来通り query.matches で行う。
+        否定語・正規表現・ext: は絞り込みに使わない。
+        """
+        if query.regex is not None or not query.groups:
+            return "", []
+        field_columns = {
+            "title": ("f.title",), "board": ("f.board",),
+            "name": ("f.name",), "id": ("m.date_id",),
+        }
+        unfielded = ["f.board", "m.date_id"]
+        if scope != "body":
+            unfielded.append("f.title")
+        if scope != "title":
+            unfielded += ["f.name", "f.body"]
+        group_clauses = []
+        params: list = []
+        for group in query.groups:
+            clauses = []
+            for term in group:
+                if term.negate or term.field == "ext":
+                    continue
+                # ext の定数 "dat" だけで当たる語は全行が候補
+                if not term.field and term.text.lower() in "dat":
+                    continue
+                columns = field_columns.get(
+                    term.field, tuple(unfielded))
+                like = self._like_clause(columns, term.text)
+                if like is not None:
+                    clauses.append(like[0])
+                    params += like[1]
+            group_clauses.append(
+                "(" + " AND ".join(clauses) + ")" if clauses
+                else "1 = 1")
+        if all(clause == "1 = 1" for clause in group_clauses):
+            return "", []
+        return " AND (" + " OR ".join(group_clauses) + ")", params
+
     def instant_search(self, query_text: str, regex_mode: bool = False,
                        case_sensitive: bool = False,
                        limit: int = 300,
                        date_from=None, date_to=None,
-                       scope: str = "all", boards=None) -> list[Hit]:
+                       scope: str = "all", boards=None,
+                       is_cancelled=None) -> list[Hit]:
         """検索。演算子・フィールド指定・正規表現対応。
 
         単純なAND検索はFTS5で即答し、複雑なクエリは
-        インデックス済みテキストを走査する（dat再読込なし）。
+        SQLで候補を絞ってから判定する（dat再読込なし）。
         boards は対象板キーの集合（None=全板、空=対象なし）で、
-        検索範囲・日付指定と併用できる。
+        検索範囲・日付指定と併用できる。is_cancelled が
+        True を返したら途中で打ち切って空を返す（入力が
+        進んだ古い検索を最後まで走らせない）。
         """
         query = parse_query(query_text, regex_mode, case_sensitive)
         # 高速経路（FTS）は大文字小文字を区別できず、
         # フレーズ（"..."）も空白分割で壊れる。その場合は
-        # 走査経路へ回す（区別指定・フレーズが黙って
-        # 無視／0件にならないように）
+        # 候補絞り込み経路へ回す（区別指定・フレーズが
+        # 黙って無視／0件にならないように）
         if not regex_mode and not case_sensitive \
                 and len(query.groups) == 1 and all(
                     not t.field and not t.negate
@@ -430,39 +598,68 @@ class LogSearch:
         hits: list[Hit] = []
         board_sql, board_params = self._board_filter(
             boards, "f.board", "m.board_path")
-        with self._search_lock:
-            rows = self.db.execute(
+        cand_sql, cand_params = self._candidate_filter(query, scope)
+        with self._search_connection() as db:
+            cursor = db.execute(
                 f"""
                 SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
                        f.body, m.date_id, m.board_path
                 FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
-                WHERE 1 = 1{board_sql}
-                """, board_params).fetchall()
-        for (board, dat_name, number, title, name, body, date_id,
-             board_path) in rows:
-            fields = {"title": title, "board": board, "name": name,
-                      "id": date_id, "body": body, "ext": "dat"}
-            if scope == "body":
-                fields["title"] = ""
-            elif scope == "title":
-                fields["body"] = ""
-                fields["name"] = ""
-            if date_from is not None or date_to is not None:
-                res_date = self._res_date(dat_name, date_id)
-                if res_date is None:
-                    continue
-                if date_from is not None and res_date < date_from:
-                    continue
-                if date_to is not None and res_date > date_to:
-                    continue
-            if query.matches(fields):
-                hits.append(Hit(board=board, dat_name=dat_name,
-                                res_number=number, title=title, name=name,
-                                snippet=self._snippet(body, query),
-                                board_path=board_path or ""))
-                if len(hits) >= limit:
-                    break
+                WHERE 1 = 1{board_sql}{cand_sql}
+                """, (*board_params, *cand_params))
+            rows = self._iter_rows(cursor, is_cancelled)
+            for (board, dat_name, number, title, name, body, date_id,
+                 board_path) in rows:
+                fields = {"title": title, "board": board, "name": name,
+                          "id": date_id, "body": body, "ext": "dat"}
+                if scope == "body":
+                    fields["title"] = ""
+                elif scope == "title":
+                    fields["body"] = ""
+                    fields["name"] = ""
+                if date_from is not None or date_to is not None:
+                    res_date = self._res_date(dat_name, date_id)
+                    if res_date is None:
+                        continue
+                    if date_from is not None and res_date < date_from:
+                        continue
+                    if date_to is not None and res_date > date_to:
+                        continue
+                if query.matches(fields):
+                    hits.append(Hit(board=board, dat_name=dat_name,
+                                    res_number=number, title=title, name=name,
+                                    snippet=self._snippet(body, query),
+                                    board_path=board_path or ""))
+                    if len(hits) >= limit:
+                        break
         return hits
+
+    @staticmethod
+    def _iter_rows(cursor, is_cancelled):
+        """カーソルを少しずつ読み、キャンセルで打ち切る。
+
+        全件 fetchall は数百万レスでメモリと時間を食う。
+        入力が進んで古くなった検索はここで止める。
+        """
+        while True:
+            if is_cancelled is not None and is_cancelled():
+                return
+            batch = cursor.fetchmany(1000)
+            if not batch:
+                return
+            yield from batch
+
+    def index_stats(self) -> tuple[int, int]:
+        """索引済み dat 数とスレ数（0件の理由表示用）。"""
+        try:
+            with self._search_connection() as db:
+                files = db.execute(
+                    "SELECT COUNT(*) FROM files").fetchone()[0]
+                threads = db.execute(
+                    "SELECT COUNT(*) FROM threads").fetchone()[0]
+            return files, threads
+        except sqlite3.Error:
+            return 0, 0
 
     @staticmethod
     def _snippet(body: str, query: Query, width: int = 60) -> str:
@@ -490,9 +687,34 @@ class LogSearch:
         query = parse_query(query_text)
         board_sql, board_params = self._board_filter(
             boards, "board", "board_path")
-        with self._search_lock:
-            rows = self.db.execute(
+        # 肯定語は LIKE で候補を絞る（19万スレ全件を
+        # Python へ読み込まない）。最終判定は matches
+        cand_sql, cand_params = "", []
+        if query.regex is None and query.groups:
+            groups = []
+            for group in query.groups:
+                clauses = []
+                for term in group:
+                    if term.negate or term.field not in ("", "title",
+                                                         "board"):
+                        continue
+                    columns = {"title": ("title",),
+                               "board": ("board",)}.get(
+                                   term.field, ("title", "board"))
+                    like = self._like_clause(columns, term.text)
+                    if like is not None:
+                        clauses.append(like[0])
+                        cand_params += like[1]
+                groups.append("(" + " AND ".join(clauses) + ")"
+                              if clauses else "1 = 1")
+            if not all(g == "1 = 1" for g in groups):
+                cand_sql = " AND (" + " OR ".join(groups) + ")"
+            else:
+                cand_params = []
+        with self._search_connection() as db:
+            rows = db.execute(
                 "SELECT board, dat_name, title, res_count FROM threads "
-                f"WHERE 1 = 1{board_sql}", board_params).fetchall()
+                f"WHERE 1 = 1{board_sql}{cand_sql}",
+                (*board_params, *cand_params)).fetchall()
         return [r for r in rows
                 if query.matches({"title": r[2], "board": r[0]})]
