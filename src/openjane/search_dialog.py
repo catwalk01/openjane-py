@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .asyncutil import run_async
+from .asyncutil import run_async, run_async_cancellable
 from .dialogutil import (guard_wheel_focus,
                          make_dialog_resizable,
                          resize_dialog_clamped)
@@ -120,6 +120,12 @@ class SearchDialog(QDialog):
         bottom.addStretch(1)
         bottom.addWidget(close_button)
         layout.addLayout(bottom)
+        self._search_generation = 0
+        self._search_cancel = None
+        self._indexing = False
+        self._index_pending = False
+        self._index_error = ""
+        self._choice_cache: dict = {}
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(120)
@@ -176,13 +182,40 @@ class SearchDialog(QDialog):
 
     def _start_indexing(self) -> None:
         # 索引失敗を無言にしない（古い索引のまま0件に見える）。
-        # 完了したら現在の条件で検索し直す
-        run_async(
-            self, self.window.searcher.index_all,
-            lambda _n: self._timer.start(),
-            on_error=lambda message: self.count_label.setText(
+        # 完了したら現在の条件で検索し直す。実行中に開き直した
+        # 分は完了後にもう一度だけ回す（並行させてロック待ちの
+        # 山にしない）
+        if getattr(self, "_indexing", False):
+            self._index_pending = True
+            return
+        self._indexing = True
+        self._index_error = ""
+
+        def done(_n) -> None:
+            self._indexing = False
+            errors = getattr(
+                self.window.searcher, "last_index_errors", [])
+            if errors:
+                self._index_error = (
+                    f"索引できないdatが{len(errors)}件あります"
+                    f"（{errors[0]}）")
+            self._timer.start()
+            if self._index_pending:
+                self._index_pending = False
+                self._start_indexing()
+
+        def failed(message: str) -> None:
+            self._indexing = False
+            self._index_error = (
                 f"索引の更新に失敗しました: {message}"
-                "（古い索引で検索します）"))
+                "（古い索引で検索します）")
+            self._timer.start()
+            if self._index_pending:
+                self._index_pending = False
+                self._start_indexing()
+
+        run_async(self, self.window.searcher.index_all,
+                  done, on_error=failed)
 
     def refresh_on_reopen(self) -> None:
         """閉じてから開き直したときに候補・簡易選択を最新化する。
@@ -193,6 +226,7 @@ class SearchDialog(QDialog):
         """
         self._log_choices_cache = None
         self._log_choice_by_url_cache = None
+        self._choice_cache = {}
         self._fill_board_tree()
         if self._board_mode != MODE_CUSTOM:
             self._apply_simple_mode(self._board_mode)
@@ -200,6 +234,20 @@ class SearchDialog(QDialog):
 
     # --- 板選択（追加候補ツリー／検索対象／簡易選択） ---
     def _choice(self, board) -> BoardChoice | None:
+        if board is not None and getattr(board, "url", ""):
+            cache = getattr(self, "_choice_cache", None)
+            if cache is None:
+                cache = self._choice_cache = {}
+            key = (board.url, getattr(board, "name", ""),
+                   getattr(board, "category", ""))
+            if key in cache:
+                return cache[key]
+            result = self._choice_uncached(board)
+            cache[key] = result
+            return result
+        return self._choice_uncached(board)
+
+    def _choice_uncached(self, board) -> BoardChoice | None:
         if board is None or not getattr(board, "url", ""):
             # URLの無い壊れたお気に入り等を幻の板として
             # 対象に入れない（対象なし理由を出す）
@@ -594,34 +642,78 @@ class SearchDialog(QDialog):
             return start, start
         return start, end
 
-    def _run_search(self) -> bool:
-        # 実際に検索できたときだけ True（履歴記録の判定用）
+    def _index_note(self) -> str:
+        """索引の状態（0件が索引未完成なのか分かるように）。"""
+        if getattr(self, "_index_error", ""):
+            return self._index_error
+        if getattr(self, "_indexing", False):
+            return "索引を更新中です（完了後に自動で再検索します）"
+        return ""
+
+    def _run_search(self, record_history: bool = False) -> None:
+        # 検索はワーカースレッドで実行する。GUIスレッドで
+        # 同期実行していたため、入力のたびに全レス走査が
+        # 走って検索バーへ入れるだけで固まっていた。
+        # 入力が進んだ古い検索はキャンセルし、結果も捨てる
+        self._search_generation += 1
+        generation = self._search_generation
+        if self._search_cancel is not None:
+            self._search_cancel.set()
+            self._search_cancel = None
         query = self.query_edit.currentText().strip()
         # 対象板が空なら全件検索へ広げず理由を出す
         reason = self._empty_target_reason()
         if reason:
             self.results.clear()
             self.count_label.setText(reason)
-            return False
+            return
         if not query:
             self.results.clear()
-            self.count_label.setText("")
-            return False
-        try:
-            date_from, date_to = self._period_range()
-            hits = self.window.searcher.instant_search(
-                query, regex_mode=self.regex_check.isChecked(),
-                case_sensitive=self.case_check.isChecked(),
-                date_from=date_from, date_to=date_to,
-                scope=("all", "body", "title")[
-                    self.scope_combo.currentIndex()],
-                boards=target_keys(self._target_choices))
-        except Exception as exc:  # 正規表現エラー等
+            self.count_label.setText(self._index_note())
+            return
+        date_from, date_to = self._period_range()
+        kwargs = dict(
+            regex_mode=self.regex_check.isChecked(),
+            case_sensitive=self.case_check.isChecked(),
+            date_from=date_from, date_to=date_to,
+            scope=("all", "body", "title")[
+                self.scope_combo.currentIndex()],
+            boards=target_keys(self._target_choices))
+        target_count = (None if self._target_choices is None
+                        else len(self._target_choices))
+        self.count_label.setText("検索中…")
+
+        def work(_progress, is_cancelled):
+            searcher = self.window.searcher
+            hits = searcher.instant_search(
+                query, is_cancelled=is_cancelled, **kwargs)
+            stats = searcher.index_stats() \
+                if hasattr(searcher, "index_stats") else (0, 0)
+            return hits, stats
+
+        def done(result) -> None:
+            if generation != self._search_generation:
+                return  # 入力が進んだ古い結果は出さない
+            self._search_cancel = None
+            hits, stats = result
+            self._show_hits(query, hits, stats, target_count)
+            if record_history:
+                self.window._record_search_history(
+                    self.query_edit.currentText())
+
+        def failed(message: str) -> None:
+            if generation != self._search_generation:
+                return
+            self._search_cancel = None
             # 前の検索結果を残すと、エラー表示の下で古い結果が
             # そのまま開けてしまう（空クエリ時と同じく消す）
             self.results.clear()
-            self.count_label.setText(f"検索エラー: {exc}")
-            return False
+            self.count_label.setText(f"検索エラー: {message}")
+
+        self._search_cancel = run_async_cancellable(
+            self, work, done, on_error=failed)
+
+    def _show_hits(self, query, hits, stats, target_count) -> None:
         self._executed_query = query
         self.results.clear()
         import html as _html
@@ -665,24 +757,32 @@ class SearchDialog(QDialog):
             self.results.setItemWidget(item, label)
             item.setSizeHint(label.sizeHint())
         # 上限300件で打ち切られた可能性を正確な件数のように
-        # 見せない
+        # 見せない。0件のときは索引が空／更新中なのか、
+        # 本当に一致が無いのかを区別して出す（索引未完成の
+        # 0件を「一致なし」と見せるとDBが切れたように見える）
         limit_note = "（上限300件）" if len(hits) >= 300 else ""
-        if self._target_choices is None:
-            self.count_label.setText(f"{len(hits)} 件{limit_note}")
+        if target_count is None:
+            text = f"{len(hits)} 件{limit_note}"
         elif hits:
-            self.count_label.setText(
-                f"{len(hits)} 件{limit_note}"
-                f"（対象 {len(self._target_choices)}板）")
+            text = (f"{len(hits)} 件{limit_note}"
+                    f"（対象 {target_count}板）")
         else:
-            self.count_label.setText(
-                f"0 件（対象 {len(self._target_choices)}板に一致なし）")
-        return True
+            text = f"0 件（対象 {target_count}板に一致なし）"
+        indexed = stats[1] if stats else 0
+        note = self._index_note()
+        if not hits and not indexed and not note:
+            note = ("索引がまだありません"
+                    "（datを取得済みの板が対象か確認してください）")
+        if note:
+            text += f"／{note}"
+        elif not hits:
+            text += f"／索引済み{indexed}スレ"
+        self.count_label.setText(text)
 
     def _record_history_and_search(self) -> None:
         # 対象なし・検索エラーの語は履歴に残さない
-        if self._run_search():
-            self.window._record_search_history(
-                self.query_edit.currentText())
+        # （検索成功のコールバック側で記録する）
+        self._run_search(record_history=True)
 
     def _open_hit(self, item) -> None:
         # 結果を開いた検索語は確定済みとして履歴へ残す。
