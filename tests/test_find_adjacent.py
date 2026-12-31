@@ -459,6 +459,6 @@ def test_log_search_error_clears_stale_results():
     # 前の検索結果が残ってそのまま開けてしまっていた
     body = _body("search_dialog.py", "def _run_search",
                  "def _record_history_and_search")
-    error = body[body.index("except Exception"):]
+    error = body[body.index("def failed"):]
     assert error.index("self.results.clear()") < \
         error.index("検索エラー")

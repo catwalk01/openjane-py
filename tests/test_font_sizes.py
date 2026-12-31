@@ -264,7 +264,7 @@ def test_font_qss_order_adjacent_surfaces():
         popup.index("self._fit_popup_widget(")
     # ログ検索の結果項目ラベル（検索のたびに生成される）
     search = _method_source("search_dialog.py", "SearchDialog",
-                            "_run_search")
+                            "_show_hits")
     assert search.index("label.setStyleSheet(") < \
         search.index("label.setFont(self.results.font())") < \
         search.index("label.sizeHint()")
