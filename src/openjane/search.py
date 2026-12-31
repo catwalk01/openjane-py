@@ -34,6 +34,10 @@ class Hit:
     # ログフォルダ相対パス（板選択の絞り込み・結果ジャンプ用。
     # 同名板がカテゴリ違いである場合もこちらで区別する）
     board_path: str = ""
+    # スレビュー形式の結果表示用（本文全文と日付ID）。
+    # スニペットだけでは改行が潰れて読みにくい
+    body: str = ""
+    date_id: str = ""
 
 
 class LogSearch:
@@ -439,21 +443,36 @@ class LogSearch:
         return f" AND {path_expr} IN ({marks})", keys
 
     @contextmanager
-    def _search_connection(self):
+    def _search_connection(self, is_cancelled=None):
         """検索用接続。ファイルDBは検索ごとに専用接続を開く。
 
         共有接続＋ロックだと、入力のたびに走る検索が前回の
         長い走査の後ろに並んで固まって見える。WAL なので
         専用接続なら索引更新中でもスナップショットを読める。
         :memory: は接続を分けられないので共有＋ロック。
+
+        キャンセルは progress handler で SQL 実行中にも効かせる。
+        fetchmany の合間だけ見ていた頃は、本文 LIKE の全レス
+        走査が SQL の中で終わらず、入力のたびに走査スレッドが
+        積み重なって固まる／落ちる入口になっていた。
         """
         if self.db_path == ":memory:":
             with self._search_lock:
-                yield self.db
+                if is_cancelled is not None:
+                    self.db.set_progress_handler(
+                        lambda: 1 if is_cancelled() else 0, 10000)
+                try:
+                    yield self.db
+                finally:
+                    if is_cancelled is not None:
+                        self.db.set_progress_handler(None, 0)
             return
         db = sqlite3.connect(self.db_path, check_same_thread=False)
         try:
             db.execute("PRAGMA busy_timeout = 5000")
+            if is_cancelled is not None:
+                db.set_progress_handler(
+                    lambda: 1 if is_cancelled() else 0, 10000)
             yield db
         finally:
             db.close()
@@ -481,28 +500,61 @@ class LogSearch:
             f"{col} LIKE ? ESCAPE '\\'" for col in columns) + ")"
         return clause, [pattern] * len(columns)
 
+    # 検索範囲ごとの FTS 列（instant_search の fields の
+    # 消し方と揃える。本文のみでも名前・板名は従来通り対象）
+    _SCOPE_COLUMNS = {
+        "all": "{board title name body}",
+        "body": "{board name body}",
+        "title": "{board title}",
+    }
+
     def search(self, query: str, limit: int = 200,
-               boards=None) -> list[Hit]:
-        """部分文字列検索。空白区切りは AND。boards で対象板を絞る。"""
+               boards=None, scope: str = "all",
+               is_cancelled=None) -> list[Hit]:
+        """部分文字列検索。空白区切りは AND。boards で対象板を絞る。
+
+        scope で本文のみ／タイトルのみも FTS の列指定で引く。
+        以前は範囲指定のたび候補絞り込み経路へ落ち、本文
+        LIKE の全レス走査になっていた（19万件規模では
+        終わらず、入力のたび積み重なって落ちる入口）。
+        並びは本文一致を重くする。タイトルは全レス行に
+        複製されているため、素の rank ではタイトル一致の
+        レス行が上限を埋めて本文一致が埋もれる。
+        """
         terms = [t for t in query.split() if t]
         if not terms:
             return []
+        if is_cancelled is not None and is_cancelled():
+            return []
+        columns = self._SCOPE_COLUMNS.get(
+            scope, self._SCOPE_COLUMNS["all"])
         match = " AND ".join(
-            '"' + t.replace('"', '""') + '"' for t in terms)
+            columns + ':"' + t.replace('"', '""') + '"'
+            for t in terms)
         board_sql, board_params = self._board_filter(
             boards, "f.board", "m.board_path")
-        with self._search_connection() as db:
-            rows = db.execute(
-                f"""
-                SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
-                       snippet(res_fts, 4, '[', ']', '…', 24), m.board_path
-                FROM res_fts AS f JOIN res_meta AS m ON m.rowid = f.rowid
-                WHERE res_fts MATCH ?{board_sql}
-                ORDER BY rank LIMIT ?
-                """, (match, *board_params, limit)).fetchall()
-        return [Hit(board=r[0], dat_name=r[1], res_number=r[2],
-                    title=r[3], name=r[4], snippet=r[5],
-                    board_path=r[6] or "") for r in rows]
+        try:
+            with self._search_connection(is_cancelled) as db:
+                rows = db.execute(
+                    f"""
+                    SELECT f.board, f.dat_name, m.res_number, f.title,
+                           f.name,
+                           snippet(res_fts, 4, '[', ']', '…', 24),
+                           m.board_path, f.body, m.date_id
+                    FROM res_fts AS f
+                    JOIN res_meta AS m ON m.rowid = f.rowid
+                    WHERE res_fts MATCH ?{board_sql}
+                    ORDER BY bm25(res_fts, 0, 0, 0.2, 1, 5) LIMIT ?
+                    """, (match, *board_params, limit)).fetchall()
+        except sqlite3.OperationalError:
+            if is_cancelled is not None and is_cancelled():
+                return []  # 入力が進んだ古い検索の中断は正常系
+            raise
+        return [Hit(board=r[0] or "", dat_name=r[1] or "",
+                    res_number=r[2] or 0, title=r[3] or "",
+                    name=r[4] or "", snippet=r[5] or "",
+                    board_path=r[6] or "", body=r[7] or "",
+                    date_id=r[8] or "") for r in rows]
 
     @staticmethod
     def _res_date(dat_name: str, date_id: str):
@@ -521,6 +573,83 @@ class LogSearch:
         except (ValueError, OverflowError, OSError):
             return None
 
+    # date_id（日時・曜日・ID・BE）の文字集合。かな・漢字を
+    # 含む通常の検索語は date_id には現れないので、IDだけで
+    # 当たる行を拾うための date_id LIKE（res_meta 全走査）を
+    # 添える必要がない。添え続けると、日付・演算子指定の
+    # 本文検索のたび数百万行の走査が残る
+    _DATE_ID_KANJI = "日月火水木金土"
+
+    @classmethod
+    def _could_match_date_id(cls, text: str) -> bool:
+        return all(ord(ch) < 128 or ch in cls._DATE_ID_KANJI
+                   for ch in text)
+
+    def _fts_candidate(self, query, scope: str):
+        """3文字以上の肯定語は FTS MATCH で候補を絞る。
+
+        LIKE 候補絞り込みは本文列の全レス走査で、範囲・
+        日付・演算子指定の本文検索が19万件規模で終わらず
+        入力のたび積み重なっていた。trigram は3文字未満を
+        引けないので、その語が混ざる場合は LIKE 経路へ戻す
+        （None）。各 OR グループに肯定語が無い場合も、
+        MATCH が上位集合にならないので戻す。
+        ID（date_id）だけで当たる行を取りこぼさないよう、
+        date_id の LIKE を OR で添える。
+        """
+        scope_columns = self._SCOPE_COLUMNS.get(
+            scope, self._SCOPE_COLUMNS["all"])
+        field_columns = {"title": "{title}", "board": "{board}",
+                         "name": "{name}"}
+        groups = []
+        id_terms = []
+        for group in query.groups:
+            clauses = []
+            for term in group:
+                if term.negate or term.field == "ext":
+                    continue
+                if not term.field and term.text.lower() in "dat":
+                    continue
+                if len(term.text) < 3 or '"' in term.text:
+                    return None
+                if term.field == "id":
+                    clauses.append(None)  # date_id LIKE 側で拾う
+                    # id: 明示指定は date_id の中身が何であれ拾う
+                    id_terms.append((term.text, True))
+                    continue
+                columns = field_columns.get(term.field,
+                                            scope_columns)
+                clauses.append(
+                    columns + ':"'
+                    + term.text.replace('"', '""') + '"')
+                if not term.field:
+                    id_terms.append((term.text, False))
+            if not clauses:
+                return None
+            real = [c for c in clauses if c]
+            groups.append(
+                "(" + " AND ".join(real) + ")" if real else None)
+        if all(g is None for g in groups):
+            return None
+        match = " OR ".join(g for g in groups if g)
+        # id: だけのグループがあると MATCH 側で拾えない行が
+        # 出るため、その場合は LIKE 経路へ戻す
+        if any(g is None for g in groups):
+            return None
+        # MATCH は OR の中では使えないため、rowid の和集合で書く
+        sql = (" AND f.rowid IN (SELECT rowid FROM res_fts "
+               "WHERE res_fts MATCH ?")
+        params: list = [match]
+        for text, explicit in dict.fromkeys(id_terms):
+            if not explicit and not self._could_match_date_id(text):
+                continue  # date_id に現れない語で全走査しない
+            like = self._like_clause(("date_id",), text)
+            if like is not None:
+                sql += (" UNION SELECT rowid FROM res_meta "
+                        "WHERE " + like[0])
+                params += like[1]
+        return sql + ")", params
+
     def _candidate_filter(self, query, scope: str):
         """候補を絞るSQL断片とパラメータ（上位集合であること）。
 
@@ -534,6 +663,9 @@ class LogSearch:
         """
         if query.regex is not None or not query.groups:
             return "", []
+        fts = self._fts_candidate(query, scope)
+        if fts is not None:
+            return fts
         field_columns = {
             "title": ("f.title",), "board": ("f.board",),
             "name": ("f.name",), "id": ("m.date_id",),
@@ -592,14 +724,43 @@ class LogSearch:
                     and len(t.text) >= 3 and '"' not in t.text
                     for t in query.groups[0]) \
                 and [t.text for t in query.groups[0]] \
-                == query_text.split():
-            if date_from is None and date_to is None and scope == "all":
-                return self.search(query_text, limit, boards=boards)
-        hits: list[Hit] = []
+                == query_text.split() \
+                and all(any(ord(ch) > 127 for ch in t.text)
+                        for t in query.groups[0]) \
+                and not any(
+                    self._could_match_date_id(t.text)
+                    and any(ch in self._DATE_ID_KANJI
+                            for ch in t.text)
+                    for t in query.groups[0]):
+            # ASCIIだけの語は ID（date_id）だけで当たる行が
+            # FTS高速経路から漏れるため候補経路へ回す。
+            # 「(木)」のような曜日入りの語も date_id だけで
+            # 当たることがある（日付指定時だけ当たって
+            # 無指定で0件、という食い違いになる）
+            if date_from is None and date_to is None:
+                # 本文のみ／タイトルのみも FTS 列指定で即答する
+                # （範囲指定のたび本文 LIKE 全走査にしない）
+                return self.search(query_text, limit, boards=boards,
+                                   scope=scope,
+                                   is_cancelled=is_cancelled)
         board_sql, board_params = self._board_filter(
             boards, "f.board", "m.board_path")
         cand_sql, cand_params = self._candidate_filter(query, scope)
-        with self._search_connection() as db:
+        try:
+            return self._instant_rows(
+                query, scope, board_sql, board_params,
+                cand_sql, cand_params, date_from, date_to,
+                limit, is_cancelled)
+        except sqlite3.OperationalError:
+            if is_cancelled is not None and is_cancelled():
+                return []
+            raise
+
+    def _instant_rows(self, query, scope, board_sql, board_params,
+                      cand_sql, cand_params, date_from, date_to,
+                      limit, is_cancelled) -> list[Hit]:
+        hits: list[Hit] = []
+        with self._search_connection(is_cancelled) as db:
             cursor = db.execute(
                 f"""
                 SELECT f.board, f.dat_name, m.res_number, f.title, f.name,
@@ -610,6 +771,11 @@ class LogSearch:
             rows = self._iter_rows(cursor, is_cancelled)
             for (board, dat_name, number, title, name, body, date_id,
                  board_path) in rows:
+                # 旧索引の NULL 列で判定・表示が落ちないように
+                board, dat_name = board or "", dat_name or ""
+                title, name = title or "", name or ""
+                body, date_id = body or "", date_id or ""
+                number = number or 0
                 fields = {"title": title, "board": board, "name": name,
                           "id": date_id, "body": body, "ext": "dat"}
                 if scope == "body":
@@ -629,9 +795,15 @@ class LogSearch:
                     hits.append(Hit(board=board, dat_name=dat_name,
                                     res_number=number, title=title, name=name,
                                     snippet=self._snippet(body, query),
-                                    board_path=board_path or ""))
+                                    board_path=board_path or "",
+                                    body=body, date_id=date_id))
                     if len(hits) >= limit:
                         break
+        if len(hits) < limit and is_cancelled is not None \
+                and is_cancelled():
+            # 途中キャンセルで集まった分だけ返すと、呼び出し側で
+            # 「全部検索した結果」に見える。打ち切りは空で返す
+            return []
         return hits
 
     @staticmethod
@@ -716,5 +888,8 @@ class LogSearch:
                 "SELECT board, dat_name, title, res_count FROM threads "
                 f"WHERE 1 = 1{board_sql}{cand_sql}",
                 (*board_params, *cand_params)).fetchall()
+        # 旧索引の NULL 列で判定が落ちないようにする
+        rows = [(r[0] or "", r[1] or "", r[2] or "", r[3] or 0)
+                for r in rows]
         return [r for r in rows
                 if query.matches({"title": r[2], "board": r[0]})]
