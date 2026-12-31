@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QTextBrowser,
     QPushButton,
     QRadioButton,
     QTreeWidget,
@@ -76,8 +77,17 @@ class SearchDialog(QDialog):
         self.regex_check = QCheckBox("正規表現", self)
         self.case_check = QCheckBox("大文字小文字を区別", self)
         self.count_label = QLabel("", self)
-        self.results = QListWidget(self)
-        self.results.itemDoubleClicked.connect(self._open_hit)
+        # 検索エラー・索引エラーの文面はここに出る。報告に
+        # 貼れるよう選択・コピーできるようにする
+        self.count_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        # 結果はスレビュー形式（見出し＋本文、改行保持）で出す。
+        # 1行リストは改行が潰れて読みにくかった。見出しリンク
+        # （hit:<番号>）のクリックでそのレスを開く
+        self.results = QTextBrowser(self)
+        self.results.setOpenLinks(False)
+        self.results.anchorClicked.connect(self._on_result_anchor)
+        self._hits: list = []
         self.query_edit.setMinimumWidth(0)
         top = QHBoxLayout()
         top.addWidget(self.query_edit, 1)
@@ -131,26 +141,12 @@ class SearchDialog(QDialog):
         self._timer.setInterval(120)
         self._timer.timeout.connect(self._run_search)
         # 色・フォント設定（抽出）。メイン側の絞込み欄・検索結果と
-        # 同じ領域で、ログ検索ダイアログだけ効かない状態にしない
-        settings = getattr(window, "settings", None)
-        # 結果項目ラベル（項目ウィジェット）へも抽出領域の
-        # 文字色を当てるため保持する（暗い背景に暗い文字で
-        # 読めなくならないように）
+        # 同じ領域で、ログ検索ダイアログだけ効かない状態にしない。
+        # ダイアログは使い回すので、開き直し時にも当て直す
+        # （設定変更前の色・フォントのまま残らないように）
         self._extract_font_color = ""
         self._extract_theme = "light"
-        if settings is not None:
-            from .colors import apply_style_to_widget, area_style
-            extract = area_style(settings.area_styles, "extract")
-            self._extract_font_color = extract.get("font_color", "")
-            self._extract_theme = getattr(settings, "theme", "light")
-            apply_style_to_widget(self.query_edit, extract,
-                                  "QComboBox")
-            apply_style_to_widget(
-                self.results, extract, "QListWidget",
-                ("QListWidget::item",),
-                theme=getattr(settings, "theme", "light"))
-            apply_style_to_widget(self.count_label, extract,
-                                  "QLabel")
+        self._apply_extract_style()
         self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
         # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
         self.query_edit.lineEdit().returnPressed.connect(
@@ -160,7 +156,9 @@ class SearchDialog(QDialog):
             lambda _i: self._timer.start())
         self.case_check.toggled.connect(lambda _c: self._timer.start())
         self.period_combo.currentIndexChanged.connect(
-            lambda _i: self._timer.start())
+            lambda _i: (self._sync_period_edits(),
+                        self._timer.start()))
+        self._sync_period_edits()
         self.date_from.dateChanged.connect(lambda _d: self._timer.start())
         self.date_to.dateChanged.connect(lambda _d: self._timer.start())
         # 前回開いたときの板選択を引き継ぐ（無ければ全取得ログ）
@@ -227,10 +225,71 @@ class SearchDialog(QDialog):
         self._log_choices_cache = None
         self._log_choice_by_url_cache = None
         self._choice_cache = {}
+        self._apply_extract_style()
         self._fill_board_tree()
         if self._board_mode != MODE_CUSTOM:
             self._apply_simple_mode(self._board_mode)
         self._start_indexing()
+
+    def _hit_colors(self):
+        """結果HTMLの文字色・補助色・名前色（現在の設定から）。
+
+        名前色を緑固定にすると暗いテーマ・暗い抽出背景で
+        読めなくなるため、背景の明暗で切り替える。
+        """
+        from .colors import (_readable_foreground, area_style,
+                             sanitize_area_styles,
+                             table_theme_defaults)
+        settings = getattr(self.window, "settings", None)
+        theme = getattr(settings, "theme", "light") \
+            if settings is not None else "light"
+        extract = area_style(
+            sanitize_area_styles(
+                getattr(settings, "area_styles", None)),
+            "extract") if settings is not None else {}
+        background = extract.get("background", "")
+        foreground = extract.get("font_color", "")
+        if not foreground and background:
+            foreground = _readable_foreground(background)
+        if not foreground:
+            foreground = table_theme_defaults(theme)["foreground"]
+        if background:
+            dark = _readable_foreground(background) == "#ffffff"
+        else:
+            dark = theme in ("dark", "blackboard")
+        muted = "#a8adb5" if dark else "#5a6068"
+        name_color = "#81c995" if dark else "#137333"
+        return foreground, muted, name_color
+
+    def _render_results(self) -> None:
+        from .searchhits import render_hits_html
+        foreground, muted, name_color = self._hit_colors()
+        self.results.setHtml(render_hits_html(
+            self._hits, getattr(self, "_executed_query", ""),
+            foreground=foreground, muted=muted,
+            name_color=name_color))
+
+    def _apply_extract_style(self) -> None:
+        settings = getattr(self.window, "settings", None)
+        if settings is None:
+            return
+        from .colors import (apply_style_to_widget, area_style,
+                             sanitize_area_styles)
+        extract = area_style(
+            sanitize_area_styles(settings.area_styles), "extract")
+        self._extract_font_color = extract.get("font_color", "")
+        self._extract_theme = getattr(settings, "theme", "light")
+        apply_style_to_widget(self.query_edit, extract, "QComboBox")
+        apply_style_to_widget(
+            self.results, extract, "QTextBrowser",
+            theme=self._extract_theme)
+        apply_style_to_widget(self.count_label, extract, "QLabel")
+        # 表示中の結果も新しい色で描き直す（スクロール位置保持）
+        if getattr(self, "_hits", None):
+            bar = self.results.verticalScrollBar()
+            position = bar.value()
+            self._render_results()
+            bar.setValue(position)
 
     # --- 板選択（追加候補ツリー／検索対象／簡易選択） ---
     def _choice(self, board) -> BoardChoice | None:
@@ -622,6 +681,13 @@ class SearchDialog(QDialog):
             return
         super().keyPressEvent(event)
 
+    def _sync_period_edits(self) -> None:
+        # 使わない日付欄は無効化する（年単位等で終了日を
+        # 変えても効かず、効いていない理由が見えないため）
+        mode = self.period_combo.currentText()
+        self.date_from.setEnabled(mode != "全期間")
+        self.date_to.setEnabled(mode == "期間指定")
+
     def _period_range(self):
         """時期指定 → (date_from, date_to)。全期間は (None, None)。"""
         import calendar
@@ -664,14 +730,21 @@ class SearchDialog(QDialog):
         # 対象板が空なら全件検索へ広げず理由を出す
         reason = self._empty_target_reason()
         if reason:
-            self.results.clear()
+            self._clear_results()
             self.count_label.setText(reason)
             return
         if not query:
-            self.results.clear()
+            self._clear_results()
             self.count_label.setText(self._index_note())
             return
         date_from, date_to = self._period_range()
+        if date_from is not None and date_to is not None \
+                and date_from > date_to:
+            # 逆転した期間は黙って0件にせず理由を出す
+            self._clear_results()
+            self.count_label.setText(
+                "時期の開始日が終了日より後になっています")
+            return
         kwargs = dict(
             regex_mode=self.regex_check.isChecked(),
             case_sensitive=self.case_check.isChecked(),
@@ -707,55 +780,21 @@ class SearchDialog(QDialog):
             self._search_cancel = None
             # 前の検索結果を残すと、エラー表示の下で古い結果が
             # そのまま開けてしまう（空クエリ時と同じく消す）
-            self.results.clear()
+            self._clear_results()
             self.count_label.setText(f"検索エラー: {message}")
 
         self._search_cancel = run_async_cancellable(
             self, work, done, on_error=failed)
 
+    def _clear_results(self) -> None:
+        self._hits = []
+        self.results.clear()
+
     def _show_hits(self, query, hits, stats, target_count) -> None:
         self._executed_query = query
-        self.results.clear()
-        import html as _html
-        import re as _re
-
-        from .ng import clean_ng_name
-        terms = [t for t in _re.split(r"[\s|]+", query) if t]
-        for hit in hits:
-            snippet = " ".join(hit.snippet.split())
-            # 同名板のヒットを見分けられるようカテゴリも出す
-            parts = (getattr(hit, "board_path", "") or "").split("/")
-            board_label = hit.board
-            if len(parts) >= 3 and parts[0] == "2ch":
-                board_label = f"{hit.board}（{parts[1]}）"
-            # 名前欄の生タグ（ワッチョイ区切り </b>…<b> 等）は
-            # プレーン表示では落とす（タグがそのまま見えない）
-            text = (f"[{board_label}] {hit.title} >>{hit.res_number} "
-                    f"{clean_ng_name(hit.name)}: {snippet}")
-            item = QListWidgetItem(text)
-            item.setData(0x0100, hit)
-            self.results.addItem(item)
-            label = QLabel(_html.escape(text), self.results)
-            # 項目ウィジェットは一覧の QSS ::item が効かないので
-            # フォントと文字色を直接当てる（抽出領域の指定に追随。
-            # 文字色未指定はテーマ前景色）。フォントは QSS の
-            # 後で当てる（polish で既定へ戻る経路に備える。
-            # sizeHint を取る前に当てること）
-            from .colors import table_theme_defaults
-            foreground = getattr(self, "_extract_font_color", "") \
-                or table_theme_defaults(
-                    getattr(self, "_extract_theme", "light"))["foreground"]
-            label.setStyleSheet(f"color:{foreground}")
-            label.setFont(self.results.font())
-            label.setWordWrap(True)
-            for term in terms:
-                label.setText(_re.sub(
-                    _re.escape(_html.escape(term)),
-                    lambda m: "<b style='background:#ffe58a;"
-                              f"color:#1c1e21'>{m.group(0)}</b>",
-                    label.text(), flags=_re.IGNORECASE))
-            self.results.setItemWidget(item, label)
-            item.setSizeHint(label.sizeHint())
+        self._hits = list(hits)
+        self._render_results()
+        self.results.verticalScrollBar().setValue(0)
         # 上限300件で打ち切られた可能性を正確な件数のように
         # 見せない。0件のときは索引が空／更新中なのか、
         # 本当に一致が無いのかを区別して出す（索引未完成の
@@ -784,13 +823,28 @@ class SearchDialog(QDialog):
         # （検索成功のコールバック側で記録する）
         self._run_search(record_history=True)
 
-    def _open_hit(self, item) -> None:
+    def _on_result_anchor(self, url) -> None:
+        text = url.toString() if hasattr(url, "toString") else str(url)
+        if not text.startswith("hit:"):
+            return
+        try:
+            index = int(text[4:])
+        except ValueError:
+            return
+        hits = getattr(self, "_hits", [])
+        if 0 <= index < len(hits):
+            self._open_hit(hits[index])
+
+    def _open_hit(self, hit) -> None:
         # 結果を開いた検索語は確定済みとして履歴へ残す。
         # 結果表示後に編集した未実行の語ではなく、実際に
         # 検索した語を残す
         executed = getattr(self, "_executed_query", "")
         if executed:
             self.window._record_search_history(executed)
-        self.window.on_hit_chosen(item)
 
+        class _Item:
+            def data(self, _role):
+                return hit
 
+        self.window.on_hit_chosen(_Item())
