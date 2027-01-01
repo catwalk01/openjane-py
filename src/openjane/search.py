@@ -1,9 +1,12 @@
-"""過去ログ検索 — SQLite FTS5（trigram）による全文検索。
+"""過去ログ検索 — 事前インデックス式のDB検索。
 
 旧 OpenJane の grep 検索（UGrepDlg.pas）は全 dat を毎回走査していた。
-ここでは dat を一度インデックス化し、trigram トークナイザで
-日本語の部分文字列検索を高速に行う。ファイルの mtime/size で
-差分だけ再インデックスする。
+ここでは dat の本文をあらかじめ SQLite FTS5（trigram）へ
+インデックス化しておき、検索はそのDBを引く。ファイル名だけを
+索引する仕組みとは違い、本文全文の索引を構築する分、初回の
+構築には時間がかかる。構築中も段階的に確定した分は検索でき、
+まだ索引されていない dat は当たらない。2回目以降はファイルの
+mtime/size で差分だけ再インデックスする。
 
 ログ配置（Jane 互換）: <log_root>/<板名>/<スレッドキー>.dat
 """
@@ -18,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .dat import parse_dat
-from .paths import is_non_log_path
+from .paths import CONFIG_DIRS, CONFIG_FILES
 from .query import Query, parse_query
 from .render import body_to_text
 
@@ -281,12 +284,71 @@ class LogSearch:
                                  check_same_thread=False)
             try:
                 db.execute("PRAGMA busy_timeout = 5000")
-                # 初回索引の挿入を速くする（接続限りの設定）
-                db.execute("PRAGMA cache_size = -65536")
+                # 初回構築の挿入を速くする（接続限りの設定）。
+                # 索引DBは壊れても作り直せるので、WAL＋NORMALで
+                # コミットごとの同期を減らす
+                db.execute("PRAGMA synchronous = NORMAL")
+                db.execute("PRAGMA cache_size = -131072")
                 db.execute("PRAGMA temp_store = MEMORY")
+                db.execute("PRAGMA mmap_size = 268435456")
                 return self._index_all(db)
             finally:
                 db.close()
+
+    def _iter_dat_files(self):
+        """dat ファイルを (DirEntry, 板フォルダ相対パス) で辿る。
+
+        以前は os.walk＋Path 化して dat ごとに非ログ判定
+        （Path の相対計算・正規化）と板パス計算（relative_to）
+        を呼んでいた。5万件の合成ログで無変更の再走査が約5秒
+        かかり、その大半がこの Path 演算だった（実測）。ここでは
+        scandir の DirEntry をそのまま使い（Windows では stat が
+        列挙時の情報で済む）、相対パスは辿りながら文字列で持ち、
+        ログでないフォルダ（旧設定・VwCache・config 等）は
+        入口で枝刈りして dat ごとの判定を無くす。
+        """
+        excluded_root = {name.casefold() for name in CONFIG_DIRS} \
+            | {"skin", "vwcache", "profiles"}
+        legacy_root_files = {name.casefold()
+                             for name in CONFIG_FILES}
+        root_key = os.path.normcase(
+            os.path.abspath(str(self.log_root)))
+        config_key = None
+        if self.config_dir:
+            key = os.path.normcase(
+                os.path.abspath(str(self.config_dir)))
+            if key != root_key:
+                config_key = key
+        stack = [(str(self.log_root), "")]
+        while stack:
+            dirpath, rel = stack.pop()
+            try:
+                with os.scandir(dirpath) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(
+                                follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not rel and name.casefold() \
+                                    in excluded_root:
+                                continue
+                            if config_key is not None and \
+                                    os.path.normcase(os.path.abspath(
+                                        entry.path)) == config_key:
+                                continue
+                            stack.append((
+                                entry.path,
+                                f"{rel}/{name}" if rel else name))
+                        elif name.lower().endswith(".dat"):
+                            if not rel and name.casefold() \
+                                    in legacy_root_files:
+                                continue  # Log直下の旧設定dat
+                            yield entry, rel or "."
+            except OSError:
+                continue  # 読めないフォルダは次回に回す
 
     def _index_all(self, db) -> int:
         # 板絞り込み（board_path IN ...）が全レス走査にならない
@@ -304,85 +366,156 @@ class LogSearch:
         changed = 0
         seen_keys: set[tuple[str, str]] = set()
         seen_paths: set[str] = set()
-        # rglob の sorted は全datパスをリスト化する。10GB級では
-        # メモリと時間がかかるため os.walk で1件ずつ辿る
-        dat_paths = (
-            Path(dirpath) / name
-            for dirpath, _dirs, files in os.walk(self.log_root)
-            for name in files if name.lower().endswith(".dat"))
-        for dat_path in dat_paths:
-            if is_non_log_path(dat_path, self.log_root,
-                               self.config_dir):
-                continue  # 旧設定・config配下のdatはスレログではない
-            seen_keys.add((self._board_path(dat_path), dat_path.stem))
-            seen_paths.add(str(dat_path))
+        # 既存スレのキー集合と次の rowid は、変更が見つかった
+        # ときだけ1回読む。新規 dat ごとに旧索引の削除照会
+        # （FTS MATCH）と MAX(rowid) 採番をしていた頃は、初回
+        # 構築が dat ごとに8回の execute になって5万件で
+        # 80秒超かかった（実測）。挿入もまとめて一括で行う
+        thread_keys: set[tuple[str, str]] | None = None
+        next_rowid: int | None = None
+        pending_fts: list[tuple] = []
+        pending_meta: list[tuple] = []
+        pending_threads: list[tuple] = []
+        pending_files: list[tuple] = []
+
+        def flush() -> None:
+            if not pending_files:
+                return
+            db.executemany(
+                "INSERT OR REPLACE INTO threads "
+                "VALUES (?, ?, ?, ?, ?)", pending_threads)
+            db.executemany(
+                "INSERT INTO res_fts "
+                "(rowid, board, dat_name, title, name, body) "
+                "VALUES (?, ?, ?, ?, ?, ?)", pending_fts)
+            db.executemany(
+                "INSERT INTO res_meta VALUES (?, ?, ?, ?)",
+                pending_meta)
+            db.executemany(
+                "INSERT OR REPLACE INTO files VALUES (?, ?, ?)",
+                pending_files)
+            # 最後まで未コミットだと、長時間の初回構築中ずっと
+            # 検索が空／古いままになる。段階的に確定して
+            # 構築済みの分から検索へ反映していく
+            db.commit()
+            pending_fts.clear()
+            pending_meta.clear()
+            pending_threads.clear()
+            pending_files.clear()
+
+        for entry, board_path in self._iter_dat_files():
+            path_text = entry.path
+            dat_name = entry.name[:-4]
+            seen_keys.add((board_path, dat_name))
+            seen_paths.add(path_text)
             try:
-                stat = dat_path.stat()
+                stat = entry.stat()
             except OSError:
                 continue  # 索引中に消えた分は次回に回す
-            row = known.get(str(dat_path))
+            row = known.get(path_text)
             if row and row[0] == stat.st_mtime \
                     and row[1] == stat.st_size:
                 continue
-            # 1件の壊れた dat で全体が巻き戻って索引が一生
-            # 完成しない状態にしない。そのファイルだけ戻して
-            # 記録し、残りは進める。DB自体の障害（ロック・
-            # 容量不足）は全件失敗するので全体を止めて知らせる
-            db.execute("SAVEPOINT index_file")
+            board = board_path.rsplit("/", 1)[-1] \
+                if board_path != "." else self.log_root.name
+            # 先に読んで行まで作ってから旧索引を消す。壊れた
+            # dat 1件で全体が巻き戻って索引が一生完成しない
+            # 状態にせず、そのファイルだけ飛ばして記録する
+            # （読めないときに旧索引だけ消えて検索から丸ごと
+            # 消えることもない）。DB自体の障害は flush 側で
+            # 例外になって全体を止めて知らせる
             try:
-                self._index_file(db, dat_path)
-                db.execute(
-                    "INSERT OR REPLACE INTO files VALUES (?, ?, ?)",
-                    (str(dat_path), stat.st_mtime, stat.st_size))
-            except sqlite3.OperationalError:
-                db.execute("ROLLBACK TO index_file")
-                db.execute("RELEASE index_file")
-                db.commit()
-                raise
+                with open(path_text, "rb") as handle:
+                    res_list = parse_dat(handle.read())
+                title = res_list[0].title if res_list else ""
+                bodies = [body_to_text(res.body)
+                          for res in res_list]
             except Exception as exc:  # noqa: BLE001 - 1件だけ飛ばす
-                db.execute("ROLLBACK TO index_file")
-                db.execute("RELEASE index_file")
                 if len(self.last_index_errors) < 20:
                     self.last_index_errors.append(
-                        f"{dat_path.name}: "
+                        f"{entry.name}: "
                         f"{type(exc).__name__}: {exc}")
                 continue
-            db.execute("RELEASE index_file")
+            if thread_keys is None:
+                thread_keys = {
+                    (path or "", name) for path, name in db.execute(
+                        "SELECT board_path, dat_name FROM threads")}
+                next_rowid = max(
+                    db.execute(
+                        "SELECT COALESCE(MAX(rowid), 0) "
+                        "FROM res_meta").fetchone()[0],
+                    db.execute(
+                        "SELECT COALESCE(MAX(rowid), 0) "
+                        "FROM res_fts").fetchone()[0]) + 1
+            key = (board_path, dat_name)
+            if key in thread_keys or ("", dat_name) in thread_keys:
+                # 既存行がある分だけ旧索引を消す。新規 dat の
+                # 削除照会を省くのが初回構築の高速化の要
+                flush()
+                self._delete_index(db, board, board_path, dat_name)
+            thread_keys.add(key)
+            pending_threads.append(
+                (board, dat_name, title, len(res_list), board_path))
+            for res, body in zip(res_list, bodies):
+                pending_fts.append(
+                    (next_rowid, board, dat_name, title,
+                     res.name, body))
+                pending_meta.append(
+                    (next_rowid, res.number, res.date_id,
+                     board_path))
+                next_rowid += 1
+            pending_files.append(
+                (path_text, stat.st_mtime, stat.st_size))
             changed += 1
-            if changed % 1000 == 0:
-                # 最後まで未コミットだと、長時間の初回索引中
-                # ずっと検索が空／古いままになる。段階的に
-                # 確定して検索へ反映していく
-                db.commit()
+            if len(pending_files) >= 2000 \
+                    or len(pending_fts) >= 50000:
+                flush()
+        flush()
         # 消えた dat の索引掃除。実在確認の stat を files 全件に
         # 掛けず、走査で見えたパスとの差分で決める
+        deleted = 0
         for path_text in known:
             if path_text in seen_paths:
                 continue
             dat_path = Path(path_text)
             self._delete_index(db, dat_path.parent.name,
-                               self._board_path(dat_path), dat_path.stem)
+                               self._board_path(dat_path),
+                               dat_path.stem)
             db.execute("DELETE FROM files WHERE path = ?",
                        (path_text,))
             changed += 1
-        # files と実datがずれた孤児行（移行・ログフォルダ移動等）
-        # も掃除する。実在する dat のキーに無い行は幽霊ヒットになる
-        orphans = [(board_path, dat_name) for board_path, dat_name
-                   in db.execute(
-                       "SELECT DISTINCT board_path, dat_name "
-                       "FROM threads").fetchall()
-                   if (board_path, dat_name) not in seen_keys]
-        for board_path, dat_name in orphans:
-            board = board_path.rsplit("/", 1)[-1] if board_path else ""
-            self._delete_index(db, board, board_path, dat_name)
-            changed += 1
-        # threads に無い res 行だけの孤児も落とす
-        stray = [rowid for (rowid,) in db.execute(
-            "SELECT m.rowid FROM res_meta AS m "
-            "LEFT JOIN res_fts AS f ON f.rowid = m.rowid "
-            "WHERE f.rowid IS NULL").fetchall()]
-        for rowid in stray:
-            db.execute("DELETE FROM res_meta WHERE rowid = ?", (rowid,))
+            deleted += 1
+        # files 行だけ先に消えた孤児（移行・フォルダ移動等）は
+        # 差分削除では見つからない。threads の件数が実datの
+        # キー数より多いときも孤児掃除へ入る（件数だけなら
+        # 主キー索引の走査で済み、無変更の再走査でも軽い）
+        thread_count = db.execute(
+            "SELECT COUNT(*) FROM threads").fetchone()[0]
+        if deleted or thread_count > len(seen_keys):
+            # files と実datがずれた孤児行も掃除する。実在する
+            # dat のキーに無い行は幽霊ヒットになる。ただし
+            # この走査（threads 全件＋res_meta と res_fts の
+            # 結合）は数百万レスでは重く、無変更の再走査の
+            # たびに回すと検索窓を開くたび待たされる
+            orphans = [(board_path, dat_name)
+                       for board_path, dat_name in db.execute(
+                           "SELECT DISTINCT board_path, dat_name "
+                           "FROM threads").fetchall()
+                       if (board_path, dat_name) not in seen_keys]
+            for board_path, dat_name in orphans:
+                board = board_path.rsplit("/", 1)[-1] \
+                    if board_path else ""
+                self._delete_index(db, board, board_path, dat_name)
+                changed += 1
+            # threads に無い res 行だけの孤児も落とす
+            stray = [rowid for (rowid,) in db.execute(
+                "SELECT m.rowid FROM res_meta AS m "
+                "LEFT JOIN res_fts AS f ON f.rowid = m.rowid "
+                "WHERE f.rowid IS NULL").fetchall()]
+            for rowid in stray:
+                db.execute(
+                    "DELETE FROM res_meta WHERE rowid = ?",
+                    (rowid,))
         db.commit()
         return changed
 
@@ -393,6 +526,7 @@ class LogSearch:
         # 先に読んでから旧索引を消す（読めないときに旧索引だけ
         # 消えて検索から丸ごと消えないように）
         res_list = parse_dat(dat_path.read_bytes())
+        bodies = [body_to_text(res.body) for res in res_list]
         self._delete_index(db, board, board_path, dat_name)
         title = res_list[0].title if res_list else ""
         db.execute(
@@ -414,9 +548,9 @@ class LogSearch:
             "INSERT INTO res_fts "
             "(rowid, board, dat_name, title, name, body) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            [(base + i + 1, board, dat_name, title, res.name,
-              body_to_text(res.body))
-             for i, res in enumerate(res_list)])
+            [(base + i + 1, board, dat_name, title, res.name, body)
+             for i, (res, body) in enumerate(
+                 zip(res_list, bodies))])
         db.executemany(
             "INSERT INTO res_meta VALUES (?, ?, ?, ?)",
             [(base + i + 1, res.number, res.date_id, board_path)
@@ -470,6 +604,9 @@ class LogSearch:
         db = sqlite3.connect(self.db_path, check_same_thread=False)
         try:
             db.execute("PRAGMA busy_timeout = 5000")
+            db.execute("PRAGMA cache_size = -65536")
+            db.execute("PRAGMA temp_store = MEMORY")
+            db.execute("PRAGMA mmap_size = 268435456")
             if is_cancelled is not None:
                 db.set_progress_handler(
                     lambda: 1 if is_cancelled() else 0, 10000)

@@ -395,6 +395,8 @@ def decode_entities(text: str) -> str:
     &amp;#127994;（文字として書かれた &#127994;）や &#38;quot; を
     二重にほどいて絵文字・引用符に化けさせない。
     """
+    if "&" not in text:
+        return text  # 実体参照が無ければ走査しない（索引構築用）
     def repl(m: re.Match) -> str:
         code, name = m.group(1), m.group(2)
         if code is not None:
@@ -434,10 +436,10 @@ def body_to_html(body: str, embed_images: bool = False,
     text = body
     # dat内のアンカーリンク <a href="../test/read.cgi/.../42">>>42</a>
     # は >>42 のテキストに戻してからリンク化する
-    text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.IGNORECASE)
+    text = _BODY_ANCHOR_RE.sub(r'\1', text)
     text = text.replace("<br>", "\n")
     # 残りのHTMLタグ（<b>等）は除去
-    text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
+    text = _BODY_TAG_RE.sub('', text)
     text = html.escape(decode_entities(text))
     text = text.replace("\n", "<br>")
     # アンカー >>123 をリンク化
@@ -497,13 +499,19 @@ def body_to_html(body: str, embed_images: bool = False,
     return text
 
 
+_BODY_ANCHOR_RE = re.compile(r'<a\s[^>]*>(.*?)</a>', re.IGNORECASE)
+_BODY_TAG_RE = re.compile(r'</?[a-zA-Z][^>]*>')
+
+
 def body_to_text(body: str) -> str:
     """検索インデックス用のプレーンテキスト。"""
+    if "<" not in body:
+        return decode_entities(body)
     text = body
     # dat内のアンカーリンク <a href="../test/read.cgi/.../42">>>42</a>
     # は >>42 のテキストに戻してからリンク化する
-    text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.IGNORECASE)
+    text = _BODY_ANCHOR_RE.sub(r'\1', text)
     text = text.replace("<br>", "\n")
     # 残りのHTMLタグ（<b>等）は除去
-    text = re.sub(r'</?[a-zA-Z][^>]*>', '', text)
+    text = _BODY_TAG_RE.sub('', text)
     return decode_entities(text)

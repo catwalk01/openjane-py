@@ -72,6 +72,8 @@ def decode_name_field(name: str) -> str:
     表示側（skin.name_to_html）はテキスト区間を1回だけ
     unescape してから escape するので二重にはならない。
     """
+    if not any(ch in name for ch in '&<>"\''):
+        return name  # ほどく物も逃がす物も無い（索引構築用）
     parts = []
     for part in _RAW_TAG_SPLIT_RE.split(name or ""):
         if _RAW_TAG_SPLIT_RE.fullmatch(part):

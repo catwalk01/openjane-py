@@ -76,6 +76,8 @@ class SearchDialog(QDialog):
         self._pending_simple_mode = None
         self._board_load_error = ""
         self._index_start_pending = True
+        self._last_index_done_at = 0.0
+        self._board_rescan_pending = False
         self._search_record_pending = False
         self._defer_search_until_indexed = False
         self._log_choices_cache = None
@@ -218,7 +220,9 @@ class SearchDialog(QDialog):
         self._index_error = ""
 
         def done(_n) -> None:
+            import time
             self._indexing = False
+            self._last_index_done_at = time.monotonic()
             errors = getattr(
                 self.window.searcher, "last_index_errors", [])
             if errors:
@@ -232,6 +236,8 @@ class SearchDialog(QDialog):
             if self._index_pending:
                 self._index_pending = False
                 self._start_indexing()
+            else:
+                self._maybe_board_rescan()
 
         def failed(message: str) -> None:
             self._indexing = False
@@ -245,22 +251,48 @@ class SearchDialog(QDialog):
             if self._index_pending:
                 self._index_pending = False
                 self._start_indexing()
+            else:
+                self._maybe_board_rescan()
 
         run_async(self, self.window.searcher.index_all,
                   done, on_error=failed)
+
+    def _maybe_board_rescan(self) -> None:
+        """開き直し時の板一覧の読み直しを、落ち着いてから回す。
+
+        前回の取得済みログ一覧で先に窓と検索を使えるようにし、
+        索引更新と競合しないタイミングで実フォルダを読み直す
+        （新しく取得した板もここでツリーへ入る）。
+        """
+        if not getattr(self, "_board_rescan_pending", False):
+            return
+        if not self.isVisible() or self._boards_loading \
+                or getattr(self, "_indexing", False) \
+                or self._index_start_pending:
+            return
+        self._board_rescan_pending = False
+        self._log_choices_cache = None
+        self._log_choice_by_url_cache = None
+        self._schedule_board_load()
 
     def refresh_on_reopen(self) -> None:
         """閉じてから開き直したときに候補・簡易選択を最新化する。
 
         手動選択はそのまま残し、簡易選択は現在の板／タブ／
-        お気に入りで作り直す。板ツリーと取得済みログの
-        キャッシュも捨てて読み直す。
+        お気に入りで作り直す。取得済みログの一覧は前回の
+        キャッシュで先に出し、実フォルダの読み直しは索引更新の
+        後へ回す（開くたび全板フォルダを走査し直すと、窓は
+        出ても検索と競合して重く感じる）。索引の差分走査も
+        直近30秒以内に終わっていれば省く。
         """
-        self._log_choices_cache = None
-        self._log_choice_by_url_cache = None
+        import time
         self._choice_cache = {}
         self._board_load_error = ""
-        self._index_start_pending = True
+        self._board_rescan_pending = \
+            self._log_choices_cache is not None
+        self._index_start_pending = (
+            time.monotonic()
+            - getattr(self, "_last_index_done_at", 0.0) >= 30)
         self._apply_extract_style()
         # 走査は窓を出した後にワーカースレッドで。手動選択・
         # 全取得ログは対象が既に決まっているので検索を止めない。
@@ -445,6 +477,8 @@ class SearchDialog(QDialog):
             # 自動で検索し直す
             if self._index_start_pending:
                 self._start_indexing()
+            else:
+                self._maybe_board_rescan()
 
         def failed(message: str) -> None:
             if generation != self._board_load_generation:
@@ -479,6 +513,7 @@ class SearchDialog(QDialog):
         self._board_load_generation += 1
         self._log_choices_cache = None
         self._log_choice_by_url_cache = None
+        self._board_rescan_pending = False
         # 索引が消した分を掃除するまで検索しない（消した本文が
         # 古い索引から結果へ戻らないように）
         self._defer_search_until_indexed = True
@@ -910,8 +945,11 @@ class SearchDialog(QDialog):
             searcher = self.window.searcher
             hits = searcher.instant_search(
                 query, is_cancelled=is_cancelled, **kwargs)
+            # 索引済み件数は0件の理由表示にだけ要る。当たった
+            # 検索のたび files／threads を数え直さない
             stats = searcher.index_stats() \
-                if hasattr(searcher, "index_stats") else (0, 0)
+                if not hits and hasattr(searcher, "index_stats") \
+                else (0, 0)
             return hits, stats
 
         def done(result) -> None:

@@ -149,10 +149,26 @@ def _board_url_from_log(folder: Path) -> str:
     except OSError:
         pass
     # idx が十数万ある板で全件stat＋ソートをしない。datキーは
-    # スレ立て時刻なので、大きいキー順に読めるものだけ試し、
+    # スレ立て時刻なので、一番大きいキーの idx だけを追い、
     # stat は実際に読めた1件だけにする（検索窓を開くたびに
-    # 全idxを触ると窓が出るまで固まって見える）
-    idx_candidates: list[tuple[int, Path]] = []
+    # 全idxを触ると窓が出るまで固まって見える）。一番新しい
+    # idx が壊れているときだけ、大きいキー順に後続を試す
+    def idx_url(idx: Path):
+        try:
+            lines = idx.read_bytes().decode(
+                "cp932", errors="replace").splitlines()
+        except OSError:
+            return None
+        if len(lines) > 5 and lines[5].startswith(
+                ("http://", "https://")):
+            try:
+                mtime = idx.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            return mtime, lines[5].rstrip("/") + "/"
+        return None
+
+    best: tuple[int, Path] | None = None
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
@@ -161,24 +177,31 @@ def _board_url_from_log(folder: Path) -> str:
                     continue
                 stem = name[:-4]
                 key = int(stem) if stem.isdigit() else 0
-                idx_candidates.append((key, Path(entry.path)))
+                if best is None or key > best[0]:
+                    best = (key, Path(entry.path))
     except OSError:
-        idx_candidates = []
-    idx_candidates.sort(key=lambda item: item[0], reverse=True)
-    for _key, idx in idx_candidates[:50]:
+        best = None
+    found = idx_url(best[1]) if best is not None else None
+    if found is None and best is not None:
+        idx_candidates: list[tuple[int, Path]] = []
         try:
-            lines = idx.read_bytes().decode(
-                "cp932", errors="replace").splitlines()
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if not name.lower().endswith(".idx"):
+                        continue
+                    stem = name[:-4]
+                    key = int(stem) if stem.isdigit() else 0
+                    idx_candidates.append((key, Path(entry.path)))
         except OSError:
-            continue
-        if len(lines) > 5 and lines[5].startswith(
-                ("http://", "https://")):
-            try:
-                mtime = idx.stat().st_mtime
-            except OSError:
-                mtime = 0.0
-            candidates.append((mtime, lines[5].rstrip("/") + "/"))
-            break  # 一番新しい読める idx で十分
+            idx_candidates = []
+        idx_candidates.sort(key=lambda item: item[0], reverse=True)
+        for _key, idx in idx_candidates[:50]:
+            found = idx_url(idx)
+            if found is not None:
+                break  # 一番新しい読める idx で十分
+    if found is not None:
+        candidates.append(found)
     if not candidates:
         return ""
     return max(candidates)[1]
