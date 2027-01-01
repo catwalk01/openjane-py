@@ -1060,6 +1060,13 @@ class SearchDialog(QDialog):
             boards=target_keys(self._target_choices))
         target_count = (None if self._target_choices is None
                         else len(self._target_choices))
+        from .searchlimit import log_search_limit
+        limit = log_search_limit(
+            getattr(self.window, "settings", None))
+        # 上限ちょうどで終わったのか、まだ先があるのかを
+        # 区別するため1件だけ余分に集める。表示・描画は
+        # 上限件数までで、余分な1件は出さない
+        kwargs["limit"] = limit + 1
         self.count_label.setText("検索中…")
 
         def work(_progress, is_cancelled):
@@ -1078,7 +1085,8 @@ class SearchDialog(QDialog):
                 return  # 入力が進んだ古い結果は出さない
             self._search_cancel = None
             hits, stats = result
-            self._show_hits(query, hits, stats, target_count)
+            self._show_hits(query, hits, stats, target_count,
+                            limit=limit)
             if record_history:
                 self.window._record_search_history(
                     self.query_edit.currentText())
@@ -1100,20 +1108,31 @@ class SearchDialog(QDialog):
         self._hits = []
         self.results.clear()
 
-    def _show_hits(self, query, hits, stats, target_count) -> None:
+    def _show_hits(self, query, hits, stats, target_count,
+                   limit=None) -> None:
+        from .searchlimit import sanitize_log_search_limit
+        if limit is None:
+            from .searchlimit import log_search_limit
+            limit = log_search_limit(
+                getattr(self.window, "settings", None))
+        limit = sanitize_log_search_limit(limit)
+        truncated = len(hits) > limit
         self._executed_query = query
-        self._hits = list(hits)
+        self._hits = list(hits)[:limit]
         self._render_results()
         self.results.verticalScrollBar().setValue(0)
-        # 上限300件で打ち切られた可能性を正確な件数のように
-        # 見せない。0件のときは索引が空／更新中なのか、
-        # 本当に一致が無いのかを区別して出す（索引未完成の
-        # 0件を「一致なし」と見せるとDBが切れたように見える）
-        limit_note = "（上限300件）" if len(hits) >= 300 else ""
+        # 上限で打ち切られたら、その旨を出す（上限ちょうどで
+        # 全件終わった場合は出さない）。0件のときは索引が
+        # 空／更新中なのか、本当に一致が無いのかを区別して
+        # 出す（索引未完成の0件を「一致なし」と見せるとDBが
+        # 切れたように見える）
+        shown = len(self._hits)
+        limit_note = (f"（上限{limit}件で打ち切り）"
+                      if truncated else "")
         if target_count is None:
-            text = f"{len(hits)} 件{limit_note}"
+            text = f"{shown} 件{limit_note}"
         elif hits:
-            text = (f"{len(hits)} 件{limit_note}"
+            text = (f"{shown} 件{limit_note}"
                     f"（対象 {target_count}板）")
         else:
             text = f"0 件（対象 {target_count}板に一致なし）"
