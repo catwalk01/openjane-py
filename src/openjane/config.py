@@ -340,6 +340,11 @@ class Settings:
     # レス番号右クリックの返信ツリーを元タブでなく別タブ
     # （重複タブ）で開く。既定オフ＝従来通り同じタブで表示
     ref_tree_in_new_tab: bool = False
+    # ログ検索で集める結果の上限（既定300件＝従来値）。
+    # 小さくすると候補の確認・dat走査・結果描画を早く
+    # 打ち切れるが、索引構築や候補が少ない検索の速さは
+    # ほぼ変わらない
+    log_search_limit: int = 300
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     # タブ色（Xeno式。状態別の色・おまかせ/カスタム・文字色/マーク）
@@ -542,6 +547,9 @@ class Settings:
         obj.find_extract_in_new_tab = \
             obj.find_extract_in_new_tab is True
         obj.ref_tree_in_new_tab = obj.ref_tree_in_new_tab is True
+        from .searchlimit import sanitize_log_search_limit
+        obj.log_search_limit = sanitize_log_search_limit(
+            obj.log_search_limit)
         # 文字サイズは手編集等で 0・巨大値・文字列になっていても
         # 起動時 apply_font_sizes で落ちたり真っ白になったり
         # しないよう、設定画面のスピン範囲へ寄せる
