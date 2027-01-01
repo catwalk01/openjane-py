@@ -297,7 +297,7 @@ def test_search_dialog_adjacent_wiring():
     # フィルタで隠れた選択を混入させない
     assert "item.isHidden()" in dialog
     # 索引失敗の理由表示・開き直しで最新化
-    assert "索引の更新に失敗しました" in dialog
+    assert "format_index_error" in dialog
     assert "def refresh_on_reopen" in dialog
     # 履歴は実行済みクエリだけ
     assert "_executed_query" in dialog

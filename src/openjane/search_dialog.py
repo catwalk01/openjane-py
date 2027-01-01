@@ -99,6 +99,13 @@ class SearchDialog(QDialog):
         # 貼れるよう選択・コピーできるようにする
         self.count_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
+        # 索引更新の進捗は専用欄に出す。検索結果の件数表示へ
+        # 上書きすると、更新中に検索するたび結果が消えて見える
+        self.index_progress_label = QLabel("", self)
+        self.index_progress_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.index_progress_label.setVisible(False)
+        self._index_generation = 0
         # 結果はスレビュー形式（見出し＋本文、改行保持）で出す。
         # 1行リストは改行が潰れて読みにくかった。見出しリンク
         # （hit:<番号>）のクリックでそのレスを開く
@@ -142,6 +149,7 @@ class SearchDialog(QDialog):
         layout.addLayout(period_row)
         layout.addWidget(self._build_board_panel())
         layout.addWidget(self.count_label)
+        layout.addWidget(self.index_progress_label)
         # 結果だけ伸縮させ、閉じるボタンは下部に固定する
         layout.addWidget(self.results, 1)
         close_button = QPushButton("閉じる", self)
@@ -207,6 +215,13 @@ class SearchDialog(QDialog):
         guard_wheel_focus(self)
         self._executed_query = ""
 
+    def _set_index_progress(self, text: str) -> None:
+        label = getattr(self, "index_progress_label", None)
+        if label is None:
+            return
+        label.setText(text)
+        label.setVisible(bool(text))
+
     def _start_indexing(self) -> None:
         # 索引失敗を無言にしない（古い索引のまま0件に見える）。
         # 完了したら現在の条件で検索し直す。実行中に開き直した
@@ -218,8 +233,19 @@ class SearchDialog(QDialog):
         self._index_start_pending = False
         self._indexing = True
         self._index_error = ""
+        self._index_generation = \
+            getattr(self, "_index_generation", 0) + 1
+        generation = self._index_generation
+        self._set_index_progress(
+            "索引を更新中… 走査を開始しています")
 
-        def done(_n) -> None:
+        def on_progress(event) -> None:
+            if generation != self._index_generation:
+                return  # 前回の更新の遅れた通知は出さない
+            from .search import format_index_progress
+            self._set_index_progress(format_index_progress(event))
+
+        def done(changed) -> None:
             import time
             self._indexing = False
             self._last_index_done_at = time.monotonic()
@@ -229,6 +255,15 @@ class SearchDialog(QDialog):
                 self._index_error = (
                     f"索引できないdatが{len(errors)}件あります"
                     f"（{errors[0]}）")
+            # 終わったことが分かるよう、更新件数を残す
+            # （開き直し・次の更新で消える）
+            if changed:
+                self._set_index_progress(
+                    f"索引の更新が終わりました"
+                    f"（更新 {changed:,}件）")
+            else:
+                self._set_index_progress(
+                    "索引の更新が終わりました（更新なし）")
             if not self._index_pending:
                 self._defer_search_until_indexed = False
             if self.isVisible():
@@ -240,10 +275,14 @@ class SearchDialog(QDialog):
                 self._maybe_board_rescan()
 
         def failed(message: str) -> None:
+            from .search import format_index_error
             self._indexing = False
-            self._index_error = (
-                f"索引の更新に失敗しました: {message}"
-                "（古い索引で検索します）")
+            # 理由はコピーできる件数欄へ（進捗欄は畳む）。
+            # fullは空き容量・WALの大きさ付きで切り分け可能に
+            self._set_index_progress("")
+            self._index_error = format_index_error(
+                message,
+                getattr(self.window.searcher, "db_path", None))
             if not self._index_pending:
                 self._defer_search_until_indexed = False
             if self.isVisible():
@@ -254,8 +293,13 @@ class SearchDialog(QDialog):
             else:
                 self._maybe_board_rescan()
 
-        run_async(self, self.window.searcher.index_all,
-                  done, on_error=failed)
+        def work(progress, _is_cancelled):
+            return self.window.searcher.index_all(
+                progress=progress)
+
+        run_async_cancellable(
+            self, work, done, on_error=failed,
+            on_progress=on_progress)
 
     def _maybe_board_rescan(self) -> None:
         """開き直し時の板一覧の読み直しを、落ち着いてから回す。
@@ -286,6 +330,8 @@ class SearchDialog(QDialog):
         直近30秒以内に終わっていれば省く。
         """
         import time
+        if not getattr(self, "_indexing", False):
+            self._set_index_progress("")
         self._choice_cache = {}
         self._board_load_error = ""
         self._board_rescan_pending = \
@@ -355,6 +401,8 @@ class SearchDialog(QDialog):
             self.results, extract, "QTextBrowser",
             theme=self._extract_theme)
         apply_style_to_widget(self.count_label, extract, "QLabel")
+        apply_style_to_widget(
+            self.index_progress_label, extract, "QLabel")
         # 表示中の結果も新しい色で描き直す（スクロール位置保持）
         if getattr(self, "_hits", None):
             bar = self.results.verticalScrollBar()
@@ -432,6 +480,11 @@ class SearchDialog(QDialog):
         # 前回の読み込み失敗の文面はここで捨てる（残すと、後で
         # 手動選択を空にしたときの理由表示に古い失敗が出る）
         self._board_load_error = ""
+        if getattr(self, "_index_start_pending", False) \
+                and not getattr(self, "_indexing", False):
+            self._set_index_progress(
+                "索引の更新を待っています"
+                "（板一覧の読み込み後に開始します）")
         self._boards_loading = True
         self._set_panel_loading(True)
         if not self._board_tree_ready:
@@ -518,6 +571,8 @@ class SearchDialog(QDialog):
         # 古い索引から結果へ戻らないように）
         self._defer_search_until_indexed = True
         self._index_start_pending = True
+        if not getattr(self, "_indexing", False):
+            self._set_index_progress("")
         if self.isVisible():
             self._schedule_board_load()
         else:

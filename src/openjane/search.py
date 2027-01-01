@@ -14,8 +14,10 @@ mtime/size で差分だけ再インデックスする。
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +45,67 @@ class Hit:
     date_id: str = ""
 
 
+def format_index_progress(event) -> str:
+    """索引更新の進捗表示文（検索ダイアログの専用欄用）。
+
+    event は (段階, 処理済み, 総件数またはNone, 更新済み件数)。
+    走査段階は総件数がまだ分からないので走査件数と更新対象
+    件数を出し、更新段階は総件数が決まっているので割合まで
+    出す（いつ終わるか分かるように）。
+    """
+    phase, done, total, updated = event
+    if phase == "scan":
+        return (f"索引を更新中… 走査 {done:,}件"
+                f"（更新対象 {updated:,}件）")
+    if phase == "cleanup":
+        if total:
+            percent = done * 100 // total
+            return (f"索引を更新中… 掃除 {done:,} / "
+                    f"{total:,}件（{percent}%）")
+        return "索引を更新中… 掃除しています"
+    if total:
+        percent = done * 100 // total
+        return (f"索引を更新中… 更新 {done:,} / "
+                f"{total:,}件（{percent}%）")
+    return "索引を更新中… 更新対象はありません"
+
+
+
+def format_index_error(message: str, db_path=None) -> str:
+    """索引更新の失敗を、対処が分かる文面にする（コピー用）。
+
+    database or disk is full は、実ディスクの空き不足のほか、
+    WALファイルの肥大でも出る。空き容量と索引DB／WALの大きさを
+    添えて、どちらか切り分けられるようにする。
+    """
+    if "database or disk is full" not in message:
+        return f"索引の更新に失敗しました: {message}（古い索引で検索します）"
+    details = []
+    if db_path and str(db_path) != ":memory:":
+        path = Path(db_path)
+        try:
+            free = shutil.disk_usage(path.parent).free
+            details.append(f"空き容量 {free / 1024 ** 3:.1f}GB")
+        except OSError:
+            pass
+        for label, candidate in (
+                ("索引DB", path),
+                ("WAL", Path(str(path) + "-wal"))):
+            try:
+                size = candidate.stat().st_size
+            except OSError:
+                continue
+            if size:
+                details.append(
+                    f"{label} {size / 1024 ** 2:.0f}MB")
+    detail = f"（{'／'.join(details)}）" if details else ""
+    return (
+        "索引の更新に失敗しました: 保存先の空き容量が足りない"
+        f"可能性があります{detail}。ログフォルダのあるドライブの"
+        "空きを増やしてから、検索窓を開き直してください"
+        "（古い索引で検索します。元のエラー: "
+        f"{message}）")
+
 class LogSearch:
     def __init__(self, log_root: str | Path, db_path: str | Path,
                  config_dir: str | Path | None = None):
@@ -65,6 +128,10 @@ class LogSearch:
         if self.db_path != ":memory:":
             try:
                 self.db.execute("PRAGMA journal_mode = WAL")
+                # WALが際限なく育って空き容量を圧迫しないよう、
+                # チェックポイント後の上限を付ける
+                self.db.execute(
+                    "PRAGMA journal_size_limit = 67108864")
             except sqlite3.Error:
                 pass  # WAL不可の置き場所でも従来動作で続ける
         self.db.executescript(
@@ -265,7 +332,7 @@ class LogSearch:
                 self.db.execute(
                     "PRAGMA wal_checkpoint(TRUNCATE)")
 
-    def index_all(self) -> int:
+    def index_all(self, progress=None) -> int:
         """変更のあった dat だけ再インデックスする。処理したファイル数を返す。
 
         消えた dat の索引も掃除する（残すと板選択で絞っても
@@ -273,27 +340,80 @@ class LogSearch:
         索引同士は直列化し、検索とは接続を分ける（WAL）。
         途中で消えた／読めない dat はそのファイルだけ飛ばし、
         全体を未コミットのまま中断しない。
+        progress は (段階, 処理済み, 総件数, 更新済み) を受け取る
+        任意のコールバック。間引いて呼ぶので更新自体は遅くならず、
+        コールバック側の例外でも索引を止めない。
         """
         if not self.log_root.is_dir():
             return 0
         with self._index_lock:
             if self.db_path == ":memory:":
                 with self._search_lock:
-                    return self._index_all(self.db)
-            db = sqlite3.connect(self.db_path,
-                                 check_same_thread=False)
-            try:
-                db.execute("PRAGMA busy_timeout = 5000")
-                # 初回構築の挿入を速くする（接続限りの設定）。
-                # 索引DBは壊れても作り直せるので、WAL＋NORMALで
-                # コミットごとの同期を減らす
-                db.execute("PRAGMA synchronous = NORMAL")
-                db.execute("PRAGMA cache_size = -131072")
-                db.execute("PRAGMA temp_store = MEMORY")
-                db.execute("PRAGMA mmap_size = 268435456")
-                return self._index_all(db)
-            finally:
-                db.close()
+                    return self._index_all(self.db, progress)
+            for attempt in range(2):
+                db = sqlite3.connect(self.db_path,
+                                     check_same_thread=False)
+                try:
+                    db.execute("PRAGMA busy_timeout = 5000")
+                    # 初回構築の挿入を速くする（接続限りの設定）。
+                    # 索引DBは壊れても作り直せるので、WAL＋NORMALで
+                    # コミットごとの同期を減らす。キャッシュと
+                    # mmapは大きくしすぎない（メモリ圧迫と、
+                    # 一時領域の肥大でfullに見える入口を減らす）
+                    db.execute("PRAGMA synchronous = NORMAL")
+                    db.execute("PRAGMA cache_size = -32768")
+                    db.execute("PRAGMA temp_store = MEMORY")
+                    db.execute("PRAGMA mmap_size = 67108864")
+                    db.execute(
+                        "PRAGMA journal_size_limit = 67108864")
+                    # 前回までのWALが残っていると、それだけで
+                    # 空き容量を圧迫してfullになる。始める前に
+                    # 畳める分は畳む（検索中の読み手が居れば
+                    # 畳めない分はそのまま）
+                    self._checkpoint_wal(db)
+                    changed = self._index_all(db, progress)
+                    # 終わったらWALを畳んで次回へ持ち越さない
+                    self._checkpoint_wal(db)
+                    return changed
+                except sqlite3.OperationalError as exc:
+                    try:
+                        db.rollback()
+                    except sqlite3.Error:
+                        pass
+                    # fullの主因がWAL肥大なら、畳んで空きが
+                    # 戻った分だけ1回だけ再試行する。段階
+                    # コミット済みの分は差分判定で飛ぶので、
+                    # やり直しは残りだけになる。空きが戻ら
+                    # なければ実ディスク不足として知らせる
+                    if attempt == 0 and "database or disk is full" \
+                            in str(exc) \
+                            and self._checkpoint_wal(db) > 0:
+                        continue
+                    raise
+                finally:
+                    db.close()
+            return 0  # 到達しない（再試行は2回目で返すか投げる）
+
+    def _checkpoint_wal(self, db) -> int:
+        """WALを畳み、ファイルが縮んだバイト数を返す。
+
+        読み手が居て畳めない・WALでない場合は0。失敗しても
+        索引自体は止めない。
+        """
+        wal = Path(self.db_path + "-wal")
+        try:
+            before = wal.stat().st_size
+        except OSError:
+            before = 0
+        try:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            return 0
+        try:
+            after = wal.stat().st_size
+        except OSError:
+            after = 0
+        return max(0, before - after)
 
     def _iter_dat_files(self):
         """dat ファイルを (DirEntry, 板フォルダ相対パス) で辿る。
@@ -350,7 +470,7 @@ class LogSearch:
             except OSError:
                 continue  # 読めないフォルダは次回に回す
 
-    def _index_all(self, db) -> int:
+    def _index_all(self, db, progress=None) -> int:
         # 板絞り込み（board_path IN ...）が全レス走査にならない
         # よう索引を張る。作成はワーカースレッドのここで行い、
         # 起動時（GUIスレッド）には作らない
@@ -366,6 +486,22 @@ class LogSearch:
         changed = 0
         seen_keys: set[tuple[str, str]] = set()
         seen_paths: set[str] = set()
+        # 進捗通知は時間で間引く（datごとにGUIへ送ると更新
+        # 自体が遅くなる）。段階の切り替わりと最後は必ず送る
+        last_report = [0.0]
+
+        def report(phase, done, total, updated, force=False):
+            if progress is None:
+                return
+            now = time.monotonic()
+            if not force and now - last_report[0] < 0.25:
+                return
+            last_report[0] = now
+            try:
+                progress((phase, done, total, updated))
+            except Exception:  # noqa: BLE001 - 表示側で索引を止めない
+                pass
+
         # 既存スレのキー集合と次の rowid は、変更が見つかった
         # ときだけ1回読む。新規 dat ごとに旧索引の削除照会
         # （FTS MATCH）と MAX(rowid) 採番をしていた頃は、初回
@@ -403,19 +539,36 @@ class LogSearch:
             pending_threads.clear()
             pending_files.clear()
 
+        # 先に走査して更新対象を数え切る。走査と更新を混ぜると
+        # 総件数が最後まで分からず「いつ終わるか」が示せない。
+        # 対象外（無変更）は溜めないので、通常の差分更新では
+        # メモリはほぼ増えない（初回構築だけ全件分のパスを持つ）
+        todo: list[tuple] = []
+        scanned = 0
+        report("scan", 0, None, 0, force=True)
         for entry, board_path in self._iter_dat_files():
             path_text = entry.path
             dat_name = entry.name[:-4]
             seen_keys.add((board_path, dat_name))
             seen_paths.add(path_text)
+            scanned += 1
             try:
                 stat = entry.stat()
             except OSError:
+                report("scan", scanned, None, len(todo))
                 continue  # 索引中に消えた分は次回に回す
             row = known.get(path_text)
             if row and row[0] == stat.st_mtime \
                     and row[1] == stat.st_size:
+                report("scan", scanned, None, len(todo))
                 continue
+            todo.append((path_text, board_path, dat_name,
+                         stat.st_mtime, stat.st_size))
+            report("scan", scanned, None, len(todo))
+        total = len(todo)
+        report("update", 0, total, 0, force=True)
+        for processed, (path_text, board_path, dat_name,
+                        mtime, size) in enumerate(todo, 1):
             board = board_path.rsplit("/", 1)[-1] \
                 if board_path != "." else self.log_root.name
             # 先に読んで行まで作ってから旧索引を消す。壊れた
@@ -433,8 +586,9 @@ class LogSearch:
             except Exception as exc:  # noqa: BLE001 - 1件だけ飛ばす
                 if len(self.last_index_errors) < 20:
                     self.last_index_errors.append(
-                        f"{entry.name}: "
+                        f"{dat_name}.dat: "
                         f"{type(exc).__name__}: {exc}")
+                report("update", processed, total, changed)
                 continue
             if thread_keys is None:
                 thread_keys = {
@@ -464,19 +618,23 @@ class LogSearch:
                     (next_rowid, res.number, res.date_id,
                      board_path))
                 next_rowid += 1
-            pending_files.append(
-                (path_text, stat.st_mtime, stat.st_size))
+            pending_files.append((path_text, mtime, size))
             changed += 1
             if len(pending_files) >= 2000 \
                     or len(pending_fts) >= 50000:
                 flush()
+            report("update", processed, total, changed)
         flush()
+        report("update", total, total, changed, force=True)
         # 消えた dat の索引掃除。実在確認の stat を files 全件に
         # 掛けず、走査で見えたパスとの差分で決める
+        deleted_paths = [path_text for path_text in known
+                         if path_text not in seen_paths]
         deleted = 0
-        for path_text in known:
-            if path_text in seen_paths:
-                continue
+        if deleted_paths:
+            report("cleanup", 0, len(deleted_paths), changed,
+                   force=True)
+        for path_text in deleted_paths:
             dat_path = Path(path_text)
             self._delete_index(db, dat_path.parent.name,
                                self._board_path(dat_path),
@@ -485,6 +643,9 @@ class LogSearch:
                        (path_text,))
             changed += 1
             deleted += 1
+            report("cleanup", deleted, len(deleted_paths),
+                   changed,
+                   force=deleted == len(deleted_paths))
         # files 行だけ先に消えた孤児（移行・フォルダ移動等）は
         # 差分削除では見つからない。threads の件数が実datの
         # キー数より多いときも孤児掃除へ入る（件数だけなら
@@ -502,11 +663,18 @@ class LogSearch:
                            "SELECT DISTINCT board_path, dat_name "
                            "FROM threads").fetchall()
                        if (board_path, dat_name) not in seen_keys]
-            for board_path, dat_name in orphans:
+            if orphans:
+                report("cleanup", 0, len(orphans), changed,
+                       force=True)
+            for done_count, (board_path, dat_name) in \
+                    enumerate(orphans, 1):
                 board = board_path.rsplit("/", 1)[-1] \
                     if board_path else ""
                 self._delete_index(db, board, board_path, dat_name)
                 changed += 1
+                report("cleanup", done_count, len(orphans),
+                       changed,
+                       force=done_count == len(orphans))
             # threads に無い res 行だけの孤児も落とす
             stray = [rowid for (rowid,) in db.execute(
                 "SELECT m.rowid FROM res_meta AS m "
