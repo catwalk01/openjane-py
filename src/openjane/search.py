@@ -35,6 +35,7 @@ from .dat import parse_dat
 from .paths import CONFIG_DIRS, CONFIG_FILES
 from .query import Query, Term, parse_query
 from .render import body_to_text
+from .searchlimit import DEFAULT_LOG_SEARCH_LIMIT
 
 
 @dataclass
@@ -1163,6 +1164,11 @@ class LogSearch:
 
     def _execute_query(self, query, scope, boards, date_from,
                        date_to, limit, is_cancelled) -> list[Hit]:
+        # 呼び出し側が上限+1件を要求して打ち切り有無を判定
+        # するため、ここでは設定範囲へ丸めず正の整数だけ守る
+        limit = max(1, int(limit)) if isinstance(
+            limit, (int, float)) and not isinstance(limit, bool) \
+            else DEFAULT_LOG_SEARCH_LIMIT
         if is_cancelled is not None and is_cancelled():
             return []
         candidate = self._candidate_filter(query, scope)
@@ -1209,7 +1215,9 @@ class LogSearch:
                          *extra_params))
                     for (number, date_id, board, dat_name, title,
                          board_path) in self._iter_rows(
-                             cursor, is_cancelled):
+                             cursor, is_cancelled,
+                             batch_size=max(50, min(
+                                 1000, (limit - len(hits)) * 4))):
                         if not self._date_ok(
                                 dat_name or "", date_id or "",
                                 date_from, date_to):
@@ -1328,49 +1336,55 @@ class LogSearch:
         """
         board_sql, board_params = self._board_filter(
             boards, "board", "board_path")
+        hits: list[Hit] = []
+        # 全スレを fetchall すると上限が小さくても19万件分の
+        # 行を作ってしまう。カーソルを少しずつ読み、上限に
+        # 達したら接続ごと閉じて走査を打ち切る
         with self._search_connection(is_cancelled) as db:
-            threads = db.execute(
+            cursor = db.execute(
                 "SELECT board, dat_name, title, board_path "
                 f"FROM threads WHERE 1 = 1{board_sql} ORDER BY id",
-                board_params).fetchall()
-        hits: list[Hit] = []
-        for board, dat_name, title, board_path in threads:
-            if is_cancelled is not None and is_cancelled():
-                break
-            board, dat_name = board or "", dat_name or ""
-            title, board_path = title or "", board_path or ""
-            try:
-                raw = self._dat_path(
-                    board_path, dat_name).read_bytes()
-            except OSError:
-                continue
-            if not self._raw_might_match(
-                    query, raw.lower(), board, title):
-                continue
-            try:
-                res_list = parse_dat(raw)
-            except ValueError:
-                continue
-            for res in res_list:
+                board_params)
+            for board, dat_name, title, board_path in \
+                    self._iter_rows(cursor, is_cancelled):
+                if len(hits) >= limit:
+                    break
                 if is_cancelled is not None and is_cancelled():
                     break
-                if not self._date_ok(dat_name, res.date_id,
-                                     date_from, date_to):
+                board, dat_name = board or "", dat_name or ""
+                title, board_path = title or "", board_path or ""
+                try:
+                    raw = self._dat_path(
+                        board_path, dat_name).read_bytes()
+                except OSError:
                     continue
-                body = body_to_text(res.body)
-                fields = self._fields(
-                    board, title, res.name, res.date_id, body,
-                    scope)
-                if query.matches(fields):
-                    hits.append(self._make_hit(
-                        board, dat_name, board_path, title,
-                        res, body, query))
-                    if len(hits) >= limit:
-                        return hits
-        if len(hits) < limit and is_cancelled is not None \
-                and is_cancelled():
-            return []
-        return hits
+                if not self._raw_might_match(
+                        query, raw.lower(), board, title):
+                    continue
+                try:
+                    res_list = parse_dat(raw)
+                except ValueError:
+                    continue
+                for res in res_list:
+                    if is_cancelled is not None and is_cancelled():
+                        break
+                    if not self._date_ok(dat_name, res.date_id,
+                                         date_from, date_to):
+                        continue
+                    body = body_to_text(res.body)
+                    fields = self._fields(
+                        board, title, res.name, res.date_id, body,
+                        scope)
+                    if query.matches(fields):
+                        hits.append(self._make_hit(
+                            board, dat_name, board_path, title,
+                            res, body, query))
+                        if len(hits) >= limit:
+                            return hits
+            if len(hits) < limit and is_cancelled is not None \
+                    and is_cancelled():
+                return []
+            return hits
 
     def search(self, query: str, limit: int = 200,
                boards=None, scope: str = "all",
@@ -1386,7 +1400,7 @@ class LogSearch:
 
     def instant_search(self, query_text: str, regex_mode: bool = False,
                        case_sensitive: bool = False,
-                       limit: int = 300,
+                       limit: int = DEFAULT_LOG_SEARCH_LIMIT,
                        date_from=None, date_to=None,
                        scope: str = "all", boards=None,
                        is_cancelled=None) -> list[Hit]:
@@ -1405,7 +1419,7 @@ class LogSearch:
             is_cancelled)
 
     @staticmethod
-    def _iter_rows(cursor, is_cancelled):
+    def _iter_rows(cursor, is_cancelled, batch_size=1000):
         """カーソルを少しずつ読み、キャンセルで打ち切る。
 
         全件 fetchall は数百万レスでメモリと時間を食う。
@@ -1414,7 +1428,7 @@ class LogSearch:
         while True:
             if is_cancelled is not None and is_cancelled():
                 return
-            batch = cursor.fetchmany(1000)
+            batch = cursor.fetchmany(max(1, batch_size))
             if not batch:
                 return
             yield from batch
