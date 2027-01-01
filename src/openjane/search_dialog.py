@@ -38,9 +38,9 @@ from .dialogutil import (guard_wheel_focus,
                          resize_dialog_clamped)
 from .model import Board
 from .searchboards import (EMPTY_REASONS, MODE_ALL, MODE_CUSTOM,
-                           SIMPLE_MODES, BoardChoice, choice_for_board,
-                           dedupe_choices, log_board_choices,
-                           simple_selection, target_keys)
+                           SIMPLE_MODES, BoardChoice,
+                           build_board_panel, dedupe_choices,
+                           target_keys)
 from .searchperiod import PERIOD_FORMATS, PERIOD_MODES, period_label
 from .searchperiod import period_range as _period_range_of
 
@@ -67,6 +67,20 @@ class SearchDialog(QDialog):
         # 空リストは対象なし（理由表示して検索しない）
         self._board_mode = MODE_ALL
         self._target_choices = None
+        # 板ツリー・簡易選択の材料は窓を出した後にワーカースレッド
+        # で作る（全板・全ログの走査を表示前にやると窓が出ない）
+        self._boards_loading = True
+        self._board_tree_ready = False
+        self._board_load_generation = 0
+        self._board_load_scheduled = False
+        self._pending_simple_mode = None
+        self._board_load_error = ""
+        self._index_start_pending = True
+        self._search_record_pending = False
+        self._defer_search_until_indexed = False
+        self._log_choices_cache = None
+        self._log_choice_by_url_cache = None
+        self._panel_categories = None
         self.query_edit = QComboBox(self)
         self.query_edit.setEditable(True)
         self.query_edit.addItems(window.search_history.items)
@@ -179,16 +193,17 @@ class SearchDialog(QDialog):
             mode, choices = saved
             if mode == MODE_CUSTOM:
                 self._set_targets(list(choices), MODE_CUSTOM)
+                self._schedule_board_load()
             elif mode in dict(SIMPLE_MODES):
                 self._apply_simple_mode(mode)
             else:
                 self._apply_simple_mode(MODE_ALL)
         else:
             self._apply_simple_mode(MODE_ALL)
-        # 開いた時点で差分インデックスを更新しておく
+        # 差分インデックスの更新は板一覧の読み込み後（窓が出て
+        # から）。表示前に全板走査と索引走査を重ねない
         guard_wheel_focus(self)
         self._executed_query = ""
-        self._start_indexing()
 
     def _start_indexing(self) -> None:
         # 索引失敗を無言にしない（古い索引のまま0件に見える）。
@@ -198,6 +213,7 @@ class SearchDialog(QDialog):
         if getattr(self, "_indexing", False):
             self._index_pending = True
             return
+        self._index_start_pending = False
         self._indexing = True
         self._index_error = ""
 
@@ -209,7 +225,10 @@ class SearchDialog(QDialog):
                 self._index_error = (
                     f"索引できないdatが{len(errors)}件あります"
                     f"（{errors[0]}）")
-            self._timer.start()
+            if not self._index_pending:
+                self._defer_search_until_indexed = False
+            if self.isVisible():
+                self._timer.start()
             if self._index_pending:
                 self._index_pending = False
                 self._start_indexing()
@@ -219,7 +238,10 @@ class SearchDialog(QDialog):
             self._index_error = (
                 f"索引の更新に失敗しました: {message}"
                 "（古い索引で検索します）")
-            self._timer.start()
+            if not self._index_pending:
+                self._defer_search_until_indexed = False
+            if self.isVisible():
+                self._timer.start()
             if self._index_pending:
                 self._index_pending = False
                 self._start_indexing()
@@ -237,11 +259,16 @@ class SearchDialog(QDialog):
         self._log_choices_cache = None
         self._log_choice_by_url_cache = None
         self._choice_cache = {}
+        self._board_load_error = ""
+        self._index_start_pending = True
         self._apply_extract_style()
-        self._fill_board_tree()
-        if self._board_mode != MODE_CUSTOM:
+        # 走査は窓を出した後にワーカースレッドで。手動選択・
+        # 全取得ログは対象が既に決まっているので検索を止めない。
+        # 簡易選択だけ、現在の板／タブで作り直すまで検索を待つ
+        if self._board_mode == MODE_CUSTOM:
+            self._schedule_board_load()
+        else:
             self._apply_simple_mode(self._board_mode)
-        self._start_indexing()
 
     def _hit_colors(self):
         """結果HTMLの文字色・補助色・名前色（現在の設定から）。
@@ -304,74 +331,11 @@ class SearchDialog(QDialog):
             bar.setValue(position)
 
     # --- 板選択（追加候補ツリー／検索対象／簡易選択） ---
-    def _choice(self, board) -> BoardChoice | None:
-        if board is not None and getattr(board, "url", ""):
-            cache = getattr(self, "_choice_cache", None)
-            if cache is None:
-                cache = self._choice_cache = {}
-            key = (board.url, getattr(board, "name", ""),
-                   getattr(board, "category", ""))
-            if key in cache:
-                return cache[key]
-            result = self._choice_uncached(board)
-            cache[key] = result
-            return result
-        return self._choice_uncached(board)
-
-    def _choice_uncached(self, board) -> BoardChoice | None:
-        if board is None or not getattr(board, "url", ""):
-            # URLの無い壊れたお気に入り等を幻の板として
-            # 対象に入れない（対象なし理由を出す）
-            return None
-        from .pastlog import is_past_board
-        if is_past_board(board):
-            # 過去ログタブは実板のログとして検索対象にする
-            real = getattr(
-                self.window, "_real_board_for_past", None)
-            if callable(real):
-                board = real(board) or board
-        resolve = getattr(self.window, "_resolve_board", None)
-        if callable(resolve):
-            try:
-                board = resolve(board)
-            except Exception:  # noqa: BLE001 - 仮Boardのまま使う
-                pass
-        log_dir = getattr(self.window, "log_dir", None)
-        if log_dir is None:
-            return BoardChoice(name=board.name, category=board.category,
-                               url=board.url)
-        choice = choice_for_board(board, log_dir)
-        if (log_dir / choice.board_path).is_dir():
-            return choice
-        # カテゴリ・正式名が欠けた仮Board（お気に入りのスレ等）は
-        # 計算フォルダが実在しないことがある。板URLが一致する
-        # 取得済みログのフォルダへ寄せる（寄せられないと対象に
-        # 入れてもその板のログだけ当たらない）
-        from .postguard import normalize_board_url
-        log_choice = self._log_choice_by_url().get(
-            normalize_board_url(board.url))
-        if log_choice is not None:
-            return BoardChoice(
-                name=board.name or log_choice.name,
-                category=log_choice.category, url=board.url,
-                board_path=log_choice.board_path)
-        return choice
-
     def _cached_log_choices(self) -> list[BoardChoice]:
-        cached = getattr(self, "_log_choices_cache", None)
-        if cached is None:
-            log_dir = getattr(self.window, "log_dir", None)
-            cached = log_board_choices(
-                log_dir,
-                config_dir=getattr(self.window, "config_dir", None),
-            ) if log_dir else []
-            self._log_choices_cache = cached
-            self._log_choice_by_url_cache = None
-        return cached
+        # GUIスレッドでは走査しない。読み込み済みの分だけ返す
+        return list(getattr(self, "_log_choices_cache", None) or [])
 
     def _log_choice_by_url(self) -> dict[str, BoardChoice]:
-        # 板一覧の全板×取得済み板の線形走査にしない。
-        # http/https・ホスト大小・末尾スラッシュ違いは同一板
         cached = getattr(self, "_log_choice_by_url_cache", None)
         if cached is None:
             from .postguard import normalize_board_url
@@ -383,55 +347,171 @@ class SearchDialog(QDialog):
             self._log_choice_by_url_cache = cached
         return cached
 
-    def _favorite_choices(self) -> list[BoardChoice]:
-        """お気に入りの板（板お気に入り＋スレお気に入りの板）。"""
-        favorites = getattr(self.window, "favorites", None)
-        items = getattr(favorites, "items", []) or []
-        choices = []
-        for fav in items:
-            board = Board(
-                name=fav.name if fav.kind == "board" else "",
-                url=fav.board_url)
-            choice = self._choice(board)
-            if choice is not None:
-                choices.append(choice)
-        return dedupe_choices(choices)
+    def _board_panel_snapshot(self) -> dict:
+        """ワーカースレッドへ渡す材料（GUI側で写し取るだけ）。
 
-    def _thread_board_choice(self) -> BoardChoice | None:
-        thread = getattr(self.window, "current_thread", None)
-        if thread is None or not getattr(thread, "board_url", ""):
-            return None
-        if thread.board_url.startswith("local://"):
-            # ログ検索結果タブは board_path を local:// の後ろに
-            # 持つ（同名板・カテゴリ違いを取り違えない）。
-            # 板名だけの旧形式は、同名が1つだけのときだけ寄せる
-            key = thread.board_url[len("local://"):].strip("/")
-            choices = self._cached_log_choices()
-            for choice in choices:
-                if choice.board_path == key:
-                    return choice
-            same_name = [c for c in choices if c.name == key]
-            return same_name[0] if len(same_name) == 1 else None
-        return self._choice(Board(name="", url=thread.board_url))
+        板オブジェクトは写しを作り、走査中にメイン側で板一覧が
+        差し替わっても読み込み側が壊れないようにする。
+        """
+        from dataclasses import replace
 
-    def _simple_choices(self, mode: str):
-        # 使わないモード分まで計算しない（お気に入り寄せ等が
-        # 板ツリー構築のたびに走って開くのが遅くなる）
-        from .searchboards import (MODE_ACTIVE, MODE_FAVORITES,
-                                   MODE_OPEN, MODE_THREAD_BOARD)
-        kwargs = {}
-        if mode == MODE_ACTIVE:
-            kwargs["active"] = self._choice(
-                getattr(self.window, "current_board", None))
-        elif mode == MODE_OPEN:
-            kwargs["open_boards"] = [
-                self._choice(b) for b in
-                getattr(self.window, "open_boards", []) or []]
-        elif mode == MODE_FAVORITES:
-            kwargs["favorite_boards"] = self._favorite_choices()
-        elif mode == MODE_THREAD_BOARD:
-            kwargs["thread_board"] = self._thread_board_choice()
-        return simple_selection(mode, **kwargs)
+        def copies(boards):
+            result = []
+            for board in boards or []:
+                try:
+                    result.append(replace(board))
+                except Exception:  # noqa: BLE001 - 写せない板は飛ばす
+                    continue
+            return result
+
+        def copy(board):
+            if board is None:
+                return None
+            try:
+                return replace(board)
+            except Exception:  # noqa: BLE001
+                return None
+
+        window = self.window
+        registry = getattr(window, "board_registry", {}) or {}
+        external = getattr(
+            getattr(window, "external_boards", None), "boards", [])
+        favorites = getattr(window, "favorites", None)
+        favorite_boards = [
+            Board(name=getattr(fav, "name", "")
+                  if getattr(fav, "kind", "") == "board" else "",
+                  url=getattr(fav, "board_url", "") or "")
+            for fav in (getattr(favorites, "items", []) or [])]
+        thread = getattr(window, "current_thread", None)
+        return dict(
+            log_dir=getattr(window, "log_dir", None),
+            config_dir=getattr(window, "config_dir", None),
+            registry_boards=copies(list(registry.values())),
+            external_boards=copies(external),
+            favorite_boards=favorite_boards,
+            active_board=copy(getattr(window, "current_board", None)),
+            open_boards=copies(getattr(window, "open_boards", [])),
+            current_board=copy(getattr(window, "current_board", None)),
+            thread_board_url=getattr(thread, "board_url", "") or "")
+
+    def _schedule_board_load(self) -> None:
+        # 窓を先に出すため、走査開始はイベントループへ回す。
+        # ラジオの toggled＋clicked 等の重複依頼は1回にまとめる。
+        # 前回の読み込み失敗の文面はここで捨てる（残すと、後で
+        # 手動選択を空にしたときの理由表示に古い失敗が出る）
+        self._board_load_error = ""
+        self._boards_loading = True
+        self._set_panel_loading(True)
+        if not self._board_tree_ready:
+            self._show_board_placeholder("板一覧を読み込み中…")
+        if self._board_load_scheduled:
+            return
+        self._board_load_scheduled = True
+        QTimer.singleShot(0, self._start_board_load)
+
+    def _start_board_load(self) -> None:
+        self._board_load_scheduled = False
+        self._board_load_generation += 1
+        generation = self._board_load_generation
+        snapshot = self._board_panel_snapshot()
+        # 取得済みログの走査は開き直し・ログ削除のときだけ。
+        # 簡易選択の切り替えでは前回の走査結果を再利用し、
+        # 現在の板／タブ／お気に入りだけ作り直す（切り替えの
+        # たびに全ログ走査＋索引更新を回さない）
+        cached = getattr(self, "_log_choices_cache", None)
+        snapshot["log_choices"] = \
+            list(cached) if cached is not None else None
+
+        def done(data) -> None:
+            if generation != self._board_load_generation:
+                return  # 開き直し等で古くなった読み込みは捨てる
+            self._boards_loading = False
+            self._board_load_error = ""
+            self._log_choices_cache = list(data.log_choices)
+            self._log_choice_by_url_cache = None
+            # 中身が変わっていなければツリーを作り直さない
+            # （選択・展開・絞り込みを保つ）
+            if data.categories != getattr(
+                    self, "_panel_categories", None) \
+                    or not self._board_tree_ready:
+                self._fill_board_tree(data.categories)
+            self._panel_categories = data.categories
+            self._set_panel_loading(False)
+            pending = self._pending_simple_mode
+            if pending is not None:
+                self._apply_simple_mode(pending, panel_data=data)
+            # 索引更新は板一覧の後、開き直し・ログ削除の分だけ。
+            # 検索自体は古い索引で先に走っており、完了後に
+            # 自動で検索し直す
+            if self._index_start_pending:
+                self._start_indexing()
+
+        def failed(message: str) -> None:
+            if generation != self._board_load_generation:
+                return
+            self._boards_loading = False
+            self._board_load_error = (
+                f"板一覧を読み込めませんでした: {message}")
+            self._set_panel_loading(False)
+            if not self._board_tree_ready:
+                self._show_board_placeholder(self._board_load_error)
+            pending = self._pending_simple_mode
+            if pending is not None:
+                # 対象が決まらないまま全件検索へ広げない。
+                # 読み込み中にEnterで確定した分も、失敗した
+                # 検索として履歴に残さない（後の無関係な検索で
+                # 記録されてしまうため）
+                self._pending_simple_mode = None
+                self._search_record_pending = False
+                self._set_targets([], pending)
+                self._timer.stop()
+                self.count_label.setText(self._board_load_error)
+            elif not getattr(self, "_hits", None):
+                self.count_label.setText(self._board_load_error)
+            if self._index_start_pending:
+                self._start_indexing()
+
+        run_async(self, lambda: build_board_panel(**snapshot),
+                  done, on_error=failed)
+
+    def _invalidate_board_panel(self) -> None:
+        """ログ一括削除等で板一覧の材料が古くなったとき。"""
+        self._board_load_generation += 1
+        self._log_choices_cache = None
+        self._log_choice_by_url_cache = None
+        # 索引が消した分を掃除するまで検索しない（消した本文が
+        # 古い索引から結果へ戻らないように）
+        self._defer_search_until_indexed = True
+        self._index_start_pending = True
+        if self.isVisible():
+            self._schedule_board_load()
+        else:
+            # 閉じている間は走査しない。開き直しで読み直す
+            self._boards_loading = False
+            self._board_tree_ready = False
+
+    def _set_panel_loading(self, loading: bool) -> None:
+        # 読み込み中は古いツリー・ラジオを触らせない（対象が
+        # 読み込み完了で差し替わるため）。検索語の入力は止めない
+        for widget in (getattr(self, "board_tree", None),
+                       getattr(self, "board_filter_edit", None),
+                       getattr(self, "add_board_button", None),
+                       getattr(self, "remove_board_button", None)):
+            if widget is not None:
+                widget.setEnabled(not loading)
+        for radio in getattr(self, "_simple_radios", {}).values():
+            radio.setEnabled(not loading)
+        if not loading:
+            self._sync_board_buttons()
+
+    def _show_board_placeholder(self, text: str) -> None:
+        self._board_tree_ready = False
+        self.board_tree.clear()
+        item = QTreeWidgetItem([text])
+        item.setFlags(item.flags()
+                      & ~Qt.ItemFlag.ItemIsSelectable
+                      & ~Qt.ItemFlag.ItemIsEnabled)
+        self.board_tree.addTopLevelItem(item)
 
     def _build_board_panel(self) -> QWidget:
         panel = QWidget(self)
@@ -500,45 +580,37 @@ class SearchDialog(QDialog):
             simple_layout.addWidget(radio)
         simple_layout.addStretch(1)
         row.addWidget(simple_box, 1)
-        self._fill_board_tree()
+        self._show_board_placeholder("板一覧を読み込み中…")
         panel.setMaximumHeight(260)
         return panel
 
-    def _fill_board_tree(self) -> None:
-        self.board_tree.clear()
-        registry = getattr(self.window, "board_registry", {}) or {}
-        known_keys: set[str] = set()
-
-        def add_category(title: str, choices) -> None:
-            choices = dedupe_choices(choices)
-            if not choices:
-                return
-            cat = QTreeWidgetItem([title])
-            self.board_tree.addTopLevelItem(cat)
-            for choice in choices:
-                known_keys.add(choice.key)
-                item = QTreeWidgetItem([choice.name])
-                item.setData(0, 0x0100, choice)
-                item.setToolTip(0, choice.url or choice.board_path)
-                cat.addChild(item)
-
-        # お気に入りは先頭（Janeの板ツリーと同じ並び）
-        add_category("お気に入り", self._favorite_choices())
-        categories: dict[str, list[BoardChoice]] = {}
-        external = getattr(
-            getattr(self.window, "external_boards", None),
-            "boards", []) or []
-        for board in list(registry.values()) + list(external):
-            choice = self._choice(board)
-            if choice is not None:
-                categories.setdefault(
-                    board.category or "その他", []).append(choice)
-        for title, choices in categories.items():
-            add_category(title, choices)
-        # 板一覧に無い取得済みログ（外部板・消えた板）も選べる
-        rest = [c for c in self._cached_log_choices()
-                if c.key not in known_keys]
-        add_category("取得済みログ", rest)
+    def _fill_board_tree(self, categories) -> None:
+        # 材料はワーカースレッドで作成済み。ここでは表示だけ
+        self.board_tree.setUpdatesEnabled(False)
+        try:
+            self.board_tree.clear()
+            for title, choices in categories:
+                choices = dedupe_choices(choices)
+                if not choices:
+                    continue
+                cat = QTreeWidgetItem([title])
+                for choice in choices:
+                    item = QTreeWidgetItem([choice.name])
+                    item.setData(0, 0x0100, choice)
+                    item.setToolTip(
+                        0, choice.url or choice.board_path)
+                    cat.addChild(item)
+                self.board_tree.addTopLevelItem(cat)
+            if self.board_tree.topLevelItemCount() == 0:
+                item = QTreeWidgetItem(
+                    ["選べる板がありません（板一覧・取得済みログなし）"])
+                item.setFlags(item.flags()
+                              & ~Qt.ItemFlag.ItemIsSelectable
+                              & ~Qt.ItemFlag.ItemIsEnabled)
+                self.board_tree.addTopLevelItem(item)
+        finally:
+            self.board_tree.setUpdatesEnabled(True)
+        self._board_tree_ready = True
         self._filter_board_tree()
 
     def _filter_board_tree(self) -> None:
@@ -566,6 +638,10 @@ class SearchDialog(QDialog):
             sync()
 
     def _sync_board_buttons(self) -> None:
+        if getattr(self, "_boards_loading", False):
+            self.add_board_button.setEnabled(False)
+            self.remove_board_button.setEnabled(False)
+            return
         self.add_board_button.setEnabled(
             bool(self._selected_tree_choices()))
         self.remove_board_button.setEnabled(
@@ -577,16 +653,7 @@ class SearchDialog(QDialog):
         self._board_mode = mode
         self._target_choices = (None if choices is None
                                 else dedupe_choices(choices))
-        # ラジオのチェック状態をモードへ合わせる（手動選択は
-        # どれも選ばれていない状態にする）
-        # setChecked の toggled で _apply_simple_mode が再入して
-        # 対象を作り直さないよう、反映中はシグナルを止める
-        self._simple_group.setExclusive(False)
-        for radio_mode, radio in self._simple_radios.items():
-            radio.blockSignals(True)
-            radio.setChecked(radio_mode == mode)
-            radio.blockSignals(False)
-        self._simple_group.setExclusive(True)
+        self._sync_simple_radios(mode)
         selected_keys = {
             item.data(0x0100).key
             for item in self.target_list.selectedItems()
@@ -623,8 +690,36 @@ class SearchDialog(QDialog):
         if timer is not None:
             timer.start()
 
-    def _apply_simple_mode(self, mode: str) -> None:
-        self._set_targets(self._simple_choices(mode), mode)
+    def _sync_simple_radios(self, mode: str) -> None:
+        # ラジオのチェック状態をモードへ合わせる（手動選択は
+        # どれも選ばれていない状態にする）。setChecked の
+        # toggled で _apply_simple_mode が再入しないよう止める
+        self._simple_group.setExclusive(False)
+        for radio_mode, radio in self._simple_radios.items():
+            radio.blockSignals(True)
+            radio.setChecked(radio_mode == mode)
+            radio.blockSignals(False)
+        self._simple_group.setExclusive(True)
+
+    def _apply_simple_mode(self, mode: str, panel_data=None) -> None:
+        if panel_data is not None:
+            self._pending_simple_mode = None
+            self._set_targets(panel_data.simple.get(mode), mode)
+            return
+        if mode == MODE_ALL:
+            # 全取得ログは対象が決まっているので、板一覧の
+            # 読み込みを待たずに検索できる
+            self._pending_simple_mode = None
+            self._set_targets(None, MODE_ALL)
+            self._schedule_board_load()
+            return
+        # 簡易選択は現在の板／タブ／お気に入りで作り直す。
+        # 材料がそろうまで検索を待ち、古い対象や全件で探さない
+        self._pending_simple_mode = mode
+        self._board_mode = mode
+        self._sync_simple_radios(mode)
+        self.target_label.setText("検索対象(L): 読み込み中…")
+        self._schedule_board_load()
 
     def _selected_tree_choices(self) -> list[BoardChoice]:
         choices: list[BoardChoice] = []
@@ -646,6 +741,8 @@ class SearchDialog(QDialog):
         return dedupe_choices(choices)
 
     def _add_selected_boards(self) -> None:
+        if getattr(self, "_boards_loading", False):
+            return
         picked = self._selected_tree_choices()
         if not picked:
             return
@@ -657,6 +754,8 @@ class SearchDialog(QDialog):
         self._set_targets(base + picked, MODE_CUSTOM)
 
     def _on_board_tree_double_clicked(self, item, _column) -> None:
+        if getattr(self, "_boards_loading", False):
+            return
         choice = item.data(0, 0x0100)
         if isinstance(choice, BoardChoice):
             base = list(self._target_choices or [])
@@ -665,6 +764,8 @@ class SearchDialog(QDialog):
             self._add_selected_boards()
 
     def _remove_selected_boards(self) -> None:
+        if getattr(self, "_boards_loading", False):
+            return
         if self._target_choices is None:
             return
         remove_keys = {
@@ -737,7 +838,8 @@ class SearchDialog(QDialog):
         """索引の状態（0件が索引未完成なのか分かるように）。"""
         if getattr(self, "_index_error", ""):
             return self._index_error
-        if getattr(self, "_indexing", False):
+        if getattr(self, "_indexing", False) \
+                or getattr(self, "_index_start_pending", False):
             return "索引を更新中です（完了後に自動で再検索します）"
         return ""
 
@@ -751,14 +853,33 @@ class SearchDialog(QDialog):
         if self._search_cancel is not None:
             self._search_cancel.set()
             self._search_cancel = None
+        if record_history:
+            self._search_record_pending = True
         query = self.query_edit.currentText().strip()
+        if getattr(self, "_pending_simple_mode", None) is not None:
+            # 簡易選択の対象がまだ決まっていない。古い対象や
+            # 全件で探さず、読み込み完了後に自動で検索する
+            self._clear_results()
+            self.count_label.setText(
+                "板一覧を読み込み中です"
+                "（読み込み後に自動で検索します）")
+            return
+        if getattr(self, "_defer_search_until_indexed", False) \
+                and query:
+            self._clear_results()
+            self.count_label.setText(self._index_note())
+            return
         # 対象板が空なら全件検索へ広げず理由を出す
         reason = self._empty_target_reason()
+        if reason and getattr(self, "_board_load_error", ""):
+            reason = self._board_load_error
         if reason:
+            self._search_record_pending = False
             self._clear_results()
             self.count_label.setText(reason)
             return
         if not query:
+            self._search_record_pending = False
             self._clear_results()
             self.count_label.setText(self._index_note())
             return
@@ -766,10 +887,14 @@ class SearchDialog(QDialog):
         if date_from is not None and date_to is not None \
                 and date_from > date_to:
             # 逆転した期間は黙って0件にせず理由を出す
+            self._search_record_pending = False
             self._clear_results()
             self.count_label.setText(
                 "時期の開始日が終了日より後になっています")
             return
+        record_history = record_history or \
+            getattr(self, "_search_record_pending", False)
+        self._search_record_pending = False
         kwargs = dict(
             regex_mode=self.regex_check.isChecked(),
             case_sensitive=self.case_check.isChecked(),

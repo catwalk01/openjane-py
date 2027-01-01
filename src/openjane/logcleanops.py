@@ -379,6 +379,12 @@ class LogCleanOpsMixin:
                 count_label.setText("0 件")
             search_dialog._log_choices_cache = None
             search_dialog._log_choice_by_url_cache = None
+            # 読み込み中の板一覧が消す前の材料で戻らないよう、
+            # 世代を進めて読み直す
+            invalidate = getattr(
+                search_dialog, "_invalidate_board_panel", None)
+            if callable(invalidate):
+                invalidate()
         close_popups = getattr(self, "close_popups", None)
         if close_popups is not None:
             close_popups()

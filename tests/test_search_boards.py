@@ -287,11 +287,13 @@ def test_board_url_from_log_prefers_newest(tmp_path):
 
 def test_search_dialog_adjacent_wiring():
     dialog = (ROOT / "search_dialog.py").read_text(encoding="utf-8")
-    # URL正規化で寄せる／空URLの幻板を作らない
-    assert "normalize_board_url" in dialog
-    assert 'not getattr(board, "url", "")' in dialog
+    boards = (ROOT / "searchboards.py").read_text(encoding="utf-8")
+    # URL正規化で寄せる／空URLの幻板を作らない（材料作りは
+    # ワーカースレッド側の searchboards へ移した）
+    assert "normalize_board_url" in boards
+    assert 'not getattr(board, "url", "")' in boards
     # local:// は board_path で同一性を保つ
-    assert "choice.board_path == key" in dialog
+    assert "by_path.get(key)" in boards
     # フィルタで隠れた選択を混入させない
     assert "item.isHidden()" in dialog
     # 索引失敗の理由表示・開き直しで最新化
