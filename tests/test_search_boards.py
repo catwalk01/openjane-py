@@ -86,7 +86,9 @@ def test_deleted_dat_index_purged(tmp_path):
 
 
 def test_old_db_migration_adds_board_path(tmp_path):
-    # v2形式のDB（board_path無し）を作って開き直す
+    # v2形式のDB（board_path無し）を作って開き直す。
+    # 旧形式は本文複製で肥大するため、ファイルごと捨てて
+    # 小さい形式（v4）で作り直す
     _write_dat(tmp_path / "2ch" / "カテゴリA" / "同名板",
                "1700000000", "Aのスレ", "共通の話題です")
     db = sqlite3.connect(str(tmp_path / "search.db"))
@@ -113,7 +115,8 @@ def test_old_db_migration_adds_board_path(tmp_path):
         "共通の話題", boards={"2ch/カテゴリA/同名板"})
     assert len(hits) == 1 and hits[0].board_path == "2ch/カテゴリA/同名板"
     version = searcher.db.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 3
+    assert version == 4
+    assert "作り直します" in searcher.migration_notice
 
 
 def test_simple_selection_modes(tmp_path):

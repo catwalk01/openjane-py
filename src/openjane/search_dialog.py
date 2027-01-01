@@ -260,14 +260,20 @@ class SearchDialog(QDialog):
                     f"索引できないdatが{len(errors)}件あります"
                     f"（{errors[0]}）")
             # 終わったことが分かるよう、更新件数を残す
-            # （開き直し・次の更新で消える）
+            # （開き直し・次の更新で消える）。旧形式の索引を
+            # 捨てて作り直した場合は、その案内も1回だけ添える
+            notice = getattr(
+                self.window.searcher, "migration_notice", "")
+            if notice:
+                self.window.searcher.migration_notice = ""
+                notice = f"{notice}。"
             if changed:
                 self._set_index_progress(
-                    f"索引の更新が終わりました"
+                    f"{notice}索引の更新が終わりました"
                     f"（更新 {changed:,}件）")
             else:
                 self._set_index_progress(
-                    "索引の更新が終わりました（更新なし）")
+                    f"{notice}索引の更新が終わりました（更新なし）")
             if not self._index_pending:
                 self._defer_search_until_indexed = False
             if self.isVisible():
@@ -284,7 +290,12 @@ class SearchDialog(QDialog):
             # 理由はコピーできる件数欄へ（進捗欄は畳む）。
             # fullは空き容量・WALの大きさ付きで切り分け可能に
             self._set_index_progress("")
-            self._index_error = format_index_error(
+            notice = getattr(
+                self.window.searcher, "migration_notice", "")
+            if notice:
+                self.window.searcher.migration_notice = ""
+                notice = f"{notice}。"
+            self._index_error = notice + format_index_error(
                 message,
                 getattr(self.window.searcher, "db_path", None))
             if not self._index_pending:

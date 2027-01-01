@@ -224,7 +224,9 @@ def test_mid_cancel_returns_empty_not_partial(tmp_path,
 def test_search_threads_tolerates_null_columns(tmp_path):
     searcher = _make_logs(tmp_path)
     searcher.db.execute(
-        "INSERT INTO threads VALUES (NULL, '9', NULL, NULL, 'x')")
+        "INSERT INTO threads "
+        "(board, dat_name, title, res_count, board_path) "
+        "VALUES (NULL, '9', NULL, NULL, 'x')")
     searcher.db.commit()
     # 否定だけのクエリは候補絞り込みなしで全行が判定へ来る
     rows = searcher.search_threads("!存在しない語")
