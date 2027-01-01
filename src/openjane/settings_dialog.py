@@ -996,6 +996,25 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.ref_tree_new_tab_check.setChecked(
             getattr(settings, "ref_tree_in_new_tab", False)
             is True)
+        from .searchlimit import (DEFAULT_LOG_SEARCH_LIMIT,
+                                  MAX_LOG_SEARCH_LIMIT,
+                                  MIN_LOG_SEARCH_LIMIT,
+                                  sanitize_log_search_limit)
+        self.log_search_limit_spin = QSpinBox(self)
+        self.log_search_limit_spin.setRange(
+            MIN_LOG_SEARCH_LIMIT, MAX_LOG_SEARCH_LIMIT)
+        self.log_search_limit_spin.setSingleStep(10)
+        self.log_search_limit_spin.setSuffix(
+            f" 件（既定{DEFAULT_LOG_SEARCH_LIMIT}）")
+        self.log_search_limit_spin.setValue(
+            sanitize_log_search_limit(getattr(
+                settings, "log_search_limit",
+                DEFAULT_LOG_SEARCH_LIMIT)))
+        self.log_search_limit_spin.setToolTip(
+            "ログ検索で集める結果の上限です。小さくすると"
+            "候補の確認・dat走査・結果の描画を早く打ち切れます。"
+            "索引の構築速度や、ヒットが少ない検索の速さは"
+            "ほぼ変わりません")
         self.ref_tree_new_tab_check.setToolTip(
             "レス番号右クリックの返信ツリー表示を、元のタブを"
             "変えずに新しいタブで開きます。そのタブで起点を"
@@ -1062,6 +1081,11 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
                 self))],
             "マウスの動きに対して何が起きるかを決めます。"))
         add_page("見つける・隠す", "検索・抽出", form_page([
+            ("", section("ログ検索")),
+            ("ログ検索の上限", self.log_search_limit_spin),
+            ("", QLabel(
+                "ログ検索で集める結果の上限です。小さくすると、ヒットが多い検索では候補の確認・dat走査・結果の描画を早く打ち切れます。索引の構築や、ヒットが少ない検索の速さはほぼ変わりません。上限を超えた分は検索結果に「上限で打ち切り」と出ます。", self)),
+            ("", section("スレ内検索・抽出")),
             ("", self.find_extract_new_tab_check),
             ("", QLabel(
                 "オンにすると抽出結果を別タブで開き、元のタブはそのまま残ります。", self)),
@@ -2177,6 +2201,9 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.find_extract_new_tab_check.isChecked()
         settings.ref_tree_in_new_tab = \
             self.ref_tree_new_tab_check.isChecked()
+        from .searchlimit import sanitize_log_search_limit
+        settings.log_search_limit = sanitize_log_search_limit(
+            self.log_search_limit_spin.value())
         settings.split_tab_drag = \
             self.split_tab_drag_check.isChecked()
         settings.split_drop_to_split = \
