@@ -217,8 +217,12 @@ def test_build_board_panel_reuses_log_choices(tmp_path):
 def test_dialog_reuses_scan_and_index_on_simple_switch():
     dialog = (ROOT / "search_dialog.py").read_text(encoding="utf-8")
     # 簡易選択の切り替えで全ログ走査・索引更新を回し直さない
+    # （索引開始は板一覧読み込みの完了・失敗の2経路だけ。
+    # 開き直し時の30秒スキップ表示は開始経路ではない）
     assert 'snapshot["log_choices"]' in dialog
-    assert dialog.count("if self._index_start_pending:") == 2
+    load = dialog[dialog.index("def _start_board_load"):
+                  dialog.index("def _invalidate_board_panel")]
+    assert load.count("if self._index_start_pending:") == 2
     # 読み込み失敗時は確定済み検索として履歴に残さない
     failed = dialog[dialog.index("def failed(message: str) -> None:",
                                   dialog.index("def _start_board_load")):]

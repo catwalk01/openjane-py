@@ -96,14 +96,18 @@ class SearchDialog(QDialog):
         self.case_check = QCheckBox("大文字小文字を区別", self)
         self.count_label = QLabel("", self)
         # 検索エラー・索引エラーの文面はここに出る。報告に
-        # 貼れるよう選択・コピーできるようにする
+        # 貼れるよう選択・コピーできるようにする。空き容量
+        # 不足の文面は長く、折り返さないと窓からはみ出して
+        # 読めない／選択できない部分が出る
         self.count_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.count_label.setWordWrap(True)
         # 索引更新の進捗は専用欄に出す。検索結果の件数表示へ
         # 上書きすると、更新中に検索するたび結果が消えて見える
         self.index_progress_label = QLabel("", self)
         self.index_progress_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.index_progress_label.setWordWrap(True)
         self.index_progress_label.setVisible(False)
         self._index_generation = 0
         # 結果はスレビュー形式（見出し＋本文、改行保持）で出す。
@@ -330,8 +334,6 @@ class SearchDialog(QDialog):
         直近30秒以内に終わっていれば省く。
         """
         import time
-        if not getattr(self, "_indexing", False):
-            self._set_index_progress("")
         self._choice_cache = {}
         self._board_load_error = ""
         self._board_rescan_pending = \
@@ -339,12 +341,27 @@ class SearchDialog(QDialog):
         self._index_start_pending = (
             time.monotonic()
             - getattr(self, "_last_index_done_at", 0.0) >= 30)
+        if not getattr(self, "_indexing", False):
+            if self._index_start_pending:
+                self._set_index_progress("")
+            else:
+                # 省略したことを出さないと、直前に取得した
+                # ログが当たらない0件が「一致なし」に見える
+                self._set_index_progress(
+                    "索引の差分更新は直近の完了から30秒以内の"
+                    "ため省略しました（その間に取得したログは、"
+                    "30秒後に開き直すと反映されます）")
         self._apply_extract_style()
         # 走査は窓を出した後にワーカースレッドで。手動選択・
         # 全取得ログは対象が既に決まっているので検索を止めない。
         # 簡易選択だけ、現在の板／タブで作り直すまで検索を待つ
         if self._board_mode == MODE_CUSTOM:
             self._schedule_board_load()
+            # 対象は決まっているので、閉じている間に索引が
+            # 進んだ分も含めて検索し直す（他のモードは
+            # 対象の作り直しで検索が走るが、手動選択は
+            # ここで走らせないと前回の結果が残る）
+            self._timer.start()
         else:
             self._apply_simple_mode(self._board_mode)
 
@@ -506,6 +523,9 @@ class SearchDialog(QDialog):
         cached = getattr(self, "_log_choices_cache", None)
         snapshot["log_choices"] = \
             list(cached) if cached is not None else None
+        # キャッシュ無し＝実フォルダを走査し直した分。完了時に
+        # 簡易選択の対象もこの材料で作り直すか判断する
+        fresh_scan = cached is None
 
         def done(data) -> None:
             if generation != self._board_load_generation:
@@ -525,6 +545,22 @@ class SearchDialog(QDialog):
             pending = self._pending_simple_mode
             if pending is not None:
                 self._apply_simple_mode(pending, panel_data=data)
+            elif fresh_scan and self._board_mode not in (
+                    MODE_CUSTOM, MODE_ALL):
+                # 読み直しで実フォルダが変わっていたら、簡易
+                # 選択の対象も新しい材料で作り直す（ツリーだけ
+                # 新しくなって、検索は古いフォルダを指したまま
+                # 0件になる経路を断つ）。変わっていなければ
+                # 検索を回し直さない
+                choices = list(data.simple.get(self._board_mode)
+                               or [])
+                if choices != list(self._target_choices or []) \
+                        or self.count_label.text().startswith(
+                            "板一覧を読み込めませんでした"):
+                    # 後者は読み直しで回復したのに失敗文面が
+                    # 残る場合（対象が空のままでも検索し直して
+                    # 理由表示へ戻す）
+                    self._set_targets(choices, self._board_mode)
             # 索引更新は板一覧の後、開き直し・ログ削除の分だけ。
             # 検索自体は古い索引で先に走っており、完了後に
             # 自動で検索し直す
@@ -557,6 +593,13 @@ class SearchDialog(QDialog):
                 self.count_label.setText(self._board_load_error)
             if self._index_start_pending:
                 self._start_indexing()
+            else:
+                # 読み直し待ちが残っていたらここで回す。回さ
+                # ないと古い板一覧キャッシュが残り続け、簡易
+                # 選択の切り替えでも古い材料で作り直される
+                # （読み直し自体が失敗したら待ちは消えている
+                # ので繰り返しにはならない）
+                self._maybe_board_rescan()
 
         run_async(self, lambda: build_board_panel(**snapshot),
                   done, on_error=failed)
@@ -933,6 +976,18 @@ class SearchDialog(QDialog):
             return "索引を更新中です（完了後に自動で再検索します）"
         return ""
 
+    def _with_index_note(self, text: str) -> str:
+        """理由表示に索引の状態を添える（上書きで消さない）。
+
+        対象なし・検索エラーの表示で件数欄を上書きすると、
+        索引更新の失敗（空き容量不足等）が消えて、直し方が
+        分からないまま0件だけが残る。
+        """
+        note = self._index_note()
+        if not note or note in text:
+            return text
+        return f"{text}／{note}"
+
     def _run_search(self, record_history: bool = False) -> None:
         # 検索はワーカースレッドで実行する。GUIスレッドで
         # 同期実行していたため、入力のたびに全レス走査が
@@ -966,7 +1021,7 @@ class SearchDialog(QDialog):
         if reason:
             self._search_record_pending = False
             self._clear_results()
-            self.count_label.setText(reason)
+            self.count_label.setText(self._with_index_note(reason))
             return
         if not query:
             self._search_record_pending = False
@@ -1024,7 +1079,8 @@ class SearchDialog(QDialog):
             # 前の検索結果を残すと、エラー表示の下で古い結果が
             # そのまま開けてしまう（空クエリ時と同じく消す）
             self._clear_results()
-            self.count_label.setText(f"検索エラー: {message}")
+            self.count_label.setText(self._with_index_note(
+                f"検索エラー: {message}"))
 
         self._search_cancel = run_async_cancellable(
             self, work, done, on_error=failed)

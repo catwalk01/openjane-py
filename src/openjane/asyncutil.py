@@ -59,8 +59,17 @@ class _CallbackReceiver(QObject):
 
     @Slot(object)
     def progress(self, value) -> None:
-        if self._on_progress is not None:
+        if self._on_progress is None:
+            return
+        try:
             self._on_progress(value)
+        except Exception:  # noqa: BLE001 - 進捗表示で本体を止めない
+            # 進捗は表示だけ。完了・失敗のコールバックは
+            # 別途保護されており、ここで例外を上げると
+            # GUIスレッドのスロット例外になってしまう。
+            # 繰り返し呼ばれるため報告もしない（報告自体が
+            # 進捗間隔で積み重なる）
+            pass
 
     @Slot()
     def finished(self) -> None:

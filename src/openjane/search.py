@@ -71,6 +71,17 @@ def format_index_progress(event) -> str:
 
 
 
+def _format_bytes(size: int) -> str:
+    """切り分け用の大きさ表示（小さい分を0MBに潰さない）。"""
+    if size >= 1024 ** 3:
+        return f"{size / 1024 ** 3:.1f}GB"
+    if size >= 1024 ** 2:
+        return f"{size / 1024 ** 2:.0f}MB"
+    if size >= 1024:
+        return f"{size / 1024:.0f}KB"
+    return f"{size}B"
+
+
 def format_index_error(message: str, db_path=None) -> str:
     """索引更新の失敗を、対処が分かる文面にする（コピー用）。
 
@@ -85,7 +96,7 @@ def format_index_error(message: str, db_path=None) -> str:
         path = Path(db_path)
         try:
             free = shutil.disk_usage(path.parent).free
-            details.append(f"空き容量 {free / 1024 ** 3:.1f}GB")
+            details.append(f"空き容量 {_format_bytes(free)}")
         except OSError:
             pass
         for label, candidate in (
@@ -96,8 +107,7 @@ def format_index_error(message: str, db_path=None) -> str:
             except OSError:
                 continue
             if size:
-                details.append(
-                    f"{label} {size / 1024 ** 2:.0f}MB")
+                details.append(f"{label} {_format_bytes(size)}")
     detail = f"（{'／'.join(details)}）" if details else ""
     return (
         "索引の更新に失敗しました: 保存先の空き容量が足りない"
