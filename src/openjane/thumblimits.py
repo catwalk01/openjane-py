@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 
 DEFAULT_IMAGE_LIMIT = 30
@@ -337,7 +338,7 @@ class ThumbnailFetchQueue:
                  MAX_THUMBNAIL_FETCH_ACTIVE):
         self.max_active = max(1, int(max_active))
         self.active = 0
-        self._waiting: list = []
+        self._waiting: deque = deque()
 
     def __len__(self) -> int:
         return len(self._waiting)
@@ -347,18 +348,27 @@ class ThumbnailFetchQueue:
 
     def prune(self, is_current) -> int:
         """旧世代の待ち分を捨てる。捨てた件数を返す。"""
-        kept = [e for e in self._waiting if is_current(e)]
+        kept = deque(e for e in self._waiting if is_current(e))
         dropped = len(self._waiting) - len(kept)
         self._waiting = kept
         return dropped
 
     def pump(self, is_current) -> list:
-        """今開始してよい entry を順に返す（active に数える）。"""
-        self.prune(is_current)
+        """今開始してよい entry を順に返す（active に数える）。
+
+        枠が空いている分だけ先頭から判定する。従来は
+        enqueue のたびに待ち行列全件を prune していたため、
+        上限を上げた環境では投入が二乗オーダーになっていた。
+        枠が無い間の旧世代分は、枠が空いた時点で先頭から
+        捨てるので開始はされない。
+        """
         start = []
         while self._waiting and self.active < self.max_active:
+            entry = self._waiting.popleft()
+            if not is_current(entry):
+                continue
             self.active += 1
-            start.append(self._waiting.pop(0))
+            start.append(entry)
         return start
 
     def finish(self, is_current) -> list:
