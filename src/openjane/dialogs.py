@@ -33,8 +33,10 @@ from .dialogutil import (guard_wheel_focus,
                          resize_dialog_clamped)
 from .ng import NGFilter
 from .scroll_anchor import (ScrollAnchor, centered_scroll_value,
+                            desired_scroll_anchor_value,
                             is_at_bottom, pick_scroll_anchor,
                             resolve_scroll_anchor,
+                            scroll_anchor_reached,
                             scrollbar_range_broken)
 from .scrollspeed import (apply_wheel_scroll,
                           is_default_vertical_wheel,
@@ -125,6 +127,11 @@ class ThreadView(QTextBrowser):
         # スクロール位置保持まわり。_pending は再描画後の当て直し待ち、
         # _snapshot はリサイズ（幅変更で折り返しが変わる）前の位置
         self._pending_scroll_anchor = None
+        # 当て直しがスクロール範囲未拡大で切り詰められたままか、
+        # セトル最終タイマーを過ぎたか。どちらも真なら範囲・
+        # 文書の拡大で当て直して保留を解く
+        self._pending_scroll_anchor_clamped = False
+        self._pending_scroll_anchor_settle_done = False
         # レス番号アンカー位置のキャッシュ（文書指紋付き）。
         # スクロールのたびに文書先頭から全走査すると、末尾
         # 付近で1000レス分を毎回なめて詰まる
@@ -430,6 +437,8 @@ class ThreadView(QTextBrowser):
         generation = getattr(self, "_scroll_restore_generation", 0) + 1
         self._scroll_restore_generation = generation
         self._pending_scroll_anchor = anchor
+        self._pending_scroll_anchor_clamped = False
+        self._pending_scroll_anchor_settle_done = False
         self._pending_defer_if_no_anchor = defer_if_no_anchor
         if anchor.number is not None or anchor.bottom:
             self._scroll_snapshot = anchor
@@ -456,6 +465,8 @@ class ThreadView(QTextBrowser):
         ときは keep_pinned=True で末尾固定（縦の状態）は外さない。
         """
         self._pending_scroll_anchor = None
+        self._pending_scroll_anchor_clamped = False
+        self._pending_scroll_anchor_settle_done = False
         self._pending_defer_if_no_anchor = False
         if not keep_pinned:
             self._pinned_latest = False
@@ -617,17 +628,42 @@ class ThreadView(QTextBrowser):
         finally:
             self._healing_scroll_range = False
 
+    def _schedule_pending_scroll_anchor_apply(self) -> None:
+        """範囲・文書が広がったら切り詰められた当て直しを再試行。
+
+        セトル中は位置だけ当て直して保留は残す（最終タイマーが
+        解く）。セトル後も切り詰められていた分は、届いたら
+        保留を解く。意図的移動・新しい再描画で世代が変われば
+        予約分は何もしない。
+        """
+        anchor = getattr(self, "_pending_scroll_anchor", None)
+        if anchor is None or getattr(anchor, "bottom", False) \
+                or not self.isVisible():
+            return
+        generation = getattr(
+            self, "_scroll_restore_generation", None)
+        final = bool(getattr(
+            self, "_pending_scroll_anchor_settle_done", False))
+        QTimer.singleShot(
+            0, self,
+            lambda: self._apply_pending_scroll_anchor(
+                generation, final=final))
+
     def _on_scroll_range_changed(self, _min, _max) -> None:
         if getattr(self, "_pinned_latest", False) and self.isVisible():
             bar = self.verticalScrollBar()
             if bar.value() != bar.maximum():
                 bar.setValue(bar.maximum())
+        # 範囲未拡大で先頭付近に切り詰められていた当て直しは、
+        # 範囲が広がったこのタイミングで目標へ届かせる
+        self._schedule_pending_scroll_anchor_apply()
 
     def _on_document_size_changed(self, _size=None) -> None:
         # サムネイル挿入等で文書が伸びたのに範囲が0のまま
         # 残っていないか、次のイベントループで確かめる
         # （このシグナルの最中に再送すると再帰するため遅らせる）
         QTimer.singleShot(0, self, self._ensure_scrollable)
+        self._schedule_pending_scroll_anchor_apply()
         if getattr(self, "_pinned_latest", False) and self.isVisible():
             # 文書が伸びた直後は maximum が追いついていない
             # ことがあるので、次のイベントループでも当て直す
@@ -641,7 +677,8 @@ class ThreadView(QTextBrowser):
             bar.setValue(bar.maximum())
 
     def _apply_pending_scroll_anchor(self, generation,
-                                     final: bool = False) -> None:
+                                     final: bool = False,
+                                     attempt: int = 0) -> None:
         if generation != getattr(
                 self, "_scroll_restore_generation", None):
             return  # 新しい再描画・画像挿入に取って代わられた
@@ -653,25 +690,50 @@ class ThreadView(QTextBrowser):
         # 未確定で切り詰められた位置のまま確定してしまう。
         # セトル最終タイマーまでは保留を残して当て直す
         # （ユーザーが動けば世代が変わって止まる）
-        if self._apply_scroll_anchor(anchor, defer) \
-                and not anchor.bottom and final:
+        applied = self._apply_scroll_anchor(anchor, defer)
+        if applied and not anchor.bottom and final:
             self._pending_scroll_anchor = None
+            self._pending_scroll_anchor_clamped = False
+            self._pending_scroll_anchor_settle_done = False
             self._pending_defer_if_no_anchor = False
+        elif final and not anchor.bottom:
+            # セトル最終でも届いていない。読み込みが遅く範囲の
+            # 拡大が400msより後になる場合に、切り詰められた
+            # 先頭付近（2番あたり）のまま保留を消さない。
+            # 範囲・文書の拡大通知でも当て直すが、通知が来ない
+            # 経路向けに上限付きで再試行もする（最大約10秒。
+            # ユーザーが動けば世代が変わって止まる）
+            self._pending_scroll_anchor_settle_done = True
+            if getattr(self, "_pending_scroll_anchor_clamped",
+                       False) and attempt < 40:
+                QTimer.singleShot(
+                    250, self,
+                    lambda: self._apply_pending_scroll_anchor(
+                        generation, final=True,
+                        attempt=attempt + 1))
         # 末尾固定は保留を残し、複数回のタイマー・範囲確定の
         # たびに当て直す（ユーザーのスクロールで取り消される）。
         # 当てられなかった（レスの無い文書）場合も保留したまま
 
     def _apply_scroll_anchor(self, anchor,
                              defer_if_no_anchor: bool = False) -> bool:
-        """アンカー位置へスクロールする。当てたら True。"""
+        """アンカー位置へスクロールする。目標へ届いたら True。
+
+        範囲未拡大で切り詰められた場合は False（保留を残して
+        範囲が広がってから当て直す）。レスの無い文書で当て
+        られない場合も False。
+        """
         document = self.document()
+        document_height = 0.0
         try:
             # レイアウトを確定させてから位置を決める
-            document.documentLayout().documentSize()
+            document_height = float(
+                document.documentLayout().documentSize().height())
         except Exception:  # noqa: BLE001 - 失敗しても現在値で戻す
             pass
         bar = self.verticalScrollBar()
         if getattr(anchor, "bottom", False):
+            self._pending_scroll_anchor_clamped = False
             if defer_if_no_anchor and \
                     not self._res_anchor_positions():
                 return False  # レスの無い文書では保留したまま
@@ -696,12 +758,19 @@ class ThreadView(QTextBrowser):
         positions = self._res_anchor_positions(target=anchor.number)
         if defer_if_no_anchor and anchor.number is not None \
                 and not positions:
+            self._pending_scroll_anchor_clamped = False
             return False
         bar.setValue(resolve_scroll_anchor(
             positions, anchor, bar.maximum()))
         h_bar = self.horizontalScrollBar()
         h_bar.setValue(min(max(anchor.h_pixel, 0), h_bar.maximum()))
-        return True
+        viewport = self.viewport()
+        reached = scroll_anchor_reached(
+            desired_scroll_anchor_value(positions, anchor),
+            bar.maximum(), document_height,
+            viewport.height() if viewport is not None else 0)
+        self._pending_scroll_anchor_clamped = not reached
+        return reached
 
     # --- リサイズ（幅変更）で見ていたレスがずれないように ---
     def _schedule_viewport_changed(self) -> None:
@@ -764,11 +833,14 @@ class ThreadView(QTextBrowser):
             if self.isVisible():
                 self.scroll_to_latest()
             return
+        if getattr(self, "_pending_scroll_anchor", None) is not None:
+            # 再描画の当て直しを新しい幅で当てる（セトル後も
+            # 切り詰められていた分はここで届かせて保留を解く）
+            self._schedule_pending_scroll_anchor_apply()
+            return
         snapshot = getattr(self, "_scroll_snapshot", None)
         if snapshot is None or snapshot.number is None:
             return
-        if getattr(self, "_pending_scroll_anchor", None) is not None:
-            return  # 再描画の当て直しが新しい幅で当てる
         if not self.isVisible():
             return  # 非表示中の幅変更は表示時の resize で当てる
         self.restore_scroll_anchor(snapshot)
