@@ -12,9 +12,9 @@ from .image_viewer import clamp_geometry, delete_image_cache_files, image_cache_
 from .model import Thread
 from .net import FetchResult, fetch
 from .render import (
-    be_icon_urls, image_urls, is_be_icon_https_url, selected_image_urls, selected_media_urls, selected_urls)
+    body_media_urls, is_be_icon_https_url, selected_image_urls, selected_media_urls, selected_urls)
 from .video import (
-    classify_video_url, is_youtube_thumbnail_url, video_thumbnail_resource, video_urls, youtube_thumbnail_url)
+    classify_video_url, is_youtube_thumbnail_url, video_thumbnail_resource, youtube_thumbnail_url)
 from .thumblimits import (thumbnail_fetch_allowed,
                           thumbnail_manual_fetch_enabled)
 
@@ -883,9 +883,13 @@ class ImageThumbnailOpsMixin:
                     else visible_res):
             body = replacer.apply(res.body) \
                 if replacer is not None else res.body
+            # BEアイコン・画像・動画の候補は本文1回走査で取る
+            # （従来は3関数がそれぞれタグ除去＋URL走査をしていた）
+            _icons, _images, _videos = body_media_urls(
+                body, classifier=self.image_classifier)
             record = {
                 "number": getattr(res, "number", None),
-                "icons": list(dict.fromkeys(be_icon_urls(body))),
+                "icons": list(dict.fromkeys(_icons)),
                 "urls": [],
                 "videos": [],
                 "generated": set(),
@@ -893,13 +897,12 @@ class ImageThumbnailOpsMixin:
                 "sources": {},
             }
             seen = set(record["icons"])
-            for url in image_urls(
-                    body, classifier=self.image_classifier):
+            for url in _images:
                 record["direct"].add(url)
                 if url not in seen:
                     seen.add(url)
                     record["urls"].append(url)
-            for url in video_urls(body):
+            for url in _videos:
                 if url in seen:
                     continue
                 seen.add(url)
@@ -918,9 +921,15 @@ class ImageThumbnailOpsMixin:
                 elif kind == "file":
                     record["videos"].append(url)
             records.append(record)
+        # 窓判定のたびに records 全件から作り直さないよう
+        # レス番号→index をここで1回だけ作る
+        by_number = {}
+        for index, record in enumerate(records):
+            by_number.setdefault(record["number"], index)
         context = {
             "generation": generation,
             "records": records,
+            "by_number": by_number,
             "windowed": set(),
             "attempted": set(),
             "attempted_videos": set(),
@@ -935,7 +944,8 @@ class ImageThumbnailOpsMixin:
             pass
         self._load_thumbnail_window(view)
 
-    def _thumbnail_window_indices(self, view, records) -> list:
+    def _thumbnail_window_indices(self, view, records,
+                                  by_number=None) -> list:
         """画面内＋前後（通常1画面・高速モード3画面）分の
         レスindex。非表示なら空。"""
         from .thumblimits import (centered_res_indices,
@@ -970,9 +980,10 @@ class ImageThumbnailOpsMixin:
             except (AttributeError, RuntimeError, TypeError):
                 positions = []
         if positions:
-            by_number = {}
-            for index, record in enumerate(records):
-                by_number.setdefault(record["number"], index)
+            if by_number is None:
+                by_number = {}
+                for index, record in enumerate(records):
+                    by_number.setdefault(record["number"], index)
             # アンカー位置は表示順。records側のindexへ写して
             # から可視判定する（ツリー表示でも順序が保たれる）
             mapped = [(number, y) for number, y in positions
@@ -998,10 +1009,13 @@ class ImageThumbnailOpsMixin:
                 getattr(anchor, "bottom", False):
             center_index = len(records) - 1
         elif getattr(anchor, "number", None) is not None:
-            for index, record in enumerate(records):
-                if record["number"] == anchor.number:
-                    center_index = index
-                    break
+            if by_number is not None:
+                center_index = by_number.get(anchor.number, 0)
+            else:
+                for index, record in enumerate(records):
+                    if record["number"] == anchor.number:
+                        center_index = index
+                        break
         return centered_res_indices(
             len(records), center_index,
             radius=profile.centered_radius)
@@ -1016,7 +1030,9 @@ class ImageThumbnailOpsMixin:
             return
         records = context["records"]
         indices = [i for i in
-                   self._thumbnail_window_indices(view, records)
+                   self._thumbnail_window_indices(
+                       view, records,
+                       by_number=context.get("by_number"))
                    if i not in context["windowed"]]
         if not indices:
             return
