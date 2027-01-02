@@ -267,7 +267,7 @@ def test_split_drag_adjacent_audit_20261218_night(tmp_path):
     assert '"search_dialog": lambda: self.open_search_dialog()' \
         in menus
     assert "isinstance(thread, bool)" in _src("threadops.py")
-    assert "isinstance(query, str)" in _src("app.py")
+    assert "isinstance(query, str)" in _src("findops.py")
     # 多段ボタンのドラッグ候補は index でなくタブ実体で持つ
     # （押下後にタブが閉じる/ずれても別のタブを掴まない）。
     # 設定オフで開始できなかったらマウス移動を消費しない

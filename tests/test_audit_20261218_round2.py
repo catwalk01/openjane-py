@@ -30,7 +30,8 @@ def test_gesture_target_resolution_remaining_actions():
     assert ctx.count("False, thread=thread") == 2
     assert "open_write_dialog(True, board=board)" in ctx
     # 投稿後の再取得・下書き保存も宛先スレ基準
-    assert "self.load_thread(\n                        thread," in writeops
+    # 投稿後は宛先スレ基準で、開いているタブだけ裏で取り直す
+    assert "_reload_after_post(\n                    board, None if new_thread else thread)" in writeops
     # お気に入りはスレ自身の板URL（一覧側の別板と混ぜない）
     threadops = _src("threadops.py")
     fav = threadops.split("def add_favorite")[1].split("def add_ng")[0]

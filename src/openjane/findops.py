@@ -21,6 +21,58 @@ _MULTI_LABELS = (("and", "AND"), ("or", "OR"))
 
 
 class FindOpsMixin:
+    def apply_search_mode_setting(self, previous_mode) -> None:
+        """検索方式の切替を searcher と開いている検索窓へ反映。
+
+        起動時の方式のままにすると、走査へ切り替えた後の
+        ログ一括削除で既存 search.db を空にしたり、索引へ
+        切り替えても索引更新が始まらなかったりする。
+        """
+        from .searchmode import log_search_mode
+        mode = log_search_mode(self.settings)
+        if mode == previous_mode:
+            return
+        searcher = getattr(self, "searcher", None)
+        if searcher is not None:
+            searcher.set_mode(mode)
+        refresh = getattr(
+            getattr(self, "_search_dialog", None),
+            "refresh_search_mode", None)
+        if refresh is not None:
+            refresh()
+
+    def do_search(self) -> None:
+        query = self.search_edit.currentText().strip()
+        self._record_search_history(query)
+        self.open_search_dialog(query)
+
+    def open_search_dialog(self, query: str = "") -> None:
+        # triggered(bool) 等で文字列以外が来たら空として扱う
+        if not isinstance(query, str):
+            query = ""
+        # ダイアログを複数開くと索引更新が並行し、板選択の
+        # 保存も競合するので1つだけ使い回す。閉じた後に
+        # 開き直したら候補・簡易選択を最新化する
+        dialog = getattr(self, "_search_dialog", None)
+        if dialog is not None:
+            try:
+                visible = dialog.isVisible()
+            except RuntimeError:
+                dialog = None
+            else:
+                if not visible:
+                    dialog.refresh_on_reopen()
+        if dialog is None:
+            from .search_dialog import SearchDialog
+            dialog = SearchDialog(self, self)
+            self._search_dialog = dialog
+        if query:
+            dialog.query_edit.setCurrentText(query)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.query_edit.setFocus()
+
     # --- オプション ---
     def find_options(self) -> FindOptions:
         s = self.settings

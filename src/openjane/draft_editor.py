@@ -436,6 +436,44 @@ class DraftEditorWidget(QWidget):
             self._refresh(select=0)
         self.apply_memo_style()
 
+    def _open_write_dialog_for(self, draft=None):
+        """この下書き（省略時は表示中）を開いている書き込み画面。"""
+        draft = self._current if draft is None else draft
+        if draft is None:
+            return None
+        find = getattr(self.window, "_find_open_write_dialog", None)
+        return find(draft=draft) if find is not None else None
+
+    def _sync_write_dialog_lock(self) -> None:
+        """書き込み画面で開いている下書きはメモ欄側で編集させない。
+
+        非モーダル化で両方同時に触れると、閉じた順で本文が
+        上書きし合い、削除・アンカー追加も画面側の古い本文で
+        消える。編集中の下書きだけ欄を止め、理由を出す
+        （一覧の切替と「書き込み画面で開く」は使える）。
+        直接投稿中はそちらの無効化を優先する。
+        """
+        if getattr(self, "_direct_posting", False):
+            return
+        locked = self._open_write_dialog_for() is not None
+        for widget in (self.subject_edit, self.name_edit,
+                       self.mail_edit, self.sage_check,
+                       self.message_edit, self.del_button,
+                       self.direct_post_button,
+                       self.proofread_panel):
+            widget.setEnabled(not locked)
+        if locked:
+            self.be_check.setEnabled(False)
+            self.be_combo.setEnabled(False)
+            self._set_status(
+                "この下書きは書き込み画面で開いています"
+                "（編集・削除・直接投稿はそちらを閉じてから）")
+        else:
+            self._sync_be_controls()
+            if self.status_label.text().startswith(
+                    "この下書きは書き込み画面で開いています"):
+                self._set_status("")
+
     def focus_message(self) -> None:
         self.message_edit.setFocus()
 
@@ -481,6 +519,24 @@ class DraftEditorWidget(QWidget):
                                   utf16_to_python_index)
         if self.kind != "reply":
             self.set_kind("reply")
+        # 同じ宛先の書き込み画面が開いていれば、アンカーは
+        # 下書きでなく画面側の本文へ足す（下書きへ足すと
+        # 画面を閉じた時点で古い本文に上書きされて消える）
+        find = getattr(self.window, "_find_open_write_dialog", None)
+        if find is not None:
+            from .postguard import thread_key
+            open_dialog = find(dest=thread_key(
+                thread.board_url, thread.dat_name))
+            if open_dialog is not None:
+                raise_dialog = getattr(
+                    self.window, "_raise_write_dialog", None)
+                if raise_dialog is not None:
+                    raise_dialog(open_dialog,
+                                 anchor_number=number)
+                self._anchor_status(
+                    "同じ宛先の書き込み画面が開いています"
+                    "（アンカーはそちらへ入れました）")
+                return True
         # 編集中の下書き自体が宛先一致ならそちらへ入れる。
         # 同じ宛先の新しい下書きが別にあると、編集中の文脈を
         # 離れてそちらへ切り替わってしまうため
@@ -700,8 +756,11 @@ class DraftEditorWidget(QWidget):
             and self.kind != "memo"
         self._be_usable = usable
         posting = getattr(self, "_direct_posting", False)
-        self.be_check.setEnabled(usable and not posting)
-        self.be_combo.setEnabled(usable and not posting)
+        locked = self._open_write_dialog_for() is not None
+        self.be_check.setEnabled(
+            usable and not posting and not locked)
+        self.be_combo.setEnabled(
+            usable and not posting and not locked)
         if not self.be_accounts:
             self.be_combo.setPlaceholderText("BEアカウントなし")
             reason = ("BEアカウントがありません"
@@ -861,6 +920,7 @@ class DraftEditorWidget(QWidget):
             self._load_be(None)
             self._update_target_label()
             self._refresh_proofread()
+            self._sync_write_dialog_lock()
 
     def _load(self, draft) -> None:
         # 同じ下書きの再表示（メモ欄を開き直す・右クリックで
@@ -898,6 +958,7 @@ class DraftEditorWidget(QWidget):
             self.message_edit.blockSignals(False)
         self._update_target_label()
         self._refresh_proofread()
+        self._sync_write_dialog_lock()
 
     def _refresh_proofread(self) -> None:
         """本文の入れ替えに校正パネルを追従させる。
@@ -1014,6 +1075,15 @@ class DraftEditorWidget(QWidget):
         呼び出し側が完了表示で保存失敗を隠さないよう、
         成否を _last_autosave_ok にも残す。
         """
+        if self._open_write_dialog_for() is not None:
+            # 書き込み画面で開いている下書きをメモ欄の自動保存で
+            # 上書きしない（欄は無効化済みだが校正等の
+            # プログラム編集経路への保険）
+            self._last_autosave_ok = False
+            self._set_status(
+                "この下書きは書き込み画面で開いています"
+                "（編集はそちらでしてください）")
+            return False
         if self._current is None:
             # 下書き0件の画面で直接打ち始めても消えないよう新規作成する
             # （名前・メール・sageだけ先に入れた場合も消さない）
@@ -1080,6 +1150,19 @@ class DraftEditorWidget(QWidget):
         self.message_edit.setFocus()
 
     def _delete(self) -> None:
+        if self._open_write_dialog_for() is not None:
+            # 開いている画面を閉じると下書きへ書き戻されるため、
+            # ここで消すと「保存しました」表示のまま本文が
+            # 失われる。画面を前面に出して止める
+            dialog = self._open_write_dialog_for()
+            raise_dialog = getattr(
+                self.window, "_raise_write_dialog", None)
+            if raise_dialog is not None:
+                raise_dialog(dialog)
+            self._set_status(
+                "この下書きは書き込み画面で開いています"
+                "（削除はそちらを閉じてから）")
+            return
         if self._current is not None:
             try:
                 self.store.remove(self._current)
@@ -1127,6 +1210,7 @@ class DraftEditorWidget(QWidget):
             # BE欄はアカウント無し／外部板では無効のままへ戻す
             # （一律に有効化すると無言BEなし投稿の入口になる）
             self._sync_be_controls()
+            self._sync_write_dialog_lock()
 
     def _direct_post(self) -> None:
         if self.kind == "memo":
@@ -1135,6 +1219,16 @@ class DraftEditorWidget(QWidget):
                 "（レス／スレ立て下書きへ切り替えてください）")
             return
         if self._direct_posting:
+            return
+        if self._open_write_dialog_for() is not None:
+            dialog = self._open_write_dialog_for()
+            raise_dialog = getattr(
+                self.window, "_raise_write_dialog", None)
+            if raise_dialog is not None:
+                raise_dialog(dialog)
+            self._set_status(
+                "この下書きは書き込み画面で開いています"
+                "（そちらで書き込んでください）")
             return
         shortcut = getattr(self, "_post_shortcut", None)
         if shortcut is not None and shortcut.composing:

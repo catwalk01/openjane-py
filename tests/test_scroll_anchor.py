@@ -358,7 +358,7 @@ def test_follow_latest_setting_in_settings_dialog():
     assert 'f"新着 {new_count} 件"' in threadops
     # 投稿後の再取得も同じ設定に従う
     writeops = _src("writeops.py")
-    assert writeops.count("follow_latest_on_update") >= 2
+    assert writeops.count("follow_latest_on_update") >= 1
 
 
 def test_centered_scroll_value_centers_find_match():

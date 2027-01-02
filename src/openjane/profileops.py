@@ -186,6 +186,16 @@ class ProfileOpsMixin:
             self.statusBar().showMessage(
                 f"プロファイル「{target.name}」を使用中です")
             return
+        posting = getattr(
+            self, "write_posting_in_progress", None)
+        if posting is not None and posting():
+            # 送信中に新プロセスを起動してから close すると、
+            # 終了停止で旧窓が残り両プロファイルが並行する
+            self.statusBar().showMessage(
+                "書き込み送信中です"
+                "（結果が出てからプロファイルを切り替えて"
+                "ください）")
+            return
         answer = QMessageBox.question(
             self, "プロファイルの切り替え",
             f"プロファイル「{target.name}」へ切り替えます。\n"
@@ -201,6 +211,16 @@ class ProfileOpsMixin:
         except (ProfileError, OSError) as e:
             self.statusBar().showMessage(
                 f"プロファイルを切り替えられませんでした: {e}")
+            return
+        # 開いている書き込み画面は下書きへ保存して閉じてから
+        # 起動する（起動後に close が止まって旧窓が残る経路と、
+        # 保存先プロファイルがずれる経路を断つ）
+        close_dialogs = getattr(
+            self, "close_write_dialogs_for_exit", None)
+        if close_dialogs is not None and not close_dialogs():
+            self.statusBar().showMessage(
+                "書き込み画面を閉じられませんでした"
+                "（プロファイルは切り替えていません）")
             return
         program, args = launch_command(
             target.id, getattr(self, "_launch_skin", ""))

@@ -338,6 +338,28 @@ class SearchDialog(QDialog):
             self, work, done, on_error=failed,
             on_progress=on_progress)
 
+    def refresh_search_mode(self) -> None:
+        """設定で検索方式が変わったとき、開いている窓へ反映する。
+
+        走査→索引では索引更新を始めないと「索引がまだ
+        ありません」のまま閉じて開き直すまで進まず、索引→
+        走査では古い進捗表示が残る。どちらも現在の条件で
+        検索し直す（索引側は完了時にもう一度検索する）。
+        """
+        if self._search_mode() == "scan":
+            self._index_start_pending = False
+            self._index_pending = False
+            self._defer_search_until_indexed = False
+            if not getattr(self, "_indexing", False):
+                self._set_index_progress(self._scan_mode_note())
+        else:
+            self._index_start_pending = True
+            if self.isVisible() and not getattr(
+                    self, "_boards_loading", False):
+                self._start_indexing()
+        if self.isVisible():
+            self._timer.start()
+
     def _maybe_board_rescan(self) -> None:
         """開き直し時の板一覧の読み直しを、落ち着いてから回す。
 
@@ -612,11 +634,20 @@ class SearchDialog(QDialog):
                 self._start_indexing()
             else:
                 self._maybe_board_rescan()
+            if getattr(self, "_research_after_board_load", False):
+                # 走査方式のログ一括削除後。索引完了時の再検索
+                # 経路が無いので、板読み直しの完了で検索し直す
+                # （全取得ログ・手動選択でも0件表示のまま
+                # 残らないように）
+                self._research_after_board_load = False
+                if self.isVisible():
+                    self._timer.start()
 
         def failed(message: str) -> None:
             if generation != self._board_load_generation:
                 return
             self._boards_loading = False
+            self._research_after_board_load = False
             self._board_load_error = (
                 f"板一覧を読み込めませんでした: {message}")
             self._set_panel_loading(False)
@@ -669,8 +700,12 @@ class SearchDialog(QDialog):
             self._search_mode() != "scan"
         self._index_start_pending = \
             self._search_mode() != "scan"
+        self._research_after_board_load = \
+            self._search_mode() == "scan"
         if not getattr(self, "_indexing", False):
-            self._set_index_progress("")
+            self._set_index_progress(
+                self._scan_mode_note()
+                if self._search_mode() == "scan" else "")
         if self.isVisible():
             self._schedule_board_load()
         else:
@@ -1134,10 +1169,16 @@ class SearchDialog(QDialog):
                 query, is_cancelled=is_cancelled, **kwargs)
             # 索引済み件数は0件の理由表示にだけ要る。当たった
             # 検索のたび files／threads を数え直さない
-            stats = searcher.index_stats() \
-                if mode != "scan" and not hits \
-                and hasattr(searcher, "index_stats") \
-                else (0, 0)
+            if not hits and mode == "scan":
+                # 0件が「対象datが無い」のか「一致なし」なのか
+                # 区別する（読めなかったdat数も添える）
+                stats = getattr(
+                    searcher, "last_scan_stats", (0, 0))
+            elif mode != "scan" and not hits \
+                    and hasattr(searcher, "index_stats"):
+                stats = searcher.index_stats()
+            else:
+                stats = (0, 0)
             return hits, stats
 
         def done(result) -> None:
@@ -1220,7 +1261,18 @@ class SearchDialog(QDialog):
         note = self._index_note() if mode != "scan" else ""
         if mode == "scan":
             if not hits:
-                text += "／走査方式（索引なし）"
+                scanned, unreadable = (stats or (0, 0))[:2] \
+                    if stats else (0, 0)
+                if not scanned:
+                    text += ("／対象datがありません"
+                             "（走査方式・索引なし）")
+                elif unreadable:
+                    text += (f"／走査{scanned}datに一致なし"
+                             f"（読めなかったdat {unreadable}件）"
+                             "／走査方式（索引なし）")
+                else:
+                    text += (f"／走査{scanned}datに一致なし"
+                             "／走査方式（索引なし）")
         elif not hits and not indexed and not note:
             note = ("索引がまだありません"
                     "（datを取得済みの板が対象か確認してください）")

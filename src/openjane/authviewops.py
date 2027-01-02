@@ -103,27 +103,17 @@ class AuthViewerOpsMixin:
                         "外部板（5ch・bbspink以外）のhttp/https "
                         "URLを入れてください")
                     return False
-            # 非表示の親（直接投稿用の書き込み画面）の子に
-            # するとWindowsで前面に出ないことがあるため
-            # （推定）、その場合はメインウィンドウの子にする
-            if parent is not None:
-                try:
-                    if not parent.isVisible():
-                        parent = self
-                except RuntimeError:
-                    parent = self
+            # 親は常にメインウィンドウにする。書き込み画面
+            # （非モーダル）の子だと、その画面を閉じたときに
+            # 認証窓ごと破棄され（closeEvent の取り込み・
+            # Cookie消去を通らない）、別宛先画面の認証エラー
+            # でも認証中の窓が捨てられてしまう
+            parent = self
             dialog = getattr(self, "_auth_viewer_dialog", None)
             try:
                 if dialog is not None:
                     dialog.isVisible()
-                    if parent is not None and \
-                            dialog.parent() is not parent:
-                        # 書き込み画面（モーダル）の子でないと
-                        # 操作できないため、親が違う既存窓は
-                        # 作り直す
-                        self._discard_auth_viewer(dialog)
-                        dialog = None
-                    elif getattr(dialog, "board_url", "") \
+                    if getattr(dialog, "board_url", "") \
                             != target_url:
                         self._discard_auth_viewer(dialog)
                         dialog = None

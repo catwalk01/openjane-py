@@ -163,11 +163,28 @@ class LogSearch:
         self._search_lock = threading.RLock()
         # 直近の索引更新で飛ばした dat の理由（表示用）
         self.last_index_errors: list[str] = []
+        # 直近の走査方式検索で見た dat 数・読めなかった dat 数
+        # （0件の理由表示用）。検索ワーカーごとに持つ
+        self._scan_stats_local = threading.local()
         # 旧形式の索引DBを捨てて作り直したときの案内
         # （検索ダイアログが1回だけ表示する）
         self.migration_notice = ""
         if self.mode != MODE_SCAN:
             self._ensure_db()
+
+    def set_mode(self, mode) -> None:
+        """設定の検索方式を反映する（設定保存時に呼ぶ）。
+
+        起動時の方式のままにすると、走査へ切り替えた後も
+        clear_all 等が既存 search.db を空にしたり、索引へ
+        切り替えた後も search_threads が走査のままになる。
+        既存 search.db 自体は消さない（戻せばそのまま使える）。
+        """
+        self.mode = sanitize_log_search_mode(mode)
+
+    @property
+    def last_scan_stats(self) -> tuple[int, int]:
+        return getattr(self._scan_stats_local, "stats", (0, 0))
 
     def _ensure_db(self):
         """索引DBを開く（索引方式で初めて必要になったとき）。
@@ -479,10 +496,11 @@ class LogSearch:
         DELETE だけだと本文が空きページや WAL に残るので、
         VACUUM と WAL チェックポイントで実体も消す。
         """
-        if self.db is None:
-            # 走査方式で索引を開いていない。既存の search.db
-            # には触らない（索引方式へ戻したときの差分更新で
-            # 消えた dat の索引は掃除される）
+        if self.mode == MODE_SCAN or self.db is None:
+            # 走査方式では、索引を開いたことがあっても既存の
+            # search.db には触らない（設定の案内通り自動削除
+            # せず、索引方式へ戻したときの差分更新で消えた
+            # dat の索引は掃除される）
             return
         with self._index_lock, self._search_lock:
             try:
@@ -1351,7 +1369,36 @@ class LogSearch:
     # --- dat 走査（3文字未満・正規表現・否定だけ） ---------------
 
     @staticmethod
-    def _raw_might_match(query, raw: bytes,
+    def _entity_form_in_raw(text: str, haystack: bytes) -> bool:
+        """語中のどれかの文字の実体参照形が生バイト列に在るか。
+
+        b"&" がある dat 全部を解析へ回すと &gt;&gt; アンカーの
+        ある大半の dat で事前絞り込みが死ぬので、語の文字に
+        対応する参照形（10進・16進・名前付き）だけを見る。
+        haystack は大小畳み込み済みの場合があるので参照形も
+        小文字で比べる（名前付き参照は小文字が正だが、大文字
+        混じりもほどく側が拾う場合に備える）。
+        """
+        if b"&" not in haystack:
+            return False
+        from html.entities import codepoint2name
+        import re as _re
+        lowered = haystack.lower()
+        for ch in set(text):
+            code = ord(ch)
+            # 先行ゼロ付き（&#012356;）もほどく側は拾う
+            if _re.search(
+                    rb"&#0*" + str(code).encode("ascii") + rb";"
+                    rb"|&#x0*" + format(code, "x").encode("ascii")
+                    + rb";", lowered):
+                return True
+            name = codepoint2name.get(code)
+            if name and f"&{name};".encode("ascii") in lowered:
+                return True
+        return False
+
+    @classmethod
+    def _raw_might_match(cls, query, raw: bytes,
                          board: str, title: str) -> bool:
         """dat のバイト列に肯定語が入り得るか（事前絞り込み）。
 
@@ -1417,6 +1464,13 @@ class LogSearch:
                     haystack = raw
                 if needle in haystack:
                     continue
+                if cls._entity_form_in_raw(term.text, haystack):
+                    # 実体参照（&#12354; / &gt; 等）で書かれた
+                    # 本文・タイトルは、ほどいた後のテキストで
+                    # 一致しても生バイト列に語が無い。先頭・末尾
+                    # 文字自体が無い場合も含め、解析へ回す
+                    # （索引方式はほどいた後を持つので当たる）
+                    continue
                 # 二分判定は語の長さ回だけ全走査するので、
                 # 先頭・末尾の文字が在る場合だけに絞る
                 # （タグ・実体参照を挟んでも両端は生バイト列に
@@ -1454,31 +1508,30 @@ class LogSearch:
 
     def _scan_one_thread(self, query, scope, board, dat_name,
                          title, board_path, date_from, date_to,
-                         limit, is_cancelled) -> list[Hit]:
+                         limit, is_cancelled,
+                         unreadable=None) -> list[Hit]:
         """dat 1件を走査してヒットを返す（title=None は未取得）。
 
         バイト列の事前絞り込みで大半の dat は解析しない。
-        時期の上限より後に作られたスレは読む前に落とす
-        （レス日付はスレ作成より前にはならない。dat名が
-        作成時刻でない外部板では判定できず落とさない）。
+        時期判定はレス日付だけで行う。dat名＝作成時刻とみなして
+        読む前に落とすと、改名・持ち込みログや dat名が作成
+        時刻でない外部板で、索引方式（レス日付判定）と結果が
+        食い違う。unreadable は読めなかった dat の記録用
+        リスト（0件の理由表示。並列ワーカーから append する）。
         """
-        if date_to is not None:
-            created = self._res_date(dat_name, "")
-            # dat名の時刻はローカル変換、レス日付は日本時間
-            # 表記なので、時差で1日ずれる分は落とさない
-            import datetime as _dt
-            if created is not None and created > \
-                    date_to + _dt.timedelta(days=1):
-                return []
         try:
             raw = self._dat_path(board_path, dat_name).read_bytes()
         except OSError:
+            if unreadable is not None:
+                unreadable.append(dat_name)
             return []
         if not self._raw_might_match(query, raw, board, title):
             return []
         try:
             res_list = parse_dat(raw)
         except ValueError:
+            if unreadable is not None:
+                unreadable.append(dat_name)
             return []
         if title is None:
             title = res_list[0].title if res_list else ""
@@ -1556,6 +1609,7 @@ class LogSearch:
         else:
             board_keys = None
         if not self.log_root.is_dir():
+            self._scan_stats_local.stats = (0, 0)
             return []
         entries = []
         for entry, board_path in self._iter_dat_files():
@@ -1566,6 +1620,8 @@ class LogSearch:
             if is_cancelled is not None and is_cancelled():
                 return []
         entries.sort()
+        unreadable: list = []
+        self._scan_stats_local.stats = (len(entries), 0)
         hits: list[Hit] = []
         workers = max(1, min(8, (os.cpu_count() or 2)))
         batch_size = workers * 16
@@ -1578,7 +1634,8 @@ class LogSearch:
                 if board_path != "." else self.log_root.name
             return self._scan_one_thread(
                 query, scope, board, dat_name, None, board_path,
-                date_from, date_to, limit, is_cancelled)
+                date_from, date_to, limit, is_cancelled,
+                unreadable=unreadable)
 
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1594,6 +1651,8 @@ class LogSearch:
                     hits += found
                     if len(hits) >= limit:
                         break
+        self._scan_stats_local.stats = (
+            len(entries), len(unreadable))
         if len(hits) < limit and is_cancelled is not None \
                 and is_cancelled():
             return []
@@ -1648,7 +1707,7 @@ class LogSearch:
 
     def index_stats(self) -> tuple[int, int]:
         """索引済み dat 数とスレ数（0件の理由表示用）。"""
-        if self.db is None:
+        if self.mode == MODE_SCAN or self.db is None:
             return 0, 0  # 走査方式では索引を開いていない
         try:
             with self._search_connection() as db:
@@ -1698,30 +1757,35 @@ class LogSearch:
             board = board_path.rsplit("/", 1)[-1] \
                 if board_path != "." else self.log_root.name
             try:
-                with open(self._dat_path(board_path, dat_name),
-                          "rb") as handle:
-                    first = handle.readline()
-                    res_count = 1 + sum(
-                        chunk.count(b"\n")
-                        for chunk in iter(
-                            lambda: handle.read(65536), b""))
+                raw = self._dat_path(
+                    board_path, dat_name).read_bytes()
             except OSError:
                 continue
-            parts = first.decode("cp932", errors="replace") \
-                .rstrip("\r\n").split("<>")
-            title = parts[4] if len(parts) > 4 else ""
+            # タイトルは実体参照をほどいた形、レス数は実際の
+            # レス行数で数える（改行数＋1だと末尾改行なし・
+            # 空datで索引方式とずれる）。索引方式の threads 表
+            # も parse_dat 由来なので判定を揃える
+            try:
+                res_list = parse_dat(raw)
+            except ValueError:
+                continue
+            title = res_list[0].title if res_list else ""
+            res_count = len(res_list)
             if query.matches({"title": title, "board": board}):
                 rows.append((board, dat_name, title, res_count))
         return rows
 
     def search_threads(self, query_text: str,
-                       boards=None) -> list[tuple[str, str, str, int]]:
+                       boards=None,
+                       mode=None) -> list[tuple[str, str, str, int]]:
         """スレッドタイトルの即時検索（board, dat_name, title, res_count）。
 
         boards で対象板を絞れる（instant_search と同じキー）。
         """
         query = parse_query(query_text)
-        if self.mode == MODE_SCAN:
+        if sanitize_log_search_mode(
+                mode if mode is not None else self.mode) \
+                == MODE_SCAN:
             return self._scan_search_threads(query, boards)
         board_sql, board_params = self._board_filter(
             boards, "board", "board_path")

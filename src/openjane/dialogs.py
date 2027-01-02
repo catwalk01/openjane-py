@@ -440,6 +440,9 @@ class ThreadView(QTextBrowser):
         self._pending_scroll_anchor_clamped = False
         self._pending_scroll_anchor_settle_done = False
         self._pending_defer_if_no_anchor = defer_if_no_anchor
+        # 前の世代の再試行チェーン・通知予約の印は引き継がない
+        self._pending_scroll_apply_scheduled = None
+        self._pending_scroll_retry_scheduled = None
         if anchor.number is not None or anchor.bottom:
             self._scroll_snapshot = anchor
         self._apply_scroll_anchor(anchor, defer_if_no_anchor)
@@ -468,6 +471,8 @@ class ThreadView(QTextBrowser):
         self._pending_scroll_anchor_clamped = False
         self._pending_scroll_anchor_settle_done = False
         self._pending_defer_if_no_anchor = False
+        self._pending_scroll_apply_scheduled = None
+        self._pending_scroll_retry_scheduled = None
         if not keep_pinned:
             self._pinned_latest = False
             # 意図的に動いたら検索中央寄せの寄せ直し対象から外す
@@ -642,12 +647,27 @@ class ThreadView(QTextBrowser):
             return
         generation = getattr(
             self, "_scroll_restore_generation", None)
+        if getattr(self, "_pending_scroll_apply_scheduled",
+                   None) == generation:
+            # 同じイベントループ内の通知連打（範囲・文書・
+            # リサイズ）で全走査の当て直しを何本も積まない。
+            # 適用は発火時点の状態を読むので1本で足りる
+            return
+        self._pending_scroll_apply_scheduled = generation
         final = bool(getattr(
             self, "_pending_scroll_anchor_settle_done", False))
         QTimer.singleShot(
             0, self,
-            lambda: self._apply_pending_scroll_anchor(
+            lambda: self._apply_scheduled_pending_scroll_anchor(
                 generation, final=final))
+
+    def _apply_scheduled_pending_scroll_anchor(
+            self, generation, final: bool = False) -> None:
+        if getattr(self, "_pending_scroll_apply_scheduled",
+                   None) == generation:
+            self._pending_scroll_apply_scheduled = None
+        self._apply_pending_scroll_anchor(
+            generation, final=final)
 
     def _on_scroll_range_changed(self, _min, _max) -> None:
         if getattr(self, "_pinned_latest", False) and self.isVisible():
@@ -682,6 +702,12 @@ class ThreadView(QTextBrowser):
         if generation != getattr(
                 self, "_scroll_restore_generation", None):
             return  # 新しい再描画・画像挿入に取って代わられた
+        if attempt > 0 and getattr(
+                self, "_pending_scroll_retry_scheduled",
+                None) == generation:
+            # 再試行チェーン自身の発火。次の1本を張り直せる
+            # よう印を消費する（通知側の適用は消費しない）
+            self._pending_scroll_retry_scheduled = None
         anchor = getattr(self, "_pending_scroll_anchor", None)
         if anchor is None or not self.isVisible():
             return  # 非表示なら showEvent で当てる
@@ -696,6 +722,7 @@ class ThreadView(QTextBrowser):
             self._pending_scroll_anchor_clamped = False
             self._pending_scroll_anchor_settle_done = False
             self._pending_defer_if_no_anchor = False
+            self._pending_scroll_retry_scheduled = None
         elif final and not anchor.bottom:
             # セトル最終でも届いていない。読み込みが遅く範囲の
             # 拡大が400msより後になる場合に、切り詰められた
@@ -705,7 +732,13 @@ class ThreadView(QTextBrowser):
             # ユーザーが動けば世代が変わって止まる）
             self._pending_scroll_anchor_settle_done = True
             if getattr(self, "_pending_scroll_anchor_clamped",
-                       False) and attempt < 40:
+                       False) and attempt < 40 and getattr(
+                           self,
+                           "_pending_scroll_retry_scheduled",
+                           None) != generation:
+                # 通知のたびに再試行チェーンを増やさない。
+                # 既に走っているチェーンが次の250msで当てる
+                self._pending_scroll_retry_scheduled = generation
                 QTimer.singleShot(
                     250, self,
                     lambda: self._apply_pending_scroll_anchor(
@@ -1150,7 +1183,18 @@ class ThreadView(QTextBrowser):
             self._gesture_points = []
         anchor = self.anchorAt(event.pos())
         self.on_hover(QUrl(anchor) if anchor else QUrl(""))
+        # ドラッグ選択で画面端を越えるとオートスクロールする。
+        # その意図的移動を保留中の当て直しで引き戻さない
+        # （ホイールと同じく実際に動いたときだけ取り消す）
+        bar = self.verticalScrollBar()
+        h_bar = self.horizontalScrollBar()
+        before = (bar.value(), h_bar.value())
         super().mouseMoveEvent(event)
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            if bar.value() != before[0]:
+                self.cancel_pending_scroll_anchor()
+            elif h_bar.value() != before[1]:
+                self.cancel_pending_scroll_anchor(keep_pinned=True)
 
     def select_all_body(self) -> bool:
         """スレ全体（表示中の分）を全部選択する（抽出中は抽出分）。
@@ -1343,7 +1387,18 @@ class ThreadView(QTextBrowser):
             super().keyPressEvent(event)
             self.note_scroll_position()
             return
+        # Left/Right・Shift/Ctrl+Right 等のカーソル移動でも
+        # スクロールする。実際に動いたら保留中の当て直しを
+        # 取り消す（動かないキーでは保留を維持する）
+        bar = self.verticalScrollBar()
+        h_bar = self.horizontalScrollBar()
+        before = (bar.value(), h_bar.value())
         super().keyPressEvent(event)
+        if bar.value() != before[0]:
+            self.cancel_pending_scroll_anchor()
+            self.note_scroll_position()
+        elif h_bar.value() != before[1]:
+            self.cancel_pending_scroll_anchor(keep_pinned=True)
 
 
 class ExternalBoardDialog(QDialog):

@@ -92,8 +92,9 @@ def test_reload_paths_clear_but_auto_and_open_do_not():
 
     writeops = (ROOT / "src/openjane/writeops.py").read_text(
         encoding="utf-8")
-    # 投稿後の再取得でも解除（自分のレスが抽出で隠れない）
-    assert writeops.count("clear_popular=True") == 2
+    # 投稿後の再取得でも解除（自分のレスが抽出で隠れない。
+    # _reload_after_post に集約）
+    assert writeops.count("clear_popular=True") == 1
 
     # スレを開く通常経路（板一覧・お気に入り・復元等）は解除しない
     for name in ("boardops.py", "sessionops.py", "favpatrolops.py"):

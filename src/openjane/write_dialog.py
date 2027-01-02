@@ -248,9 +248,7 @@ class WriteDialog(QDialog):
                 "BEを付け直してください。BEなしで書くなら"
                 "下書き／メモ欄でBEを外してからもう一度押して"
                 "ください（書き込みはしていません）")
-            from .be import clear_be_cookies
-            clear_be_cookies(self.poster.jar)
-            self.poster.save_cookies()
+            self._clear_be_cookies_if_idle()
         self.be_check.setChecked(be_on)
         if not self._be_applies:
             self.be_check.setEnabled(False)
@@ -409,7 +407,8 @@ class WriteDialog(QDialog):
         aa_key = "Ctrl+Space"
         if window is not None:
             aa_key = window.keyconf.keys.get("aa_list") or aa_key
-        QShortcut(QKeySequence(aa_key), self, activated=self.pick_aa)
+        self._aa_shortcut = QShortcut(
+            QKeySequence(aa_key), self, activated=self.pick_aa)
         # Shift+Enter で書き込み実行（keyconf.ini の post_submit。
         # 本文欄の Enter は改行のまま、IME変換中は発火しない）
         from .postshortcut import PostShortcut, resolve_post_key
@@ -556,6 +555,99 @@ class WriteDialog(QDialog):
 
         list_widget.itemDoubleClicked.connect(choose)
         dialog.exec()
+
+    def _clear_be_cookies_if_idle(self) -> bool:
+        """送信中でなければBE Cookieを消す。送信中なら触らない。
+
+        別宛先の画面の自動チェックアウトが post_lock の外で
+        jar を消すと、送信中画面がBEログイン後・投稿前に
+        BEなしへ化ける。消せなかった分は、その画面自身の
+        投稿時（ロック下で消してから書く）に処理される。
+        """
+        lock = getattr(self.poster, "post_lock", None)
+        if lock is not None and not lock.acquire(blocking=False):
+            return False
+        try:
+            from .be import clear_be_cookies
+            clear_be_cookies(self.poster.jar)
+            self.poster.save_cookies()
+            return True
+        finally:
+            if lock is not None:
+                lock.release()
+
+    def refresh_shortcuts(self) -> None:
+        """キー割り当て（AA・投稿キー）を現在の設定へ合わせる。"""
+        if self.window is None:
+            return
+        from PySide6.QtGui import QKeySequence
+        aa_key = self.window.keyconf.keys.get("aa_list") \
+            or "Ctrl+Space"
+        shortcut = getattr(self, "_aa_shortcut", None)
+        if shortcut is not None:
+            shortcut.setKey(QKeySequence(aa_key))
+        from .postshortcut import resolve_post_key
+        post_shortcut = getattr(self, "_post_shortcut", None)
+        if post_shortcut is not None:
+            post_shortcut.set_key(resolve_post_key(self.window))
+
+    def refresh_be_accounts(self) -> None:
+        """BEアカウント一覧を設定・BEIDList.txt の現在値へ合わせる。
+
+        開きっぱなしの画面が、設定で変えた／消した旧
+        アカウント・旧パスワードで投稿しないようにする。
+        選択はメアド＋出現順で保持し、消えていたらBEを
+        外して理由を出す（別アカウントへ寄せない）。
+        """
+        if self.window is None or getattr(self, "_posting", False):
+            return
+        from .befield import load_be_accounts
+        settings = self.window.settings
+        accounts = load_be_accounts(self.window, settings)
+        if [(a.mail, a.password) for a in accounts] == \
+                [(a.mail, a.password) for a in self.be_accounts]:
+            return
+        index = self.be_combo.currentIndex()
+        selected = self.be_accounts[index] \
+            if 0 <= index < len(self.be_accounts) else None
+        occurrence = 0
+        if selected is not None:
+            from .bewheel import occurrence_of
+            occurrence = occurrence_of(
+                [a.mail for a in self.be_accounts], index)
+        self.be_accounts = accounts
+        self.be_combo.blockSignals(True)
+        try:
+            self.be_combo.clear()
+            self.be_combo.addItems(
+                [a.label for a in self.be_accounts])
+            new_index = -1
+            if selected is not None:
+                matches = [i for i, a in enumerate(accounts)
+                           if a.mail == selected.mail]
+                if matches:
+                    new_index = matches[min(
+                        occurrence, len(matches) - 1)]
+            elif accounts:
+                new_index = 0
+            self.be_combo.setCurrentIndex(new_index)
+        finally:
+            self.be_combo.blockSignals(False)
+        self._be_missing = selected is not None and new_index < 0
+        if self._be_missing and self.be_check.isChecked():
+            self.be_check.blockSignals(True)
+            try:
+                self.be_check.setChecked(False)
+            finally:
+                self.be_check.blockSignals(False)
+            self._be_drop_reason = (
+                "選んでいたBEアカウントが設定から消えました"
+                "（別アカウントを選ぶか、BEなしで書いて"
+                "ください。書き込みはしていません）")
+            self.status_label.setText(self._be_drop_reason)
+        if not accounts:
+            self.be_combo.setPlaceholderText("BEアカウントなし")
+        self._set_be_controls_posting(False)
 
     def _set_be_controls_posting(self, posting: bool) -> None:
         """送信中はBE欄を触れないようにする。
@@ -789,9 +881,7 @@ class WriteDialog(QDialog):
             if settings is not None and not self._be_touched \
                     and self._be_checkout_due(settings):
                 self.be_check.setChecked(False)
-                from .be import clear_be_cookies
-                clear_be_cookies(self.poster.jar)
-                self.poster.save_cookies()
+                self._clear_be_cookies_if_idle()
                 self.post_button.setEnabled(True)
                 self.status_label.setText(
                     "経過時間でBEを自動チェックアウトしました。"
@@ -921,7 +1011,32 @@ class WriteDialog(QDialog):
             if lock is None:
                 return _final_job()
             with lock:
-                return _final_job()
+                # Samba待ちは do_post 時点だけでなくロック取得後
+                # にも確かめる。2画面とも待ち時間前に押すと、
+                # 2件目がロック待ちの後にそのまま投稿されて
+                # 待ち時間を迂回できてしまう。成功の記録も
+                # ロック内で付ける（GUI側の完了処理を待つと
+                # 次のジョブが記録前に始まる）
+                if self.window is not None \
+                        and self.confirm_fields is None:
+                    remaining = self.window.write_wait.remaining(
+                        self.board.url,
+                        self.window.settings.write_wait_adjust)
+                    if remaining > 0:
+                        return PostResult(
+                            PostStatus.ERROR,
+                            f"Samba待ち中です（あと{remaining}秒）"
+                            "（書き込みはしていません）")
+                result = _final_job()
+                if result is not None and result.status in (
+                        PostStatus.SUCCESS, PostStatus.CONFIRM) \
+                        and self.window is not None:
+                    try:
+                        self.window.write_wait.note_posted(
+                            self.board.url)
+                    except Exception:  # noqa: BLE001
+                        pass
+                return result
         run_async(self, job, self.on_posted, on_error=on_error)
 
     def on_posted(self, result: PostResult) -> None:
@@ -998,7 +1113,13 @@ class WriteDialog(QDialog):
                 # 完了通知を巻き込まない
                 if self.window is not None:
                     try:
-                        learned = self.window.write_wait \
+                        # 自前で止めた分（ロック取得後のSamba
+                        # 再確認等）はサーバの規制エラーではない
+                        # ので学習・最終投稿時刻の更新をしない
+                        # （待ち時間が延びてしまう）
+                        learned = None if \
+                            "書き込みはしていません" in result.message \
+                            else self.window.write_wait \
                             .learn_from_error(
                                 self.board.url, result.message)
                         if learned is not None:
@@ -1016,11 +1137,11 @@ class WriteDialog(QDialog):
                 except Exception:  # noqa: BLE001
                     pass
                 # 外部板で認証を要求されたら、ちょっと見
-                # ビューワーを自動で立ち上げる。書き込み画面が
-                # 表示中ならその子、直接投稿で
-                # 非表示ならメインウィンドウの子にする
-                # （非表示の親の子だとWindowsで前面に出ない
-                # ことがある。推定）。起動で例外が出ても
+                # ビューワーを自動で立ち上げる。親は常に
+                # メインウィンドウにする（非モーダル書き込み
+                # 画面の子だと、画面を閉じたときに認証窓ごと
+                # 破棄され、別画面の認証エラーでも捨てられる）。
+                # 起動で例外が出ても
                 # 完了通知を落とさない（落とすと下書き欄が
                 # 「送信中…」のまま固まる）
                 if self.window is not None:
@@ -1031,8 +1152,7 @@ class WriteDialog(QDialog):
                         try:
                             opened = maybe(
                                 self.board, result.message,
-                                parent=self if self.isVisible()
-                                else self.window)
+                                parent=self.window)
                         except Exception as exc:  # noqa: BLE001
                             opened = False
                             auth_note = (

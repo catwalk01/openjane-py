@@ -295,6 +295,17 @@ class MenuMixin:
                 used_keys.add(normalized)
             else:
                 action.setShortcut("")
+        # 開いている書き込み画面・メモ欄の投稿キー／AAキーも
+        # 追随させる（旧キーで投稿できてしまわないように）
+        refresh_write = getattr(
+            self, "refresh_open_write_dialogs", None)
+        if refresh_write is not None:
+            refresh_write()
+        editor = getattr(self, "memo_editor", None)
+        shortcut = getattr(editor, "_post_shortcut", None)
+        if shortcut is not None:
+            from .postshortcut import resolve_post_key
+            shortcut.set_key(resolve_post_key(self))
 
     def save_keyconf_result(self, result) -> str:
         """設定画面のキーコンフィグ編集を保存して即反映する。

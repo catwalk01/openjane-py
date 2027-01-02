@@ -306,7 +306,8 @@ def test_search_dialog_adjacent_wiring():
     assert "_executed_query" in dialog
     app = (ROOT / "app.py").read_text(encoding="utf-8")
     # ダイアログは1つだけ使い回す／local:// に board_path
-    assert "_search_dialog" in app
+    assert "_search_dialog" in (ROOT / "findops.py").read_text(
+        encoding="utf-8")
     assert 'f"local://{local_key}/"' in app
     assert "thread.res_count = len(thread.res_list)" in app
 

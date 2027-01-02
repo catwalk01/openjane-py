@@ -92,6 +92,8 @@ class WriteOpsMixin:
         dialog.finished.connect(finished)
         dialog.setModal(False)
         self._raise_write_dialog(dialog)
+        # メモ欄で同じ下書きを同時編集・削除できないよう止める
+        self._sync_memo_write_lock()
         return dialog
 
     def close_write_dialogs_for_exit(self) -> bool:
@@ -112,6 +114,77 @@ class WriteOpsMixin:
         for dialog in dialogs:
             dialog.reject()
         return not self._open_write_dialog_list()
+
+    def write_posting_in_progress(self) -> bool:
+        """送信中の書き込みがあるか（あれば画面を前面に出す）。
+
+        プロファイル切替のように、送信結果を知らないまま
+        旧プロセスを残す／終了する経路の前段で使う。
+        """
+        for dialog in list(self._open_write_dialog_list()):
+            if getattr(dialog, "_posting", False):
+                self._raise_write_dialog(dialog)
+                return True
+        return getattr(self, "_direct_posting_draft", None) \
+            is not None
+
+    def refresh_open_write_dialogs(self) -> None:
+        """開いている書き込み画面へ設定（BE一覧・キー）を反映。
+
+        非モーダルで開きっぱなしの画面が、設定で変えた
+        旧BEアカウント・旧投稿キーで投稿しないようにする。
+        送信中の画面は実際に書いている内容とずれるので
+        触らない（次に開く画面から反映される）。
+        """
+        for dialog in list(self._open_write_dialog_list()):
+            if getattr(dialog, "_posting", False):
+                continue
+            for name in ("refresh_be_accounts",
+                         "refresh_shortcuts"):
+                refresh = getattr(dialog, name, None)
+                if refresh is not None:
+                    refresh()
+
+    def _sync_memo_write_lock(self) -> None:
+        editor = getattr(self, "memo_editor", None)
+        sync = getattr(editor, "_sync_write_dialog_lock", None)
+        if sync is not None:
+            sync()
+
+    def _reload_after_post(self, board, thread) -> None:
+        """投稿成功後の再読み込み（開いている分だけ・裏で）。
+
+        非モーダルで開いている間に宛先タブを閉じた／ログを
+        削除した／板タブを閉じた場合、成功時に無条件で
+        load_thread／load_board するとタブが復活して表示を
+        奪い、削除済みログまで取り直してしまう。開いている
+        スレだけ activate=False で取り直し、板は現在表示中の
+        板のときだけ一覧を更新する。
+        """
+        if thread is not None:
+            from .logdeleteconfirm import thread_key_in
+            if thread_key_in(
+                    getattr(self, "_log_deleted_keys", set()),
+                    thread.board_url, thread.dat_name):
+                return  # 削除済みログを投稿成功で復活させない
+            open_thread = any(
+                getattr(tab_thread, "board_url", "")
+                == thread.board_url
+                and getattr(tab_thread, "dat_name", "")
+                == thread.dat_name
+                for tab_thread, _view in list(
+                    getattr(self, "tabs", {}).values()))
+            if open_thread:
+                self.load_thread(
+                    thread, activate=False,
+                    follow_latest=self.settings
+                    .follow_latest_on_update,
+                    clear_popular=True)
+            return
+        current = getattr(self, "current_board", None)
+        if board is not None and current is not None \
+                and current.url == board.url:
+            self.load_board(board)
 
     # --- 簡易校正のオン／オフ ---
     def proofread_enabled(self) -> bool:
@@ -829,6 +902,17 @@ class WriteOpsMixin:
             on_done(False, "このスレには書き込めません"
                     "（元の板から開き直してください）")
             return
+        from .postguard import thread_key as _dest_key
+        same_dest = self._find_open_write_dialog(dest=_dest_key(
+            board.url, thread.dat_name if thread else ""))
+        if same_dest is not None:
+            # 別下書きでも、同じ宛先の書き込み画面が開いて
+            # いる間に直接投稿すると二重投稿の入口になる
+            self._raise_write_dialog(same_dest)
+            on_done(False, "同じ宛先の書き込み画面が開いています"
+                    "（そちらで書き込むか、閉じてから"
+                    "直接投稿してください）")
+            return
         self._direct_posting_draft = draft
         epoch = getattr(self, "_log_clean_epoch", 0)
         dialog_holder = {}
@@ -860,14 +944,11 @@ class WriteOpsMixin:
                         if epoch != getattr(
                                 self, "_log_clean_epoch", 0):
                             pass
-                        elif draft.kind == "thread":
-                            self.load_board(board)
-                        elif thread is not None:
-                            self.load_thread(
-                                thread,
-                                follow_latest=self.settings
-                                .follow_latest_on_update,
-                                clear_popular=True)
+                        else:
+                            self._reload_after_post(
+                                board,
+                                None if draft.kind == "thread"
+                                else thread)
                     except Exception:  # noqa: BLE001
                         pass
                 self.statusBar().showMessage(message)
@@ -984,8 +1065,9 @@ class WriteOpsMixin:
                             f"保存できませんでした: {exc}"
                             "（再起動で下書きが残っていたら"
                             "消してください）")
-                    if draft.kind == "thread":
-                        self.load_board(board)
+                    self._reload_after_post(
+                        board,
+                        None if draft.kind == "thread" else thread)
                 else:
                     # 投稿せず閉じても編集が消えないよう下書きへ書き戻す。
                     # 本文を全部消した場合や名前・メール・sageだけを
@@ -1012,6 +1094,16 @@ class WriteOpsMixin:
                             self.draft_store.remove(draft)
                             self.statusBar().showMessage(
                                 "下書きを削除しました")
+                        elif draft not in self.draft_store.drafts:
+                            # 開いている間に下書きが消えていた
+                            # （削除はメモ欄側で止めるが、復元等
+                            # の別経路もある）。update は一覧に
+                            # 無い下書きを戻さないので、保存した
+                            # つもりで本文を失わないよう戻す
+                            self.draft_store.add(draft)
+                            self.statusBar().showMessage(
+                                "下書きが消えていたため"
+                                "下書きに戻しました")
                         else:
                             self.draft_store.update(draft)
                             self.statusBar().showMessage(
@@ -1180,15 +1272,10 @@ class WriteOpsMixin:
 
         def on_finished(result) -> None:
             if result == QDialog.DialogCode.Accepted:
-                if new_thread:
-                    self.load_board(board)
-                else:
-                    # 投稿先スレだけ取り直す（現在の別スレを更新しない）
-                    self.load_thread(
-                        thread,
-                        follow_latest=self.settings
-                        .follow_latest_on_update,
-                        clear_popular=True)
+                # 投稿先が開いている場合だけ裏で取り直す
+                # （閉じたタブ・削除したログを復活させない）
+                self._reload_after_post(
+                    board, None if new_thread else thread)
             elif dialog.message_edit.toPlainText().strip() or \
                     dialog.subject_edit.text().strip():
                 # 閉じても消えないよう下書きへ自動保存

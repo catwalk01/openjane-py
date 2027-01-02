@@ -70,6 +70,25 @@ class PostShortcut(QObject):
             if widget is not None:
                 widget.installEventFilter(self)
 
+    def set_key(self, key) -> None:
+        """キー割り当てを設定変更へ追随させる（開いたままの画面用）。"""
+        from PySide6.QtGui import QKeySequence, QShortcut
+        sequences = post_key_sequences(key)
+        while len(self.shortcuts) > len(sequences):
+            shortcut = self.shortcuts.pop()
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        while len(self.shortcuts) < len(sequences):
+            shortcut = QShortcut(QKeySequence(""), self.parent())
+            shortcut.setContext(
+                Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(self._on_activated)
+            self.shortcuts.append(shortcut)
+        for shortcut, sequence in zip(self.shortcuts, sequences):
+            shortcut.setKey(QKeySequence(sequence))
+            shortcut.setEnabled(True)
+
     @property
     def composing(self) -> bool:
         return self._composing

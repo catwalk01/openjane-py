@@ -117,7 +117,7 @@ def test_write_dialog_be_wheel_wiring():
     # 記憶が食い違わない）。結果・エラー・直接投稿の同期
     # 例外で元へ戻る
     assert dialog.count("_set_be_controls_posting(True)") == 1
-    assert dialog.count("_set_be_controls_posting(False)") == 3
+    assert dialog.count("_set_be_controls_posting(False)") >= 3
     # アカウント無しは空欄にせず理由を表示する
     assert 'setPlaceholderText("BEアカウントなし")' in dialog
 

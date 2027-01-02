@@ -75,8 +75,9 @@ def test_write_dialog_notifies_draft_even_if_auth_viewer_fails():
     assert "except Exception as exc:" in write
     assert "認証ビューワーを開けませんでした" in write
     assert "認証ビューワーを開きました" in write
-    # 直接投稿（非表示）ではメインウィンドウの子にする
-    assert "parent=self if self.isVisible()" in write
+    # 親は常にメインウィンドウ（非モーダル書き込み画面を
+    # 閉じても認証窓が一緒に破棄されない）
+    assert "parent=self.window" in write
     # 完了通知は認証ビューワー処理の後でも必ず届く位置にある
     assert write.index("auth_note") < write.index(
         "self._notify_direct(\n                    False, "
