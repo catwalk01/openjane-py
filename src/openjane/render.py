@@ -61,15 +61,19 @@ def is_image_url(url: str) -> bool:
     ような中間一致は画像ではない。動画判定
     （video.is_video_file_url）と同じ数え方に揃える。
     """
-    from urllib.parse import urlparse
+    # urlparse はレス×URLごとに呼ぶと描画の無視できない
+    # 割合を占める。判定に要るのはスキームとパス末尾だけ
+    # なので文字列で見る（クエリ・フラグメントは落とし、
+    # ホストだけの https://a.jpg はパスが無いので対象外）
     core, _suffix = split_url_trailing_punct(url)
-    try:
-        parsed = urlparse(core)
-    except ValueError:
+    scheme, sep, rest = core.partition("://")
+    if not sep or scheme.lower() not in ("http", "https", "sssp"):
         return False
-    if parsed.scheme.lower() not in ("http", "https", "sssp"):
+    path = rest.split("?", 1)[0].split("#", 1)[0]
+    slash = path.find("/")
+    if slash < 0:
         return False
-    return (parsed.path or "").lower().endswith(IMAGE_EXTS)
+    return path[slash:].lower().endswith(IMAGE_EXTS)
 
 
 def body_url_text(body: str) -> str:
@@ -80,6 +84,12 @@ def body_url_text(body: str) -> str:
     拾わない。タグ除去は実体参照をほどく前に行う
     （&lt;a …&gt; は表示でもテキストとして残るため）。
     """
+    if "<" not in body:
+        # タグが無ければ除去する物も無い。実体参照だけほどく
+        # （decode_entities 側にも & 無しの高速経路がある）。
+        # サムネイル候補走査は全表示レス分これを通るため、
+        # 正規表現2本を無条件に回さない
+        return decode_entities(body)
     text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', body,
                   flags=re.IGNORECASE)
     text = text.replace("<br>", " ")
@@ -161,10 +171,26 @@ def _classifier_kind(classifier, url: str, method: str) -> str:
     return fn() if callable(fn) else ""
 
 
-def _body_image_urls(body: str, classifier=None) -> list[str]:
-    urls = []
+def _body_url_tokens(body: str) -> list[str]:
+    """本文中のURL候補（末尾句読点を落とした形）。
+
+    "://" が無ければURLはあり得ないので、タグ除去・
+    実体参照・正規表現走査を全部省く。実体参照で
+    書かれた ://（&#58;// 等）も拾えるよう、& がある
+    ときだけ前処理を通す。
+    """
+    if "://" not in body and "&" not in body:
+        return []
+    tokens = []
     for token in _URL_RE.findall(body_url_text(body)):
         core, _suffix = split_url_trailing_punct(token)
+        tokens.append(core)
+    return tokens
+
+
+def _body_image_urls(body: str, classifier=None) -> list[str]:
+    urls = []
+    for core in _body_url_tokens(body):
         if is_be_icon_url(core):
             if is_image_url(core):
                 urls.append(core)
@@ -187,6 +213,36 @@ def image_urls(body: str, classifier=None) -> list[str]:
     """
     return [https_url(u)
             for u in _body_image_urls(body, classifier)]
+
+
+def body_media_urls(body: str, classifier=None):
+    """(BEアイコン, 画像, 動画) URLを1回の本文走査で返す。
+
+    サムネイル候補作りは従来 be_icon_urls / image_urls /
+    video_urls を別々に呼び、タグ除去とURL走査を全表示
+    レス分×3回繰り返していた。判定・順序・重複の扱いは
+    各関数と同じ（BEアイコンは画像側にも含まれる）。
+    動画は video.video_urls と同じく https 読み替え済み。
+    """
+    from .video import is_video_url
+    icons: list[str] = []
+    images: list[str] = []
+    videos: list[str] = []
+    for core in _body_url_tokens(body):
+        if is_be_icon_url(core):
+            https = https_url(core)
+            icons.append(https)
+            images.append(https)
+        elif classifier is not None:
+            if _classifier_kind(
+                    classifier, core, "thumbnail_kind") == "image":
+                images.append(https_url(core))
+        elif is_image_url(core):
+            images.append(https_url(core))
+        https = https_url(core)
+        if is_video_url(https):
+            videos.append(https)
+    return icons, images, videos
 
 
 # 選択テキスト用。5chでよくある h 抜き（ttp://）と
@@ -331,8 +387,7 @@ def has_image_or_video(body: str, classifier=None) -> bool:
     if classifier is not None:
         # FLASH（非画像ビューアファイル）もメディアとして拾う。
         # 開かない行にマッチしたURLは拾わない
-        for token in _URL_RE.findall(body_url_text(body)):
-            core, _suffix = split_url_trailing_punct(token)
+        for core in _body_url_tokens(body):
             if is_be_icon_url(core):
                 continue
             if _classifier_kind(
@@ -354,8 +409,7 @@ def has_link(body: str) -> bool:
     「https://。」のような文字列はリンクとして数えない。
     """
     from urllib.parse import urlparse
-    for token in _URL_RE.findall(body_url_text(body)):
-        core, _suffix = split_url_trailing_punct(token)
+    for core in _body_url_tokens(body):
         if is_be_icon_url(core):
             continue
         try:
