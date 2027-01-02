@@ -16,6 +16,103 @@ class WriteOpsMixin:
         return getattr(self.settings, "memo_panel_enabled",
                        False) is True
 
+
+    # --- 書き込み画面（非モーダル） ---
+    # モーダル（exec）だと開いている間スレビューを更新できない
+    # ので、show で開いてメイン窓を操作できるようにする。
+    # 宛先は開いた時点で dialog.board/thread に固定され、
+    # 投稿時の誤爆防止確認も従来通り効く。閉じた後の後始末
+    # （投稿先の更新・下書き保存）は finished で受ける。
+    def _open_write_dialog_list(self) -> list:
+        dialogs = getattr(self, "_open_write_dialogs", None)
+        if dialogs is None:
+            dialogs = []
+            self._open_write_dialogs = dialogs
+        return dialogs
+
+    def _find_open_write_dialog(self, key=None, draft=None,
+                                dest=None):
+        for dialog in list(self._open_write_dialog_list()):
+            if draft is not None and getattr(
+                    dialog, "_oj_draft", None) is draft:
+                return dialog
+            if key is not None and getattr(
+                    dialog, "_oj_write_key", None) == key:
+                return dialog
+            if dest is not None and getattr(
+                    dialog, "_oj_dest", None) == dest:
+                return dialog
+        return None
+
+    def _raise_write_dialog(self, dialog, anchor_number=None,
+                            initial_message: str = "") -> None:
+        # 既に開いている同じ宛先の画面を前面に出す（二重に
+        # 開くと編集内容が割れて、閉じた順で上書きし合う）。
+        # アンカー指定で来た場合は既存本文へ足す
+        if anchor_number is not None:
+            from .anchorreply import prepend_anchor
+            text, inserted = prepend_anchor(
+                dialog.message_edit.toPlainText(), anchor_number)
+            if inserted:
+                dialog.message_edit.setPlainText(text)
+        elif initial_message and initial_message.strip() not in \
+                dialog.message_edit.toPlainText():
+            current = dialog.message_edit.toPlainText()
+            dialog.message_edit.setPlainText(
+                initial_message + current.lstrip("\r\n")
+                if current.strip() else initial_message)
+        dialog.show()
+        if dialog.isMinimized():
+            dialog.setWindowState(
+                dialog.windowState()
+                & ~Qt.WindowState.WindowMinimized)
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.message_edit.setFocus()
+
+    def _show_write_dialog(self, dialog, key, on_finished,
+                           draft=None):
+        dialog._oj_write_key = key
+        dialog._oj_draft = draft
+        from .postguard import thread_key
+        dialog._oj_dest = thread_key(
+            dialog.board.url,
+            dialog.thread.dat_name if dialog.thread else "")
+        dialogs = self._open_write_dialog_list()
+        dialogs.append(dialog)
+
+        def finished(result) -> None:
+            if dialog in dialogs:
+                dialogs.remove(dialog)
+            try:
+                on_finished(result)
+            finally:
+                dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        dialog.setModal(False)
+        self._raise_write_dialog(dialog)
+        return dialog
+
+    def close_write_dialogs_for_exit(self) -> bool:
+        """終了時に開いている書き込み画面を閉じる。
+
+        閉じると下書き保存等の後始末が走る。送信中の画面が
+        ある場合は終了を止めてその画面を前面に出す（結果を
+        知らないまま終了して二重投稿の入口にしない）。
+        """
+        dialogs = list(self._open_write_dialog_list())
+        for dialog in dialogs:
+            if getattr(dialog, "_posting", False):
+                self._raise_write_dialog(dialog)
+                self.statusBar().showMessage(
+                    "書き込み送信中です"
+                    "（結果が出てから終了してください）")
+                return False
+        for dialog in dialogs:
+            dialog.reject()
+        return not self._open_write_dialog_list()
+
     # --- 簡易校正のオン／オフ ---
     def proofread_enabled(self) -> bool:
         return getattr(self.settings, "proofread_enabled",
@@ -293,7 +390,11 @@ class WriteOpsMixin:
         # 書き込み画面を開く。投稿で下書きが消えた／編集されて
         # 戻った場合に古い下書きを掴み続けないよう合わせ直す。
         # パネル自体は開いたまま（次のメモをすぐ書ける）
-        self.open_draft(draft)
+        if self.open_draft(draft) is not None:
+            # 非モーダルで開いた書き込み画面へフォーカスを残す
+            # （パネルへ戻すと開いた直後に打ち始められない）。
+            # 閉じた後のパネル同期は open_draft 側で行う
+            return
         editor = getattr(self, "memo_editor", None)
         dock = getattr(self, "memo_dock", None)
         if editor is not None and dock is not None \
@@ -706,6 +807,14 @@ class WriteOpsMixin:
         if getattr(self, "_direct_posting_draft", None) is not None:
             on_done(False, "送信中です")
             return
+        open_dialog = self._find_open_write_dialog(draft=draft)
+        if open_dialog is not None:
+            # 書き込み画面で編集中の下書きを直接投稿すると、
+            # 画面側の古い本文と二重投稿／上書きになる
+            self._raise_write_dialog(open_dialog)
+            on_done(False, "この下書きは書き込み画面で開いています"
+                    "（そちらで書き込んでください）")
+            return
         if getattr(draft, "kind", "") == "memo":
             on_done(False, "メモ欄は投稿しません"
                     "（レス／スレ立て下書きへ切り替えてください）")
@@ -815,13 +924,18 @@ class WriteOpsMixin:
                 "Shift+Enterを押してください")
 
     def open_draft(self, draft,
-                   anchor_number: int | None = None) -> None:
+                   anchor_number: int | None = None):
+        """下書きを書き込み画面（非モーダル）で開く。
+
+        開いた画面（既に開いていればそれ）を返し、開けな
+        ければ None。開いている間もスレビューを更新できる。
+        """
         if getattr(draft, "kind", "") == "memo":
             QMessageBox.information(
                 self, "メモ欄",
                 "メモ欄は投稿しません"
                 "（レス／スレ立て下書きへ切り替えてください）")
-            return
+            return None
         if getattr(self, "_direct_posting_draft", None) is draft:
             # 直接投稿の送信中に別画面（メモ欄を隠して開いた
             # 下書きダイアログ等）から同じ下書きを開いて
@@ -830,60 +944,94 @@ class WriteOpsMixin:
                 self, "下書き",
                 "この下書きは送信中です"
                 "（結果が出るまで開けません）")
-            return
+            return None
+        existing = self._find_open_write_dialog(draft=draft)
+        if existing is not None:
+            self._raise_write_dialog(
+                existing, anchor_number=anchor_number)
+            return existing
         board, thread, reason = self._resolve_draft_target(draft)
         if board is None:
             QMessageBox.information(self, "下書き", reason)
-            return
+            return None
+        from .postguard import thread_key as _thread_key
+        same_dest = self._find_open_write_dialog(dest=_thread_key(
+            board.url, thread.dat_name if thread else ""))
+        if same_dest is not None:
+            # 同じ宛先の書き込み画面が既にある。下書き用に
+            # もう1枚開くと二重投稿／上書きの入口になるので、
+            # 既存画面を前面に出して理由を出す
+            self._raise_write_dialog(
+                same_dest, anchor_number=anchor_number)
+            self.statusBar().showMessage(
+                "同じ宛先の書き込み画面が開いています"
+                "（閉じてから下書きを開いてください）")
+            return same_dest
         dialog = WriteDialog(self, self.poster, board, thread,
                              time_value=self.server_now(), window=self,
                              draft=draft,
                              anchor_number=anchor_number)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+
+        def on_finished(result) -> None:
             try:
-                self.draft_store.remove(draft)
-            except OSError as exc:
-                QMessageBox.warning(
-                    self, "下書き",
-                    "書き込みは成功しましたが、下書きの削除を"
-                    f"保存できませんでした: {exc}"
-                    "（再起動で下書きが残っていたら"
-                    "消してください）")
-            if draft.kind == "thread":
-                self.load_board(board)
-        else:
-            # 投稿せず閉じても編集が消えないよう下書きへ書き戻す。
-            # 本文を全部消した場合や名前・メール・sageだけを
-            # 変えた場合も書き戻す（しないと旧下書きが復活する）。
-            # 画面で見えていた名前・メール（空含む）を指定済みに
-            # して、開き直したときに固定・前回値へ戻らないようにする
-            from .write_identity import normalize_mail, normalize_name
-            draft.subject = dialog.subject_edit.text()
-            draft.name = normalize_name(dialog.name_edit.currentText())
-            draft.mail = normalize_mail(dialog.mail_edit.currentText())
-            draft.name_set = True
-            draft.mail_set = True
-            from .befield import copy_be_selection_to_draft
-            copy_be_selection_to_draft(draft, dialog)
-            draft.board_fixed = dialog.board_fixed_check.isChecked()
-            draft.global_fixed = \
-                dialog.global_fixed_check.isChecked()
-            draft.message = dialog.message_edit.toPlainText()
-            try:
-                if not (draft.subject.strip()
-                        or draft.message.strip()
-                        or draft.name or draft.mail):
-                    # 全部消して閉じたら下書き自体を捨てる
-                    self.draft_store.remove(draft)
-                    self.statusBar().showMessage(
-                        "下書きを削除しました")
+                if result == QDialog.DialogCode.Accepted:
+                    try:
+                        self.draft_store.remove(draft)
+                    except OSError as exc:
+                        QMessageBox.warning(
+                            self, "下書き",
+                            "書き込みは成功しましたが、下書きの削除を"
+                            f"保存できませんでした: {exc}"
+                            "（再起動で下書きが残っていたら"
+                            "消してください）")
+                    if draft.kind == "thread":
+                        self.load_board(board)
                 else:
-                    self.draft_store.update(draft)
-                    self.statusBar().showMessage(
-                        "下書きに保存しました")
-            except OSError as exc:
-                self.statusBar().showMessage(
-                    f"下書きを保存できませんでした: {exc}")
+                    # 投稿せず閉じても編集が消えないよう下書きへ書き戻す。
+                    # 本文を全部消した場合や名前・メール・sageだけを
+                    # 変えた場合も書き戻す（しないと旧下書きが復活する）。
+                    # 画面で見えていた名前・メール（空含む）を指定済みに
+                    # して、開き直したときに固定・前回値へ戻らないようにする
+                    from .write_identity import normalize_mail, normalize_name
+                    draft.subject = dialog.subject_edit.text()
+                    draft.name = normalize_name(dialog.name_edit.currentText())
+                    draft.mail = normalize_mail(dialog.mail_edit.currentText())
+                    draft.name_set = True
+                    draft.mail_set = True
+                    from .befield import copy_be_selection_to_draft
+                    copy_be_selection_to_draft(draft, dialog)
+                    draft.board_fixed = dialog.board_fixed_check.isChecked()
+                    draft.global_fixed = \
+                        dialog.global_fixed_check.isChecked()
+                    draft.message = dialog.message_edit.toPlainText()
+                    try:
+                        if not (draft.subject.strip()
+                                or draft.message.strip()
+                                or draft.name or draft.mail):
+                            # 全部消して閉じたら下書き自体を捨てる
+                            self.draft_store.remove(draft)
+                            self.statusBar().showMessage(
+                                "下書きを削除しました")
+                        else:
+                            self.draft_store.update(draft)
+                            self.statusBar().showMessage(
+                                "下書きに保存しました")
+                    except OSError as exc:
+                        self.statusBar().showMessage(
+                            f"下書きを保存できませんでした: {exc}")
+            finally:
+                # メモ欄パネルが古い下書きを掴んだままにならない
+                editor = getattr(self, "memo_editor", None)
+                dock = getattr(self, "memo_dock", None)
+                if editor is not None and dock is not None \
+                        and dock.isVisible():
+                    editor.refresh_from_store()
+
+        from .postguard import thread_key
+        key = ("draft", thread_key(
+            board.url, thread.dat_name if thread else ""))
+        return self._show_write_dialog(
+            dialog, key, on_finished, draft=draft)
 
     def reply_to_res(self, thread, number: int) -> None:
         """>>N へのレスを、アンカー入りで開く。
@@ -953,8 +1101,12 @@ class WriteOpsMixin:
 
     def open_write_dialog(self, new_thread: bool, thread=None,
                           board=None,
-                          initial_message: str = "") -> None:
-        """書き込み画面を開く。
+                          initial_message: str = ""):
+        """書き込み画面（非モーダル）を開く。
+
+        開いている間もスレビューを更新できる。宛先は開いた
+        時点で固定され、表示中スレを変えても投稿先は変わら
+        ない（投稿時の誤爆防止確認も従来通り）。
 
         thread/board は右クリック元・ジェスチャ元の対象。
         無指定ならジェスチャ文脈、それも無ければ現在のスレ／板。
@@ -1010,53 +1162,71 @@ class WriteOpsMixin:
         if is_past_board(board):
             # 過去ログタブからスレ立てしても宛先は実板
             board = self._real_board_for_past(board) or board
+        from .postguard import thread_key
+        dest = thread_key(
+            board.url,
+            "" if new_thread else thread.dat_name)
+        existing = self._find_open_write_dialog(dest=dest)
+        if existing is not None:
+            # 同じ宛先は二重に開かず既存画面を前面に出す
+            # （アンカー等の初期本文は既存本文へ足す）
+            self._raise_write_dialog(
+                existing, initial_message=initial_message)
+            return existing
         dialog = WriteDialog(self, self.poster, board,
                              None if new_thread else thread,
                              time_value=self.server_now(), window=self,
                              initial_message=initial_message)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if new_thread:
-                self.load_board(board)
-            else:
-                # 投稿先スレだけ取り直す（現在の別スレを更新しない）
-                self.load_thread(
-                    thread,
-                    follow_latest=self.settings
-                    .follow_latest_on_update,
-                    clear_popular=True)
-        elif dialog.message_edit.toPlainText().strip() or \
-                dialog.subject_edit.text().strip():
-            # 閉じても消えないよう下書きへ自動保存
-            from .drafts import Draft
-            from .write_identity import normalize_mail, normalize_name
-            thread = None if new_thread else thread
-            try:
-                draft = Draft(
-                    kind="thread" if new_thread else "reply",
-                    subject=dialog.subject_edit.text(),
-                    name=normalize_name(
-                        dialog.name_edit.currentText()),
-                    mail=normalize_mail(
-                        dialog.mail_edit.currentText()),
-                    name_set=True, mail_set=True,
-                    be_on=dialog.be_check.isChecked(),
-                    board_fixed=dialog.board_fixed_check.isChecked(),
-                    global_fixed=dialog.global_fixed_check.isChecked(),
-                    message=dialog.message_edit.toPlainText(),
-                    board_url=board.url, board_name=board.name,
-                    dat_name=thread.dat_name if thread else "",
-                    thread_title=thread.title if thread else "")
-                from .befield import copy_be_selection_to_draft
-                copy_be_selection_to_draft(draft, dialog)
-                self.draft_store.add(draft)
-            except OSError as exc:
-                # 例外で落とすと保存できたか分からない。下書きは
-                # メモリ上に残るので、次の保存で書けることも伝える
-                self.statusBar().showMessage(
-                    f"下書きを保存できませんでした: {exc}"
-                    "（下書き一覧には残しています）")
-            else:
-                self.statusBar().showMessage("下書きに保存しました")
+
+        def on_finished(result) -> None:
+            if result == QDialog.DialogCode.Accepted:
+                if new_thread:
+                    self.load_board(board)
+                else:
+                    # 投稿先スレだけ取り直す（現在の別スレを更新しない）
+                    self.load_thread(
+                        thread,
+                        follow_latest=self.settings
+                        .follow_latest_on_update,
+                        clear_popular=True)
+            elif dialog.message_edit.toPlainText().strip() or \
+                    dialog.subject_edit.text().strip():
+                # 閉じても消えないよう下書きへ自動保存
+                from .drafts import Draft
+                from .write_identity import normalize_mail, normalize_name
+                dest_thread = None if new_thread else thread
+                try:
+                    draft = Draft(
+                        kind="thread" if new_thread else "reply",
+                        subject=dialog.subject_edit.text(),
+                        name=normalize_name(
+                            dialog.name_edit.currentText()),
+                        mail=normalize_mail(
+                            dialog.mail_edit.currentText()),
+                        name_set=True, mail_set=True,
+                        be_on=dialog.be_check.isChecked(),
+                        board_fixed=dialog.board_fixed_check.isChecked(),
+                        global_fixed=dialog.global_fixed_check.isChecked(),
+                        message=dialog.message_edit.toPlainText(),
+                        board_url=board.url, board_name=board.name,
+                        dat_name=dest_thread.dat_name
+                        if dest_thread else "",
+                        thread_title=dest_thread.title
+                        if dest_thread else "")
+                    from .befield import copy_be_selection_to_draft
+                    copy_be_selection_to_draft(draft, dialog)
+                    self.draft_store.add(draft)
+                except OSError as exc:
+                    # 例外で落とすと保存できたか分からない。下書きは
+                    # メモリ上に残るので、次の保存で書けることも伝える
+                    self.statusBar().showMessage(
+                        f"下書きを保存できませんでした: {exc}"
+                        "（下書き一覧には残しています）")
+                else:
+                    self.statusBar().showMessage("下書きに保存しました")
+
+        return self._show_write_dialog(
+            dialog, ("write", dest), on_finished)
 
     def on_post_success(self, board: Board, thread: Thread | None,
                         name: str, mail: str, message: str,

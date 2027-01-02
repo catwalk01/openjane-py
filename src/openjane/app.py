@@ -919,6 +919,10 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
 
 
     def closeEvent(self, event) -> None:
+        # 非モーダル書き込み画面を閉じる（送信中は終了停止）
+        if not self.close_write_dialogs_for_exit():
+            event.ignore()
+            return
         # 終了中を先に立てる（縦バードックの closeEvent を
         # ユーザーの×閉じと誤判定して設定を戻さないため）
         self._app_closing = True
@@ -926,9 +930,7 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         hover_timer = getattr(self, "_board_hover_timer", None)
         if hover_timer is not None:
             hover_timer.stop()
-        # バックアップ復元後はメモリ上の旧設定・セッションを
-        # 書き戻さない（復元した config を上書きしてしまう）。
-        # 再起動で復元内容が効く
+        # バックアップ復元後は旧設定を書き戻さない
         if getattr(self, "_backup_restored_pending", False):
             super().closeEvent(event)
             return

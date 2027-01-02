@@ -1424,8 +1424,9 @@ class ViewOpsMixin:
         サイズ）と背景色は設定が優先される（描画時に
         render_thread_tab が差し込む。開いているタブへはここでも
         文書既定フォントとして即当てる）。
-        書き込み欄はダイアログ生成時に当てる。メモ欄パネルは
-        開きっぱなしで使うため、ここでも当て直す。
+        書き込み欄はダイアログ生成時に当てる。メモ欄パネルと
+        非モーダルの書き込み画面は開きっぱなしで使うため、
+        ここでも当て直す。
         """
         from .colors import (apply_style_to_widget, area_style,
                              sanitize_area_styles, set_widget_font)
@@ -1624,6 +1625,11 @@ class ViewOpsMixin:
         memo_window = getattr(self, "_memo_window", None)
         if memo_window is not None:
             memo_window.apply_memo_style()
+        # 開いている書き込み画面（非モーダル）の本文欄も即反映
+        for dialog in list(
+                getattr(self, "_open_write_dialogs", None) or []):
+            apply(getattr(dialog, "message_edit", None),
+                  "write", "QPlainTextEdit")
 
     def toggle_follow_latest(self) -> None:
         """新着チェックで新着があったら最新レスへ移動するか。
