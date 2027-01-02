@@ -362,6 +362,14 @@ class SearchDialog(QDialog):
                     "索引の差分更新は直近の完了から30秒以内の"
                     "ため省略しました（その間に取得したログは、"
                     "30秒後に開き直すと反映されます）")
+        # 前回の結果と「上限で打ち切り」表示を、どの対象
+        # モードでも開き直しの時点では残さない。簡易選択は
+        # 読み込み待ちで消していたが、全取得ログ・手動選択は
+        # 再検索が終わるまで前回の表示（閉じている間に上限
+        # 設定を変えた場合は古い上限の表示）が残っていた。
+        # 閉じる前に走っていた検索の完了もここで捨てる
+        self._clear_results()
+        self.count_label.setText(self._index_note())
         self._apply_extract_style()
         # 走査は窓を出した後にワーカースレッドで。手動選択・
         # 全取得ログは対象が既に決まっているので検索を止めない。
@@ -599,9 +607,13 @@ class SearchDialog(QDialog):
                 self._search_record_pending = False
                 self._set_targets([], pending)
                 self._timer.stop()
-                self.count_label.setText(self._board_load_error)
+                # 索引更新の失敗（空き容量不足等）を上書きで
+                # 消さない
+                self.count_label.setText(
+                    self._with_index_note(self._board_load_error))
             elif not getattr(self, "_hits", None):
-                self.count_label.setText(self._board_load_error)
+                self.count_label.setText(
+                    self._with_index_note(self._board_load_error))
             if self._index_start_pending:
                 self._start_indexing()
             else:
@@ -617,6 +629,9 @@ class SearchDialog(QDialog):
 
     def _invalidate_board_panel(self) -> None:
         """ログ一括削除等で板一覧の材料が古くなったとき。"""
+        # 表示中の結果と実行中の検索も捨てる（呼び出し側でも
+        # 消しているが、ここ単体でも消した本文が戻らない）
+        self._clear_results()
         self._board_load_generation += 1
         self._log_choices_cache = None
         self._log_choice_by_url_cache = None
@@ -794,6 +809,10 @@ class SearchDialog(QDialog):
 
     def _set_targets(self, choices, mode: str) -> None:
         """対象リストを差し替え、表示・保存・再検索まで行う。"""
+        # 前の対象で走っていた検索の完了が、新しい対象の
+        # 表示へ古い結果・打ち切り表示を戻さないようにする
+        # （再検索は下のタイマーで走る）
+        self._invalidate_search()
         self._board_mode = mode
         self._target_choices = (None if choices is None
                                 else dedupe_choices(choices))
@@ -1095,8 +1114,9 @@ class SearchDialog(QDialog):
             self._show_hits(query, hits, stats, target_count,
                             limit=limit)
             if record_history:
-                self.window._record_search_history(
-                    self.query_edit.currentText())
+                # 完了までに編集された未実行の語ではなく、
+                # 実際に検索した語を履歴へ残す
+                self.window._record_search_history(query)
 
         def failed(message: str) -> None:
             if generation != self._search_generation:
@@ -1111,8 +1131,25 @@ class SearchDialog(QDialog):
         self._search_cancel = run_async_cancellable(
             self, work, done, on_error=failed)
 
+    def _invalidate_search(self) -> None:
+        """実行中の検索を古いものとして捨てる。
+
+        結果を消した後・対象を差し替えた後に、前の条件で
+        走っていた検索が完了して前回の結果と「上限で
+        打ち切り」表示を戻さないようにする（簡易選択の
+        読み込み待ち・読み込み失敗・開き直しで起きていた）。
+        """
+        self._search_generation = \
+            getattr(self, "_search_generation", 0) + 1
+        cancel = getattr(self, "_search_cancel", None)
+        if cancel is not None:
+            cancel.set()
+            self._search_cancel = None
+
     def _clear_results(self) -> None:
+        self._invalidate_search()
         self._hits = []
+        self._executed_query = ""
         self.results.clear()
 
     def _show_hits(self, query, hits, stats, target_count,

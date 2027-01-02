@@ -988,10 +988,24 @@ class LogSearch:
         return "(" + " AND ".join(
             f'"{tri}"' for tri in trigrams) + ")"
 
-    def _term_candidate(self, term, scope: str):
+    @staticmethod
+    def _ext_term_matches(term, case_sensitive: bool) -> bool:
+        """ext: 語が定数 "dat" に当たるか（最終判定と同じ規則）。"""
+        if case_sensitive:
+            return term.text in "dat"
+        return term.text.lower() in "dat"
+
+    def _term_candidate(self, term, scope: str,
+                        case_sensitive: bool = False):
         """肯定語1つの候補条件（上位集合）。引けなければ None。"""
         if term.field == "ext":
-            return "1 = 1", []
+            # 拡張子は定数なので当たるかどうかが決まる。
+            # 当たらない語（ext:txt 等）を 1 = 1 にすると
+            # 候補が絞れず dat 全走査へ落ち、0件のために
+            # 全ログを解析してしまう
+            if self._ext_term_matches(term, case_sensitive):
+                return "1 = 1", []
+            return "1 = 0", []
         if term.field in ("title", "board"):
             like = self._like_clause((term.field,), term.text)
             if like is None:
@@ -1057,8 +1071,16 @@ class LogSearch:
             clauses = []
             for term in group:
                 if term.negate:
+                    # 否定は通常候補で絞れないが、ext: だけは
+                    # 定数相手で決まる（!ext:dat は常に不一致。
+                    # 絞らないと否定だけのクエリとして全走査する）
+                    if term.field == "ext" and \
+                            self._ext_term_matches(
+                                term, query.case_sensitive):
+                        clauses.append("1 = 0")
                     continue
-                candidate = self._term_candidate(term, scope)
+                candidate = self._term_candidate(
+                    term, scope, query.case_sensitive)
                 if candidate is None:
                     return None
                 if candidate[0] != "1 = 1":
