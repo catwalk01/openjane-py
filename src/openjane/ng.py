@@ -93,59 +93,114 @@ class NGRule:
     hits: int = 0  # あぼーん回数（NGnames2.txt 相当）
 
     def matches(self, res: Res) -> bool:
-        if not (self.pattern or "").strip():
-            return False
+        return _PreparedRule(self).matches(res, {})
+
+
+class _PreparedRule:
+    """ルール側の前処理を1回だけ済ませた判定器。
+
+    描画のたびにルール×レスで名前整理・本文テキスト化・
+    空白潰し・正規化を繰り返すと、NGワード20件で
+    1000レスに250ms級掛かった。パターン側はここで1回、
+    レス側の材料は material 辞書でレスごとに1回だけ作る。
+    判定結果は従来の NGRule.matches と同一。
+    """
+
+    __slots__ = ("kind", "pattern", "prepared", "regex", "subs",
+                 "empty")
+
+    def __init__(self, rule: NGRule):
+        self.kind = rule.kind
+        self.pattern = rule.pattern
+        self.empty = not (rule.pattern or "").strip()
+        self.prepared = ""
+        self.regex = None
+        self.subs = ()
+        if self.empty:
+            return
         if self.kind == "name":
             # 旧ルールのタグ付きパターンも、タグ有無の違う
             # 同じ名前に当てる
-            return clean_ng_name(self.pattern) in clean_ng_name(res.name)
-        if self.kind == "mail":
+            self.prepared = clean_ng_name(rule.pattern)
+        elif self.kind in ("id", "be"):
+            self.prepared = normalize_ng_pattern(
+                self.kind, rule.pattern)
+        elif self.kind == "word":
+            # 選択文字列は表示側で空白が潰れる（連続空白・
+            # NBSP等）ので、本文側も空白を潰して比べる
+            self.prepared = _collapse_ws(rule.pattern)
+        elif self.kind == "regex":
+            try:
+                self.regex = re.compile(rule.pattern)
+            except re.error:
+                self.regex = None
+        elif self.kind == "ex":
+            subs = []
+            for cond in rule.pattern.split("&"):
+                kind, _, pat = cond.partition(":")
+                subs.append(_PreparedRule(
+                    NGRule(kind.strip(), pat.strip())))
+            self.subs = tuple(subs)
+
+    def matches(self, res: Res, material: dict) -> bool:
+        if self.empty:
+            return False
+        kind = self.kind
+        if kind == "name":
+            name = material.get("name")
+            if name is None:
+                name = material["name"] = clean_ng_name(res.name)
+            return self.prepared in name
+        if kind == "mail":
             return self.pattern in res.mail
-        if self.kind == "id":
-            # 部分一致だと短いIDや接頭辞が同じ別IDまで巻き込む
-            # （ID:abcd が ID:abcd1234 にも当たる）ので完全一致。
-            # ID:???（IDなし）は対象にしない
-            m = _ID_IN_DATE_RE.search(res.date_id or "")
-            if not m:
-                return False
-            ident = m.group(1).rstrip(")]}>,")
-            if not ident or set(ident) == {"?"}:
-                return False
-            return normalize_ng_pattern("id", self.pattern) == ident
-        if self.kind == "be":
+        if kind == "id":
+            # 部分一致だと短いIDや接頭辞が同じ別IDまで
+            # 巻き込むので完全一致。ID:???（IDなし）は対象外
+            if "ident" not in material:
+                m = _ID_IN_DATE_RE.search(res.date_id or "")
+                ident = m.group(1).rstrip(")]}>,") if m else ""
+                if not ident or set(ident) == {"?"}:
+                    ident = None
+                material["ident"] = ident
+            ident = material["ident"]
+            return ident is not None and self.prepared == ident
+        if kind == "be":
             # 日付欄のBE基礎番号と完全一致。ID値の中の BE: や
             # 本文の偽装文字列は extract_be が拾わない
-            from .skin import extract_be
-            found = extract_be(res.date_id or "")
-            return found is not None and \
-                normalize_ng_pattern("be", self.pattern) == \
-                (found[0].lstrip("0") or "0")
-        if self.kind == "word":
-            # 選択文字列は表示側で空白が潰れる（連続空白・NBSP等）
-            # ので、本文側も空白を潰して比べる。潰さないと
-            # 選択して登録した語が元のレスに当たらない
-            return _collapse_ws(self.pattern) in \
-                _collapse_ws(body_to_text(res.body))
-        if self.kind == "url":
+            if "be" not in material:
+                from .skin import extract_be
+                found = extract_be(res.date_id or "")
+                material["be"] = (found[0].lstrip("0") or "0") \
+                    if found is not None else None
+            be = material["be"]
+            return be is not None and self.prepared == be
+        if kind == "word":
+            text = material.get("body_collapsed")
+            if text is None:
+                text = material["body_collapsed"] = _collapse_ws(
+                    self._body_text(res, material))
+            return self.prepared in text
+        if kind == "url":
             # NG URLはレス自体をあぼーんしない。画像表示側が
             # matches_url で判定してモザイクにする
             return False
-        if self.kind == "regex":
-            try:
-                return re.search(self.pattern,
-                                 body_to_text(res.body)) is not None
-            except re.error:
-                return False
-        if self.kind == "thread":
+        if kind == "regex":
+            return self.regex is not None and self.regex.search(
+                self._body_text(res, material)) is not None
+        if kind == "thread":
             return self.pattern in res.title
-        if self.kind == "ex":
+        if kind == "ex":
             # NGEx: "name:xxx&word:yyy" の AND 条件
-            for cond in self.pattern.split("&"):
-                kind, _, pat = cond.partition(":")
-                if not NGRule(kind.strip(), pat.strip()).matches(res):
-                    return False
-            return True
+            return all(sub.matches(res, material)
+                       for sub in self.subs)
         return False
+
+    @staticmethod
+    def _body_text(res: Res, material: dict) -> str:
+        text = material.get("body_text")
+        if text is None:
+            text = material["body_text"] = body_to_text(res.body)
+        return text
 
 
 CHAIN_DEPTH_MAX = 10
@@ -179,8 +234,14 @@ class NGFilter:
         のうち1つでも連鎖対象なら対象になる。
         """
         exempt = set(exempt_numbers or ())
-        direct = {res.number for res in res_list
-                  if res.number not in exempt and self.matches(res)}
+        prepared = [_PreparedRule(rule) for rule in self.rules]
+        direct = set()
+        for res in res_list:
+            if res.number in exempt:
+                continue
+            material: dict = {}
+            if any(p.matches(res, material) for p in prepared):
+                direct.add(res.number)
         if not self.chain_enabled or not direct:
             return direct
         depth = sanitize_chain_depth(self.chain_depth)
@@ -214,7 +275,9 @@ class NGFilter:
         ポップアップ等、表示のたびに何度も判定する場所では
         こちらを使う。check() を使うとヒット数が水増しされる。
         """
-        return any(rule.matches(res) for rule in self.rules)
+        material: dict = {}
+        return any(_PreparedRule(rule).matches(res, material)
+                   for rule in self.rules)
 
     def matches_url(self, url: str) -> bool:
         """NG URLに当たる画像URLか（ヒット数は数えない）。"""
@@ -224,8 +287,9 @@ class NGFilter:
                    for r in self.rules)
 
     def check(self, res: Res) -> NGRule | None:
+        material: dict = {}
         for rule in self.rules:
-            if rule.matches(res):
+            if _PreparedRule(rule).matches(res, material):
                 rule.hits += 1
                 return rule
         return None
