@@ -1266,6 +1266,27 @@ class ThreadOpsMixin:
                follow_latest: bool = False,
                prev_count: int | None = None,
                _incomplete_retries: int = 0) -> None:
+        # 描画・保存の途中で例外が出ても取得ガードを残さない。
+        # 残るとそのスレが永久に「更新中」で弾かれ続ける。
+        # 再取得へ回る経路だけガードを持ち越す
+        keep_guard = False
+        try:
+            keep_guard, result = self._on_dat_body(
+                thread, payload, follow_latest=follow_latest,
+                prev_count=prev_count,
+                _incomplete_retries=_incomplete_retries)
+            return result
+        finally:
+            if not keep_guard and (thread.board_url,
+                                   thread.dat_name) \
+                    in self._refreshing_threads:
+                self._finish_thread_refresh(thread)
+
+    def _on_dat_body(self, thread: Thread, payload,
+                     follow_latest: bool = False,
+                     prev_count: int | None = None,
+                     _incomplete_retries: int = 0):
+        """戻り値は (再取得でガードを持ち越すか, 従来の戻り値)。"""
         if self._log_deleted_during_fetch(thread):
             # 取得開始後にログを削除した。ここで保存・既読・
             # 履歴へ書くと削除が無効化されるので、表示も含め
@@ -1281,7 +1302,7 @@ class ThreadOpsMixin:
                 consume(thread, reason=(
                     "ログ削除済みのため指定レスへ"
                     "ジャンプできませんでした"))
-            return
+            return False, None
         old, result = payload
         self._note_server_date(result.date)
         fail_note = ""
@@ -1294,7 +1315,7 @@ class ThreadOpsMixin:
                           follow_latest=follow_latest,
                           prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(thread, m))
-            return
+            return True, None
         if result.status == 304:
             raw = old
         elif result.status in (200, 206):
@@ -1312,7 +1333,7 @@ class ThreadOpsMixin:
                           follow_latest=follow_latest,
                           prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(thread, m))
-                return
+                return True, None
             if result.last_modified:
                 thread.last_modified = result.last_modified
         elif result.status == 416:
@@ -1325,7 +1346,7 @@ class ThreadOpsMixin:
                           follow_latest=follow_latest,
                           prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(thread, m))
-            return
+            return True, None
         elif result.status in (302, 403, 404, 410) and not old:
             # DAT落ち → 過去ログ倉庫（kako）を探す（仕様メモ）
             self.statusBar().showMessage("DAT落ちのため過去ログを探しています…")
@@ -1335,7 +1356,7 @@ class ThreadOpsMixin:
                           prev_count=prev_count),
                       on_error=lambda m: self._thread_refresh_failed(
                           thread, m))
-            return
+            return True, None
         elif result.status in (302, 403, 404, 410):
             # DAT落ちだがローカルログがある → それを表示し、状態を明示する
             fail_note = "DAT落ち（ローカルログを表示中）"
@@ -1356,7 +1377,7 @@ class ThreadOpsMixin:
                 self, "_consume_pending_res_jump", None)
             if consume is not None:
                 consume(thread, reason=thread.notice)
-            return self._stop_auto_reload_if_terminal(thread)
+            return False, self._stop_auto_reload_if_terminal(thread)
         else:
             fail_note = (f"dat の取得に失敗（{_fail_reason(result)}）"
                          "— ローカルログを表示中")
@@ -1391,7 +1412,7 @@ class ThreadOpsMixin:
                     _incomplete_retries=_incomplete_retries + 1),
                 on_error=lambda m: self._thread_refresh_failed(
                     thread, m))
-            return
+            return True, None
         if incomplete_tail:
             raw = complete_raw
             thread.last_modified = None
@@ -1413,7 +1434,7 @@ class ThreadOpsMixin:
                 self, "_consume_pending_res_jump", None)
             if consume is not None:
                 consume(thread, reason=thread.notice)
-            return self._stop_auto_reload_if_terminal(thread)
+            return False, self._stop_auto_reload_if_terminal(thread)
         thread.notice = ""
         if not fail_note:
             thread.dat_dropped = False
@@ -1495,7 +1516,7 @@ class ThreadOpsMixin:
             consume(thread)
         # 終端（1000レス到達・DAT落ち）まで読み込んだら
         # オートリロードを切る（表示中スレのみ）
-        return self._stop_auto_reload_if_terminal(thread)
+        return False, self._stop_auto_reload_if_terminal(thread)
 
     def _fetch_kako(self, thread: Thread):
         """DAT落ちスレの過去ログを探す（archive.fetch_archive_dat）。
