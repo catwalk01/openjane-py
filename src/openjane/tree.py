@@ -19,6 +19,8 @@ _MAX_RANGE = 100  # >>1-1000 のような巨大範囲で全レスを膨らませ
 
 def anchor_targets(body: str) -> list[int]:
     """本文中のアンカー先レス番号を出現順に返す（範囲は展開）。"""
+    if ">" not in body and "&gt;" not in body:
+        return []
     targets: list[int] = []
     for m in _ANCHOR.finditer(body):
         start = int(m.group(1))
