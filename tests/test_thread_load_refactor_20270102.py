@@ -132,3 +132,47 @@ def test_capture_scroll_anchor_avoids_full_text():
     capture = capture[:capture.index("def restore_scroll_anchor")]
     assert "characterCount()" in capture
     assert "char_count <= 8192" in capture
+
+
+def test_ng_prepared_matches_same_results():
+    from openjane.model import Res
+    from openjane.ng import NGFilter, NGRule
+    from openjane.tree import anchor_targets
+
+    res_list = [
+        Res(number=1, name="<b>名無し</b>", mail="sage",
+            date_id="2027/01/02 ID:abcd1234 BE:000123-2BP(2000)",
+            body="本文　ワード テスト", title="題"),
+        Res(number=2, name="別人", mail="",
+            date_id="2027/01/02 ID:???", body=">>1 返信",
+            title="題"),
+        Res(number=3, name="別人", mail="",
+            date_id="2027/01/02", body="無関係", title="題"),
+    ]
+    rules = [NGRule("word", "ワード"), NGRule("name", "別人"),
+             NGRule("id", "ID:abcd1234"), NGRule("be", "BE:123"),
+             NGRule("regex", "返."), NGRule("regex", "["),
+             NGRule("ex", "name:名無し&word:テスト"),
+             NGRule("url", "https://example.com/a.jpg"),
+             NGRule("word", "  ")]
+    for rule in rules:
+        for res in res_list:
+            assert NGFilter(rules=[rule]).matches(res) == \
+                rule.matches(res)
+    # 連鎖NG込みでも従来どおり（1がNGなら返信した2も伏せる）
+    assert NGFilter(rules=[NGRule("word", "ワード")]) \
+        .ng_numbers(res_list) == {1, 2}
+    assert anchor_targets("アンカーなし") == []
+    assert anchor_targets("&gt;&gt;1-3 と >>5") == [1, 2, 3, 5]
+
+
+def test_on_dat_exception_does_not_leak_refresh_guard():
+    threadops = (SRC / "threadops.py").read_text(encoding="utf-8")
+    wrapper = threadops[threadops.index("def on_dat"):]
+    wrapper = wrapper[:wrapper.index("def _on_dat_body")]
+    # 例外でも finally でガードを解除し、再取得経路だけ持ち越す
+    assert "finally:" in wrapper
+    assert "_finish_thread_refresh(thread)" in wrapper
+    body = threadops[threadops.index("def _on_dat_body"):]
+    body = body[:body.index("def _fetch_kako")]
+    assert body.count("return True, None") == 5
