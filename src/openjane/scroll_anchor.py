@@ -82,22 +82,21 @@ def is_at_bottom(scroll: float, maximum: float,
     return maximum > 0 and scroll >= maximum - tolerance
 
 
-def resolve_scroll_anchor(
+def desired_scroll_anchor_value(
         positions: list[tuple[int, float]],
-        anchor: ScrollAnchor,
-        maximum: float) -> int:
-    """再描画後の (レス番号, Y座標) から戻すスクロール値を決める。
+        anchor: ScrollAnchor) -> float | None:
+    """スクロール範囲で切り詰める前の、戻したい位置。
 
     覚えたレスが表示に無い場合（抽出・折りたたみ・NGで消えた等）は
     次の番号のレス、それも無ければ前の番号のレスを基準にする。
     その際のずれは基準レスの表示間隔までに抑える（長いレスの
     途中を見ていたとき、ずれをそのまま足すと次のレスを何件も
     飛び越えてしまうため）。アンカーが取れていない場合は
-    ピクセル値をそのまま使う。どちらもスクロール範囲内に収める。
+    ピクセル値をそのまま使う。末尾固定は範囲そのものが目標
+    なので None。
     """
-    limit = max(0.0, float(maximum))
     if anchor.bottom:
-        return int(round(limit))
+        return None
     value: float | None = None
     positions = _dedupe(positions)
     if anchor.number is not None and positions:
@@ -122,7 +121,47 @@ def resolve_scroll_anchor(
                 value = by_number[fallback] + offset
     if value is None:
         value = float(anchor.pixel)
-    return int(round(min(max(value, 0.0), limit)))
+    return max(value, 0.0)
+
+
+def resolve_scroll_anchor(
+        positions: list[tuple[int, float]],
+        anchor: ScrollAnchor,
+        maximum: float) -> int:
+    """戻すスクロール値を現在のスクロール範囲内に収める。"""
+    limit = max(0.0, float(maximum))
+    if anchor.bottom:
+        return int(round(limit))
+    value = desired_scroll_anchor_value(positions, anchor)
+    return int(round(min(max(value or 0.0, 0.0), limit)))
+
+
+def scroll_anchor_reached(desired: float | None,
+                          maximum: float,
+                          document_height: float,
+                          viewport_height: float,
+                          tolerance: float = 2.0) -> bool:
+    """当て直しが目標位置まで届いたか。
+
+    読み込みが遅い再描画では、文書高さは確定していても
+    スクロール範囲（maximum）の拡大が遅れ、目標値が小さい
+    maximum で切り詰められて先頭付近（2番あたり）に残る
+    ことがある。その状態で保留を消すと、後から範囲が広がっても
+    誰も当て直さない。maximum が「文書高さ−画面高さ」に
+    追いついていない間は未達として保留を残す。
+
+    逆に範囲が文書全体まで広がり切っているなら、目標が
+    maximum より先（末尾付近のレス）でも切り詰めが最終位置
+    なので到達扱いにする（保留が残り続けないように）。
+    """
+    if desired is None:
+        return True
+    limit = max(0.0, float(maximum))
+    if desired <= limit + tolerance:
+        return True
+    expected = max(
+        0.0, float(document_height) - float(viewport_height))
+    return limit >= expected - tolerance
 
 
 def centered_scroll_value(scroll: float, cursor_top: float,
