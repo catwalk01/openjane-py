@@ -148,6 +148,11 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.follow_latest_check.setChecked(
             getattr(settings, "follow_latest_on_update", False)
             is True)
+        self.show_read_bookmark_check = QCheckBox(
+            "「ここまで読んだ」の区切りを表示する", self)
+        self.show_read_bookmark_check.setChecked(
+            getattr(settings, "show_read_bookmark", False)
+            is True)
         self.res_url_prefetch_check = QCheckBox(
             "レス番付きURLのホバーで未取得のスレを先読みする", self)
         self.res_url_prefetch_check.setChecked(
@@ -197,6 +202,11 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             ("", self.follow_latest_check),
             ("", QLabel(
                 "既定はオフです。オフでは、リロード・新着チェック・オートリロード・投稿後の再取得でも見ていた位置に留まり、その次のレスから読めます。新着の件数はステータスバーに出ます。更新メニュー「新着があったら最新レスへ移動」と同じ設定です。",
+                self)),
+            ("", section("既読の区切り")),
+            ("", self.show_read_bookmark_check),
+            ("", QLabel(
+                "既定はオフです。オンにすると、既読の境目や手動しおりの位置に「ここまで読んだ」の区切りが出ます。オフでも手動しおり自体は保存され、オンに戻すと表示されます。新着レスの区切りはこの設定によらず出ます。",
                 self)),
             ("", section("埋め込みと先読み")),
             ("", self.embed_check),
@@ -2025,6 +2035,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         settings.embed_images = self.embed_check.isChecked()
         settings.follow_latest_on_update = \
             self.follow_latest_check.isChecked()
+        settings.show_read_bookmark = \
+            self.show_read_bookmark_check.isChecked()
         settings.res_url_popup_prefetch = \
             self.res_url_prefetch_check.isChecked()
         settings.open_thread_link_in_background_tab = \

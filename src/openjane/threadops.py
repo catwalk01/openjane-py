@@ -2443,18 +2443,24 @@ class ThreadOpsMixin:
         prev_read = self.read_state.read_count(thread.board_url,
                                                thread.dat_name)
         # 手動しおりがあれば既読位置の自動しおりより優先。
-        # 解除すると自動しおりに戻る（readstate.effective_bookmark）
+        # 解除すると自動しおりに戻る（readstate.effective_bookmark）。
+        # ただし「ここまで読んだ」区切りの表示設定がオフ
+        # （既定）なら自動・手動とも出さない。しおり自体は
+        # 保存されたまま残り、オンに戻すと表示される
         _bookmark_of = getattr(self.read_state, "bookmark", None)
         manual_bookmark = _bookmark_of(
             thread.board_url, thread.dat_name) \
             if _bookmark_of is not None else None
+        bookmark_at = effective_bookmark(
+            manual_bookmark, prev_read, thread.res_count) \
+            if getattr(self.settings, "show_read_bookmark",
+                       False) is True else None
         from .colors import date_id_font as _date_id_font
         _date_family, _date_size = _date_id_font(
             self.settings.area_styles)
         html = skin.render_thread(
             view_thread, body_html, new_from=new_from,
-            bookmark_at=effective_bookmark(
-                manual_bookmark, prev_read, thread.res_count),
+            bookmark_at=bookmark_at,
             view_mode=view_mode,
             total_count=max(thread.res_count, len(thread.res_list)),
             id_color_rules=self._id_color_rules(),

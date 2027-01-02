@@ -192,6 +192,11 @@ class Settings:
     # （既定オフ＝見ていた位置を保持し、その次のレスから読める。
     # オンにすると途中を読んでいる最中でも末尾へ移動する）
     follow_latest_on_update: bool = False
+    # 「ここまで読んだ」区切り（BookMark.html。既読位置の
+    # 自動しおりと手動しおり共通）の表示。既定オフ＝区切りを
+    # 出さない。オフでも手動しおり自体は保存され、オンに
+    # 戻すと表示される（新着レスの区切りは別で常に出る）
+    show_read_bookmark: bool = False
     # 未読（新着あり）のスレタブを選択したら新着取得する
     # （既定オフ＝従来通り選択だけでは取得しない。オンでも
     # 未読なし・取得中・終端スレでは取得しない）
@@ -509,6 +514,9 @@ class Settings:
         # 未設定・手編集の文字列等では勝手にオンにならない
         obj.follow_latest_on_update = \
             obj.follow_latest_on_update is True
+        # 既定オフ。保存済みの明示的な True だけ尊重し、
+        # 未設定・手編集の文字列等では勝手にオンにならない
+        obj.show_read_bookmark = obj.show_read_bookmark is True
         # 既定オフ。明示的に True のときだけタブ選択で取得する
         # （手編集の文字列等で勝手にオンにならない）
         obj.fetch_unread_on_tab_select = \

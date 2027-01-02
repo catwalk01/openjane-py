@@ -1503,9 +1503,17 @@ class ContextMenuMixin(LogDeleteOpsMixin):
             return False
         previous = self.read_state.bookmark(
             thread.board_url, thread.dat_name)
+        # 区切り表示がオフ（既定）でもしおり自体は保存するが、
+        # 付けても見えない理由と表示の切り替え場所を知らせる
+        # （付けたのに何も出ない、を防ぐ）
+        hidden_note = "" if getattr(
+            self.settings, "show_read_bookmark", False) is True \
+            else ("（区切りの表示はオフです。設定→閲覧→"
+                  "スレ表示でオンにすると表示されます）")
         if previous == number:
             self.statusBar().showMessage(
                 f"しおりは既に >>{number} の後にあります"
+                + hidden_note
                 if number is not None else "しおりはありません")
             return False
         self.read_state.set_bookmark(
@@ -1533,15 +1541,16 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         if number is None:
             self.statusBar().showMessage(
                 "しおりを解除しました"
-                "（既読位置の自動しおりに戻ります）")
+                + ("（既読位置の自動しおりに戻ります）"
+                   if not hidden_note else hidden_note))
         elif previous is not None:
             self.statusBar().showMessage(
                 f"しおりを >>{previous} の後から "
-                f">>{number} の後へ移しました")
+                f">>{number} の後へ移しました" + hidden_note)
         else:
             self.statusBar().showMessage(
                 f">>{number} の後にしおり（ここまで読んだ）"
-                "を付けました")
+                "を付けました" + hidden_note)
         return True
 
     def toggle_res_mark(self, thread: Thread, number: int,
