@@ -75,7 +75,8 @@ class SearchDialog(QDialog):
         self._board_load_scheduled = False
         self._pending_simple_mode = None
         self._board_load_error = ""
-        self._index_start_pending = True
+        self._index_start_pending = \
+            self._search_mode() != "scan"
         self._last_index_done_at = 0.0
         self._board_rescan_pending = False
         self._search_record_pending = False
@@ -226,11 +227,30 @@ class SearchDialog(QDialog):
         label.setText(text)
         label.setVisible(bool(text))
 
+    def _search_mode(self) -> str:
+        from .searchmode import log_search_mode
+        return log_search_mode(
+            getattr(self.window, "settings", None))
+
+    def _scan_mode_note(self) -> str:
+        return ("走査方式（索引なし）で検索します。"
+                "索引の容量はゼロで構築待ちはありませんが、"
+                "検索のたびにdatを走査します")
+
     def _start_indexing(self) -> None:
         # 索引失敗を無言にしない（古い索引のまま0件に見える）。
         # 完了したら現在の条件で検索し直す。実行中に開き直した
         # 分は完了後にもう一度だけ回す（並行させてロック待ちの
         # 山にしない）
+        if self._search_mode() == "scan":
+            # 走査方式は索引を作らない。進捗欄に方式を出し、
+            # 検索は待たせない
+            self._index_start_pending = False
+            self._index_pending = False
+            self._defer_search_until_indexed = False
+            self._set_index_progress(self._scan_mode_note())
+            self._maybe_board_rescan()
+            return
         if getattr(self, "_indexing", False):
             self._index_pending = True
             return
@@ -309,8 +329,10 @@ class SearchDialog(QDialog):
                 self._maybe_board_rescan()
 
         def work(progress, _is_cancelled):
+            # 走査方式で起動した後に索引方式へ切り替えた場合も
+            # 索引を作れるよう、方式を明示して渡す
             return self.window.searcher.index_all(
-                progress=progress)
+                progress=progress, mode="index")
 
         run_async_cancellable(
             self, work, done, on_error=failed,
@@ -350,9 +372,12 @@ class SearchDialog(QDialog):
         self._board_rescan_pending = \
             self._log_choices_cache is not None
         self._index_start_pending = (
-            time.monotonic()
+            self._search_mode() != "scan" and time.monotonic()
             - getattr(self, "_last_index_done_at", 0.0) >= 30)
-        if not getattr(self, "_indexing", False):
+        if self._search_mode() == "scan" \
+                and not getattr(self, "_indexing", False):
+            self._set_index_progress(self._scan_mode_note())
+        elif not getattr(self, "_indexing", False):
             if self._index_start_pending:
                 self._set_index_progress("")
             else:
@@ -638,8 +663,12 @@ class SearchDialog(QDialog):
         self._board_rescan_pending = False
         # 索引が消した分を掃除するまで検索しない（消した本文が
         # 古い索引から結果へ戻らないように）
-        self._defer_search_until_indexed = True
-        self._index_start_pending = True
+        # 走査方式は索引が無いので、消した分はそのまま
+        # 当たらなくなる（検索を待たせる必要がない）
+        self._defer_search_until_indexed = \
+            self._search_mode() != "scan"
+        self._index_start_pending = \
+            self._search_mode() != "scan"
         if not getattr(self, "_indexing", False):
             self._set_index_progress("")
         if self.isVisible():
@@ -1006,6 +1035,8 @@ class SearchDialog(QDialog):
 
     def _index_note(self) -> str:
         """索引の状態（0件が索引未完成なのか分かるように）。"""
+        if self._search_mode() == "scan":
+            return ""  # 走査方式に索引の状態は無い
         if getattr(self, "_index_error", ""):
             return self._index_error
         if getattr(self, "_indexing", False) \
@@ -1093,6 +1124,8 @@ class SearchDialog(QDialog):
         # 区別するため1件だけ余分に集める。表示・描画は
         # 上限件数までで、余分な1件は出さない
         kwargs["limit"] = limit + 1
+        mode = self._search_mode()
+        kwargs["mode"] = mode
         self.count_label.setText("検索中…")
 
         def work(_progress, is_cancelled):
@@ -1102,7 +1135,8 @@ class SearchDialog(QDialog):
             # 索引済み件数は0件の理由表示にだけ要る。当たった
             # 検索のたび files／threads を数え直さない
             stats = searcher.index_stats() \
-                if not hits and hasattr(searcher, "index_stats") \
+                if mode != "scan" and not hits \
+                and hasattr(searcher, "index_stats") \
                 else (0, 0)
             return hits, stats
 
@@ -1112,7 +1146,7 @@ class SearchDialog(QDialog):
             self._search_cancel = None
             hits, stats = result
             self._show_hits(query, hits, stats, target_count,
-                            limit=limit)
+                            limit=limit, mode=mode)
             if record_history:
                 # 完了までに編集された未実行の語ではなく、
                 # 実際に検索した語を履歴へ残す
@@ -1153,7 +1187,7 @@ class SearchDialog(QDialog):
         self.results.clear()
 
     def _show_hits(self, query, hits, stats, target_count,
-                   limit=None) -> None:
+                   limit=None, mode=None) -> None:
         from .searchlimit import sanitize_log_search_limit
         if limit is None:
             from .searchlimit import log_search_limit
@@ -1181,13 +1215,18 @@ class SearchDialog(QDialog):
         else:
             text = f"0 件（対象 {target_count}板に一致なし）"
         indexed = stats[1] if stats else 0
-        note = self._index_note()
-        if not hits and not indexed and not note:
+        if mode is None:
+            mode = self._search_mode()
+        note = self._index_note() if mode != "scan" else ""
+        if mode == "scan":
+            if not hits:
+                text += "／走査方式（索引なし）"
+        elif not hits and not indexed and not note:
             note = ("索引がまだありません"
                     "（datを取得済みの板が対象か確認してください）")
         if note:
             text += f"／{note}"
-        elif not hits:
+        elif mode != "scan" and not hits:
             text += f"／索引済み{indexed}スレ"
         self.count_label.setText(text)
 
