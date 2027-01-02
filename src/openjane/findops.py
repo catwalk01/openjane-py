@@ -41,10 +41,85 @@ class FindOpsMixin:
         if refresh is not None:
             refresh()
 
+    # --- 検索後に検索欄を空にする（設定、既定オフ） ---
+    # 欄の文字だけ消し、結果・絞り込み・ハイライト・抽出は
+    # 実行済みの語（_active_find／_thread_list_filtered_query）
+    # で維持する。消去はシグナルを止めて行い、インクリメンタル
+    # 検索や絞り込み解除が後から走って結果を消さないようにする。
+    # 空欄のまま次へ／前へ・抽出・一覧の当て直しをしたら、
+    # 実行済みの語で続ける（手で消した場合は通常の空欄扱い）
+    def _clear_search_box_enabled(self) -> bool:
+        return getattr(getattr(self, "settings", None),
+                       "clear_search_box_after_search",
+                       False) is True
+
+    def _clear_combo_texts(self, *names: str) -> None:
+        self._clearing_search_box = True
+        try:
+            for name in names:
+                combo = getattr(self, name, None)
+                if combo is None or not combo.currentText():
+                    continue
+                combo.blockSignals(True)
+                try:
+                    combo.setCurrentText("")
+                finally:
+                    combo.blockSignals(False)
+        finally:
+            self._clearing_search_box = False
+        sync = getattr(self, "_sync_vertical_toggle_labels", None)
+        if sync is not None:
+            sync()
+
+    def _clear_past_log_search_boxes(self) -> None:
+        if self._clear_search_box_enabled():
+            self._clear_combo_texts(
+                "search_edit", "vertical_search_edit")
+
+    def _clear_find_boxes(self) -> None:
+        if self._clear_search_box_enabled():
+            self._find_query_cleared = True
+            self._clear_combo_texts(
+                "find_edit", "vertical_find_edit")
+
+    def _clear_list_search_boxes(self) -> None:
+        if self._clear_search_box_enabled():
+            self._list_query_cleared = True
+            self._clear_combo_texts(
+                "list_search", "vertical_list_search")
+
+    def _find_box_query(self) -> str:
+        """スレ内検索欄の語。検索後に空にした場合だけ実行済みを返す。"""
+        edit = getattr(self, "find_edit", None)
+        query = edit.currentText().strip() if edit is not None else ""
+        if not query and getattr(self, "_find_query_cleared", False):
+            active = getattr(self, "_active_find", None)
+            if active is not None:
+                return active[0]
+        return query
+
+    def _list_filter_query(self) -> str:
+        """一覧絞り込みの当て直しに使う語。
+
+        検索後に欄を空にした場合は実行済みの絞り込み語を返す
+        （並べ替え・再読み込みで絞り込みが外れないように）。
+        手で消した場合は空のまま全件表示へ戻る。
+        """
+        search = getattr(self, "list_search", None)
+        text = search.currentText() if search is not None else ""
+        if not text.strip() and getattr(
+                self, "_list_query_cleared", False):
+            return getattr(
+                self, "_thread_list_filtered_query", "") or ""
+        return text
+
     def do_search(self) -> None:
         query = self.search_edit.currentText().strip()
         self._record_search_history(query)
         self.open_search_dialog(query)
+        if query:
+            # ダイアログ側へ語を渡してから欄だけ空にする
+            self._clear_past_log_search_boxes()
 
     def open_search_dialog(self, query: str = "") -> None:
         # triggered(bool) 等で文字列以外が来たら空として扱う
@@ -400,9 +475,8 @@ class FindOpsMixin:
         # スレ一覧の絞り込みへ即反映。スレビューは実行済み検索が
         # あるときだけ当て直す（バーに残った語を勝手に検索しない。
         # 抽出中は抽出自体が実行済みなので新しい条件で描き直す）
-        search = getattr(self, "list_search", None)
-        if search is not None:
-            self._filter_thread_list(search.currentText(),
+        if getattr(self, "list_search", None) is not None:
+            self._filter_thread_list(self._list_filter_query(),
                                      announce=True)
         if getattr(self, "find_extract_mode", "none") != "none" \
                 or self._extract_views():
@@ -542,7 +616,7 @@ class FindOpsMixin:
                 "検索抽出を解除しました" if other_filter
                 else "抽出を解除しました（全レス表示）")
             return
-        query = self.find_edit.currentText().strip()
+        query = self._find_box_query()
         if not query:
             # 失敗で既存の抽出タブを壊さない
             self._sync_find_extract_buttons()
@@ -589,6 +663,7 @@ class FindOpsMixin:
             sync_title(target_thread, target_view)
         self.render_thread_tab(target_thread)
         self._sync_find_extract_buttons()
+        self._clear_find_boxes()
 
     def set_find_extract(self, mode: str, rerender: bool = True,
                          global_only: bool = False) -> None:
@@ -623,7 +698,7 @@ class FindOpsMixin:
             mode = "none"
         failed = False
         if mode != "none":
-            query = self.find_edit.currentText().strip()
+            query = self._find_box_query()
             if not query:
                 self.statusBar().showMessage(
                     "抽出する検索語を入力してください")
@@ -641,8 +716,7 @@ class FindOpsMixin:
         self.find_extract_mode = mode
         if mode != "none":
             # 抽出は全タブ共通の実行済み検索として扱う
-            self._set_active_find(
-                self.find_edit.currentText(), global_scope=True)
+            self._set_active_find(query, global_scope=True)
         elif failed:
             # 空・不正な語で抽出できなかったら、前の抽出検索を
             # 現在スレのハイライトとして引き継がない（Enter失敗
@@ -650,8 +724,7 @@ class FindOpsMixin:
             self._clear_active_find()
         elif prev_mode != "none" and getattr(
                 self, "_active_find", None) is not None \
-                and self._active_find[0] == \
-                self.find_edit.currentText().strip():
+                and self._active_find[0] == self._find_box_query():
             # 抽出を解除したら同じ検索語のハイライトを現在の
             # スレだけに引き継ぐ（全表示で一致箇所が見える）
             self._set_active_find(
@@ -685,6 +758,8 @@ class FindOpsMixin:
             self.statusBar().showMessage(
                 "検索抽出を解除しました" if other_filter
                 else "抽出を解除しました（全レス表示）")
+        if mode != "none" and not failed:
+            self._clear_find_boxes()
 
     def toggle_find_extract_from_menu(self, mode: str) -> None:
         # 別タブ抽出では現在のタブの状態で判定する（元タブで
@@ -713,6 +788,9 @@ class FindOpsMixin:
             timer.stop()
 
     def _on_list_search_text_changed(self, text: str) -> None:
+        if not getattr(self, "_clearing_search_box", False):
+            # 手で書き換えたら実行済み語の引き継ぎは終わり
+            self._list_query_cleared = False
         if not self.find_options().incremental:
             return
         # 過去ログ19万件の一覧では1キー入力ごとの全件走査が
@@ -739,11 +817,19 @@ class FindOpsMixin:
 
     def _on_list_search_committed(self) -> None:
         text = self.list_search.currentText()
+        if not text.strip():
+            # 空欄Enterは絞り込み解除として扱う（検索後に空に
+            # した欄でEnterを押したら全件表示へ戻せる）
+            self._list_query_cleared = False
         self._record_search_history(text)
         self._filter_thread_list(text, announce=True)
+        if text.strip() and not self._find_matcher(text).error:
+            self._clear_list_search_boxes()
 
     # --- 入力・ハイライト・次/前 ---
     def _on_find_text_changed(self, text: str) -> None:
+        if not getattr(self, "_clearing_search_box", False):
+            self._find_query_cleared = False
         # 別タブ抽出タブでは、入力がそのタブの再抽出になる
         _thread, _view = self._current_extract_target()
         _state = self._view_extract_state(_view)
@@ -913,19 +999,26 @@ class FindOpsMixin:
         # 縦検索欄が開いている間はそちらのスレ内検索語を
         # 優先する（横バー非表示でもF3が縦欄の語で動く）。
         # 欄が閉じているときは従来通り過去ログ検索欄の語
+        query_source = "find"
         if query is None:
             vertical = getattr(self, "vertical_find_edit", None)
             panel_state = getattr(
                 self, "_vertical_panel_state", None)
             if not self.find_bar.isHidden():
-                query = self.find_edit.currentText().strip()
+                query = self._find_box_query()
             elif vertical is not None \
                     and panel_state is not None \
                     and panel_state()[1] \
                     and vertical.currentText().strip():
                 query = vertical.currentText().strip()
+            elif getattr(self, "_find_query_cleared", False) \
+                    and getattr(self, "_active_find", None) \
+                    is not None:
+                # 検索後に欄を空にした分は実行済みの語で次／前へ
+                query = self._active_find[0]
             else:
                 query = self.search_edit.currentText().strip()
+                query_source = "past_log"
         # ジェスチャ元ビューがあればそちらで移動する（分離・
         # 分割の反対側で描いてもメイン側ビュー内をジャンプ
         # しない。実行済み検索の紐付け先も同じスレにする）
@@ -968,6 +1061,16 @@ class FindOpsMixin:
             self._set_active_find(query, global_scope=True)
         else:
             self._set_active_find(query, thread=target_thread)
+        # 実行できたので欄だけ空にする（ハイライト・抽出・
+        # 次へ／前へは実行済みの語で続く）。過去ログ検索欄の
+        # 語で実行した場合はそちらも空にする
+        if query_source == "past_log":
+            self._clear_past_log_search_boxes()
+            if self._clear_search_box_enabled():
+                # 次へ／前へは実行済みの語で続けられるように
+                self._find_query_cleared = True
+        else:
+            self._clear_find_boxes()
         if extract:
             # 抽出中は現在の検索語で抽出し直してから移動する。
             # 全タブ分離中は移動先が無いだけで、抽出自体は

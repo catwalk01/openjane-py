@@ -355,6 +355,11 @@ class Settings:
     # scan=索引を作らず検索のたびにdatを走査（容量ゼロ・
     # 構築待ちなし、その分1回ごとの検索は遅い）
     log_search_mode: str = "index"
+    # 検索を実行したら検索欄の語を残さず空にする。
+    # 既定オフ＝従来通り残す。オンでも結果・絞り込み・
+    # ハイライト・抽出は実行済みの語で維持し、次へ／前へも
+    # その語で続けられる（欄だけ空になる）
+    clear_search_box_after_search: bool = False
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     # タブ色（Xeno式。状態別の色・おまかせ/カスタム・文字色/マーク）
@@ -566,6 +571,9 @@ class Settings:
         from .searchmode import sanitize_log_search_mode
         obj.log_search_mode = sanitize_log_search_mode(
             obj.log_search_mode)
+        # 既定オフ。明示的に True のときだけ検索後に欄を空にする
+        obj.clear_search_box_after_search = \
+            obj.clear_search_box_after_search is True
         # 文字サイズは手編集等で 0・巨大値・文字列になっていても
         # 起動時 apply_font_sizes で落ちたり真っ白になったり
         # しないよう、設定画面のスピン範囲へ寄せる

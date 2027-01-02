@@ -184,7 +184,8 @@ class SearchDialog(QDialog):
         self._extract_font_color = ""
         self._extract_theme = "light"
         self._apply_extract_style()
-        self.query_edit.editTextChanged.connect(lambda _t: self._timer.start())
+        self.query_edit.editTextChanged.connect(
+            self._on_query_text_changed)
         # 履歴は入力途中の部分文字列で汚さないよう、Enter確定時だけ記録
         self.query_edit.lineEdit().returnPressed.connect(
             self._record_history_and_search)
@@ -219,6 +220,8 @@ class SearchDialog(QDialog):
         # から）。表示前に全板走査と索引走査を重ねない
         guard_wheel_focus(self)
         self._executed_query = ""
+        self._last_search_query = ""
+        self._query_cleared_after_search = False
 
     def _set_index_progress(self, text: str) -> None:
         label = getattr(self, "index_progress_label", None)
@@ -416,6 +419,10 @@ class SearchDialog(QDialog):
         # 設定を変えた場合は古い上限の表示）が残っていた。
         # 閉じる前に走っていた検索の完了もここで捨てる
         self._clear_results()
+        # 開き直しは新しい検索として始める（検索後に空にした
+        # 前回の語を、欄が空のまま勝手に検索し直さない）
+        self._last_search_query = ""
+        self._query_cleared_after_search = False
         self.count_label.setText(self._index_note())
         self._apply_extract_style()
         # 走査は窓を出した後にワーカースレッドで。手動選択・
@@ -1091,7 +1098,14 @@ class SearchDialog(QDialog):
             return text
         return f"{text}／{note}"
 
-    def _run_search(self, record_history: bool = False) -> None:
+    def _on_query_text_changed(self, _text: str) -> None:
+        if not getattr(self, "_clearing_query_box", False):
+            # 手で書き換えたら実行済み語の引き継ぎは終わり
+            self._query_cleared_after_search = False
+        self._timer.start()
+
+    def _run_search(self, record_history: bool = False) -> bool:
+        """検索を始めたら True。対象待ち・空語・理由表示は False。"""
         # 検索はワーカースレッドで実行する。GUIスレッドで
         # 同期実行していたため、入力のたびに全レス走査が
         # 走って検索バーへ入れるだけで固まっていた。
@@ -1104,6 +1118,11 @@ class SearchDialog(QDialog):
         if record_history:
             self._search_record_pending = True
         query = self.query_edit.currentText().strip()
+        if not query and getattr(
+                self, "_query_cleared_after_search", False):
+            # 検索後に欄を空にした分は、範囲・時期等の変更でも
+            # 実行済みの語で検索し直す（結果だけ消えないように）
+            query = getattr(self, "_last_search_query", "")
         if getattr(self, "_pending_simple_mode", None) is not None:
             # 簡易選択の対象がまだ決まっていない。古い対象や
             # 全件で探さず、読み込み完了後に自動で検索する
@@ -1111,12 +1130,12 @@ class SearchDialog(QDialog):
             self.count_label.setText(
                 "板一覧を読み込み中です"
                 "（読み込み後に自動で検索します）")
-            return
+            return False
         if getattr(self, "_defer_search_until_indexed", False) \
                 and query:
             self._clear_results()
             self.count_label.setText(self._index_note())
-            return
+            return False
         # 対象板が空なら全件検索へ広げず理由を出す
         reason = self._empty_target_reason()
         if reason and getattr(self, "_board_load_error", ""):
@@ -1125,12 +1144,12 @@ class SearchDialog(QDialog):
             self._search_record_pending = False
             self._clear_results()
             self.count_label.setText(self._with_index_note(reason))
-            return
+            return False
         if not query:
             self._search_record_pending = False
             self._clear_results()
             self.count_label.setText(self._index_note())
-            return
+            return False
         date_from, date_to = self._period_range()
         if date_from is not None and date_to is not None \
                 and date_from > date_to:
@@ -1139,7 +1158,7 @@ class SearchDialog(QDialog):
             self._clear_results()
             self.count_label.setText(
                 "時期の開始日が終了日より後になっています")
-            return
+            return False
         record_history = record_history or \
             getattr(self, "_search_record_pending", False)
         self._search_record_pending = False
@@ -1203,8 +1222,10 @@ class SearchDialog(QDialog):
             self.count_label.setText(self._with_index_note(
                 f"検索エラー: {message}"))
 
+        self._last_search_query = query
         self._search_cancel = run_async_cancellable(
             self, work, done, on_error=failed)
+        return True
 
     def _invalidate_search(self) -> None:
         """実行中の検索を古いものとして捨てる。
@@ -1285,7 +1306,26 @@ class SearchDialog(QDialog):
     def _record_history_and_search(self) -> None:
         # 対象なし・検索エラーの語は履歴に残さない
         # （検索成功のコールバック側で記録する）
-        self._run_search(record_history=True)
+        if not self._run_search(record_history=True):
+            return
+        settings = getattr(self.window, "settings", None)
+        if getattr(settings, "clear_search_box_after_search",
+                   False) is not True:
+            return
+        # 検索を始めたら欄だけ空にする。結果は実行済みの語で
+        # 残り、範囲・時期等の変更でもその語で検索し直す。
+        # 消去で editTextChanged の自動検索が走って結果を
+        # 消さないようシグナルを止める
+        self._query_cleared_after_search = True
+        self._clearing_query_box = True
+        try:
+            self.query_edit.blockSignals(True)
+            try:
+                self.query_edit.setCurrentText("")
+            finally:
+                self.query_edit.blockSignals(False)
+        finally:
+            self._clearing_query_box = False
 
     def _on_result_anchor(self, url) -> None:
         text = url.toString() if hasattr(url, "toString") else str(url)

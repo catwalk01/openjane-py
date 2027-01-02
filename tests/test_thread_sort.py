@@ -47,7 +47,7 @@ def test_board_column_uses_registry():
 def test_refill_reapplies_list_filter_and_keeps_column_widths():
     body = _fill_body()
     # 検索欄の文字と一覧表示が食い違わないよう絞り込みを掛け直す
-    assert "self._filter_thread_list(search.currentText())" in body
+    assert "self._filter_thread_list(self._list_filter_query())" in body
     # 詰めるたび全セル走査して列幅を上書きしない
     assert "self.thread_table.resizeColumnsToContents()" not in body
 
@@ -112,7 +112,7 @@ def test_sort_keeps_filter_and_selection():
     after = boardops[boardops.index("def _after_thread_sort"):]
     after = after[:after.index("def _fill_thread_table")]
     # 隠れた行は行番号に付くので、並べ替え後に絞り込みを掛け直す
-    assert "self._filter_thread_list(search.currentText())" in after
+    assert "self._filter_thread_list(self._list_filter_query())" in after
     assert "self._restore_thread_selections(" in after
     restore = boardops[boardops.index("def _find_thread_row"):]
     restore = restore[:restore.index("def _on_thread_sort_changed")]
@@ -128,7 +128,7 @@ def test_refill_keeps_selection_and_clears_stale_hidden_rows():
     assert "selected = self._selected_table_threads()" in body
     assert "self._restore_thread_selections(" in body
     # 絞り込みが空でも前回の隠れた行を残さない
-    assert "self._filter_thread_list(search.currentText())" in body
+    assert "self._filter_thread_list(self._list_filter_query())" in body
 
 
 def test_refill_clears_selection_when_thread_gone_or_hidden():

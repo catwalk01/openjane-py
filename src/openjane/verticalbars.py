@@ -744,9 +744,12 @@ class VerticalBarsMixin:
         # 検索欄の語を使うため、明示的に渡す）
         self._on_vertical_find_changed(
             self.vertical_find_edit.currentText())
-        self.find_in_thread(
-            forward,
-            query=self.vertical_find_edit.currentText().strip())
+        query = self.vertical_find_edit.currentText().strip()
+        if not query and getattr(
+                self, "_find_query_cleared", False):
+            # 検索後に欄を空にした分は実行済みの語で次／前へ
+            query = self._find_box_query()
+        self.find_in_thread(forward, query=query)
 
     def _vertical_find_available(self) -> bool:
         """横を隠して縦バーでスレ内検索する状態か。

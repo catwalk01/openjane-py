@@ -1006,6 +1006,16 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         self.ref_tree_new_tab_check.setChecked(
             getattr(settings, "ref_tree_in_new_tab", False)
             is True)
+        self.clear_search_box_check = QCheckBox(
+            "検索したら検索欄を空にする", self)
+        self.clear_search_box_check.setChecked(
+            getattr(settings, "clear_search_box_after_search",
+                    False) is True)
+        self.clear_search_box_check.setToolTip(
+            "過去ログ検索・ログ検索・スレ内検索・スレ一覧"
+            "絞り込みで、Enter等で検索を実行したら欄の語を"
+            "残さず空にします。結果・絞り込み・ハイライト・"
+            "抽出はそのまま残り、次へ／前へも続けられます")
         from .searchlimit import (DEFAULT_LOG_SEARCH_LIMIT,
                                   MAX_LOG_SEARCH_LIMIT,
                                   MIN_LOG_SEARCH_LIMIT,
@@ -1102,6 +1112,10 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
                 self))],
             "マウスの動きに対して何が起きるかを決めます。"))
         add_page("見つける・隠す", "検索・抽出", form_page([
+            ("", section("検索欄")),
+            ("", self.clear_search_box_check),
+            ("", QLabel(
+                "オンにすると、検索を実行した時点で検索欄の語が空になります（既定はオフで残ります）。検索結果・スレ一覧の絞り込み・ハイライト・抽出は消えず、スレ内検索の次へ／前へもその語で続けられます。次の検索語をバックスペースで消さずに打てます。", self)),
             ("", section("ログ検索")),
             ("ログ検索の方式", self.log_search_mode_combo),
             ("", QLabel(
@@ -2229,6 +2243,8 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             self.find_extract_new_tab_check.isChecked()
         settings.ref_tree_in_new_tab = \
             self.ref_tree_new_tab_check.isChecked()
+        settings.clear_search_box_after_search = \
+            self.clear_search_box_check.isChecked()
         from .searchlimit import sanitize_log_search_limit
         settings.log_search_limit = sanitize_log_search_limit(
             self.log_search_limit_spin.value())

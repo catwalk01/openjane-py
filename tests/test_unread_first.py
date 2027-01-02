@@ -145,7 +145,7 @@ def test_sync_row_repartitions_without_scrolling():
     # 選択を当て直す。一覧は勝手にスクロールさせない
     assert body.index("table.sortItems(section, sort_order)") < \
         body.index("self._apply_unread_first()")
-    assert "self._filter_thread_list(search.currentText())" in body
+    assert "self._filter_thread_list(self._list_filter_query())" in body
     assert "scroll=False" in body
     restore = boardops[boardops.index("def _restore_thread_selections"):]
     restore = restore[:restore.index("def _restore_thread_selection(")]
@@ -162,7 +162,7 @@ def test_toggle_saves_and_restores_selection_and_colors():
     # オフに戻したら現在のソートだけの並びへ戻す
     assert "self.thread_table.sortItems(" in body
     # 絞り込み・行色偶奇・選択保持を当て直す
-    assert "self._filter_thread_list(search.currentText())" in body
+    assert "self._filter_thread_list(self._list_filter_query())" in body
     assert "self._refresh_thread_row_colors()" in body
     assert "self._restore_thread_selections(" in body
 

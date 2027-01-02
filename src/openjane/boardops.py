@@ -1712,7 +1712,7 @@ class BoardOpsMixin:
         self._apply_unread_first()
         search = getattr(self, "list_search", None)
         if search is not None:
-            self._filter_thread_list(search.currentText())
+            self._filter_thread_list(self._list_filter_query())
         remembered = getattr(self, "_sort_selection", None)
         self._sort_selection = None
         if remembered is not None:
@@ -1769,7 +1769,7 @@ class BoardOpsMixin:
             self._apply_unread_first()
         search = getattr(self, "list_search", None)
         if search is not None:
-            self._filter_thread_list(search.currentText())
+            self._filter_thread_list(self._list_filter_query())
         else:
             self._refresh_thread_row_colors()
         if (selected or current is not None) and not \
@@ -1885,7 +1885,7 @@ class BoardOpsMixin:
         self._apply_unread_first()
         search = getattr(self, "list_search", None)
         if search is not None:
-            self._filter_thread_list(search.currentText())
+            self._filter_thread_list(self._list_filter_query())
         else:
             self._refresh_thread_row_colors()
         if (selected or current is not None) and not \
@@ -1908,7 +1908,10 @@ class BoardOpsMixin:
         self.thread_table._wheel_scroll_remainder = 0.0
         if _full:
             self._thread_list_all = list(threads)
-            self._thread_list_filtered_query = None
+            if not getattr(self, "_list_query_cleared", False):
+                self._thread_list_filtered_query = None
+            # 検索後に欄を空にした場合は実行済みの絞り込み語を
+            # 保ち、詰め直し後の当て直しで絞り込みを維持する
         self.thread_table.setUpdatesEnabled(False)
         try:
             self._fill_thread_table_rows(
@@ -2188,7 +2191,7 @@ class BoardOpsMixin:
         # 前回の隠れた行が残らないよう全行表示に戻す
         search = getattr(self, "list_search", None)
         if search is not None:
-            self._filter_thread_list(search.currentText())
+            self._filter_thread_list(self._list_filter_query())
         else:
             self._refresh_thread_row_colors()
         if (selected or selected_current is not None) and not \
