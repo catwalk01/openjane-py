@@ -1,4 +1,11 @@
-"""過去ログ検索 — 事前インデックス式のDB検索。
+"""過去ログ検索 — 索引方式と走査方式の選択式。
+
+既定は事前インデックス式のDB検索。設定で走査方式を選ぶと
+索引を作らず、検索のたびに dat を直接走査する（並列＋
+バイト列の事前絞り込み。外部バイナリには依存しない）。
+走査方式は索引の容量がゼロで構築待ちも無い代わり、
+検索1回ごとに全datを読む分だけ待ちが長くなる。板・時期・
+本文／タイトル範囲・上限などの絞り込みは両方式で共通。
 
 旧 OpenJane の grep 検索（UGrepDlg.pas）は全 dat を毎回走査していた。
 ここでは dat の本文をあらかじめ SQLite FTS5（trigram）へ
@@ -37,6 +44,7 @@ from .paths import CONFIG_DIRS, CONFIG_FILES
 from .query import Query, Term, parse_query
 from .render import body_to_text
 from .searchlimit import DEFAULT_LOG_SEARCH_LIMIT
+from .searchmode import MODE_SCAN, sanitize_log_search_mode
 
 
 @dataclass
@@ -132,10 +140,18 @@ def format_index_error(message: str, db_path=None) -> str:
 
 class LogSearch:
     def __init__(self, log_root: str | Path, db_path: str | Path,
-                 config_dir: str | Path | None = None):
+                 config_dir: str | Path | None = None,
+                 mode: str = "index"):
         self.log_root = Path(log_root)
         self.config_dir = Path(config_dir) if config_dir else None
         self.db_path = str(db_path)
+        # 検索方式。走査方式では索引DBを開かず・作らず・
+        # 旧形式の削除もしない（容量ゼロ・構築待ちなし。
+        # 既存の search.db は自動削除しないので、索引方式へ
+        # 戻せばそのまま使える。不要なら終了後に手で消せる）
+        self.mode = sanitize_log_search_mode(mode)
+        self.db = None
+        self._db_init_lock = threading.Lock()
         # 索引更新（ワーカースレッド）と検索（GUIスレッド）が
         # 同じ接続を共有すると、未コミットの削除・挿入が検索に
         # 見えたり database disk image is malformed になったり
@@ -150,6 +166,25 @@ class LogSearch:
         # 旧形式の索引DBを捨てて作り直したときの案内
         # （検索ダイアログが1回だけ表示する）
         self.migration_notice = ""
+        if self.mode != MODE_SCAN:
+            self._ensure_db()
+
+    def _ensure_db(self):
+        """索引DBを開く（索引方式で初めて必要になったとき）。
+
+        走査方式で起動した後に設定で索引方式へ切り替えても
+        使えるよう、遅延初期化にする。索引更新と検索が
+        同時に来ても二重に開かない。
+        """
+        if self.db is not None:
+            return self.db
+        with self._db_init_lock:
+            if self.db is not None:
+                return self.db
+            self._open_db()
+            return self.db
+
+    def _open_db(self) -> None:
         if self.db_path != ":memory:":
             self._discard_old_index_db()
         self.db = sqlite3.connect(self.db_path,
@@ -444,6 +479,11 @@ class LogSearch:
         DELETE だけだと本文が空きページや WAL に残るので、
         VACUUM と WAL チェックポイントで実体も消す。
         """
+        if self.db is None:
+            # 走査方式で索引を開いていない。既存の search.db
+            # には触らない（索引方式へ戻したときの差分更新で
+            # 消えた dat の索引は掃除される）
+            return
         with self._index_lock, self._search_lock:
             try:
                 self.db.execute("DELETE FROM files")
@@ -459,7 +499,7 @@ class LogSearch:
                 self.db.execute(
                     "PRAGMA wal_checkpoint(TRUNCATE)")
 
-    def index_all(self, progress=None) -> int:
+    def index_all(self, progress=None, mode=None) -> int:
         """変更のあった dat だけ再インデックスする。処理したファイル数を返す。
 
         消えた dat の索引も掃除する（残すと板選択で絞っても
@@ -471,8 +511,13 @@ class LogSearch:
         任意のコールバック。間引いて呼ぶので更新自体は遅くならず、
         コールバック側の例外でも索引を止めない。
         """
+        if sanitize_log_search_mode(
+                mode if mode is not None else self.mode) \
+                == MODE_SCAN:
+            return 0  # 走査方式は索引を作らない
         if not self.log_root.is_dir():
             return 0
+        self._ensure_db()
         with self._index_lock:
             if self.db_path == ":memory:":
                 with self._search_lock:
@@ -923,6 +968,7 @@ class LogSearch:
         走査が SQL の中で終わらず、入力のたびに走査スレッドが
         積み重なって固まる／落ちる入口になっていた。
         """
+        self._ensure_db()
         if self.db_path == ":memory:":
             with self._search_lock:
                 if is_cancelled is not None:
@@ -1186,7 +1232,8 @@ class LogSearch:
         return date_to is None or res_date <= date_to
 
     def _execute_query(self, query, scope, boards, date_from,
-                       date_to, limit, is_cancelled) -> list[Hit]:
+                       date_to, limit, is_cancelled,
+                       mode=None) -> list[Hit]:
         # 呼び出し側が上限+1件を要求して打ち切り有無を判定
         # するため、ここでは設定範囲へ丸めず正の整数だけ守る。
         # NaN／Infinity は int 化で例外になるので既定へ寄せる
@@ -1199,6 +1246,12 @@ class LogSearch:
             limit = max(1, int(limit))
         if is_cancelled is not None and is_cancelled():
             return []
+        if sanitize_log_search_mode(
+                mode if mode is not None else self.mode) \
+                == MODE_SCAN:
+            return self._scan_files_search(
+                query, scope, boards, date_from, date_to,
+                limit, is_cancelled)
         candidate = self._candidate_filter(query, scope)
         if candidate is None:
             return self._scan_search(
@@ -1298,23 +1351,36 @@ class LogSearch:
     # --- dat 走査（3文字未満・正規表現・否定だけ） ---------------
 
     @staticmethod
-    def _raw_might_match(query, raw_lower: bytes,
+    def _raw_might_match(query, raw: bytes,
                          board: str, title: str) -> bool:
         """dat のバイト列に肯定語が入り得るか（事前絞り込み）。
 
         読んで解析する前に落とすための判定で、落とし過ぎては
-        いけない。タグ・実体参照を挟んで本文テキスト上だけ
+        いけない。title=None は走査方式でタイトルがまだ
+        分からない場合で、タイトルは dat の1行目にあるため
+        バイト列の判定に回す。タグ・実体参照を挟んで本文テキスト上だけ
         連結する一致（<b>祭り</b>だ 等）は生バイト列に語が
         無いので、語を二分して両側が在れば解析へ回す。
         """
         if query.regex is not None:
             return True
+        # 大小畳み込みが要るのはASCII英字を含む語だけ。
+        # 日本語の語で dat 全体を lower() コピーすると、
+        # 走査方式では全ログ分のコピーが検索のたびに走る
+        raw_lower = None
+
+        def folded() -> bytes:
+            nonlocal raw_lower
+            if raw_lower is None:
+                raw_lower = raw.lower()
+            return raw_lower
+
         for group in query.groups:
             ok = True
             for term in group:
                 if term.negate or term.field == "ext":
                     continue
-                if term.field == "title":
+                if term.field == "title" and title is not None:
                     if term.text.lower() not in title.lower():
                         ok = False
                         break
@@ -1325,7 +1391,8 @@ class LogSearch:
                         break
                     continue
                 if not term.field and (
-                        term.text.lower() in title.lower()
+                        (title is not None
+                         and term.text.lower() in title.lower())
                         or term.text.lower() in board.lower()):
                     continue
                 if not term.field \
@@ -1339,11 +1406,31 @@ class LogSearch:
                     # 判定できないので解析へ回す
                     continue
                 try:
-                    needle = term.text.encode("cp932").lower()
+                    needle = term.text.encode("cp932")
                 except UnicodeEncodeError:
                     continue  # 判定できない語は解析へ回す
-                if needle in raw_lower:
+                if any(65 <= byte <= 90 or 97 <= byte <= 122
+                       for byte in needle):
+                    haystack = folded()
+                    needle = needle.lower()
+                else:
+                    haystack = raw
+                if needle in haystack:
                     continue
+                # 二分判定は語の長さ回だけ全走査するので、
+                # 先頭・末尾の文字が在る場合だけに絞る
+                # （タグ・実体参照を挟んでも両端は生バイト列に
+                # 残る。無い語はここで即落とせる）
+                try:
+                    head = term.text[:1].encode("cp932")
+                    tail = term.text[-1:].encode("cp932")
+                except UnicodeEncodeError:
+                    continue
+                if haystack is not raw:
+                    head, tail = head.lower(), tail.lower()
+                if head not in haystack or tail not in haystack:
+                    ok = False
+                    break
                 # タグ・実体参照を挟んだ連結一致の可能性
                 split_ok = False
                 for cut in range(1, len(term.text)):
@@ -1355,7 +1442,7 @@ class LogSearch:
                     except UnicodeEncodeError:
                         split_ok = True
                         break
-                    if left in raw_lower and right in raw_lower:
+                    if left in haystack and right in haystack:
                         split_ok = True
                         break
                 if not split_ok:
@@ -1364,6 +1451,54 @@ class LogSearch:
             if ok:
                 return True
         return not query.groups
+
+    def _scan_one_thread(self, query, scope, board, dat_name,
+                         title, board_path, date_from, date_to,
+                         limit, is_cancelled) -> list[Hit]:
+        """dat 1件を走査してヒットを返す（title=None は未取得）。
+
+        バイト列の事前絞り込みで大半の dat は解析しない。
+        時期の上限より後に作られたスレは読む前に落とす
+        （レス日付はスレ作成より前にはならない。dat名が
+        作成時刻でない外部板では判定できず落とさない）。
+        """
+        if date_to is not None:
+            created = self._res_date(dat_name, "")
+            # dat名の時刻はローカル変換、レス日付は日本時間
+            # 表記なので、時差で1日ずれる分は落とさない
+            import datetime as _dt
+            if created is not None and created > \
+                    date_to + _dt.timedelta(days=1):
+                return []
+        try:
+            raw = self._dat_path(board_path, dat_name).read_bytes()
+        except OSError:
+            return []
+        if not self._raw_might_match(query, raw, board, title):
+            return []
+        try:
+            res_list = parse_dat(raw)
+        except ValueError:
+            return []
+        if title is None:
+            title = res_list[0].title if res_list else ""
+        hits: list[Hit] = []
+        for res in res_list:
+            if is_cancelled is not None and is_cancelled():
+                break
+            if not self._date_ok(dat_name, res.date_id,
+                                 date_from, date_to):
+                continue
+            body = body_to_text(res.body)
+            fields = self._fields(
+                board, title, res.name, res.date_id, body, scope)
+            if query.matches(fields):
+                hits.append(self._make_hit(
+                    board, dat_name, board_path, title,
+                    res, body, query))
+                if len(hits) >= limit:
+                    break
+        return hits
 
     def _scan_search(self, query, scope, boards, date_from,
                      date_to, limit, is_cancelled) -> list[Hit]:
@@ -1390,44 +1525,83 @@ class LogSearch:
                     break
                 if is_cancelled is not None and is_cancelled():
                     break
-                board, dat_name = board or "", dat_name or ""
-                title, board_path = title or "", board_path or ""
-                try:
-                    raw = self._dat_path(
-                        board_path, dat_name).read_bytes()
-                except OSError:
-                    continue
-                if not self._raw_might_match(
-                        query, raw.lower(), board, title):
-                    continue
-                try:
-                    res_list = parse_dat(raw)
-                except ValueError:
-                    continue
-                for res in res_list:
-                    if is_cancelled is not None and is_cancelled():
-                        break
-                    if not self._date_ok(dat_name, res.date_id,
-                                         date_from, date_to):
-                        continue
-                    body = body_to_text(res.body)
-                    fields = self._fields(
-                        board, title, res.name, res.date_id, body,
-                        scope)
-                    if query.matches(fields):
-                        hits.append(self._make_hit(
-                            board, dat_name, board_path, title,
-                            res, body, query))
-                        if len(hits) >= limit:
-                            return hits
+                hits += self._scan_one_thread(
+                    query, scope, board or "", dat_name or "",
+                    title or "", board_path or "", date_from,
+                    date_to, limit - len(hits), is_cancelled)
             if len(hits) < limit and is_cancelled is not None \
                     and is_cancelled():
                 return []
-            return hits
+            return hits[:limit]
+
+    def _scan_files_search(self, query, scope, boards, date_from,
+                           date_to, limit,
+                           is_cancelled) -> list[Hit]:
+        """走査方式: 索引を使わず dat ファイルを直接走査する。
+
+        索引を作らないので容量ゼロ・構築待ちなし。その分
+        検索のたびに全datを読むため、並列（読み込み＋
+        バイト列の事前絞り込み）と上限での打ち切りで
+        待ちを抑える。結果の並びは板パス・dat名順で
+        安定させる（並列でも順序が毎回変わらない）。
+        板・時期・本文／タイトル範囲・演算子・正規表現・
+        上限の絞り込みは索引方式と同じ判定を通す。
+        """
+        if boards is not None:
+            if isinstance(boards, str):
+                boards = {boards}
+            board_keys = {str(b) for b in boards if str(b)}
+            if not board_keys:
+                return []
+        else:
+            board_keys = None
+        if not self.log_root.is_dir():
+            return []
+        entries = []
+        for entry, board_path in self._iter_dat_files():
+            if board_keys is not None \
+                    and board_path not in board_keys:
+                continue
+            entries.append((board_path, entry.name[:-4]))
+            if is_cancelled is not None and is_cancelled():
+                return []
+        entries.sort()
+        hits: list[Hit] = []
+        workers = max(1, min(8, (os.cpu_count() or 2)))
+        batch_size = workers * 16
+
+        def scan(entry):
+            if is_cancelled is not None and is_cancelled():
+                return []
+            board_path, dat_name = entry
+            board = board_path.rsplit("/", 1)[-1] \
+                if board_path != "." else self.log_root.name
+            return self._scan_one_thread(
+                query, scope, board, dat_name, None, board_path,
+                date_from, date_to, limit, is_cancelled)
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for start in range(0, len(entries), batch_size):
+                if len(hits) >= limit:
+                    break
+                if is_cancelled is not None and is_cancelled():
+                    return []
+                batch = entries[start:start + batch_size]
+                # map は入力順に返すので並びが安定する。
+                # 上限に達したら次の束は走査しない
+                for found in pool.map(scan, batch):
+                    hits += found
+                    if len(hits) >= limit:
+                        break
+        if len(hits) < limit and is_cancelled is not None \
+                and is_cancelled():
+            return []
+        return hits[:limit]
 
     def search(self, query: str, limit: int = 200,
                boards=None, scope: str = "all",
-               is_cancelled=None) -> list[Hit]:
+               is_cancelled=None, mode=None) -> list[Hit]:
         """部分文字列検索。空白区切りは AND。boards で対象板を絞る。"""
         terms = [t for t in query.split() if t]
         if not terms:
@@ -1435,14 +1609,14 @@ class LogSearch:
         parsed = Query(groups=[[Term(text=t) for t in terms]])
         return self._execute_query(
             parsed, scope, boards, None, None, limit,
-            is_cancelled)
+            is_cancelled, mode=mode)
 
     def instant_search(self, query_text: str, regex_mode: bool = False,
                        case_sensitive: bool = False,
                        limit: int = DEFAULT_LOG_SEARCH_LIMIT,
                        date_from=None, date_to=None,
                        scope: str = "all", boards=None,
-                       is_cancelled=None) -> list[Hit]:
+                       is_cancelled=None, mode=None) -> list[Hit]:
         """検索。演算子・フィールド指定・正規表現対応。
 
         3文字以上の肯定語は trigram 索引で候補を絞って dat で
@@ -1455,7 +1629,7 @@ class LogSearch:
         query = parse_query(query_text, regex_mode, case_sensitive)
         return self._execute_query(
             query, scope, boards, date_from, date_to, limit,
-            is_cancelled)
+            is_cancelled, mode=mode)
 
     @staticmethod
     def _iter_rows(cursor, is_cancelled, batch_size=1000):
@@ -1474,6 +1648,8 @@ class LogSearch:
 
     def index_stats(self) -> tuple[int, int]:
         """索引済み dat 数とスレ数（0件の理由表示用）。"""
+        if self.db is None:
+            return 0, 0  # 走査方式では索引を開いていない
         try:
             with self._search_connection() as db:
                 files = db.execute(
@@ -1501,6 +1677,43 @@ class LogSearch:
         start = max(0, pos - width // 3)
         return ("…" if start else "") + flat[start:start + width] + "…"
 
+    def _scan_search_threads(self, query, boards):
+        """走査方式のタイトル検索（datの1行目だけ読む）。"""
+        if boards is not None:
+            if isinstance(boards, str):
+                boards = {boards}
+            board_keys = {str(b) for b in boards if str(b)}
+            if not board_keys:
+                return []
+        else:
+            board_keys = None
+        if not self.log_root.is_dir():
+            return []
+        rows = []
+        entries = sorted(
+            (board_path, entry.name[:-4])
+            for entry, board_path in self._iter_dat_files()
+            if board_keys is None or board_path in board_keys)
+        for board_path, dat_name in entries:
+            board = board_path.rsplit("/", 1)[-1] \
+                if board_path != "." else self.log_root.name
+            try:
+                with open(self._dat_path(board_path, dat_name),
+                          "rb") as handle:
+                    first = handle.readline()
+                    res_count = 1 + sum(
+                        chunk.count(b"\n")
+                        for chunk in iter(
+                            lambda: handle.read(65536), b""))
+            except OSError:
+                continue
+            parts = first.decode("cp932", errors="replace") \
+                .rstrip("\r\n").split("<>")
+            title = parts[4] if len(parts) > 4 else ""
+            if query.matches({"title": title, "board": board}):
+                rows.append((board, dat_name, title, res_count))
+        return rows
+
     def search_threads(self, query_text: str,
                        boards=None) -> list[tuple[str, str, str, int]]:
         """スレッドタイトルの即時検索（board, dat_name, title, res_count）。
@@ -1508,6 +1721,8 @@ class LogSearch:
         boards で対象板を絞れる（instant_search と同じキー）。
         """
         query = parse_query(query_text)
+        if self.mode == MODE_SCAN:
+            return self._scan_search_threads(query, boards)
         board_sql, board_params = self._board_filter(
             boards, "board", "board_path")
         # 肯定語は LIKE で候補を絞る（19万スレ全件を
