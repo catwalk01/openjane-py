@@ -102,7 +102,7 @@ def test_restore_forces_layout_and_reapplies():
     threadops = _src("threadops.py")
     check = threadops[threadops.index("def check_new_only"):]
     check = check[:check.index("def on_dat")]
-    assert 'result.status == 304 and old' in check
+    assert 'result.status == 304 and _old' in check
     assert "render_thread_tab" not in check
 
 
@@ -202,7 +202,7 @@ def test_new_posts_scroll_to_latest_only_when_new():
     assert "follow_latest=self.settings.follow_latest_on_update" in check
     assert "prev_count=prev_count" in check
     # 新着なし（304）は再描画せず位置も動かさない
-    assert 'result.status == 304 and old' in check
+    assert 'result.status == 304 and _old' in check
     assert "render_thread_tab" not in check
     on_dat = threadops[threadops.index("def on_dat"):]
     on_dat = on_dat[:on_dat.index("def _fetch_kako")]
