@@ -345,6 +345,11 @@ class Settings:
     # 打ち切れるが、索引構築や候補が少ない検索の速さは
     # ほぼ変わらない
     log_search_limit: int = 300
+    # ログ検索の方式。index=事前インデックス式（既定。
+    # 構築に時間と容量がかかる代わり構築後は速い）、
+    # scan=索引を作らず検索のたびにdatを走査（容量ゼロ・
+    # 構築待ちなし、その分1回ごとの検索は遅い）
+    log_search_mode: str = "index"
     # 色・フォント（領域別。空=テーマ/既存文字サイズ設定のまま）
     area_styles: dict = field(default_factory=dict)
     # タブ色（Xeno式。状態別の色・おまかせ/カスタム・文字色/マーク）
@@ -550,6 +555,9 @@ class Settings:
         from .searchlimit import sanitize_log_search_limit
         obj.log_search_limit = sanitize_log_search_limit(
             obj.log_search_limit)
+        from .searchmode import sanitize_log_search_mode
+        obj.log_search_mode = sanitize_log_search_mode(
+            obj.log_search_mode)
         # 文字サイズは手編集等で 0・巨大値・文字列になっていても
         # 起動時 apply_font_sizes で落ちたり真っ白になったり
         # しないよう、設定画面のスピン範囲へ寄せる
