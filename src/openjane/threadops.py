@@ -949,6 +949,50 @@ class ThreadOpsMixin:
             board_url=real_board_url(self.current_board.url),
             dat_name="", title=item.text())
 
+    def _begin_thread_fetch(self, thread: Thread) -> bool:
+        """取得ガードを取る。既に取得中なら False。
+
+        load_thread / check_new_only 共通。未読タブ選択取得の
+        予約後に始まった取得を、速く304で終わっても実行側が
+        検出できるようシリアルもここで進める。
+        """
+        key = (thread.board_url, thread.dat_name)
+        if key in self._refreshing_threads:
+            return False
+        self._refreshing_threads.add(key)
+        serials = getattr(self, "_thread_fetch_serials", None)
+        if serials is None:
+            serials = self._thread_fetch_serials = {}
+        serials[key] = serials.get(key, 0) + 1
+        self.refresh_tab_colors()
+        return True
+
+    def _fetch_dat_job(self, thread: Thread):
+        """ワーカースレッドでローカルdat読み＋差分取得をする。
+
+        従来は GUI スレッドで dat 全体を read_bytes してから
+        非同期取得に入っていたため、大きいログでは取得開始
+        自体で一瞬固まった。ローカル末尾が書き込み途中の
+        不完全行なら、その手前から差分を取り直す。IMS を
+        付けると、本文が完成した時刻が同じ秒で 304 になり、
+        ヘッダだけのレスが残るため、その場合は IMS を外す。
+        戻り値は (完全なローカル分, FetchResult)。
+        """
+        path = self.log_path(thread)
+        last_modified = thread.last_modified
+        dat_url = thread.dat_url
+
+        def job():
+            old = path.read_bytes() if path.exists() else b""
+            old, old_incomplete = split_incomplete_dat_tail(old)
+            ims = None if old_incomplete else last_modified
+            result = fetch(dat_url,
+                           if_modified_since=ims,
+                           range_from=len(old) if old else None)
+            return old, result
+
+        return job
+
     def load_thread(self, thread: Thread,
                     follow_latest: bool = False,
                     activate: bool = True,
@@ -1006,37 +1050,13 @@ class ThreadOpsMixin:
             self.statusBar().showMessage(
                 f"スレッドを開けませんでした: {type(e).__name__}: {e}")
             return
-        key = (thread.board_url, thread.dat_name)
-        if key in self._refreshing_threads:
+        if not self._begin_thread_fetch(thread):
             self.statusBar().showMessage(
                 f"{thread.title} は更新中です")
             return
-        self._refreshing_threads.add(key)
-        # 未読タブ選択取得の予約後に始まった取得を、速く
-        # 304で終わっても実行側が検出できるよう記録する
-        serials = getattr(self, "_thread_fetch_serials", None)
-        if serials is None:
-            serials = self._thread_fetch_serials = {}
-        serials[key] = serials.get(key, 0) + 1
-        self.refresh_tab_colors()
-        path = self.log_path(thread)
-        old = path.read_bytes() if path.exists() else b""
-        # ローカル末尾が書き込み途中の不完全行なら、その手前
-        # から差分を取り直す。IMS を付けると、本文が完成した
-        # 時刻が同じ秒で 304 になり、ヘッダだけのレスが残る
-        old, old_incomplete = split_incomplete_dat_tail(old)
-        ims = None if old_incomplete else thread.last_modified
         self.statusBar().showMessage(f"{thread.title} を取得中…")
-
-        def job():
-            # 差分取得: Range + If-Modified-Since（仕様メモ）
-            result = fetch(thread.dat_url,
-                           if_modified_since=ims,
-                           range_from=len(old) if old else None)
-            return old, result
-
         prev_count = len(thread.res_list)
-        run_async(self, job,
+        run_async(self, self._fetch_dat_job(thread),
                   lambda r: self.on_dat(
                       thread, r, follow_latest=follow_latest,
                       prev_count=prev_count),
@@ -1171,7 +1191,6 @@ class ThreadOpsMixin:
         if notify_busy:
             self.clear_popular_on_reload()
             self.clear_ref_tree_on_reload(thread)
-        key = (thread.board_url, thread.dat_name)
         deleted = getattr(self, "_log_deleted_keys", set())
         if thread_key_in(deleted, thread.board_url,
                          thread.dat_name) and not notify_busy:
@@ -1181,34 +1200,18 @@ class ThreadOpsMixin:
             return
         discard_thread_key(deleted, thread.board_url,
                            thread.dat_name)
-        if key in self._refreshing_threads:
+        if not self._begin_thread_fetch(thread):
             if notify_busy:
                 self.statusBar().showMessage(
                     f"{thread.title} は更新中です")
             return
-        self._refreshing_threads.add(key)
-        serials = getattr(self, "_thread_fetch_serials", None)
-        if serials is None:
-            serials = self._thread_fetch_serials = {}
-        serials[key] = serials.get(key, 0) + 1
-        self.refresh_tab_colors()
-        path = self.log_path(thread)
-        old = path.read_bytes() if path.exists() else b""
-        # 不完全な末尾行は load_thread と同じく手前から取り直し、
-        # 304 で本文なしのまま固定されないようにする
-        old, old_incomplete = split_incomplete_dat_tail(old)
-        ims = None if old_incomplete else thread.last_modified
         prev_count = len(thread.res_list)
         self.statusBar().showMessage(f"{thread.title} の新着をチェック中…")
-
-        def job():
-            return old, fetch(thread.dat_url,
-                              if_modified_since=ims,
-                              range_from=len(old) if old else None)
+        job = self._fetch_dat_job(thread)
 
         def done(payload):
             _old, result = payload
-            if result.status == 304 and old:
+            if result.status == 304 and _old:
                 import time as _time
                 thread.fetched_at = _time.time()
                 consume = getattr(
@@ -2028,8 +2031,25 @@ class ThreadOpsMixin:
         # 即時描画し、非表示タブは表示時に新しいスキンで描く
         self._rerender_all_tabs()
 
+    def _body_html_suffix(self, embed_images) -> tuple:
+        """本文HTMLキャッシュキーの設定側材料（描画1回分）。
+
+        ReplaceStr規則のtuple構築と画像補正版の確認を
+        レスごとに繰り返さないよう、描画ループでは
+        これを1回だけ作って渡す。
+        """
+        return (embed_images,
+                self.settings.link_color,
+                self.settings.anchor_link_color,
+                self.ensure_image_replacer().version,
+                tuple((rule.before, rule.after, rule.regex)
+                      for rule in getattr(
+                          getattr(self, "replacer", None),
+                          "rules", []) or []))
+
     def _body_html_cached(self, body: str,
-                          embed_images: bool | None = None) -> str:
+                          embed_images: bool | None = None,
+                          _suffix=None) -> str:
         """本文HTML（ReplaceStr適用後）をキャッシュして返す。
 
         リロード・表示モード切替・設定反映のたびに1000レス分を
@@ -2049,14 +2069,9 @@ class ThreadOpsMixin:
             cache = self._body_html_cache = BoundedCache(capacity)
         elif cache.limit != capacity:
             cache.resize(capacity)
-        key = (body, embed_images,
-               self.settings.link_color,
-               self.settings.anchor_link_color,
-               self.ensure_image_replacer().version,
-               tuple((rule.before, rule.after, rule.regex)
-                     for rule in getattr(
-                         getattr(self, "replacer", None),
-                         "rules", []) or []))
+        if _suffix is None:
+            _suffix = self._body_html_suffix(embed_images)
+        key = (body, _suffix)
         hit = cache.get(key)
         if hit is not None:
             return hit
@@ -2363,8 +2378,11 @@ class ThreadOpsMixin:
         # このビューの表示レス番号を覚える
         view._visible_res_numbers = {r.number for r in visible}
         body_html = {}
+        _suffix = self._body_html_suffix(
+            self.settings.embed_images)
         for r in visible:
-            body_html[r.number] = self._body_html_cached(r.body)
+            body_html[r.number] = self._body_html_cached(
+                r.body, _suffix=_suffix)
         view_thread = Thread(board_url=thread.board_url,
                              dat_name=thread.dat_name, title=thread.title,
                              res_list=visible)

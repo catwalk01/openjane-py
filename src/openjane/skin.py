@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import html
 import os
+from functools import lru_cache
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -49,6 +50,7 @@ ID_SINGLE_COLOR_DARK_BG = ID_SINGLE_COLOR
 # config.py の id_colors 既定1段階目と揃える
 ID_SECOND_COLOR = "#ff7d7d"
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$")
+_PLAINNUMBER_RE = re.compile(r'(id\s*=\s*["\']res)?<PLAINNUMBER/>')
 
 # 既定スキン（skins/default）の style.css は色を __OJ_色名__ の
 # トークンで書く。QTextBrowser のリッチテキストは CSS 変数
@@ -133,6 +135,8 @@ def resolve_theme_css(css: str, theme: str = "light",
 def extract_id(date_id: str) -> str | None:
     """date_id から ID を取り出す。ID非表示（???）は同一人物として
     数えないよう None を返す。末尾の閉じ括弧等は ID の一部ではない。"""
+    if "ID:" not in (date_id or ""):
+        return None
     m = _ID_RE.search(date_id or "")
     if not m:
         return None
@@ -177,6 +181,8 @@ def _be_match(text: str):
     ID値の中の BE:（ID:abc/BE:123 等）は日付欄のBEではない
     ので飛ばし、その後ろの実BEを拾う。
     """
+    if "BE:" not in (text or ""):
+        return None
     ident = extract_id(text)
     id_span = None
     if ident:
@@ -227,6 +233,10 @@ def name_to_html(raw_name: str) -> str:
     包む <b>・SA の太字）に負けないよう font-weight:normal
     を明示する。
     """
+    if "<" not in (raw_name or "") and "&" not in (raw_name or ""):
+        # 大半の名前はタグも実体参照も無い素の文字列
+        return f"<b>{html.escape(raw_name or '')}</b>" \
+            if raw_name else ""
     bold = True
     segments: list[tuple[bool, str]] = []
 
@@ -307,6 +317,18 @@ def clamp_popup_pos(cursor_x: int, cursor_y: int, width: int, height: int,
 _valid_rules_cache: dict = {}
 
 
+def _rules_tuple(rules):
+    """ルール列を検証キャッシュのキーにできる tuple へ。
+
+    壊れた形（反復不能な要素等）はそのまま返し、
+    _valid_rules 側の防御に任せる。
+    """
+    try:
+        return tuple(tuple(rule) for rule in rules or [])
+    except TypeError:
+        return rules or []
+
+
 def _valid_rules(rules) -> list[tuple[int, str]]:
     """設定ファイルが壊れていても描画で落ちないよう、
     閾値が正の整数で色が安全な表記のルールだけを通す。
@@ -315,7 +337,10 @@ def _valid_rules(rules) -> list[tuple[int, str]]:
     キャッシュする（1000レス×ID色・被アンカー色の2回分）。
     """
     try:
-        key = tuple(tuple(rule) for rule in rules or [])
+        # render_thread は tuple 化して渡すので、その場合は
+        # キー構築自体を省く
+        key = rules if isinstance(rules, tuple) else \
+            tuple(tuple(rule) for rule in rules or [])
         hash(key)
     except TypeError:
         key = None
@@ -504,9 +529,33 @@ def wrap_date_font(date_html: str, family: str = "",
     前後の空アンカーは日時欄だけへ縦ヒンティングを当てる
     ための境界マーカー（datehint。表示・コピーには出ない）。
     """
+    if not isinstance(family, str):
+        family = ""
+    if not isinstance(size, (int, float, str, type(None))):
+        try:
+            size = int(size)
+        except (TypeError, ValueError, OverflowError):
+            size = 0
+    prefix, suffix = _date_font_wrap(family, size)
+    return prefix + date_html + suffix
+
+
+@lru_cache(maxsize=32)
+def _date_font_wrap(family: str = "", size=0) -> tuple[str, str]:
+    """wrap_date_font の前後文字列（設定が同じ間は使い回す）。
+
+    レスごとに import と正規表現とマーカー組み立てを
+    繰り返していたため、(family, size) でキャッシュする。
+    size がハッシュ不能な型でも落ちないよう呼び出し側で
+    正規化してから渡すこと（wrap_date_font 経由では
+    文字列・数値・None のみ来る想定だが、念のため
+    ここでも型を寄せる）。
+    """
     from .colors import date_font_family_css
+    from .datehint import DATE_END_MARKER, DATE_START_MARKER
     rules = []
-    css_family = date_font_family_css(family)
+    css_family = date_font_family_css(
+        family if isinstance(family, str) else "")
     if css_family:
         rules.append(f"font-family:{css_family}")
     if isinstance(size, bool):
@@ -517,10 +566,11 @@ def wrap_date_font(date_html: str, family: str = "",
         size = 0
     if size:
         rules.append(f"font-size:{max(6, min(72, size))}px")
-    from .datehint import DATE_END_MARKER, DATE_START_MARKER
-    if rules:
-        date_html = f'<span style="{";".join(rules)}">{date_html}</span>'
-    return DATE_START_MARKER + date_html + DATE_END_MARKER
+    if not rules:
+        return DATE_START_MARKER, DATE_END_MARKER
+    return (DATE_START_MARKER
+            + f'<span style="{";".join(rules)}">',
+            "</span>" + DATE_END_MARKER)
 
 
 def aboon_label(number: int, *, my_post: bool = False,
@@ -1147,12 +1197,17 @@ def normalize_template(text: str,
     return "".join(parts)
 
 
+@lru_cache(maxsize=64)
 def apply_markers(text: str, *, my_post: bool = False,
                   reply: bool = False, marked: bool = False) -> str:
     """MYPOST/REPLY/MARK/NOMARK マーカーを条件で出し分ける。
 
     通常レス（どれでもない）では NOMARK の中身だけを表示し、
     自分/返信/重要の印は出さない。
+
+    テンプレート×印の組み合わせは最大8通りしかないので
+    結果をキャッシュする（1000レス描画で毎回正規表現を
+    回さない。テンプレート文字列自体がキーになる）。
     """
     shown = {"MYPOST": my_post, "REPLY": reply, "MARK": marked,
              "NOMARK": not (my_post or reply or marked)}
@@ -1523,6 +1578,13 @@ class Skin:
         明るい背景なら黒を補う（白地に白文字等で読めなく
         ならないように）。
         """
+        # レスごとに呼ばれる。css 全体の "__OJ_" 走査を
+        # 毎回やらないよう、材料が同じ間は結果を使い回す
+        cache_key = (self.theme, self.background,
+                     self.attribs.get(0, ("", 0))[0], self.css)
+        cached = getattr(self, "_base_colors_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
         background = self.background or ""
         base = self.attribs.get(0, ("", 0))[0]
         if "__OJ_" in (self.css or ""):
@@ -1538,7 +1600,9 @@ class Skin:
             b = int(background[5:7], 16)
             base = "#ffffff" if (r * 299 + g * 587 + b * 114) \
                 / 1000 < 128 else "#000000"
-        return background, base
+        result = (background, base)
+        self._base_colors_cache = (cache_key, result)
+        return result
 
     def effective_background(self, override: str = "") -> str:
         """単発IDグレー等の明暗判定に使う実効背景色。
@@ -1554,12 +1618,19 @@ class Skin:
         background, _base = self.base_colors()
         if background:
             return background
+        # css+header の連結と正規表現走査をレスごとに
+        # 繰り返さない（材料が同じ間は結果を使い回す）
+        cache_key = (self.theme, self.css, self.header)
+        cached = getattr(self, "_effective_bg_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
         m = re.search(
             r"background(?:-color)?\s*:\s*(#[0-9a-fA-F]{3,6})\b",
             (self.css or "") + (self.header or ""))
-        if m:
-            return m.group(1)
-        return THEME_CSS_PALETTES[self.theme]["BG"]
+        result = m.group(1) if m else \
+            THEME_CSS_PALETTES[self.theme]["BG"]
+        self._effective_bg_cache = (cache_key, result)
+        return result
 
 
     def _date_css_rules(self) -> list[tuple[str, str, str]]:
@@ -1880,7 +1951,7 @@ class Skin:
         # IDごとの書き込み数（色分け用）。表示を絞る前の全レスで
         # 数えた id_counts が渡されればそちらを使う（NG・人気レス
         # 抽出で数が減って色が下がらないように）。
-        self._id_color_rules = id_color_rules or []
+        self._id_color_rules = _rules_tuple(id_color_rules)
         self._id_counts = dict(id_counts) if id_counts is not None \
             else count_ids(thread.res_list)
         self._id_ordinals = id_ordinals or {}
@@ -1890,7 +1961,8 @@ class Skin:
         # 上書きで、白番号チップ判定の実背景に使う
         self._anchor_counts = dict(anchor_counts) \
             if anchor_counts is not None else {}
-        self._anchor_color_rules = anchor_color_rules or []
+        self._anchor_color_rules = _rules_tuple(
+            anchor_color_rules)
         self._link_color = link_color or ""
         self._id_base_color = id_base_color or ""
         self._background_override = background_override or ""
@@ -2171,10 +2243,10 @@ class Skin:
                 f"{link_style}{title_attr}>{res.number}</a>")
         # id="res<PLAINNUMBER/>" のような属性内の置換は素の数字の
         # ままにする（span を入れると属性が壊れる）
-        out = re.sub(
-            r'(id\s*=\s*["\']res)?<PLAINNUMBER/>',
-            lambda m: (m.group(1) + str(res.number)) if m.group(1)
-            else plain, out)
+        if "<PLAINNUMBER/>" in out:
+            out = _PLAINNUMBER_RE.sub(
+                lambda m: (m.group(1) + str(res.number))
+                if m.group(1) else plain, out)
         out = out.replace("<NUMBER/>", number_html)
         out = out.replace("<MAILNAME/>", mailname)
         out = out.replace("<NAME/>", name)
