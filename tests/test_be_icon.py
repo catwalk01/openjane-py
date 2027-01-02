@@ -102,7 +102,7 @@ def test_thumbnail_fetch_uses_vwcache_and_reports_failure():
     # BE アイコンは通常画像と別枠・優先で取得する
     # 表示用レス実体＋ReplaceStr適用後本文で見る
     # （あぼーん化したレス・伏せたURLを取得しない）
-    assert "be_icon_urls(body)" in body
+    assert "body_media_urls(" in body
     assert "visible_res" in body
     assert "select_thumbnails(" in body
     # VwCache 経由の非同期取得（GUIスレッドで取得しない）
