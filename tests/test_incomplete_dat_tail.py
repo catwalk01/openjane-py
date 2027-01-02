@@ -60,10 +60,12 @@ def test_fetch_paths_do_not_keep_incomplete_tail():
     threadops = _src("threadops.py")
     # ローカルに不完全行が残っていても IMS で 304 に固定されず、
     # 完全な部分の続きから差分を取り直す（初回・新着チェック両方）
+    # 初回・新着チェック共通の _fetch_dat_job に1か所だけある
     assert threadops.count(
-        "old, old_incomplete = split_incomplete_dat_tail(old)") == 2
-    assert threadops.count(
-        "ims = None if old_incomplete else thread.last_modified") == 2
+        "old, old_incomplete = split_incomplete_dat_tail(old)") == 1
+    assert "ims = None if old_incomplete else last_modified" \
+        in threadops
+    assert threadops.count("self._fetch_dat_job(thread)") == 2
     # 取得結果が不完全なら取り直し、だめなら完全な部分だけを
     # 表示して理由を出し、Last-Modified を残さない
     on_dat = threadops[threadops.index("def on_dat"):]
