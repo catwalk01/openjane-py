@@ -46,6 +46,36 @@ class AuthViewerOpsMixin:
             # 理由表示自体で落ちて呼び出し側を巻き込まない
             pass
 
+    def _auth_viewer_failure_dialog(self, message: str) -> None:
+        """手動起動の失敗理由をコピー可能な形で出す。
+
+        ステータスバーだけだと見落とす・コピーできないため、
+        ツール／右クリック／キーから開いたときはダイアログで
+        理由を出し、「結果をコピー」でそのまま伝えられる。
+        表示自体の失敗で呼び出し側を巻き込まない。
+        """
+        try:
+            from PySide6.QtCore import Qt
+            from PySide6.QtWidgets import (
+                QApplication, QMessageBox)
+            box = QMessageBox(self)
+            box.setWindowTitle(
+                "外部板認証（ちょっと見ビューワー）")
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setText(message)
+            box.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+                | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+            copy_btn = box.addButton(
+                "結果をコピー",
+                QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Ok)
+            box.exec()
+            if box.clickedButton() is copy_btn:
+                QApplication.clipboard().setText(message)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _discard_auth_viewer(self, dialog) -> None:
         """既存窓を閉じて参照を捨てる。失敗しても先へ進める。"""
         if getattr(self, "_auth_viewer_dialog", None) is dialog:
@@ -60,7 +90,8 @@ class AuthViewerOpsMixin:
             pass
 
     def show_auth_viewer_action(self, board=None,
-                                parent=None) -> bool:
+                                parent=None,
+                                notify_failure=False) -> bool:
         """外部板認証用のちょっと見ビューワーを開く。
 
         対象は引数の板、無ければ現在の板、それも外部板で
@@ -99,9 +130,13 @@ class AuthViewerOpsMixin:
                     return False
                 target_url = validate_external_url(text)
                 if not target_url:
-                    self._auth_viewer_status(
+                    message = (
                         "外部板（5ch・bbspink以外）のhttp/https "
                         "URLを入れてください")
+                    self._auth_viewer_last_error = message
+                    self._auth_viewer_status(message)
+                    if notify_failure:
+                        self._auth_viewer_failure_dialog(message)
                     return False
             # 親は常にメインウィンドウにする。書き込み画面
             # （非モーダル）の子だと、その画面を閉じたときに
@@ -138,13 +173,27 @@ class AuthViewerOpsMixin:
                 created = dialog
                 self._auth_viewer_dialog = dialog
                 dialog.show()
-            # 前面化は最善努力。ここで落ちても開いた窓を
-            # 孤児にして次回もう1枚作らない
+            # 最小化したまま・画面外のままでは「開かない」
+            # ように見える。前面化は最善努力で、ここで
+            # 落ちても開いた窓を孤児にして次回もう1枚
+            # 作らない
+            try:
+                if dialog.isMinimized():
+                    dialog.showNormal()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                from .dialogutil import ensure_dialog_on_screen
+                ensure_dialog_on_screen(dialog)
+            except Exception:  # noqa: BLE001
+                pass
             for bring in ("raise_", "activateWindow"):
                 try:
                     getattr(dialog, bring)()
                 except Exception:  # noqa: BLE001
                     pass
+            if not dialog.isVisible():
+                raise RuntimeError("窓を表示できませんでした")
         except Exception as exc:  # noqa: BLE001
             # 起動失敗を呼び出し側（書き込み完了処理）へ
             # 投げ返すと、下書き側への完了通知まで落ちて
@@ -163,8 +212,11 @@ class AuthViewerOpsMixin:
                 f"認証ビューワーを開けませんでした"
                 f"（{type(exc).__name__}: {exc}）。")
             self._auth_viewer_last_error = reason
-            self._auth_viewer_status(
+            message = (
                 reason + "外部ブラウザで認証してください"
                 + (f": {target_url}" if target_url else ""))
+            self._auth_viewer_status(message)
+            if notify_failure:
+                self._auth_viewer_failure_dialog(message)
             return False
         return True

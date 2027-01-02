@@ -70,7 +70,8 @@ class MenuMixin:
             "show_video_favorites": lambda:
                 self.show_video_favorites_action(),
             "show_auth_viewer": lambda:
-                self.show_auth_viewer_action(),
+                self.show_auth_viewer_action(
+                    notify_failure=True),
             "toggle_video_favorite": lambda:
                 self.toggle_current_video_favorite_action(),
             "search_focus": self.toggle_search_bar,

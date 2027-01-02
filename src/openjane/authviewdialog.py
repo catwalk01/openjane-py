@@ -51,6 +51,18 @@ class AuthViewerDialog(QDialog):
         self._status = status_message or (lambda _m: None)
         self._token = ""
         self._view = None
+        # _build_view の失敗（_fallback）時点でまだ作られて
+        # いない部品を触らないよう先に None で用意する。
+        # 以前は import_btn 作成前に _set_nav_enabled が
+        # 触って AttributeError になり、窓自体が開かなかった
+        self.back_btn = None
+        self.forward_btn = None
+        self.reload_btn = None
+        self.go_btn = None
+        self.import_btn = None
+        self.token_btn = None
+        self.external_btn = None
+        self.status_label = None
         self._harvest_timer = QTimer(self)
         self._harvest_timer.setSingleShot(True)
         self._harvest_timer.timeout.connect(self.harvest)
@@ -83,7 +95,9 @@ class AuthViewerDialog(QDialog):
 
         self.view_host = QWidget(self)
         layout.addWidget(self.view_host, 1)
-        self._build_view()
+        # Webビュー構築はボタン・状態欄を作り終えてから。
+        # 失敗時の _fallback がそれらを無効化・理由表示に
+        # 使うため、先に作ると未作成部品を触って落ちる
 
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
@@ -126,6 +140,8 @@ class AuthViewerDialog(QDialog):
         self.url_edit.returnPressed.connect(
             lambda: self.open_url(self.url_edit.text()))
 
+        self._build_view()
+
         self._initial_url = auth_url_for_board(board_url) \
             or board_url
         self._initial_loaded = False
@@ -138,15 +154,27 @@ class AuthViewerDialog(QDialog):
 
     # --- ビュー構築 -------------------------------------------------
     def _fallback(self, reason: str) -> None:
-        label = QLabel(
+        self._view = None
+        message = (
             f"この環境ではWebビューを使えません（{reason}）。"
-            "「外部ブラウザで開く」から認証してください。",
-            self.view_host)
+            "「外部ブラウザで開く」から認証してください。")
+        label = QLabel(message, self.view_host)
         label.setWordWrap(True)
-        box = QVBoxLayout(self.view_host)
+        # 理由をそのまま伝えられるよう選択可能にする
+        from PySide6.QtCore import Qt
+        label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        # 構築途中で失敗した場合、view_host には既に
+        # レイアウトがある。二重に付けると表示されない
+        box = self.view_host.layout()
+        if box is None:
+            box = QVBoxLayout(self.view_host)
         box.addWidget(label)
         box.addStretch(1)
         self._set_nav_enabled(False)
+        if getattr(self, "status_label", None) is not None:
+            self._show_status(message)
 
     def _plugin_available(self) -> bool:
         """WebViewプラグイン実体があるか事前に確かめる。
@@ -171,12 +199,29 @@ class AuthViewerDialog(QDialog):
             roots.append(Path(PySide6.__file__).parent / "Qt")
         except Exception:  # noqa: BLE001
             pass
+        try:
+            exe_dir = Path(sys.executable).parent
+            roots += [exe_dir, exe_dir / "_internal"]
+        except Exception:  # noqa: BLE001
+            pass
         windows = sys.platform.startswith("win")
+        # libraryPaths が plugins 自体を指す形や、凍結時の
+        # _internal 配下など、配置の揺れを吸収する
+        plugin_dirs = []
         for root in roots:
-            plugin_dir = root / "plugins" / "webview"
+            for candidate in (
+                    root / "plugins" / "webview",
+                    root / "webview",
+                    root / "Qt" / "plugins" / "webview",
+                    root / "PySide6" / "Qt" / "plugins"
+                    / "webview"):
+                if candidate not in plugin_dirs:
+                    plugin_dirs.append(candidate)
+        for plugin_dir in plugin_dirs:
             try:
                 names = [p.name.lower()
-                         for p in plugin_dir.iterdir()]
+                         for p in plugin_dir.iterdir()
+                         if p.is_file()]
             except OSError:
                 continue
             if windows:
@@ -197,40 +242,50 @@ class AuthViewerDialog(QDialog):
             return
         try:
             view = QWebView()
+            settings = view.settings()
+            settings.setAttribute(
+                QWebViewSettings.WebAttribute.JavaScriptEnabled,
+                True)
+            settings.setAttribute(
+                QWebViewSettings.WebAttribute.LocalStorageEnabled,
+                True)
+            settings.setAttribute(
+                QWebViewSettings.WebAttribute.AllowFileAccess,
+                False)
+            # 既存の認証Cookie（対象板分だけ）を渡してから開く
+            for name, value, domain in seed_cookies(
+                    self.poster, self.board_url):
+                try:
+                    view.setCookie(domain, name, value)
+                except Exception:  # noqa: BLE001
+                    pass
+            container = QWidget.createWindowContainer(
+                view, self.view_host)
+            box = self.view_host.layout()
+            if box is None:
+                box = QVBoxLayout(self.view_host)
+                box.setContentsMargins(0, 0, 0, 0)
+            box.addWidget(container)
+            view.urlChanged.connect(self._on_url_changed)
+            view.titleChanged.connect(self._on_title_changed)
+            view.loadingChanged.connect(
+                self._on_loading_changed)
+            # cookieAdded は (domain, name) だけ。値は
+            # harvest で取る
+            view.cookieAdded.connect(self._on_cookie_added)
         except Exception as e:  # noqa: BLE001
-            self._fallback(type(e).__name__)
+            # 設定・埋め込み・シグナル接続の失敗でも窓自体は
+            # 開き、理由と外部ブラウザ導線を残す
+            self._fallback(f"{type(e).__name__}: {e}")
             return
-        settings = view.settings()
-        settings.setAttribute(
-            QWebViewSettings.WebAttribute.JavaScriptEnabled, True)
-        settings.setAttribute(
-            QWebViewSettings.WebAttribute.LocalStorageEnabled, True)
-        settings.setAttribute(
-            QWebViewSettings.WebAttribute.AllowFileAccess, False)
-        # 既存の認証Cookie（対象板分だけ）を渡してから開く
-        for name, value, domain in seed_cookies(
-                self.poster, self.board_url):
-            try:
-                view.setCookie(domain, name, value)
-            except Exception:  # noqa: BLE001
-                pass
-        container = QWidget.createWindowContainer(
-            view, self.view_host)
-        box = QVBoxLayout(self.view_host)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.addWidget(container)
         self._view = view
-        view.urlChanged.connect(self._on_url_changed)
-        view.titleChanged.connect(self._on_title_changed)
-        view.loadingChanged.connect(self._on_loading_changed)
-        # cookieAdded は (domain, name) だけ。値は harvest で取る
-        view.cookieAdded.connect(self._on_cookie_added)
 
     def _set_nav_enabled(self, enabled: bool) -> None:
-        for widget in (self.back_btn, self.forward_btn,
-                       self.reload_btn, self.go_btn,
-                       self.import_btn):
-            widget.setEnabled(enabled)
+        for name in ("back_btn", "forward_btn", "reload_btn",
+                     "go_btn", "import_btn"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(enabled)
 
     # --- 操作 -------------------------------------------------------
     def open_url(self, url: str) -> None:

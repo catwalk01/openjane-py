@@ -202,7 +202,8 @@ class ContextMenuMixin(LogDeleteOpsMixin):
         if validate_external_url(real_url):
             menu.addAction(
                 "外部板認証（ちょっと見ビューワー）",
-                lambda: self.show_auth_viewer_action(board=board))
+                lambda: self.show_auth_viewer_action(
+                    board=board, notify_failure=True))
         info_act = menu.addAction(
             "看板を表示(&V)",
             lambda: (self.load_board(board),

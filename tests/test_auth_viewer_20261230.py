@@ -103,7 +103,7 @@ def test_action_menu_and_packaging_wiring():
     context = (ROOT / "src/openjane/contextmenus.py").read_text(
         encoding="utf-8")
     assert "外部板認証（ちょっと見ビューワー）" in context
-    assert "show_auth_viewer_action(board=board)" in context
+    assert "board=board, notify_failure=True" in context
     app = (ROOT / "src/openjane/app.py").read_text(encoding="utf-8")
     assert "AuthViewerOpsMixin" in app
     assert "initialize_webview()" in app
