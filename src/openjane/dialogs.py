@@ -385,7 +385,15 @@ class ThreadView(QTextBrowser):
             return ScrollAnchor(
                 None, 0.0, 0, self.horizontalScrollBar().value(),
                 bottom=True)
-        if not self.toPlainText().strip():
+        # 空判定に全文生成（toPlainText）を使わない。理由表示・
+        # 抽出0件のような小さい文書だけ従来通り中身を見て、
+        # 大きい文書は文字数だけで「空でない」と判定する
+        # （capture は再描画・flush・自動保存のたびに呼ばれる）
+        try:
+            char_count = self.document().characterCount()
+        except (AttributeError, RuntimeError):
+            char_count = 0
+        if char_count <= 8192 and not self.toPlainText().strip():
             return pending
         try:
             # 表示直後・リサイズ直後でも古いレイアウトで掴まない
