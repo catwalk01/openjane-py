@@ -34,6 +34,11 @@ PLAYBACK_RATES = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 
 def youtube_video_id(url: str) -> str:
     """YouTube URL から動画IDを取る（違えば空文字）。"""
+    # 描画時は全URLに呼ばれる。大半はYouTubeではないので
+    # ホスト名の部分文字列が無いものは urlparse せず落とす
+    lowered = (url or "").lower()
+    if "youtube" not in lowered and "youtu.be" not in lowered:
+        return ""
     try:
         parsed = urlparse(url)
     except ValueError:
@@ -59,13 +64,16 @@ def youtube_video_id(url: str) -> str:
 
 def is_video_file_url(url: str) -> bool:
     """動画ファイル直リンクかどうか（クエリ付き可）。"""
-    try:
-        parsed = urlparse(url)
-    except ValueError:
+    # is_image_url と同じく文字列判定（urlparse を避ける。
+    # ホストだけの https://a.mp4 はパスが無いので対象外）
+    scheme, sep, rest = (url or "").partition("://")
+    if not sep or scheme.lower() not in ("http", "https"):
         return False
-    if parsed.scheme not in ("http", "https"):
+    path = rest.split("?", 1)[0].split("#", 1)[0]
+    slash = path.find("/")
+    if slash < 0:
         return False
-    return (parsed.path or "").lower().endswith(VIDEO_EXTS)
+    return path[slash:].lower().endswith(VIDEO_EXTS)
 
 
 def classify_video_url(url: str) -> tuple[str, str]:
@@ -110,11 +118,9 @@ def video_urls(body: str) -> list[str]:
     sssp:// は表示側と同じく https:// に読み替える
     （表示ではサムネイル枠が出るのに抽出・取得から漏れない）。
     """
-    from .render import (body_url_text, https_url,
-                         split_url_trailing_punct)
+    from .render import _body_url_tokens, https_url
     urls = []
-    for token in _URL_RE.findall(body_url_text(body)):
-        core, _suffix = split_url_trailing_punct(token)
+    for core in _body_url_tokens(body):
         core = https_url(core)
         if is_video_url(core):
             urls.append(core)
