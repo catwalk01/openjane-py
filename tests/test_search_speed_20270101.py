@@ -98,4 +98,4 @@ def test_dialog_reopen_reuses_cache_and_throttles_index():
     assert "_board_rescan_pending" in reopen
     assert "_last_index_done_at" in reopen
     # 索引済み件数は0件のときだけ数える
-    assert "if not hits and hasattr(searcher" in dialog
+    assert "mode != \"scan\" and not hits" in dialog

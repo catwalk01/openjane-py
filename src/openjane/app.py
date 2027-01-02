@@ -231,9 +231,11 @@ class MainWindow(MenuMixin, BoardOpsMixin, ColumnOpsMixin,
         self.settings.log_dir_path = normalized_log_dir_setting(
             self.settings.log_dir_path, self.app_dir)
         self.skin = Skin(skin_dir, theme=self.settings.theme)
-        self.searcher = LogSearch(self.log_dir,
-                                  self.log_dir / "search.db",
-                                  config_dir=self.config_dir)
+        from .searchmode import log_search_mode
+        self.searcher = LogSearch(
+            self.log_dir, self.log_dir / "search.db",
+            config_dir=self.config_dir,
+            mode=log_search_mode(self.settings))
         self.current_board: Board | None = None
         # スレッドタブ: key=(board_url, dat_name) → (Thread, QWebEngineView)
         self.tabs: dict[tuple[str, str], tuple[Thread, "ThreadView"]] = {}

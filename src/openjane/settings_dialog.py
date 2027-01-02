@@ -1010,6 +1010,17 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             sanitize_log_search_limit(getattr(
                 settings, "log_search_limit",
                 DEFAULT_LOG_SEARCH_LIMIT)))
+        from .searchmode import (LOG_SEARCH_MODES,
+                                 log_search_mode)
+        self.log_search_mode_combo = QComboBox(self)
+        for label, value in LOG_SEARCH_MODES:
+            self.log_search_mode_combo.addItem(label, value)
+        self.log_search_mode_combo.setCurrentIndex(
+            1 if log_search_mode(settings) == "scan" else 0)
+        self.log_search_mode_combo.setToolTip(
+            "索引方式は構築に時間と容量がかかる代わり構築後は"
+            "速く、走査方式は容量ゼロ・構築待ちなしの代わり"
+            "検索のたびにdatを走査します")
         self.log_search_limit_spin.setToolTip(
             "ログ検索で集める結果の上限です。小さくすると"
             "候補の確認・dat走査・結果の描画を早く打ち切れます。"
@@ -1082,6 +1093,11 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
             "マウスの動きに対して何が起きるかを決めます。"))
         add_page("見つける・隠す", "検索・抽出", form_page([
             ("", section("ログ検索")),
+            ("ログ検索の方式", self.log_search_mode_combo),
+            ("", QLabel(
+                "索引方式（既定）は構築に時間と容量がかかる代わり、構築後の検索が速くなります。走査方式は索引の容量がゼロで構築待ちもありませんが、検索のたびにdatを走査する分だけ待ちが長くなります。", self)),
+            ("", QLabel(
+                "板・時期・本文／タイトルの絞り込みと上限はどちらでも使えます。既存の索引DB（search.db）は自動では削除しません。容量を空けたいときはアプリ終了後に削除してください。", self)),
             ("ログ検索の上限", self.log_search_limit_spin),
             ("", QLabel(
                 "ログ検索で集める結果の上限です。小さくすると、ヒットが多い検索では候補の確認・dat走査・結果の描画を早く打ち切れます。索引の構築や、ヒットが少ない検索の速さはほぼ変わりません。上限を超えた分は検索結果に「上限で打ち切り」と出ます。", self)),
@@ -2204,6 +2220,9 @@ class SettingsDialog(SettingsPagesMixin, QDialog):
         from .searchlimit import sanitize_log_search_limit
         settings.log_search_limit = sanitize_log_search_limit(
             self.log_search_limit_spin.value())
+        from .searchmode import sanitize_log_search_mode
+        settings.log_search_mode = sanitize_log_search_mode(
+            self.log_search_mode_combo.currentData())
         settings.split_tab_drag = \
             self.split_tab_drag_check.isChecked()
         settings.split_drop_to_split = \
