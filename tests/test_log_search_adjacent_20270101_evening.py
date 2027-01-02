@@ -93,7 +93,10 @@ def test_disk_full_sizes_use_readable_units(tmp_path):
     # 小さいWALを「0MB」に潰さない（肥大かどうか切り分け用）
     assert "WAL 4KB" in text
     assert "索引DB 2KB" in text
-    assert "0MB" not in text
+    # 空き容量の表示（例: 500MB）に部分一致しないよう、
+    # 項目名付きで「0MBに潰れていない」ことを見る
+    assert "索引DB 0MB" not in text
+    assert "WAL 0MB" not in text
     # 大きい分はMB／GBで出す
     with open(db_path, "wb") as handle:
         handle.truncate(3 * 1024 ** 2)

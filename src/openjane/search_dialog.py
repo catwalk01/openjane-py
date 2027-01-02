@@ -858,11 +858,18 @@ class SearchDialog(QDialog):
             self._schedule_board_load()
             return
         # 簡易選択は現在の板／タブ／お気に入りで作り直す。
-        # 材料がそろうまで検索を待ち、古い対象や全件で探さない
+        # 材料がそろうまで検索を待ち、古い対象や全件で探さない。
+        # 読み込み中・読み込み失敗時に前回の結果と「上限で
+        # 打ち切り」表示が残らないよう、ここで消しておく
+        # （設定変更後の開き直しでも古い上限の表示を残さない）
         self._pending_simple_mode = mode
         self._board_mode = mode
         self._sync_simple_radios(mode)
         self.target_label.setText("検索対象(L): 読み込み中…")
+        self._clear_results()
+        self.count_label.setText(
+            "板一覧を読み込み中です"
+            "（読み込み後に自動で検索します）")
         self._schedule_board_load()
 
     def _selected_tree_choices(self) -> list[BoardChoice]:

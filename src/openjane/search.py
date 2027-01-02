@@ -22,6 +22,7 @@ mtime/size で差分だけ再インデックスする。
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import sqlite3
@@ -1165,10 +1166,15 @@ class LogSearch:
     def _execute_query(self, query, scope, boards, date_from,
                        date_to, limit, is_cancelled) -> list[Hit]:
         # 呼び出し側が上限+1件を要求して打ち切り有無を判定
-        # するため、ここでは設定範囲へ丸めず正の整数だけ守る
-        limit = max(1, int(limit)) if isinstance(
-            limit, (int, float)) and not isinstance(limit, bool) \
-            else DEFAULT_LOG_SEARCH_LIMIT
+        # するため、ここでは設定範囲へ丸めず正の整数だけ守る。
+        # NaN／Infinity は int 化で例外になるので既定へ寄せる
+        if isinstance(limit, bool) \
+                or not isinstance(limit, (int, float)) \
+                or (isinstance(limit, float)
+                    and not math.isfinite(limit)):
+            limit = DEFAULT_LOG_SEARCH_LIMIT
+        else:
+            limit = max(1, int(limit))
         if is_cancelled is not None and is_cancelled():
             return []
         candidate = self._candidate_filter(query, scope)
@@ -1218,6 +1224,12 @@ class LogSearch:
                              cursor, is_cancelled,
                              batch_size=max(50, min(
                                  1000, (limit - len(hits)) * 4))):
+                        # バッチの内側でもキャンセルを見る。
+                        # 見ないと入力が進んだ古い検索が候補の
+                        # dat確認を上限まで続けてしまう
+                        if is_cancelled is not None \
+                                and is_cancelled():
+                            return []
                         if not self._date_ok(
                                 dat_name or "", date_id or "",
                                 date_from, date_to):
@@ -1293,6 +1305,11 @@ class LogSearch:
                 if not term.field and (
                         term.text.lower() in title.lower()
                         or term.text.lower() in board.lower()):
+                    continue
+                if not term.field \
+                        and term.text.lower() in "dat":
+                    # 拡張子の定数 "dat" で全レス一致する語は
+                    # 生バイト列に無くても落とさない
                     continue
                 if any(ord(ch) > 127 and ch.lower() != ch.upper()
                        for ch in term.text):
